@@ -42,10 +42,11 @@ FORBIDDEN_HARNESS_TOKENS = (
 # synthetic oracle's distinctive identifiers into them would mean the engine was
 # written against the fixtures instead of discovering the contract.
 GENERIC_ENGINE_FILES = (
-    ROOT / "services" / "control_plane" / "netsec_control_plane" / "benchmark_oracle.py",
-    ROOT / "services" / "control_plane" / "netsec_control_plane" / "app.py",
-    ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime" / "runner_helpers.py",
-    ROOT / "services" / "control_plane" / "netsec_control_plane" / "reporting.py",
+    ROOT / "agent" / "kernel" / "outcomes.py",
+    ROOT / "agent" / "runtime" / "adapters.py",
+    ROOT / "services" / "cli" / "netsec_runtime_v3_cli" / "headless.py",
+    ROOT / "services" / "control_plane" / "netsec_control_plane" / "runtime_v3_bundle.py",
+    ROOT / "services" / "control_plane" / "netsec_control_plane" / "runtime_v3_execution.py",
 )
 FIXTURE_SPECIFIC_TOKENS = (
     "/submit-answer",

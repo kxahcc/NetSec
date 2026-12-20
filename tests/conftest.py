@@ -18,17 +18,14 @@ if _REPO_ROOT not in sys.path:
 for _relative in (
     "packages/contracts",
     "services/control_plane",
+    "services/execution",
     "services/knowledge",
     "services/skills",
-    "services/web_intel",
     "services/cli",
 ):
     _path = str(Path(_REPO_ROOT) / _relative)
     if _path not in sys.path:
         sys.path.insert(0, _path)
-_LEGACY_REPLAY_FIXTURES = str(Path(__file__).resolve().parent / "fixtures")
-if _LEGACY_REPLAY_FIXTURES not in sys.path:
-    sys.path.insert(0, _LEGACY_REPLAY_FIXTURES)
 
 
 os.environ.setdefault("NETSEC_RUNTIME_V3_AUTO_RECOVER", "0")
@@ -173,9 +170,7 @@ def _suite_does_not_use_a_model_provider(request, monkeypatch) -> None:
         )
 
     for target in (
-        "netsec_control_plane.app.build_provider",
-        "netsec_legacy_v2_runtime.agent_worker_runner.build_provider",
-        "agent.llm.factory.build_provider",
+        "agent.providers.llm.factory.build_provider",
     ):
         monkeypatch.setattr(target, _forbid_provider, raising=False)
     yield
@@ -183,27 +178,9 @@ def _suite_does_not_use_a_model_provider(request, monkeypatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _close_leaked_test_clients() -> None:
-    # The Kali binary inventory caches each PATH lookup for a few seconds.  A
-    # test that monkeypatches ``shutil.which`` (several executor tests do, to
-    # model a machine where a tool is missing) would otherwise leave those
-    # results in the cache, and the next test's catalogue would report an
-    # installed tool as missing -- an order-dependent failure that has nothing
-    # to do with the code under test.
-    try:
-        from agent.core.tool_discovery import clear_tool_discovery_cache
-
-        clear_tool_discovery_cache()
-    except Exception:  # noqa: BLE001 - never fail a test on cache hygiene
-        pass
     faulthandler.dump_traceback_later(110, exit=False, file=sys.stderr)
     yield
     faulthandler.cancel_dump_traceback_later()
-    try:
-        from agent.core.tool_discovery import clear_tool_discovery_cache
-
-        clear_tool_discovery_cache()
-    except Exception:  # noqa: BLE001 - never fail a test on cache hygiene
-        pass
     clients = list(_created_test_clients)
     _created_test_clients.clear()
     for client in clients:
@@ -233,7 +210,6 @@ _PROTECTED_RUNTIME_FILES = (
     "runtime/config/system.json",
     "runtime/config/model-provider.json",
     "runtime/config/mcp-connectors.yaml",
-    "runtime/config/agent-runtime.json",
     "runtime/secrets/system.env",
     "runtime/secrets/model-provider.env",
     "runtime/secrets/mcp-connectors.env",

@@ -1,7 +1,6 @@
 import { useLocation, useNavigate } from "react-router-dom";
 
-import type { WorkspaceId } from "./workspaces";
-import { WORKSPACE_META } from "../app-support";
+import { WORKSPACE_META, type WorkspaceId } from "./workspaces";
 
 const LEGACY_WORKSPACE_IDS: Record<string, WorkspaceId> = {
   cockpit: "agent_chat",

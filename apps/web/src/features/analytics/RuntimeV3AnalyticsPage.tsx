@@ -31,11 +31,10 @@ import {
 import { useI18n } from "../../i18n";
 import type { WorkspaceId } from "../../product/workspaces";
 import { formatCount } from "../../product/number-format";
-import { projectOptionLabel } from "../../product/project-presentation";
 import { usePaging } from "../../product/table-paging";
 import { formatTimestamp } from "../../product/time-format";
+import { useProductProjects } from "../../product/use-product-projects";
 import type {
-  EngagementSummary,
   RuntimeV3Artifact,
   RuntimeV3Evidence,
   RuntimeV3Finding,
@@ -47,9 +46,8 @@ import type {
 const { Paragraph, Text } = Typography;
 
 type RuntimeV3AnalyticsPageProps = {
-  engagementId?: string;
-  engagements?: EngagementSummary[];
-  onSelectEngagement?: (engagementId: string) => void;
+  currentProjectId?: string;
+  onSelectProject?: (projectId: string) => void;
   onOpenWorkspace?: (workspace: WorkspaceId) => void;
 };
 
@@ -94,12 +92,14 @@ function breakdownRows(
 }
 
 export function RuntimeV3AnalyticsPage({
-  engagementId = "",
-  engagements = [],
-  onSelectEngagement,
+  currentProjectId = "",
+  onSelectProject,
   onOpenWorkspace,
 }: RuntimeV3AnalyticsPageProps) {
   const { L } = useI18n();
+  const projectsQuery = useProductProjects();
+  const projects = projectsQuery.projects;
+  const projectId = currentProjectId;
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [taskTypeFilter, setTaskTypeFilter] = useState("all");
   const [selectedRunId, setSelectedRunId] = useState("");
@@ -110,9 +110,9 @@ export function RuntimeV3AnalyticsPage({
   );
 
   const runsQuery = useQuery({
-    queryKey: ["runtime-v3-runs", engagementId || "all"],
-    queryFn: () => api.runtimeV3Runs(100, engagementId) as Promise<RuntimeV3RunSummary[]>,
-    enabled: Boolean(engagementId),
+    queryKey: ["runtime-v3-runs", projectId || "all"],
+    queryFn: () => api.runtimeV3Runs(100, projectId) as Promise<RuntimeV3RunSummary[]>,
+    enabled: Boolean(projectId),
     refetchInterval: 4000,
   });
   const runs = useMemo(() => runsQuery.data || [], [runsQuery.data]);
@@ -285,16 +285,16 @@ export function RuntimeV3AnalyticsPage({
           </Space>
         )}
       >
-        {engagements.length > 1 ? (
+        {projects.length > 1 ? (
           <div className="runtime-v3-project-picker">
             <Text type="secondary">{L("analytics.project")}</Text>
             <Select
-              value={engagementId || undefined}
+              value={projectId || undefined}
               placeholder={L("analytics.projectPlaceholder")}
-              onChange={(value) => onSelectEngagement?.(String(value))}
-              options={engagements.map((engagement) => ({
-                value: engagement.engagement_id,
-                label: projectOptionLabel(engagement),
+              onChange={(value) => onSelectProject?.(String(value))}
+              options={projects.map((project) => ({
+                value: project.project_id,
+                label: `${project.title || project.project_id} · ${project.config_snapshot.scope_snapshot.allowed_roots[0] || project.project_id}`,
               }))}
             />
           </div>

@@ -17,7 +17,7 @@ from .runtime_v3_model_roles import (
     runtime_v3_model_role_names,
 )
 
-from agent.llm.litellm_provider import (
+from agent.providers.llm.litellm_provider import (
     litellm_api_base,
     litellm_custom_provider,
     litellm_model_name,
@@ -25,27 +25,8 @@ from agent.llm.litellm_provider import (
     provider_prefers_direct_client,
 )
 
-MODEL_CONFIG_SCHEMA_VERSION = "netsec-v2-model-provider/1"
-ModelAgentRole = Literal[
-    "supervisor",
-    "web_asset_intelligence",
-    "host_pentest",
-    "knowledge",
-    "skill_distiller",
-    "skill_reviewer",
-    "evidence_judge",
-    "report_writer",
-]
-MODEL_AGENT_ROLES: tuple[ModelAgentRole, ...] = (
-    "supervisor",
-    "web_asset_intelligence",
-    "host_pentest",
-    "knowledge",
-    "skill_distiller",
-    "skill_reviewer",
-    "evidence_judge",
-    "report_writer",
-)
+MODEL_CONFIG_SCHEMA_VERSION = "netsec.runtime_v3_model_provider/1"
+ModelAgentRole = str
 
 MODEL_PROVIDER_BACKENDS: tuple[str, ...] = (
     "auto",
@@ -57,7 +38,7 @@ MODEL_PROVIDER_BACKENDS: tuple[str, ...] = (
 
 
 class ModelProviderDefaults(BaseModel):
-    """Operator-visible defaults for V2 model routing.
+    """Operator-visible defaults for Runtime V3 model routing.
 
     The control plane only stores provider connection metadata and the name of
     the environment variable that contains a secret. It never exposes the
@@ -68,7 +49,7 @@ class ModelProviderDefaults(BaseModel):
 
     provider: str = Field(default="deepseek_official", min_length=1)
     backend: str = Field(default="auto", min_length=1)
-    model: str = Field(default="deepseek-v4-pro", min_length=1)
+    model: str = Field(default="deepseek-flash", min_length=1)
     base_url: str | None = Field(default="https://api.deepseek.com")
     api_path: str | None = Field(default="/chat/completions")
     auth_env: str | None = Field(default="DEEPSEEK_API_KEY")
@@ -170,7 +151,7 @@ class ModelProviderCapability(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_version: str = "netsec-v2-model-provider-capability/1"
+    schema_version: str = "netsec.runtime_v3_model_provider_capability/1"
     provider: str
     backend: str
     resolved_backend: str
@@ -198,7 +179,7 @@ class ModelProviderCapability(BaseModel):
 class ModelProviderCapabilityCatalog(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_version: str = "netsec-v2-model-provider-capability-catalog/1"
+    schema_version: str = "netsec.runtime_v3_model_provider_capability_catalog/1"
     litellm_available: bool
     default_backend: str
     supported_backends: tuple[str, ...] = MODEL_PROVIDER_BACKENDS
@@ -456,10 +437,9 @@ class ModelProviderConfigDocument(BaseModel):
     api_path: str | None = None
     auth_env: str | None = None
     role_profiles: dict[str, ModelRoleProfileDocument] = Field(default_factory=dict)
-    # Engagement-wide hard budgets. 0 means "use the server/env default" (the
-    # daemon resolves an effective value at startup). These live on the model
-    # config document so the Web "role model settings" page can expose a single
-    # "总预算" (global) control alongside the per-role budgets.
+    # Project/run-wide hard budgets. Zero means use the server/environment
+    # default. These live on the model config document so the Web role-model
+    # settings page can expose one global budget alongside per-role budgets.
     global_uncached_token_budget: int = Field(default=1_000_000, ge=0)
     global_cost_budget_usd: float = Field(default=0.0, ge=0)
     global_tool_call_budget: int = Field(default=2000, ge=0)
@@ -599,9 +579,6 @@ class LocalModelConfigStore:
         )
 
     def list_role_statuses(self, owner: str | None = None) -> tuple[RoleModelProviderStatus, ...]:
-        return tuple(self.get_role_status(role, owner=owner) for role in MODEL_AGENT_ROLES)
-
-    def list_v3_role_statuses(self, owner: str | None = None) -> tuple[RoleModelProviderStatus, ...]:
         return tuple(self.get_role_status(role, owner=owner) for role in runtime_v3_model_role_names())
 
     def get_role_profile(
@@ -766,41 +743,10 @@ class LocalModelConfigStore:
     def secret_environment(self, owner: str | None = None) -> dict[str, str]:
         _config_path, secret_path = self.paths_for(owner)
         if self.secret_store is not None and not owner:
-            encrypted = {
+            return {
                 name: self.secret_store.get_secret(name)
                 for name in self.secret_store.list_names()
             }
-            legacy = (
-                _parse_dotenv(secret_path.read_text(encoding="utf-8"))
-                if secret_path.exists()
-                else {}
-            )
-            if encrypted:
-                # The encrypted store is normally updated together with the
-                # plaintext mirror. An operator migration or a failed partial
-                # write can still leave the two generations out of sync. The
-                # worker-facing dotenv is the newer generation when its file
-                # timestamp is greater; otherwise the encrypted store wins.
-                # This prevents both H17 (stale worker key) and the inverse
-                # failure where a newer dotenv is shadowed by an old vault.
-                encrypted_path = getattr(self.secret_store, "data_path", None)
-                try:
-                    dotenv_is_newer = bool(
-                        legacy
-                        and secret_path.stat().st_mtime_ns
-                        > encrypted_path.stat().st_mtime_ns
-                    )
-                except (AttributeError, OSError):
-                    dotenv_is_newer = False
-                return {**encrypted, **legacy} if dotenv_is_newer else encrypted
-            # Migration fallback: an existing plaintext dotenv from before the
-            # encrypted store is imported once so upgraded deployments keep
-            # their model key without manual re-entry (G66).
-            if legacy:
-                for key, value in legacy.items():
-                    self.secret_store.set_secret(key, value)
-                return legacy
-            return {}
         if not secret_path.exists():
             return {}
         return _parse_dotenv(secret_path.read_text(encoding="utf-8"))
@@ -817,12 +763,7 @@ class LocalModelConfigStore:
         secret_path.parent.mkdir(parents=True, exist_ok=True)
         if self.secret_store is not None and not owner:
             self.secret_store.set_secret(auth_env, api_key)
-        # The in-process (and external) Agent worker loads the key by reading
-        # ``model_secret_path`` as a plaintext dotenv, not through the encrypted
-        # store.  Keep that dotenv mirror in sync so a key saved from the Web
-        # UI is actually the key the worker presents to the provider; otherwise
-        # the encrypted store holds the new key while the worker keeps sending
-        # the stale legacy key forever.
+            return
         secrets = _parse_dotenv(secret_path.read_text(encoding="utf-8")) if secret_path.exists() else {}
         secrets[auth_env] = api_key
         self._write_dotenv(secrets, owner=owner)
@@ -859,12 +800,12 @@ class LocalModelConfigStore:
 def model_defaults_from_env(environ: Mapping[str, str] | None = None) -> ModelProviderDefaults:
     env = environ if environ is not None else os.environ
     return ModelProviderDefaults(
-        provider=env.get("NETSEC_V2_LLM_PROVIDER", "deepseek_official"),
-        backend=env.get("NETSEC_V2_LLM_BACKEND", "auto"),
-        model=env.get("NETSEC_V2_LLM_MODEL", "deepseek-v4-pro"),
-        base_url=env.get("NETSEC_V2_LLM_BASE_URL", "https://api.deepseek.com"),
-        api_path=env.get("NETSEC_V2_LLM_API_PATH", "/chat/completions"),
-        auth_env=env.get("NETSEC_V2_LLM_AUTH_ENV", "DEEPSEEK_API_KEY"),
+        provider=env.get("NETSEC_LLM_PROVIDER", "deepseek_official"),
+        backend=env.get("NETSEC_LLM_BACKEND", "auto"),
+        model=env.get("NETSEC_LLM_MODEL", "deepseek-flash"),
+        base_url=env.get("NETSEC_LLM_BASE_URL", "https://api.deepseek.com"),
+        api_path=env.get("NETSEC_LLM_API_PATH", "/chat/completions"),
+        auth_env=env.get("NETSEC_LLM_AUTH_ENV", "DEEPSEEK_API_KEY"),
     )
 
 
@@ -1229,9 +1170,9 @@ def resolve_provider_backend(*, provider: str, backend: str | None) -> str:
         return "recorded_replay"
     if normalized_backend in {"litellm", "litellm_chat"}:
         return "litellm"
-    if normalized_backend in {"legacy", "legacy_openai_compatible", "openai_compatible", "deepseek_legacy"}:
+    if normalized_backend == "openai_compatible":
         return "openai_compatible"
-    if normalized_backend in {"ollama", "ollama_legacy"}:
+    if normalized_backend == "ollama":
         return "ollama"
     if normalized_backend not in {"", "auto"}:
         return normalized_backend
@@ -1254,122 +1195,45 @@ def litellm_available() -> bool:
 
 def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument:
     role_name = _validate_role(role)
-    # ``max_tool_calls`` is the per-claim ceiling (a persistent Host/ASM
-    # run-agent gets 3x that across its claims, and the engagement gets the
-    # operator's ``global_tool_call_budget``).  The numbers below are sized from
-    # recorded per-claim tool usage rather than picked round: measured p50/p90/
-    # p95/max were host_pentest 7/119/140/213, web_asset_intelligence 8/19/29/35,
-    # evidence_judge 21/-/-/24, knowledge 9/13/15/15.
-    defaults: dict[str, dict[str, int | float | str | None]] = {
-        "supervisor": {
-            "temperature": 0.2,
-            "max_context_tokens": 131072,
-            "max_output_tokens": 4096,
-            "per_run_token_budget": 1200000,
-            "max_tool_calls": 32,
-            "notes": "Plans phases, resolves gates, and should prefer concise coordination over raw tool output.",
-        },
-        "web_asset_intelligence": {
-            "temperature": 0.15,
-            # 75% of a 128k window.  Stage 1 prompts were already reaching
-            # ~50k tokens in a short run, so the old 65k cap (0.8x = ~52k
-            # compaction ceiling) would start discarding early observations on
-            # any real mapping pass.  With the prefix cache working, the extra
-            # window mostly re-sends cached bytes.
-            "max_context_tokens": 98304,
-            "max_output_tokens": 8192,
-            "per_run_token_budget": 700000,
-            "max_tool_calls": 160,
-            "notes": "Prioritizes breadth, ownership reasoning, safe Web surface probes, and structured candidate findings.",
-        },
-        "host_pentest": {
-            "temperature": 0.1,
-            "max_context_tokens": 900_000,
-            # Web verdict/judge contracts contain one structured row per
-            # channel and consume hidden reasoning tokens before the final JSON.
-            # Recorded Host runs exhausted a 6144-token cap four times before
-            # emitting any verdict; 12288 leaves room for the contract without
-            # changing the model's context window.
-            "max_output_tokens": 12288,
-            "per_run_token_budget": 1500000,
-            "max_tool_calls": 256,
-            "notes": "Consumes V2 handoff and drives the unified Host proof-loop, Command Primitive, L4/L5 gates, Evidence Judge feedback, and recovery.",
-        },
-        "knowledge": {
-            "temperature": 0.0,
-            # Must read several cited Knowledge chunks per call; 32k forced
-            # section trimming before the answer was assembled.
-            "max_context_tokens": 65536,
-            "max_output_tokens": 2048,
-            "per_run_token_budget": 250000,
-            "max_tool_calls": 24,
-            "notes": "Summarizes cited Knowledge/RAG hits and treats online material as untrusted context.",
-        },
-        "skill_distiller": {
-            "temperature": 0.1,
-            "max_context_tokens": 65536,
-            "max_output_tokens": 4096,
-            "per_run_token_budget": 350000,
-            "max_tool_calls": 48,
-            "notes": "Turns evidence-backed successful paths into sanitized reviewable Skill drafts.",
-        },
-        "skill_reviewer": {
-            "temperature": 0.0,
-            "max_context_tokens": 65536,
-            "max_output_tokens": 3072,
-            "per_run_token_budget": 250000,
-            # No recorded claim has been capped here; 16 was arbitrary and the
-            # sibling read-only role (evidence_judge) already outgrew the same
-            # number, so this one starts with headroom instead of repeating it.
-            "max_tool_calls": 32,
-            "notes": "Independently reviews distilled Skills for evidence traceability, redaction, generalization and failure-path learning; never self-publishes.",
-        },
-        "evidence_judge": {
-            "temperature": 0.0,
-            # Reads the evidence dossier; 32k truncated the very refs it grades.
-            "max_context_tokens": 65536,
-            # Reasoning-capable providers can spend the completion budget before
-            # emitting final JSON. R103 replay exhausted 8192 on a CSRF verdict
-            # and returned empty content twice. Keep separate room for private
-            # reasoning plus the complete structured judgement contract.
-            "max_output_tokens": 16384,
-            "per_run_token_budget": 300000,
-            # Measured across recorded runs: 4 claims, max 24 tool calls -- i.e.
-            # the old 16 silently truncated a real judging pass (the judge walks
-            # the evidence dossier one artifact at a time).  48 keeps ~2x
-            # headroom over the observed maximum.
-            "max_tool_calls": 48,
-            "notes": "Separates banner/attempted/candidate from proven Command Primitive, L4, and L5 evidence.",
-        },
-        "report_writer": {
-            "temperature": 0.2,
-            "max_context_tokens": 65536,
-            "max_output_tokens": 16384,
-            "per_run_token_budget": 400000,
-            "max_tool_calls": 0,
-            "notes": "Generates the mature results and process-audit reports from the evidence dossier using a strong model; never invents findings.",
-        },
+    agent_values: dict[str, int | float | str | None] = {
+        "temperature": 0.1,
+        "max_context_tokens": 900_000,
+        "max_output_tokens": 12288,
+        "reasoning_effort": "low",
+        "per_run_token_budget": 1_500_000,
+        "max_tool_calls": 256,
     }
-    for values in defaults.values():
-        values.setdefault("reasoning_effort", "low")
-    defaults["report_writer"]["reasoning_effort"] = "high"
+    judge_values: dict[str, int | float | str | None] = {
+        "temperature": 0.0,
+        "max_context_tokens": 900_000,
+        "max_output_tokens": 16384,
+        "reasoning_effort": "low",
+        "per_run_token_budget": 300_000,
+        "max_tool_calls": 48,
+    }
     if role_name == "main_agent":
         values = {
-            **defaults["host_pentest"],
+            **agent_values,
             "notes": "Primary Runtime V3 Agent. Understands the objective, plans, selects capabilities, delegates when useful and drives the run to an evidence-bound result.",
+        }
+    elif role_name == "evidence_judge":
+        values = {
+            **judge_values,
+            "notes": "Independent Runtime V3 evidence judge. Decides whether target-bound evidence supports a claim before it becomes canonical.",
         }
     elif role_name == "objective_verifier":
         values = {
-            **defaults["evidence_judge"],
+            **judge_values,
+            "max_output_tokens": 8192,
             "notes": "Independent Runtime V3 objective verifier. Confirms the requested deliverable and external evaluator verdict without inventing evidence.",
         }
     elif role_name in runtime_v3_domain_model_role_names():
         values = {
-            **defaults["host_pentest"],
+            **agent_values,
             "notes": "Runtime V3 domain Agent. Applies domain guidance and Skills to the objective while choosing capabilities, delegation and evidence-backed conclusions.",
         }
     else:
-        values = defaults[role_name]
+        raise ValueError(f"unsupported Runtime V3 model role {role_name!r}")
     return ModelRoleProfileDocument(role=role_name, **values)
 
 
@@ -1463,13 +1327,13 @@ def _is_configured(
 def _with_default_role_profiles(document: ModelProviderConfigDocument) -> ModelProviderConfigDocument:
     profiles: dict[str, ModelRoleProfileDocument] = {
         role: default_role_profile(role)
-        for role in (*MODEL_AGENT_ROLES, *runtime_v3_model_role_names())
+        for role in runtime_v3_model_role_names()
     }
     persisted: dict[str, ModelRoleProfileDocument] = {}
     alias_candidates: dict[str, list[ModelRoleProfileDocument]] = {}
     for raw_role, profile in document.role_profiles.items():
         raw_value = str(raw_role or "").strip()
-        if raw_value in MODEL_AGENT_ROLES or is_runtime_v3_model_role(raw_value):
+        if is_runtime_v3_model_role(raw_value):
             role = _validate_role(raw_value)
         else:
             replacements = runtime_v3_role_replacements(raw_value)
@@ -1486,24 +1350,15 @@ def _with_default_role_profiles(document: ModelProviderConfigDocument) -> ModelP
     for replacement, candidates in alias_candidates.items():
         if replacement not in persisted and candidates:
             persisted[replacement] = candidates[0]
-    # Runtime V3 previously bound its planner to the legacy host_pentest role
-    # and its verifier to evidence_judge. Preserve explicit operator overrides
-    # when migrating to the V3 role names, without overwriting a V3 profile.
-    if "main_agent" not in persisted and "host_pentest" in persisted:
-        profiles["main_agent"] = persisted["host_pentest"].model_copy(update={"role": "main_agent"})
-    if "objective_verifier" not in persisted and "evidence_judge" in persisted:
-        profiles["objective_verifier"] = persisted["evidence_judge"].model_copy(
-            update={"role": "objective_verifier"}
-        )
     profiles.update(persisted)
     return document.model_copy(update={"role_profiles": profiles})
 
 
 def _validate_role(role: ModelAgentRole | str) -> str:
     normalized = str(role or "").strip()
-    if normalized in MODEL_AGENT_ROLES or is_runtime_v3_model_role(normalized):
+    if is_runtime_v3_model_role(normalized):
         return normalized
-    expected = (*MODEL_AGENT_ROLES, *runtime_v3_model_role_names())
+    expected = runtime_v3_model_role_names()
     raise ValueError(f"unsupported model role {role!r}; expected one of {', '.join(expected)}")
 
 

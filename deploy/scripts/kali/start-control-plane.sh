@@ -1,10 +1,5 @@
 #!/bin/bash
-# Standard Kali control-plane launch (product template).
-# OOB callback service is a generic capability, not vulnerability-specific:
-#   HTTP :19090  (SSRF/XXE/blind XSS callbacks)
-#   LDAP:1389    (JNDI/Log4Shell/Fastjson/WebLogic JNDI callbacks)
-#   DNS :53      (optional DNS OOB, needs a domain + NS delegation)
-# Override with env vars when the host/topology changes (e.g. another NAT).
+# Standard Kali Runtime V3 control-plane launch (product template).
 set -e
 ROOT="${NETSEC_ROOT:-/home/kali/netsec}"
 cd "$ROOT"
@@ -20,7 +15,7 @@ fi
 # when it is started outside a Git checkout; otherwise /health can truthfully
 # report the manifest embedded in the new zip while the process is executing
 # old Python code from site-packages.
-export PYTHONPATH="$ROOT/services/control_plane:$ROOT/services/cli:$ROOT/services/web_intel:$ROOT/services/skills:$ROOT/services/knowledge:$ROOT/packages/contracts:$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$ROOT/services/control_plane:$ROOT/services/execution:$ROOT/services/cli:$ROOT/services/skills:$ROOT/services/knowledge:$ROOT/packages/contracts:$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 export NETSEC_LLM_REQUEST_TIMEOUT_SECONDS="${NETSEC_LLM_REQUEST_TIMEOUT_SECONDS:-120}"
 export NETSEC_LLM_REQUEST_RETRIES="${NETSEC_LLM_REQUEST_RETRIES:-1}"
 # glibc creates one malloc arena per CPU by default. Long Agent runs allocate large
@@ -28,15 +23,8 @@ export NETSEC_LLM_REQUEST_RETRIES="${NETSEC_LLM_REQUEST_RETRIES:-1}"
 # pages as process RSS. Keep the arena count small and return trim pages eagerly.
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-131072}"
-# Canonical tool location, shared by the registry and every subprocess.
-# `agent/core/tool_discovery._augmented_path_env()` appends ``~/.local/bin`` and
-# ``~/go/bin`` for *lookups* only ("used for resolution, not written into the
-# environment"), so the tool catalogue can report a tool as available while the
-# model's ``kali_bash_exec`` shell cannot find it -- the same name resolving to
-# two different files.  Exporting the dirs makes resolution identical
-# everywhere.  Canonical home for tools is ``~/.local/bin`` (what the pd-httpx
-# install hint in app_helpers already targets); ``~/go/bin`` stays on PATH
-# because ``go install`` writes there.
+# Canonical operator tool locations shared by capability discovery and every
+# Runtime V3 tool subprocess.
 add_tool_dir() {
   case ":$PATH:" in
     *":$1:"*) ;;
@@ -125,8 +113,6 @@ if [ -n "$PIDS" ]; then
   kill $PIDS 2>/dev/null || true
   # Wait for the port, not just for the signal.  Uvicorn shuts down gracefully and can take
   # longer than a fixed sleep ("Cancel 1 running task(s), timeout graceful shutdown exceeded");
-  # starting the new process while the old one still holds 19090/1389 makes its out-of-band
-  # listeners fail to bind, and then it silently runs the whole session without them.
   for _ in $(seq 1 30); do
     pgrep -f 'netsec_control_plan[e]' >/dev/null 2>&1 || break
     sleep 1
@@ -137,28 +123,8 @@ if [ -n "$PIDS" ]; then
     sleep 2
   fi
 fi
-for _ in $(seq 1 10); do
-  ss -ltn 2>/dev/null | grep -qE ':(19090|1389)\b' || break
-  sleep 1
-done
 source .venv/bin/activate
-BIND_HOST="${NETSEC_CALLBACK_BIND_HOST:-0.0.0.0}"
-# The callback URL is what the *target* dials back, so a hard-coded address is wrong the
-# first time this host moves (it did: the checkout was moved to a server and every OOB
-# callback would have pointed at the old laptop).  Default to this host's own primary
-# address, print what was chosen, and keep the override for NAT setups.
-if [ -n "${NETSEC_CALLBACK_PUBLIC_URL:-}" ]; then
-  PUBLIC_URL="$NETSEC_CALLBACK_PUBLIC_URL"
-else
-  HOST_ADDR="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  PUBLIC_URL="http://${HOST_ADDR:-127.0.0.1}:19090"
-  echo "callback public URL defaulted to ${PUBLIC_URL} (override with NETSEC_CALLBACK_PUBLIC_URL)" >&2
-fi
-LDAP_PORT="${NETSEC_CALLBACK_LDAP_PORT:-1389}"
 nohup python -m netsec_control_plane --host 127.0.0.1 --port 8000 \
-  --interaction-callback-host "$BIND_HOST" \
-  --interaction-callback-public-url "$PUBLIC_URL" \
-  --interaction-callback-ldap-port "$LDAP_PORT" \
   > /tmp/netsec-control.log 2>&1 &
 echo $! > /tmp/netsec-control.pid
 sleep 22
@@ -171,10 +137,6 @@ if ! curl -fsS -m 5 http://127.0.0.1:8000/health; then
   echo "control plane did not become healthy within the startup window" >&2
   exit 5
 fi
-echo
-# A capability that failed to bind is a fact the deploy has to state, not something the
-# operator discovers when a blind-XSS confirmation never arrives.
-curl -fsS -m 5 http://127.0.0.1:8000/interactions:status || true
 echo
 # The repository's knowledge sources have to reach the library a run can search.  A file
 # under knowledge/ is version-controlled but nothing ingests it, so a run's own

@@ -21,7 +21,7 @@ class DatabaseConfigDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     backend: Literal["memory", "sqlite", "postgresql"] = "sqlite"
-    sqlite_path: str = "runtime/state/netsec-control-plane.sqlite3"
+    sqlite_path: str = "runtime/state/netsec-runtime-v3.sqlite3"
     host: str = "127.0.0.1"
     port: int = Field(default=5432, ge=1, le=65535)
     database: str = "netsec"
@@ -239,7 +239,10 @@ class LocalSystemConfigStore:
         repo_root = Path(__file__).resolve().parents[3]
         resolved_config_path = config_path or repo_root / "runtime" / "config" / "system.json"
         resolved_secret_path = secret_path or repo_root / "runtime" / "secrets" / "system.env"
-        resolved_defaults_path = defaults_path or repo_root / "configs" / "shared" / "runtime.defaults.yaml"
+        resolved_defaults_path = (
+            defaults_path
+            or repo_root / "configs" / "runtime-v3" / "control-plane.yaml"
+        )
         self.config_path = (
             resolved_config_path
             if resolved_config_path.is_absolute()

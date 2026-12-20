@@ -3,7 +3,6 @@ param(
     [string]$LabBase = "http://127.0.0.1:9100",
     [string]$LabUser = "admin",
     [string]$LabPassword = "password",
-    [string]$ScratchEngagement = "eng_preflight_dvwa",
     [string]$KaliHost = "kali@10.134.86.80",
     [string]$ControlPlaneBase = "http://127.0.0.1:9100",
     [string]$ControlPlaneTarget = "",
@@ -166,49 +165,13 @@ if ($uploadsEntries.Count -gt 0) {
 }
 Write-Host "lab uploads directory: empty"
 
-try {
-    Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements" -ContentType "application/json" `
-        -Body (@{ engagement_id = $ScratchEngagement; root_urls = @($controlPlaneBase + '/'); risk_mode = "open_mode" } | ConvertTo-Json) | Out-Null
-    $ingested = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements/$ScratchEngagement/assets:ingest" `
-        -ContentType "application/json" `
-        -Body (@{ discoveries = @(@{ asset_type = "url"; value = "$controlPlaneBase/"; source_id = "preflight"; source_type = "operator_manual" }) } | ConvertTo-Json -Depth 4)
-    $assetId = $ingested.assets[0].asset_id
-    Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements/$ScratchEngagement/assets:approve" `
-        -ContentType "application/json" -Body (@{ asset_ids = @($assetId); actor_id = "operator" } | ConvertTo-Json) | Out-Null
-    $login = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements/$ScratchEngagement/web-login:attempt" `
-        -ContentType "application/json" `
-        -Body (@{ target = "$controlPlaneBase/login.php"; username = $LabUser; password = $LabPassword; reason = "preflight credential check"; actor_id = "operator" } | ConvertTo-Json)
-    if ($login.outcome -ne "established") {
-        Fail ("the lab login did not establish a session: outcome=$($login.outcome) reason=$($login.reason). " +
-            "Open $LabBase/setup.php and press 'Create / Reset Database' (it restores admin // password), " +
-            "or re-run this check with -LabUser/-LabPassword for the credentials this instance actually uses.")
-    }
-    Write-Host "lab login: established session=$($login.session_id) cookies=$($login.cookie_names -join ',')"
-} finally {
-    try {
-        try {
-            $escapedScratch = [uri]::EscapeDataString($ScratchEngagement)
-            $scratchRuns = @(Invoke-RestMethod -UseBasicParsing `
-                -Uri "$base/runtime-v3/runs?engagement_id=$escapedScratch&limit=500")
-            foreach ($run in $scratchRuns) {
-                if ($run.status -in @("planned", "running", "paused")) {
-                    $runId = [uri]::EscapeDataString([string]$run.run_id)
-                    $cancelUri = "$base/runtime-v3/runs/$runId`:cancel"
-                    Invoke-RestMethod -UseBasicParsing -Method Post -Uri $cancelUri `
-                        -ContentType "application/json" `
-                        -Body (@{ reason = "preflight_cleanup" } | ConvertTo-Json) | Out-Null
-                }
-            }
-        } catch {
-            Write-Host "warning: scratch Runtime V3 cleanup failed: $($_.Exception.Message)"
-        }
-        Start-Sleep -Milliseconds 500
-        Invoke-RestMethod -UseBasicParsing -Method Delete `
-            -Uri "$base/engagements/$ScratchEngagement`?actor_id=operator&reason=preflight" | Out-Null
-    } catch {
-        Write-Host "warning: scratch project $ScratchEngagement was not deleted: $($_.Exception.Message)"
-    }
+$labSessionCookie = Get-LabCookie $securitySession.Cookies "PHPSESSID"
+if (-not $labSessionCookie) {
+    Fail ("the lab login did not establish a session. Open $LabBase/setup.php and press " +
+        "'Create / Reset Database' (it restores admin // password), or re-run this check with " +
+        "-LabUser/-LabPassword for the credentials this instance actually uses.")
 }
+Write-Host "lab login: established session cookie=$($labSessionCookie.Name)"
 
 Write-Host "DVWA PRECHECK OK"
 Write-Host "health=ok active_runtime_v3_runs=0"

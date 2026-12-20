@@ -58,7 +58,7 @@ else
 fi
 
 echo
-echo "== Browser verification (browser_verify / browser_challenge_solve) =="
+echo "== Browser capability verification =="
 PY_BIN=python3
 if [ -x /home/kali/netsec/.venv/bin/python ]; then
   PY_BIN=/home/kali/netsec/.venv/bin/python
@@ -66,7 +66,7 @@ fi
 if "$PY_BIN" -c 'import playwright' >/dev/null 2>&1; then
   printf 'PASS  %-24s %s playwright module found\n' playwright "$PY_BIN"
   PASS=$((PASS+1))
-  if "$PY_BIN" /home/kali/netsec/services/web_intel/netsec_web_intel_agent/browser_verify.py --url 'data:text/html,<title>ok</title><body>ok</body>' >/dev/null 2>&1; then
+  if "$PY_BIN" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); page=b.new_page(); page.goto("data:text/html,<title>ok</title><body>ok</body>"); assert page.title()=="ok"; b.close(); p.stop()' >/dev/null 2>&1; then
     printf 'PASS  %-24s playwright driver/chromium usable\n' browser-driver
     PASS=$((PASS+1))
   else

@@ -12,9 +12,9 @@ sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
-from netsec_control_plane import InMemoryControlPlaneStore  # noqa: E402
-from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
 from netsec_control_plane.runtime_v3_product_models import (  # noqa: E402
+    ProjectRiskMode,
+    ProjectScopeSnapshot,
     WorkSessionCreateRequest,
     WorkSessionDeliveryContract,
     WorkSessionKind,
@@ -59,19 +59,18 @@ def _project(tmp_path: Path):
     db_path = tmp_path / "runtime.sqlite3"
     product_store = RuntimeV3ProductStore(db_path)
     runtime_store = RuntimeV3SQLiteStore(db_path)
-    control_store = InMemoryControlPlaneStore()
-    engagement = control_store.create_engagement(
-        EngagementCreateRequest(
-            engagement_id="eng-read",
-            title="Read model",
-            root_domains=("example.test",),
-            risk_mode="manual_review",
-        )
+    scope = ProjectScopeSnapshot(
+        snapshot_id="scope-read",
+        project_id="eng-read",
+        title="Read model",
+        allowed_roots=("example.test",),
+        risk_mode=ProjectRiskMode.MANUAL_REVIEW,
     )
-    config = product_store.ensure_project_config(
+    _project_record, config = product_store.create_project(
         "eng-read",
-        engagement.scope_snapshot,
-        default_policy_factory=lambda: default_project_resource_policy(_inventory()),
+        scope,
+        owner_user_id=None,
+        resource_policy=default_project_resource_policy(_inventory()),
     )
     return product_store, runtime_store, config
 
@@ -174,7 +173,6 @@ def test_project_read_model_rebuilds_assets_coverage_findings_and_dossier(tmp_pa
         objective="Resolve and assess DNS.",
         metadata={
             "project_id": "eng-read",
-            "engagement_id": "eng-read",
             "work_session_id": session.work_session_id,
             "work_session_version": 1,
             "source_kind": "agent_chat",
@@ -335,7 +333,6 @@ def test_project_delivery_outcome_consumes_official_evaluator_feedback(tmp_path:
         adapter_id="fixture-adapter",
         metadata={
             "project_id": "eng-read",
-            "engagement_id": "eng-read",
             "work_session_id": session.work_session_id,
             "work_session_version": 1,
             "source_kind": "professional_task",
@@ -504,7 +501,6 @@ def test_capability_results_project_tool_and_environment_provenance(
         objective="Project capability provenance.",
         metadata={
             "project_id": "eng-read",
-            "engagement_id": "eng-read",
             "work_session_id": "ws-provenance",
             "environment": {
                 "environment_id": "kali-full",
@@ -576,7 +572,7 @@ def test_capability_results_project_tool_and_environment_provenance(
     )
 
 
-def test_empty_and_legacy_projects_preserve_truthful_unknown_state(tmp_path: Path) -> None:
+def test_empty_project_ignores_unscoped_legacy_metadata(tmp_path: Path) -> None:
     product_store, runtime_store, config = _project(tmp_path)
     empty = build_project_read_model(
         "eng-read",
@@ -590,22 +586,21 @@ def test_empty_and_legacy_projects_preserve_truthful_unknown_state(tmp_path: Pat
     assert empty.findings == ()
     assert empty.dossier.status == "empty"
 
-    legacy_task = TaskSpec(
-        task_id="legacy-task",
-        objective="Legacy pre-R2 run.",
+    unscoped_task = TaskSpec(
+        task_id="unscoped-task",
+        objective="Unscoped run must not attach through a retired alias.",
         target="legacy.example.test",
         metadata={"engagement_id": "eng-read"},
     )
-    runtime_store.create_run("legacy-run", legacy_task)
+    runtime_store.create_run("unscoped-run", unscoped_task)
     legacy = build_project_read_model(
         "eng-read",
         config,
         runtime_store=runtime_store,
         product_store=product_store,
     )
-    assert legacy.run_count == 1
-    assert legacy.runs[0].run_id == "legacy-run"
-    assert legacy.runs[0].work_session_id == ""
+    assert legacy.run_count == 0
+    assert legacy.runs == ()
     assert legacy.assets == ()
     assert legacy.coverage == ()
-    assert legacy.dossier.status == "partial"
+    assert legacy.dossier.status == "empty"

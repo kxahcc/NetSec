@@ -173,7 +173,6 @@ class RuntimeV3AgentInstanceResolver:
             key: parent_task.metadata[key]
             for key in (
                 "project_id",
-                "engagement_id",
                 "work_session_id",
                 "work_session_version",
                 "config_snapshot_id",

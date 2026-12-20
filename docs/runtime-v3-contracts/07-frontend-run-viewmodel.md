@@ -115,10 +115,11 @@ separate Host Pentest or Deep-Test workflow page:
   authorized targets, normalized observed endpoints, observation/evidence
   counts, evidence mix and confirmed findings linked through evidence ids;
 - `Run Analytics` replaces the legacy channel/canary/traffic dashboard. It
-  aggregates engagement-scoped `RuntimeV3RunSummary` values and loads one
+  aggregates project-scoped `RuntimeV3RunSummary` values and loads one
   `RuntimeV3RunViewModel` only for the selected run to show evidence,
   observation, artifact and finding breakdowns;
-- `/host` redirects to `/tasks` and `/deeptest` redirects to `/analytics`;
+- `/host` and `/host`-era bookmarks redirect to `/project-tasks`, while
+  `/deeptest` redirects to `/analytics`;
   these redirects preserve bookmarks without retaining retired execution or
   presentation surfaces;
 - Settings contains only V3-backed operational controls: model routes, report
@@ -130,17 +131,15 @@ separate Host Pentest or Deep-Test workflow page:
   advertised or selected by normal product defaults.
 
 Project state is never inferred from retired V2 mission rows or Stage 1/2
-handoff fields. Task Center, Professional Mode and Reports use the
-engagement's latest Runtime V3 run for status, and project switching uses the
-shared `ProjectScopeSwitcher` rather than a mission switcher. `RunSummary`
-carries `engagement_id` so the frontend can group runs without per-project
-N+1 requests; the existing viewmodel and reports contract remain the only
-source of truth.
+handoff fields. Project Tasks, Professional Mode and Reports use the project's
+latest Runtime V3 run for status, and project switching uses the shared
+`ProductProjectContextBar`. `RunSummary` carries `project_id` so the frontend
+can group runs without per-project N+1 requests; the existing ViewModel and
+reports contract remain the only source of truth.
 
-The Control Plane settings domain shows only V3/runtime health checks. The
-legacy `/engagements/{id}/readiness` two-stage Stage 2 handoff card is removed
-from the product surface so the server can report historical readiness without
-the console presenting it as a current workflow requirement. On narrow
+The Control Plane settings domain shows only V3/runtime health checks. Legacy
+V2 readiness routes and two-stage handoff cards have been physically deleted.
+On narrow
 viewports, workspace overviews and project pickers use constrained grid tracks
 and shrinkable selectors; every primary workspace must have zero document
 horizontal overflow at 390×844.
@@ -160,9 +159,9 @@ the existing PUT role-profile route with validation against the V3 catalog.
 Runtime V3 freezes role-specific model bindings at run creation: the primary
 domain Agent uses its own role profile (falling back to `main_agent`), Judge
 uses `evidence_judge`, Objective Verifier uses `objective_verifier`, and a
-delegated child Agent resolves the model of its delegated domain role. Legacy
-`host_pentest` / `evidence_judge` overrides from old configuration files are
-migrated to the V3 role names without overwriting explicit V3 profiles.
+delegated child Agent resolves the model of its delegated domain role. Retired
+V2 role names such as `host_pentest` are rejected by the V3 model configuration
+surface rather than silently migrated.
 
 RunSummary also projects the frozen `preset_id`, `target_context`,
 `continuity_mode`, root/sub-agent instance identifiers and

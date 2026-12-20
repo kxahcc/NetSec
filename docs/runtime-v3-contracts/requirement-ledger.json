@@ -1068,7 +1068,7 @@
         "tests/unit/test_runtime_v3_competition_harness.py",
         "tests/unit/test_runtime_v3_portable_bundle.py",
         "tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py",
-        "tests/guard/test_generic_runtime_debt_does_not_regress.py"
+        "tests/guard/test_legacy_execution_kernel_is_not_product.py"
       ],
       "evidence": [
         "docs/gates/runtime-v3-phase3-acceptance.json",
@@ -1729,7 +1729,7 @@
       "tests": [
         "tests/unit/test_runtime_v3_execution.py",
         "tests/unit/test_runtime_v3_api.py",
-    "tests/unit/test_create_app_smoke.py",
+    "tests/unit/test_runtime_v3_product_api.py",
     "tests/unit/test_runtime_v3_scope_api.py"
       ],
       "evidence": [
@@ -1747,7 +1747,7 @@
       "design_section": "Phase 8 frontend cutover",
       "tests": [
         "tests/unit/test_runtime_v3_frontend_contract.py",
-    "tests/unit/test_create_app_smoke.py"
+    "tests/unit/test_runtime_v3_product_api.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/19-phase-8-cutover.md",
@@ -1765,7 +1765,7 @@
       "design_section": "Phase 8 V2 read-only retirement",
       "tests": [
         "tests/unit/test_runtime_v3_legacy_removal.py",
-    "tests/unit/test_create_app_smoke.py"
+    "tests/unit/test_runtime_v3_product_api.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/19-phase-8-cutover.md"
@@ -1814,7 +1814,7 @@
       "design_section": "12.1; 04-capability-and-environment; production scope authority",
       "tests": [
         "tests/unit/test_runtime_v3_scope_api.py",
-    "tests/unit/test_create_app_smoke.py"
+    "tests/unit/test_runtime_v3_product_api.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/20-production-readiness-audit.md"
@@ -2485,7 +2485,7 @@
       "evidence": [
         "apps/web/src/product/workspace-router.tsx",
         "apps/web/src/product/workspaces.ts",
-        "apps/web/src/app/consoleWorkspaceElements.tsx"
+        "apps/web/src/app/App.tsx"
       ],
       "blocking": true,
       "notes": "The dedicated Host pentest workspace is retired. /host redirects to Task Center, Host is an ordinary catalog task type inside Runtime V3, and the same Cockpit, Task Center, RunPanel, Evidence and Reports surfaces serve every domain.",
@@ -3010,7 +3010,7 @@
       "evidence": [
         "apps/web/src/features/assets/AssetsPage.tsx",
         "apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx",
-        "apps/web/src/app/consoleWorkspaceElements.tsx"
+        "apps/web/src/app/App.tsx"
       ],
       "blocking": true,
       "notes": "There is no standalone Host product surface. The Assets workspace derives authorized targets, observed endpoints, evidence mix and findings from one selected Runtime V3 run; legacy Stage 1/2 asset workflow and Host count props are removed. Historical records remain untouched.",
@@ -3300,7 +3300,7 @@
       "design_section": "07-frontend-run-viewmodel; Task Center filter and Reports metric truth",
       "tests": [
         "tests/unit/test_runtime_v3_frontend_contract.py",
-        "tests/guard/test_frontend_failure_and_counts_do_not_reuse_stale_state.py"
+        "tests/guard/test_execution_authority.py"
       ],
       "evidence": [
         "apps/web/src/features/project-tasks/ProjectTasksPage.tsx",
@@ -3340,12 +3340,12 @@
       "design_section": "07-frontend-run-viewmodel; Run Analytics replaces legacy deep-test dashboard",
       "tests": [
         "tests/unit/test_runtime_v3_frontend_contract.py",
-        "tests/guard/test_generic_runtime_debt_does_not_regress.py"
+        "tests/unit/test_runtime_v3_architecture_contract.py"
       ],
       "evidence": [
         "apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx",
         "apps/web/src/components/runtime-v3-format.ts",
-        "apps/web/scripts/check-deeptest-polling.mjs",
+        "apps/web/scripts/check-runtime-analytics.mjs",
         "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
       ],
       "blocking": true,
@@ -3371,9 +3371,9 @@
         "apps/web/src/features/projects/ProjectManagementPage.tsx",
         "apps/web/src/features/project-tasks/ProjectTasksPage.tsx",
         "apps/web/src/features/settings/SettingsPage.tsx",
-        "apps/web/src/components/project-scope-switcher.tsx",
+        "apps/web/src/components/product-project-context-bar.tsx",
         "apps/web/scripts/check-page-glossary.mjs",
-        "apps/web/scripts/check-run-vocabulary.mjs",
+        "apps/web/scripts/check-runtime-v3-labels.mjs",
         "docs/design/r3-product-workbench-design.md"
       ],
       "blocking": true,
@@ -3425,12 +3425,12 @@
         "services/control_plane/netsec_control_plane/route_model_provider.py",
         "services/control_plane/netsec_control_plane/runtime_v3_execution.py",
         "agent/harness/delegation.py",
-        "apps/web/src/app/useConsoleQueryState.ts",
+        "apps/web/src/features/settings/use-settings-controller.ts",
         "apps/web/src/features/settings/model-settings-sections.tsx",
         "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
       ],
       "blocking": true,
-      "notes": "Settings role models are driven by GET /model-provider/v3-roles and the V3 runtime catalog (three core roles plus the domain Agents from configs/runtime-v3/domain-agents.yaml), not the legacy eight V2 pipeline roles. Runtime V3 resolves primary domain role, Judge, Objective Verifier and delegated child models from the role profile, while legacy host_pentest/evidence_judge overrides migrate safely. Risk mode is removed from global Settings because it is per-engagement authorization state.",
+      "notes": "Settings role models are driven by GET /model-provider/v3-roles and the V3 runtime catalog (three core roles plus the domain Agents from configs/runtime-v3/domain-agents.yaml), not the retired eight V2 pipeline roles. Runtime V3 resolves primary domain role, Judge, Objective Verifier and delegated child models from the role profile and rejects retired role names. Risk mode belongs to per-project authorization state rather than global Settings.",
       "verification_scope": "product"
     },
     {

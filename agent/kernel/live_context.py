@@ -91,7 +91,7 @@ def task_live_context_policy(task: TaskSpec) -> LiveContextPolicy | None:
     if task.live_context_policy is not None:
         return task.live_context_policy
     return LiveContextPolicy.conservative_default(
-        engagement_id=str(task.metadata.get("engagement_id") or "")
+        project_id=str(task.metadata.get("project_id") or "")
     )
 
 
@@ -119,7 +119,7 @@ def resolve_task_live_context_policy(
         requested
         or task.live_context_policy
         or LiveContextPolicy.conservative_default(
-            engagement_id=str(task.metadata.get("engagement_id") or "")
+            project_id=str(task.metadata.get("project_id") or "")
         )
     )
     if policy.status is not LivePolicyStatus.ACTIVE:
@@ -151,7 +151,7 @@ def live_policy_matches_stored(
         return True
     stored = task.live_context_policy
     default = LiveContextPolicy.conservative_default(
-        engagement_id=str(task.metadata.get("engagement_id") or "")
+        project_id=str(task.metadata.get("project_id") or "")
     )
     if stored is None:
         return requested == default

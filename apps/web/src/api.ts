@@ -1,12 +1,20 @@
 import { getAccessToken, refreshSession } from "./auth";
-import type { ObligationProjection } from "./types";
-const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
-const API_BASE_MIGRATION_KEY = "netsec.v2.apiBase.default-port-migrated";
-export const API_BASE_CHANGED_EVENT = "netsec:v2-api-base-changed";
+const API_BASE_STORAGE_KEY = "netsec.v3.apiBase";
+export const API_BASE_CHANGED_EVENT = "netsec:v3-api-base-changed";
 export const CONTROL_PLANE_SERVICE_ID = "netsec-control-plane";
-export const CONTROL_PLANE_CONTRACT_VERSION = "netsec.control_plane/2";
+export const CONTROL_PLANE_CONTRACT_VERSION = "netsec.control_plane/3";
 export const CONTROL_PLANE_DEFAULT_PORT = 8000;
-const REQUIRED_CONTROL_PLANE_CAPABILITIES = ["missions", "conversations", "action_requests", "runtime_v3"];
+const REQUIRED_CONTROL_PLANE_CAPABILITIES = [
+  "runtime_v3",
+  "projects",
+  "work_sessions",
+  "agent_runs",
+  "knowledge",
+  "skills",
+  "model_provider",
+  "mcp_connectors",
+  "secrets",
+];
 
 function configuredApiBase(): string {
   const value = (import.meta.env.VITE_NETSEC_API_BASE || "").trim().replace(/\/+$/, "");
@@ -32,7 +40,6 @@ export function getApiBase(): string {
   if (typeof window === "undefined") {
     return "";
   }
-  migrateLegacyDefaultApiBase();
   return window.localStorage.getItem(API_BASE_STORAGE_KEY) || defaultApiBase();
 }
 
@@ -58,19 +65,6 @@ export function setApiBase(value: string): string {
   return next;
 }
 
-function migrateLegacyDefaultApiBase(): void {
-  const stored = window.localStorage.getItem(API_BASE_STORAGE_KEY);
-  if (!stored || window.localStorage.getItem(API_BASE_MIGRATION_KEY)) {
-    return;
-  }
-  const normalized = stored.trim().replace(/\/+$/, "");
-  if (/^https?:\/\/(127\.0\.0\.1|localhost):8765$/i.test(normalized)) {
-    const protocol = normalized.startsWith("https://") ? "https:" : "http:";
-    const host = normalized.includes("localhost") ? "localhost" : "127.0.0.1";
-    window.localStorage.setItem(API_BASE_STORAGE_KEY, `${protocol}//${host}:${CONTROL_PLANE_DEFAULT_PORT}`);
-  }
-  window.localStorage.setItem(API_BASE_MIGRATION_KEY, "1");
-}
 
 export function apiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) {
@@ -83,20 +77,6 @@ export function apiUrl(path: string): string {
   return `${base}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-function apiWebSocketUrl(path: string): string {
-  const url = apiUrl(path);
-  if (/^https:\/\//i.test(url)) {
-    return url.replace(/^https:\/\//i, "wss://");
-  }
-  if (/^http:\/\//i.test(url)) {
-    return url.replace(/^http:\/\//i, "ws://");
-  }
-  if (typeof window === "undefined") {
-    return url;
-  }
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${window.location.host}${url.startsWith("/") ? url : `/${url}`}`;
-}
 
 function errorMessage(payload: unknown, fallback: string): string {
   if (payload && typeof payload === "object" && "detail" in payload) {
@@ -106,7 +86,7 @@ function errorMessage(payload: unknown, fallback: string): string {
       // FastAPI/pydantic validation errors are a list of {loc, msg, type}
       // objects.  The operator must read a sentence, not the schema path plus
       // the "Value error," wrapper: the control plane already writes a
-      // readable target-shape message (see engagements.target_shape_problems).
+      // readable target-shape message.
       const messages = detail
         .map((item) => {
           if (item && typeof item === "object") {
@@ -325,7 +305,7 @@ export async function requestForm<T>(path: string, body: FormData, options: Requ
 /**
  * Download a file produced by the control plane (report Markdown / findings
  * CSV).  The file name comes from `Content-Disposition` so the downloaded
- * artefact keeps the server's identity (engagement, revision, lifecycle,
+ * artefact keeps the server's identity (project, revision, lifecycle,
  * findings level) instead of a browser-invented name.
  */
 export async function downloadFile(
@@ -381,18 +361,6 @@ export const api = {
   health: () => requestJson("/health").then(validateControlPlaneHealth),
   systemStatus: () => requestJson("/system/status"),
   toolInventory: (refresh = false) => requestJson(`/tool-inventory${refresh ? "?refresh=true" : ""}`),
-  projectMemory: () => requestJson("/project-memory"),
-  updateProjectMemory: (body: unknown) =>
-    requestJson("/project-memory", {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  agentRuntimeConfig: () => requestJson("/agent-runtime-config"),
-  updateAgentRuntimeConfig: (body: unknown) =>
-    requestJson("/agent-runtime-config", {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
   runtimeConfig: () => requestJson("/runtime-config"),
   updateRuntimeConfig: (body: unknown) =>
     requestJson("/runtime-config", {
@@ -442,162 +410,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  planOperatorIntake: (body: unknown) =>
-    requestJson("/operator-intake:plan", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  operatorIntakePlanStream: (streamId: string, after: number) =>
-    requestJson<{
-      execution_id: string;
-      turn_index: number;
-      after: number;
-      seq: number;
-      text: string;
-      done: boolean;
-    }>(`/operator-intake:plan/stream?stream_id=${encodeURIComponent(streamId)}&after=${after}`),
-  commitOperatorIntake: (body: unknown) =>
-    requestJson("/operator-intake:commit", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  operatorIntakeHistory: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/operator-intake`),
-  runFlowEval: (body: unknown) =>
-    requestJson("/flow-evals:run", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  channelJournal: (engagementId: string, missionId = "") =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal${
-      missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""
-    }`),
-  /**
-   * The obligation ledger as the console reads it (C26/C52).  One projection, derived
-   * from the recorded events on the server: the page never keeps its own notion of what
-   * the run is working on.
-   */
-  obligations: (engagementId: string, missionId = "") => {
-    const path = `/engagements/${encodeURIComponent(engagementId)}/obligations`;
-    return requestJson<ObligationProjection>(
-      missionId ? `${path}?mission_id=${encodeURIComponent(missionId)}` : path,
-    );
-  },
-  engagementEvents: (engagementId: string, afterEvent = "") =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/events?limit=50${
-        afterEvent ? `&after_event=${encodeURIComponent(afterEvent)}` : ""
-      }`,
-    ),
-  recordChannelJournal: (
-    engagementId: string,
-    payload: Record<string, unknown>,
-  ) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal:record`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  canaries: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/canaries`),
-  webTrafficExchanges: (engagementId: string, limit = 50) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/web-traffic/exchanges?limit=${encodeURIComponent(String(limit))}`,
-    ),
-  webTrafficTemplates: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/templates`),
-  webTrafficIntruderRuns: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/intruder`),
-  webTrafficCreateTemplate: (
-    engagementId: string,
-    payload: Record<string, unknown>,
-  ) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/templates`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  webTrafficReplay: (
-    engagementId: string,
-    payload: Record<string, unknown>,
-  ) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/replay`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  webTrafficIntruderRun: (
-    engagementId: string,
-    payload: Record<string, unknown>,
-  ) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-traffic/intruder:run`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  webTrafficIntruderRunDetail: (engagementId: string, runId: string) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/web-traffic/intruder/${encodeURIComponent(runId)}`,
-    ),
-  payloadGenerate: (
-    engagementId: string,
-    payload: Record<string, unknown>,
-  ) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/payloads:generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  secretScanRun: (
-    engagementId: string,
-    payload: Record<string, unknown>,
-  ) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/secret-scan:run`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  proxySessionStart: (
-    engagementId: string,
-    payload: Record<string, unknown>,
-  ) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/proxy:start`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  proxySessionStop: (
-    engagementId: string,
-    payload: Record<string, unknown>,
-  ) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/proxy:stop`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  apiContractPlan: (engagementId: string, contractId: string) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/api-contracts/${encodeURIComponent(contractId)}:plan`,
-      { method: "POST" },
-    ),
-  channelGraph: (engagementId: string, missionId = "") =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-graph${
-      missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""
-    }`),
-  capabilityUsage: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/capability-usage`),
-  learningRecommendations: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/learning`),
-  learningGenerate: (engagementId: string, actorId = "operator") =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/learning:generate?actor_id=${encodeURIComponent(actorId)}`,
-      { method: "POST" },
-    ),
-  ignoreLearningRecommendation: (engagementId: string, recommendationId: string) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/learning/${encodeURIComponent(recommendationId)}:ignore`,
-      { method: "POST" },
-    ),
   updateModelProvider: (body: unknown) =>
     requestJson("/model-provider", {
       method: "PUT",
@@ -625,461 +437,15 @@ export const api = {
       method: "DELETE",
     });
   },
-  callExternalMcpTool: (engagementId: string, serverId: string, toolName: string, body: unknown) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/mcp-connectors/${encodeURIComponent(serverId)}/tools/${encodeURIComponent(
-        toolName,
-      )}:call`,
-      {
-        method: "POST",
-        body: JSON.stringify(body),
-      },
-    ),
-  createEngagement: (body: unknown) =>
-    requestJson("/engagements", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  listEngagements: (options: { lightweight?: boolean } = { lightweight: true }) =>
-    requestJson(
-      `/engagements${options.lightweight === false ? "" : "?lightweight=true"}`,
-    ),
-  renameEngagement: (engagementId: string, title: string, actorId = "operator") =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}:rename?title=${encodeURIComponent(title)}&actor_id=${encodeURIComponent(actorId)}`, {
-      method: "POST",
-    }),
-  renameConversation: (conversationId: string, title: string, actorId = "operator") =>
-    requestJson(`/conversations/${encodeURIComponent(conversationId)}:rename?title=${encodeURIComponent(title)}&actor_id=${encodeURIComponent(actorId)}`, {
-      method: "POST",
-    }),
-  upsertRoe: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/roe`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  getRoe: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/roe`),
-  missions: (options: { lightweight?: boolean } = {}) =>
-    requestJson(`/missions${options.lightweight ? "?lightweight=true" : ""}`),
-  engagementMissions: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/missions`),
-  missionDetail: (missionId: string) => requestJson(`/missions/${encodeURIComponent(missionId)}`),
-  engagementMissionDetail: (engagementId: string, missionId: string) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/missions/${encodeURIComponent(missionId)}`,
-    ),
-  missionConversations: (missionId: string) =>
-    requestJson(`/missions/${encodeURIComponent(missionId)}/conversations`),
-  conversationTimeline: (conversationId: string) =>
-    requestJson(`/conversations/${encodeURIComponent(conversationId)}/timeline`),
-  engagementConversationTimeline: (engagementId: string, conversationId: string) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/conversations/${encodeURIComponent(conversationId)}/timeline`,
-    ),
-  archiveConversation: (conversationId: string, actorId = "operator", reason = "archive conversation from Web UI") => {
-    const params = new URLSearchParams({ actor_id: actorId, reason });
-    return requestJson(`/conversations/${encodeURIComponent(conversationId)}?${params.toString()}`, {
-      method: "DELETE",
-    });
-  },
-  deleteEngagement: (engagementId: string, actorId = "operator", reason = "delete engagement from Web UI") => {
-    const params = new URLSearchParams({ actor_id: actorId, reason });
-    return requestJson(`/engagements/${encodeURIComponent(engagementId)}?${params.toString()}`, {
-      method: "DELETE",
-    });
-  },
-  restoreConversation: (conversationId: string, actorId = "operator", reason = "restore conversation from Web UI") => {
-    const params = new URLSearchParams({ actor_id: actorId, reason });
-    return requestJson(`/conversations/${encodeURIComponent(conversationId)}:restore?${params.toString()}`, {
-      method: "POST",
-    });
-  },
-  conversationActionRequests: (conversationId: string) =>
-    requestJson(`/conversations/${encodeURIComponent(conversationId)}/action-requests`),
-  engagementConversationActionRequests: (engagementId: string, conversationId: string) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/conversations/${encodeURIComponent(conversationId)}/action-requests`,
-    ),
-  proposeActionRequest: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/action-requests:propose`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  agentConversations: (includeArchived = false, lightweight = true) =>
-    requestJson(
-      `/agent-conversations?include_archived=${includeArchived ? "true" : "false"}${
-        lightweight && !includeArchived ? "&lightweight=true" : ""
-      }`,
-    ),
-  engagementAgentConversations: (engagementId: string, includeArchived = false) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/agent-conversations?include_archived=${includeArchived ? "true" : "false"}`,
-    ),
-  listAssets: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets`),
-  ingestAssets: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets:ingest`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  approveAssets: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets:approve`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  rejectAssets: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets:reject`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  selectTargets: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/targets:select`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  quotas: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/quotas`),
-  adjustQuotas: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/quotas:adjust`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  assetGraph: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/asset-graph`),
-  stage1Recommendations: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/stage1/recommendations`),
-  stage1Correlations: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/stage1/correlations`),
-  attackGraphExpand: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/attack-graph:expand`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  webAssessment: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-assessment`),
-  asmDepth: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/asm-depth`),
-  webSurfaceTools: () => requestJson("/web-intel/web-surface/tools"),
-  probeWebSurface: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-surface:probe`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  flowState: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/flow-state`),
-  agentContext: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-context`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  readAgentResource: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/resources:read`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  httpExchanges: (engagementId: string, limit = 50) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/http-exchanges?limit=${encodeURIComponent(String(limit))}`),
-  conversationMemory: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/conversation-memory`),
-  queryConversationMemory: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/conversation-memory:query`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  annotateConversationMemory: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/conversation-memory:annotate`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  inspectAgentTools: (body: unknown) =>
-    requestJson("/agent-tools:inspect", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  inspectEngagementAgentTools: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-tools:inspect`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  evaluateAgentProposal: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-proposals:evaluate`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  readiness: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/readiness`),
-  events: (
-    engagementId: string,
-    options: {
-      afterEventId?: string | null;
-      limit?: number;
-      latest?: boolean;
-      eventTypes?: readonly string[];
-    } = {},
-  ) => {
-    const params = new URLSearchParams();
-    if (options.afterEventId) {
-      params.set("after_event_id", options.afterEventId);
-    }
-    if (options.limit) {
-      params.set("limit", String(options.limit));
-    }
-    if (options.latest && !options.afterEventId) {
-      params.set("latest", "true");
-    }
-    if (options.eventTypes?.length) {
-      params.set("event_types", options.eventTypes.join(","));
-    }
-    const suffix = params.toString() ? `?${params.toString()}` : "";
-    return requestJson(`/engagements/${encodeURIComponent(engagementId)}/events${suffix}`);
-  },
-
-  evidenceMaterialIndex: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/evidence:material-index`) as Promise<{
-      engagement_id: string;
-      entries: Record<
-        string,
-        {
-          tool_id?: string;
-          method?: string;
-          url?: string;
-          command?: string;
-          summary?: string;
-          facts?: string;
-        }
-      >;
-    }>,
-  eventsStreamUrl: (
-    engagementId: string,
-    options: {
-      afterEventId?: string | null;
-      maxEvents?: number;
-      idleTimeoutSeconds?: number;
-      pollIntervalSeconds?: number;
-    } = {},
-  ) => {
-    const params = new URLSearchParams();
-    const token = getAccessToken();
-    if (token) {
-      params.set("access_token", token);
-    }
-    if (options.afterEventId) {
-      params.set("after_event_id", options.afterEventId);
-    }
-    if (options.maxEvents) {
-      params.set("max_events", String(options.maxEvents));
-    }
-    if (options.idleTimeoutSeconds !== undefined) {
-      params.set("idle_timeout_seconds", String(options.idleTimeoutSeconds));
-    }
-    if (options.pollIntervalSeconds !== undefined) {
-      params.set("poll_interval_seconds", String(options.pollIntervalSeconds));
-    }
-    const suffix = params.toString() ? `?${params.toString()}` : "";
-    return apiUrl(`/engagements/${encodeURIComponent(engagementId)}/events:stream${suffix}`);
-  },
-  eventsWebSocketUrl: (
-    engagementId: string,
-    options: {
-      afterEventId?: string | null;
-      maxEvents?: number;
-      idleTimeoutSeconds?: number;
-      pollIntervalSeconds?: number;
-    } = {},
-  ) => {
-    const params = new URLSearchParams();
-    const token = getAccessToken();
-    if (token) {
-      params.set("access_token", token);
-    }
-    if (options.afterEventId) {
-      params.set("after_event_id", options.afterEventId);
-    }
-    if (options.maxEvents) {
-      params.set("max_events", String(options.maxEvents));
-    }
-    if (options.idleTimeoutSeconds !== undefined) {
-      params.set("idle_timeout_seconds", String(options.idleTimeoutSeconds));
-    }
-    if (options.pollIntervalSeconds !== undefined) {
-      params.set("poll_interval_seconds", String(options.pollIntervalSeconds));
-    }
-    const suffix = params.toString() ? `?${params.toString()}` : "";
-    return apiWebSocketUrl(`/engagements/${encodeURIComponent(engagementId)}/events:ws${suffix}`);
-  },
-  evidence: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/evidence`),
-  reportConfig: () => requestJson("/settings/report-config") as Promise<{ language: "zh-CN" | "en-US" }>,
-  updateReportConfig: (body: { language: "zh-CN" | "en-US" }) =>
-    requestJson("/settings/report-config", { method: "PUT", body: JSON.stringify(body) }) as Promise<{ language: "zh-CN" | "en-US" }>,
-  report: (engagementId: string, options: { language?: string; view?: "live" | "latest" | "final"; kind?: "results" | "audit" } = {}) => {
-    const params = new URLSearchParams();
-    if (options.language) params.set("language", options.language);
-    if (options.view) params.set("view", options.view);
-    if (options.kind) params.set("kind", options.kind);
-    const suffix = params.toString() ? `?${params.toString()}` : "";
-    return requestJson(`/engagements/${encodeURIComponent(engagementId)}/report${suffix}`);
-  },
-  missionReport: (missionId: string, options: { engagementId?: string; language?: string; conversationId?: string; view?: "live" | "latest" | "final"; kind?: "results" | "audit" } = {}) => {
-    const params = new URLSearchParams();
-    if (options.language) params.set("language", options.language);
-    if (options.conversationId) params.set("conversation_id", options.conversationId);
-    if (options.view) params.set("view", options.view);
-    if (options.kind) params.set("kind", options.kind);
-    const suffix = params.toString() ? `?${params.toString()}` : "";
-    const path = options.engagementId
-      ? `/engagements/${encodeURIComponent(options.engagementId)}/missions/${encodeURIComponent(missionId)}/report${suffix}`
-      : `/missions/${encodeURIComponent(missionId)}/report${suffix}`;
-    return requestJson(path);
-  },
-  engagementReports: (engagementId: string, language = "en-US", kind: "results" | "audit" = "results") =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports?language=${encodeURIComponent(language)}&kind=${kind}`),
-  runReportWriter: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/report-writer:run`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  enqueueReportWriter: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/report-writer:enqueue`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  readEngagementResource: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/resources:read`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  createEngagementReportDraft: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports:draft`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  missionReports: (engagementId: string, missionId: string, conversationId = "", language = "en-US", kind: "results" | "audit" = "results") => {
-    const params = new URLSearchParams({ language });
-    if (conversationId) params.set("conversation_id", conversationId);
-    params.set("kind", kind);
-    return requestJson(`/engagements/${encodeURIComponent(engagementId)}/missions/${encodeURIComponent(missionId)}/reports?${params.toString()}`);
-  },
-  createMissionReportDraft: (missionId: string, body: unknown) =>
-    requestJson(`/missions/${encodeURIComponent(missionId)}/reports:draft`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  persistedReport: (reportId: string) => requestJson(`/reports/${encodeURIComponent(reportId)}`),
-  submitReport: (reportId: string, body: unknown) =>
-    requestJson(`/reports/${encodeURIComponent(reportId)}:submit`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  finalizeReport: (reportId: string, body: unknown) =>
-    requestJson(`/reports/${encodeURIComponent(reportId)}:finalize`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  reopenReport: (reportId: string, body: unknown) =>
-    requestJson(`/reports/${encodeURIComponent(reportId)}:reopen`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  deleteReportRevision: (reportId: string, body: unknown) =>
-    requestJson(`/reports/${encodeURIComponent(reportId)}:delete`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  previewHandoff: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/handoffs:preview`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  listTestIdentities: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`),
-  engagementAnalytics: (engagementId: string, stage = "all") =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/analytics?stage=${encodeURIComponent(stage)}`),
-  // The project-level stop and its way back: cancelling pauses every conversation of the
-  // project and blocks resuming until it is restored.
-  cancelEngagementLifecycle: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/lifecycle:cancel`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  restoreEngagementLifecycle: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/lifecycle:restore`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  engagementSpans: (engagementId: string, runId = "", executionId = "") =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/spans${
-        runId || executionId
-          ? `?${new URLSearchParams({ ...(runId ? { run_id: runId } : {}), ...(executionId ? { execution_id: executionId } : {}) }).toString()}`
-          : ""
-      }`,
-    ),
-  hooks: () => requestJson("/hooks"),
-  upsertHook: (hookId: string, body: unknown) =>
-    requestJson(`/hooks/${encodeURIComponent(hookId)}`, { method: "PUT", body: JSON.stringify(body) }),
-  deleteHook: (hookId: string) => requestJson(`/hooks/${encodeURIComponent(hookId)}`, { method: "DELETE" }),
-  schedules: () => requestJson("/schedules"),
-  upsertSchedule: (scheduleId: string, body: unknown) =>
-    requestJson(`/schedules/${encodeURIComponent(scheduleId)}`, { method: "PUT", body: JSON.stringify(body) }),
-  deleteSchedule: (scheduleId: string) =>
-    requestJson(`/schedules/${encodeURIComponent(scheduleId)}`, { method: "DELETE" }),
-  checkSchedules: () => requestJson("/schedules:check", { method: "POST" }),
-  notificationRules: () => requestJson("/notifications/rules"),
-  upsertNotificationRule: (ruleId: string, body: unknown) =>
-    requestJson(`/notifications/rules/${encodeURIComponent(ruleId)}`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  deleteNotificationRule: (ruleId: string) =>
-    requestJson(`/notifications/rules/${encodeURIComponent(ruleId)}`, { method: "DELETE" }),
-  notificationOutbox: () => requestJson("/notifications/outbox"),
-  secrets: () => requestJson("/secrets"),
   upsertSecret: (name: string, value: string) =>
     requestJson(`/secrets/${encodeURIComponent(name)}`, {
       method: "PUT",
       body: JSON.stringify({ value }),
     }),
-  deleteSecret: (name: string) => requestJson(`/secrets/${encodeURIComponent(name)}`, { method: "DELETE" }),
-  rotateSecrets: () => requestJson("/secrets:rotate", { method: "POST" }),
   credentialProviders: () => requestJson("/credential-providers"),
   checkCredentialProvider: (providerId: string, kind: "reachable" | "usable") =>
     requestJson(`/credential-providers/${encodeURIComponent(providerId)}:check?kind=${kind}`, { method: "POST" }),
-  updateCredentialProviderSettings: (providerId: string, body: unknown) =>
-    requestJson(`/credential-providers/${encodeURIComponent(providerId)}:settings`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  runRetention: (dryRun: boolean) =>
-    requestJson(`/retention:run?dry_run=${dryRun}`, { method: "POST" }),
-  configAudit: () => requestJson("/config/audit"),
-  learnedCves: () => requestJson("/cve-intel/learned"),
-  approveLearnedCve: (entryId: string) => requestJson(`/cve-intel/learned/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
-  rejectLearnedCve: (entryId: string) => requestJson(`/cve-intel/learned/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
-  learnedPayloads: () => requestJson("/payloads:learned"),
-  submitLearnedPayload: (body: unknown) =>
-    requestJson("/payloads:learned", { method: "POST", body: JSON.stringify(body) }),
-  approveLearnedPayload: (entryId: string) =>
-    requestJson(`/payloads:learned/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
-  rejectLearnedPayload: (entryId: string) =>
-    requestJson(`/payloads:learned/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
-  evidenceLearning: () => requestJson("/evidence-learning"),
-  approveEvidenceLearning: (entryId: string) =>
-    requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
-  rejectEvidenceLearning: (entryId: string) =>
-    requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
-  rollbackConfig: (snapshotId: string) =>
-    requestJson(`/config/audit/${encodeURIComponent(snapshotId)}:rollback`, { method: "POST" }),
-  modelDiscovery: () => requestJson("/model-discovery"),
   modelPricing: () => requestJson("/model-pricing"),
-  regression: () => requestJson("/regression"),
-  runRegression: (body: unknown) => requestJson("/regression:run", { method: "POST", body: JSON.stringify(body) }),
-  regressionRuns: () => requestJson("/regression/runs"),
-  createTestIdentity: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  revokeTestIdentity: (engagementId: string, identityId: string) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/test-identities/${encodeURIComponent(identityId)}:revoke?actor_id=operator`,
-      { method: "POST" },
-    ),
   knowledgeSearch: (body: unknown) =>
     requestJson("/knowledge:search", {
       method: "POST",
@@ -1091,35 +457,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
   knowledgeEvaluations: () => requestJson("/knowledge/evaluations"),
-  knowledgeSources: () => requestJson("/knowledge/sources"),
   knowledgeCatalog: () => requestJson("/knowledge/catalog?include_non_production=true&include_expired=true"),
-  importKnowledgeSource: (body: unknown) =>
-    requestJson("/knowledge/sources:upsert", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  updateKnowledgeSourceStatus: (sourceId: string, body: unknown) =>
-    requestJson(`/knowledge/sources/${encodeURIComponent(sourceId)}:status`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  knowledgeSourceVersions: (sourceId: string) =>
-    requestJson(`/knowledge/sources/${encodeURIComponent(sourceId)}/versions`),
-  diffKnowledgeSourceVersions: (sourceId: string, body: unknown) =>
-    requestJson(`/knowledge/sources/${encodeURIComponent(sourceId)}/versions:diff`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  rollbackKnowledgeSource: (sourceId: string, body: unknown) =>
-    requestJson(`/knowledge/sources/${encodeURIComponent(sourceId)}:rollback`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  fetchNetworkContext: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/knowledge/network-context:fetch`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   knowledgeIndexRuns: (options: { limit?: number; offset?: number } = {}) => {
     const params = new URLSearchParams();
     if (options.limit) params.set("limit", String(options.limit));
@@ -1219,11 +557,6 @@ export const api = {
     const query = version ? `?version=${encodeURIComponent(String(version))}` : "";
     return apiUrl(`/knowledge/documents/${encodeURIComponent(documentId)}/content${query}`);
   },
-  reindexKnowledge: (body: unknown) =>
-    requestJson("/knowledge:reindex", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   scheduleReindexKnowledge: (body: unknown) =>
     requestJson("/knowledge:reindex:schedule", {
       method: "POST",
@@ -1248,72 +581,22 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  engagementSkillSelection: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills:selection`),
-  updateEngagementSkillSelection: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills:selection`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  missionSkillSelection: (missionId: string, options: { conversationId?: string } = {}) => {
-    const params = new URLSearchParams();
-    if (options.conversationId) params.set("conversation_id", options.conversationId);
-    const query = params.toString();
-    return requestJson(`/missions/${encodeURIComponent(missionId)}/skills:selection${query ? `?${query}` : ""}`);
-  },
-  updateMissionSkillSelection: (missionId: string, body: unknown) =>
-    requestJson(`/missions/${encodeURIComponent(missionId)}/skills:selection`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  missionKnowledgeSelection: (missionId: string, options: { conversationId?: string } = {}) => {
-    const params = new URLSearchParams();
-    if (options.conversationId) params.set("conversation_id", options.conversationId);
-    const query = params.toString();
-    return requestJson(`/missions/${encodeURIComponent(missionId)}/knowledge:selection${query ? `?${query}` : ""}`);
-  },
-  updateMissionKnowledgeSelection: (missionId: string, body: unknown) =>
-    requestJson(`/missions/${encodeURIComponent(missionId)}/knowledge:selection`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  recommendSkills: (body: unknown) =>
-    requestJson("/skills:recommend", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   searchSkills: (q: string, limit = 30) =>
     requestJson(`/skills:search?q=${encodeURIComponent(q)}&limit=${limit}`),
-  skillDrafts: () => requestJson("/skills/drafts"),
-  reviewSkillDraft: (skillName: string, body: unknown) =>
-    requestJson(`/skills/drafts/${encodeURIComponent(skillName)}:review`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  requestSkillPublication: (engagementId: string, skillName: string) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/skills/drafts/${encodeURIComponent(skillName)}:request-publication`,
-      { method: "POST" },
-    ),
-  distillSkillDraft: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills:draft`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   runtimeV3Run: (runId: string) =>
     requestJson(`/runtime-v3/runs/${encodeURIComponent(runId)}`),
-  runtimeV3Runs: (limit = 100, engagementId?: string) => {
+  runtimeV3Runs: (limit = 100, projectId?: string) => {
     const params = new URLSearchParams({ limit: String(limit) });
-    if (engagementId) params.set("engagement_id", engagementId);
+    if (projectId) params.set("project_id", projectId);
     return requestJson(`/runtime-v3/runs?${params.toString()}`);
   },
-  runtimeV3Catalog: (engagementId: string) =>
+  runtimeV3Catalog: (projectId: string) =>
     requestJson(
-      `/runtime-v3/engagements/${encodeURIComponent(engagementId)}/catalog`,
+      `/runtime-v3/projects/${encodeURIComponent(projectId)}/catalog`,
     ),
-  uploadRuntimeV3TaskPackage: (engagementId: string, body: FormData) =>
+  uploadRuntimeV3TaskPackage: (projectId: string, body: FormData) =>
     requestForm(
-      `/runtime-v3/engagements/${encodeURIComponent(engagementId)}/packages:upload`,
+      `/runtime-v3/projects/${encodeURIComponent(projectId)}/packages:upload`,
       body,
     ),
   downloadRuntimeV3Artifact: (runId: string, artifactId: string) =>
@@ -1321,11 +604,6 @@ export const api = {
       `/runtime-v3/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactId)}`,
       `${artifactId}.bin`,
     ),
-  startRuntimeV3EngagementRun: (engagementId: string, body: unknown) =>
-    requestJson(`/runtime-v3/engagements/${encodeURIComponent(engagementId)}/runs`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   decideRuntimeV3Approval: (runId: string, approvalId: string, approved: boolean) =>
     requestJson(
       `/runtime-v3/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,

@@ -19,14 +19,15 @@ Phase 3 implementation may proceed from the R248 baseline:
 - holdout `154 passed`;
 - no live run is included in this evidence.
 
-The control-plane ownership gate now enforces:
+The architecture contract now enforces focused ownership limits, including:
 
-- aggregate `app.py <= 2700`, `app_helpers.py <= 3100`,
-  bridge `<= 2450`, runtime `<= 2600`;
-- `create_app <= 850` lines;
-- every other top-level control-plane function `<= 650` lines;
-- every non-test control-plane source file `<= 3200` lines;
-- every registered owner/projection module `<= 3000` lines.
+- `app.py <= 600` lines with route groups composed outside the application factory;
+- `runtime_v3_execution.py <= 2400`, `model_config.py <= 1600`,
+  `route_knowledge.py <= 1400`, `mcp_config.py / mcp_probe.py <= 1000`;
+- Product, WorkSession and capability-result modules remain under their
+  responsibility-specific limits in `test_runtime_v3_architecture_contract.py`;
+- no legacy `app_helpers` bridge, compatibility re-export, or frozen V2
+  execution module may return to the V3 tree.
 
 ## 2. Goal
 
@@ -647,16 +648,16 @@ compiled from an adapter.
 | Responsibility | Existing owner | Target additions |
 | --- | --- | --- |
 | contracts | `packages/contracts/netsec_runtime_v3_contracts` | manifest/session/retention fields only if contracts require them |
-| kernel | `runtime_v3/kernel.py` | no domain logic; consume capability/observation ports |
-| tool runtime | `runtime_v3/tool_runtime.py` | provider-neutral execution; scope/effect/cleanup |
-| capability packs | `runtime_v3/capability_packs.py` | manifest validation, activation, provenance |
-| domain handlers | `runtime_v3/domain_packs.py`, `external_domain_tools.py` | domain blocks only |
-| provider adapters | `runtime_v3/providers.py` | local/container/platform/MCP/Python/QuickJS |
-| environment | `runtime_v3_environment.py` | profile parsing and capability report |
-| adapters/evaluator | `runtime_v3/adapters.py` | declarative submission/oracle response schemas |
-| product manager | `runtime_v3_execution.py` | orchestration only, no domain branches |
-| headless | `services/cli` | ChallengeSession, deadline/cancel/artifacts/multi-run support |
-| evidence/report | `runtime_v3/evidence.py`, `reporting.py` | canonical evidence and report provenance |
+| kernel | `agent/kernel/kernel.py` | no domain logic; consume capability/observation ports |
+| tool runtime | `agent/tools/tool_runtime.py` | provider-neutral execution; scope/effect/cleanup |
+| capability packs | `agent/tools/capability_packs.py` | manifest validation, activation, provenance |
+| domain handlers | `agent/tools/domain_packs.py`, `external_domain_tools.py` | domain blocks only |
+| provider adapters | `agent/providers/providers.py` | local/container/platform/MCP/Python/QuickJS |
+| environment | `services/execution/netsec_execution_service/{profiles,adapters}.py` | profile resolution and adapter selection |
+| adapters/evaluator | `services/control_plane/netsec_control_plane/runtime_v3_adapters.py` | declarative submission/oracle response schemas |
+| product manager | `services/control_plane/netsec_control_plane/runtime_v3_execution.py` | orchestration only, no domain branches |
+| headless | `services/cli/netsec_runtime_v3_cli/` | ChallengeSession, deadline/cancel/artifacts/multi-run support |
+| evidence/report | `agent/verification/evidence.py`, `reporting.py` | canonical evidence and report provenance |
 
 New implementation must remain behind the ownership limits in
 `21-runtime-architecture-map.md`.

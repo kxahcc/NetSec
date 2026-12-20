@@ -12,6 +12,7 @@ from netsec_control_plane.runtime_status import (  # noqa: E402
 )
 from netsec_control_plane import create_app  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
 def test_process_memory_snapshot_has_stable_shape() -> None:
@@ -34,8 +35,10 @@ def test_release_process_memory_reports_collection_and_trim_state() -> None:
     assert int(snapshot["rss_bytes"]) >= 0
 
 
-def test_health_exposes_memory_readout() -> None:
-    client = TestClient(create_app(enable_background_services=False))
+def test_health_exposes_memory_readout(tmp_path: Path) -> None:
+    client = TestClient(
+        create_app(settings=runtime_v3_settings(tmp_path))
+    )
 
     payload = client.get("/health").json()
 

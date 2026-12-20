@@ -1,0 +1,184 @@
+"""Read model for persisted and active infrastructure configuration."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .knowledge_bootstrap import _runtime_secret_fingerprint
+from .runtime_status import database_runtime_status
+
+
+def runtime_config_snapshot(
+    *,
+    active_settings: Any,
+    active_system_config_store: Any,
+    knowledge: Any,
+) -> dict[str, Any]:
+    saved_document = active_system_config_store.get_document()
+    saved_status = active_system_config_store.safe_status(saved_document)
+    saved_environment = active_system_config_store.effective_environment()
+    saved_database_url = active_system_config_store.effective_database_url(
+        saved_document
+    )
+    active_database = database_runtime_status(
+        active_settings.database_url,
+        embedding_enabled=(
+            active_settings.knowledge_embedding.provider != "disabled"
+        ),
+    )
+    active_embedding = active_settings.knowledge_embedding.model_dump(mode="json")
+    saved_embedding = saved_document.embedding.to_runtime_config().model_dump(
+        mode="json"
+    )
+    active_vector_index = active_settings.knowledge_vector_index.model_dump(
+        mode="json"
+    )
+    saved_vector_index = saved_document.vector_index.model_dump(mode="json")
+    active_reranker = active_settings.knowledge_reranker.model_dump(mode="json")
+    saved_reranker = saved_document.reranker.model_dump(mode="json")
+    active_search_index = active_settings.knowledge_search_index.model_dump(
+        mode="json"
+    )
+    saved_search_index = saved_document.search_index.model_dump(mode="json")
+    active_knowledge_graph = active_settings.knowledge_graph.model_dump(mode="json")
+    saved_knowledge_graph = saved_document.knowledge_graph.model_dump(mode="json")
+    active_object_storage = active_settings.knowledge_object_storage.model_dump(
+        mode="json"
+    )
+    saved_object_storage = saved_document.object_storage.model_dump(mode="json")
+
+    database_pending = (
+        saved_database_url != active_settings.database_url
+    )
+    embedding_pending = (
+        saved_embedding != active_embedding
+        or _runtime_secret_fingerprint(
+            saved_environment.get(saved_document.embedding.auth_env or "")
+        )
+        != knowledge.embedding_secret_fingerprint
+    )
+    vector_index_pending = saved_vector_index != active_vector_index
+    reranker_pending = (
+        saved_reranker != active_reranker
+        or _runtime_secret_fingerprint(
+            saved_environment.get(saved_document.reranker.auth_env or "")
+        )
+        != knowledge.reranker_secret_fingerprint
+    )
+    search_index_pending = (
+        saved_search_index != active_search_index
+        or _runtime_secret_fingerprint(
+            saved_environment.get(saved_document.search_index.password_env)
+        )
+        != knowledge.search_index_secret_fingerprint
+    )
+    knowledge_graph_pending = (
+        saved_knowledge_graph != active_knowledge_graph
+        or _runtime_secret_fingerprint(
+            saved_environment.get(saved_document.knowledge_graph.password_env)
+        )
+        != knowledge.graph_secret_fingerprint
+    )
+    object_storage_pending = (
+        saved_object_storage != active_object_storage
+        or _runtime_secret_fingerprint(
+            saved_environment.get(saved_document.object_storage.access_key_env)
+        )
+        != knowledge.object_storage_access_fingerprint
+        or _runtime_secret_fingerprint(
+            saved_environment.get(saved_document.object_storage.secret_key_env)
+        )
+        != knowledge.object_storage_secret_fingerprint
+    )
+    index_runs: tuple[Any, ...] = ()
+    if knowledge.sql_store is not None:
+        try:
+            index_runs = knowledge.sql_store.list_index_runs()
+        except Exception:  # noqa: BLE001 - status remains readable
+            index_runs = ()
+    latest_index = index_runs[0] if index_runs else None
+    embedding_enabled = (
+        active_settings.knowledge_embedding.provider != "disabled"
+    )
+    index_stale = bool(
+        embedding_enabled
+        and (
+            latest_index is None
+            or latest_index.embedding_count <= 0
+            or latest_index.embedding_provider
+            != active_settings.knowledge_embedding.provider
+            or latest_index.embedding_model
+            != active_settings.knowledge_embedding.model
+        )
+    )
+    active = {
+        "database": active_database.model_dump(mode="json"),
+        "embedding": {
+            **active_embedding,
+            "enabled": embedding_enabled,
+            "provider_available": knowledge.embedding_provider is not None,
+            "index_run_count": len(index_runs),
+            "latest_index": (
+                latest_index.model_dump(mode="json")
+                if latest_index is not None
+                else None
+            ),
+            "index_stale": index_stale,
+        },
+        "vector_index": active_vector_index,
+        "reranker": {
+            **active_reranker,
+            "enabled": active_settings.knowledge_reranker.provider != "disabled",
+            "provider_available": knowledge.reranker is not None,
+        },
+        "search_index": {
+            **active_search_index,
+            "enabled": (
+                active_settings.knowledge_search_index.provider != "disabled"
+            ),
+        },
+        "knowledge_graph": {**active_knowledge_graph, "enabled": True},
+        "object_storage": {
+            **active_object_storage,
+            "enabled": True,
+            "initialized": knowledge.document_service is not None,
+        },
+        "system_config_path": str(active_system_config_store.config_path),
+        "system_secret_path": str(active_system_config_store.secret_path),
+    }
+    pending_sections = [
+        section
+        for section, pending in (
+            ("database", database_pending),
+            ("embedding", embedding_pending),
+            ("vector_index", vector_index_pending),
+            ("reranker", reranker_pending),
+            ("search_index", search_index_pending),
+            ("knowledge_graph", knowledge_graph_pending),
+            ("object_storage", object_storage_pending),
+        )
+        if pending
+    ]
+    return {
+        "schema_version": "netsec.runtime_config_status/1",
+        "saved": saved_status,
+        "active": active,
+        "pending_restart": bool(pending_sections),
+        "pending_sections": pending_sections,
+        "reindex_required": bool(
+            set(pending_sections)
+            & {
+                "embedding",
+                "vector_index",
+                "reranker",
+                "search_index",
+                "knowledge_graph",
+            }
+        )
+        or index_stale,
+        "migration_required": bool(
+            database_pending
+            and saved_document.database.backend == "postgresql"
+        ),
+    }
+

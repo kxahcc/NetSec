@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftOutlined,
-  BulbOutlined,
-  CheckCircleOutlined,
-  CloseCircleOutlined,
   EyeOutlined,
   FileMarkdownOutlined,
   FileTextOutlined,
@@ -20,7 +17,6 @@ import {
   Form,
   Input,
   Modal,
-  Popconfirm,
   Segmented,
   Space,
   Switch,
@@ -37,8 +33,6 @@ import remarkGfm from "remark-gfm";
 import { useI18n } from "../i18n";
 import type {
   SkillDetailResponse,
-  SkillDraftSummary,
-  SkillRecommendationEntry,
   SkillResourceContentResponse,
   SkillResourceSummary,
   SkillSummary,
@@ -57,10 +51,6 @@ export type SkillBoardPanelProps = {
   runAction: RunAction;
   skillNotice: string;
   skills: SkillSummary[];
-  drafts: SkillDraftSummary[];
-  selectedSkillRefs: string[];
-  selectionMode: "new_task" | "current_mission";
-  toggleSkill: (skillName: string) => Promise<unknown> | unknown;
   createSkillPlugin: (input: {
     name: string;
     description: string;
@@ -69,34 +59,22 @@ export type SkillBoardPanelProps = {
   setSkillEnabled: (skillName: string, enabled: boolean) => Promise<unknown>;
   loadSkillDetail: (skillName: string) => Promise<unknown>;
   loadSkillResource: (skillName: string, resourcePath: string) => Promise<unknown>;
-  reviewSkillDraft: (skillName: string, decision: "approve" | "reject") => Promise<unknown>;
   refresh: () => Promise<unknown> | unknown;
-  recommendSkills: (query: string) => Promise<unknown> | unknown;
-  skillRecommendations: SkillRecommendationEntry[];
   searchSkills: (query: string, limit?: number) => Promise<unknown>;
   skillLibraryTotal: number;
-  onOpenAgentChat: () => void;
 };
 
 export function SkillBoardPanel({
   runAction,
   skillNotice,
   skills,
-  drafts,
-  selectedSkillRefs,
-  selectionMode,
-  toggleSkill,
   createSkillPlugin,
   setSkillEnabled,
   loadSkillDetail,
   loadSkillResource,
-  reviewSkillDraft,
   refresh,
-  recommendSkills,
-  skillRecommendations,
   searchSkills,
   skillLibraryTotal,
-  onOpenAgentChat,
 }: SkillBoardPanelProps) {
   const { L } = useI18n();
   const [query, setQuery] = useState("");
@@ -157,9 +135,6 @@ export function SkillBoardPanel({
     }, L("skills.error.loadResource"));
   };
 
-  const selectionColumnTitle = L(
-    selectionMode === "new_task" ? "skills.column.newTask" : "skills.column.currentMission",
-  );
   const columns: ColumnsType<SkillSummary> = [
     {
       title: L("skills.column.skill"),
@@ -208,35 +183,6 @@ export function SkillBoardPanel({
       ),
     },
     {
-      title: selectionColumnTitle,
-      key: "mission",
-      width: 148,
-      align: "center",
-      fixed: "right",
-      className: "skill-action-column",
-      render: (_, skill) => {
-        const selected = selectedSkillRefs.includes(skill.name);
-        return (
-          <Button
-            size="small"
-            type={selected ? "default" : "primary"}
-            disabled={!skill.enabled}
-            onClick={() => runAction(() => toggleSkill(skill.name), L("skills.error.missionSelection"))}
-          >
-            {L(
-              selected
-                ? selectionMode === "new_task"
-                  ? "skills.action.removeFromNewTask"
-                  : "skills.action.removeFromMission"
-                : selectionMode === "new_task"
-                  ? "skills.action.stageForNewTask"
-                  : "skills.action.loadForMission",
-            )}
-          </Button>
-        );
-      },
-    },
-    {
       title: L("skills.column.actions"),
       key: "actions",
       width: 68,
@@ -258,50 +204,6 @@ export function SkillBoardPanel({
 
   const library = (
     <Flex vertical gap={16}>
-      <Alert
-        type={selectionMode === "new_task" ? "info" : "success"}
-        showIcon
-        className="skill-selection-alert"
-        title={L(
-          selectionMode === "new_task" ? "skills.selection.newTaskTitle" : "skills.selection.currentMissionTitle",
-          { count: selectedSkillRefs.length },
-        )}
-        description={L(
-          selectionMode === "new_task" ? "skills.selection.newTaskDescription" : "skills.selection.currentMissionDescription",
-        )}
-        action={
-          <Button icon={<ArrowLeftOutlined />} onClick={onOpenAgentChat}>
-            {L(selectionMode === "new_task" ? "skills.action.backToNewTask" : "skills.action.backToMission")}
-          </Button>
-        }
-      />
-      {skillRecommendations.length ? (
-        <Flex vertical gap={8} className="skill-recommendation-panel">
-          <Typography.Text strong>{L("generated.recommendations")}</Typography.Text>
-          {skillRecommendations.map((item) => (
-            <Flex key={item.name} justify="space-between" align="center" gap={12} wrap>
-              <Flex vertical gap={2} style={{ minWidth: 0, flex: 1 }}>
-                <Typography.Text strong>{item.name}</Typography.Text>
-                <Typography.Text type="secondary" ellipsis={{ tooltip: item.description }}>
-                  {item.description}
-                </Typography.Text>
-                {item.reason ? (
-                  <Typography.Text type="secondary" ellipsis={{ tooltip: item.reason }}>
-                    {item.reason}
-                  </Typography.Text>
-                ) : null}
-              </Flex>
-              <Button
-                size="small"
-                type="primary"
-                onClick={() => runAction(() => toggleSkill(item.name), L("skills.error.missionSelection"))}
-              >
-                {L("skills.action.loadForMission")}
-              </Button>
-            </Flex>
-          ))}
-        </Flex>
-      ) : null}
       <Flex justify="space-between" align="center" gap={12} wrap className="skill-library-toolbar">
         <Space wrap className="skill-library-filters">
           <Input.Search
@@ -322,9 +224,6 @@ export function SkillBoardPanel({
           />
         </Space>
         <Space wrap className="skill-library-actions">
-          <Button icon={<BulbOutlined />} onClick={() => runAction(() => recommendSkills(query), L("skills.error.refresh"))}>
-            {L("generated.recommendSkills")}
-          </Button>
           <Button icon={<ReloadOutlined />} onClick={() => runAction(refresh, L("skills.error.refresh"))}>
             {L("common.refresh")}
           </Button>
@@ -348,146 +247,6 @@ export function SkillBoardPanel({
       />
     </Flex>
   );
-
-  const draftColumns: ColumnsType<SkillDraftSummary> = [
-    {
-      title: L("skills.column.experienceDraft"),
-      key: "draft",
-      render: (_, draft) => (
-        <Flex vertical gap={4} className="skill-name-cell">
-          <Typography.Text strong>{draft.title || draft.name}</Typography.Text>
-          <Typography.Text type="secondary" ellipsis={{ tooltip: draft.description }}>
-            {draft.description}
-          </Typography.Text>
-        </Flex>
-      ),
-    },
-    {
-      title: L("skills.column.qualification"),
-      key: "qualification",
-      width: 260,
-      render: (_, draft) => {
-        const eligible = draft.qualification_status === "eligible";
-        const reasons = draft.qualification_reasons || [];
-        return (
-          <Flex vertical gap={4}>
-            <Space size={4} wrap>
-              <Tag color={eligible ? "green" : "gold"}>
-                {eligible
-                  ? L("skills.qualification.complete")
-                  : L("skills.qualification.stage")}
-              </Tag>
-              <Tag color={eligible ? "green" : "default"}>
-                {eligible
-                  ? L("skills.qualification.eligible")
-                  : L("skills.qualification.blocked")}
-              </Tag>
-            </Space>
-            <Typography.Text type="secondary">
-              {L("skills.qualification.coverage", {
-                value1: draft.covered_asset_count,
-                value2: draft.target_asset_count,
-              })}
-              {" · "}
-              {L("skills.qualification.lineage", {
-                value1: draft.evidence_lineage_count,
-                value2: draft.report_lineage_count,
-              })}
-            </Typography.Text>
-            {eligible ? null : (
-              <Tooltip
-                title={
-                  <div className="skill-tooltip">
-                    <strong>{L("skills.qualification.reasons")}</strong>
-                    {reasons.length ? (
-                      reasons.map((reason) => <span key={reason}>{reason}</span>)
-                    ) : (
-                      <span>{L("skills.qualification.stageHint")}</span>
-                    )}
-                  </div>
-                }
-              >
-                <Typography.Text type="warning" ellipsis>
-                  {reasons[0] || L("skills.qualification.stageHint")}
-                </Typography.Text>
-              </Tooltip>
-            )}
-          </Flex>
-        );
-      },
-    },
-    {
-      title: L("skills.column.checks"),
-      key: "checks",
-      width: 210,
-      render: (_, draft) => {
-        const blockers = draft.checks.filter((check) => !check.passed && check.severity === "blocker");
-        const publishable = draft.ready_for_review && draft.qualification_status === "eligible";
-        if (blockers.length) {
-          return <Tag color="red">{L("skills.check.blocked", { count: blockers.length })}</Tag>;
-        }
-        if (!publishable) {
-          return <Tag color="gold">{L("skills.check.qualificationBlocked")}</Tag>;
-        }
-        return (
-          <Tag color="green" icon={<CheckCircleOutlined />}>
-            {L("skills.check.ready")}
-          </Tag>
-        );
-      },
-    },
-    {
-      title: L("skills.column.actions"),
-      key: "actions",
-      width: 270,
-      align: "right",
-      fixed: "right",
-      className: "skill-action-column",
-      render: (_, draft) => (
-        <Space wrap>
-          <Button type="text" icon={<EyeOutlined />} onClick={() => openDetail(draft.name)}>
-            {L("skills.action.view")}
-          </Button>
-          <Popconfirm
-            title={L("skills.review.rejectTitle")}
-            description={L("skills.review.rejectDescription")}
-            okText={L("skills.action.reject")}
-            cancelText={L("common.cancel")}
-            okButtonProps={{ danger: true }}
-            onConfirm={() =>
-              runAction(() => reviewSkillDraft(draft.name, "reject"), L("skills.error.review"))
-            }
-          >
-            <Button danger icon={<CloseCircleOutlined />}>
-              {L("skills.action.reject")}
-            </Button>
-          </Popconfirm>
-          <Popconfirm
-            title={L("skills.review.approveTitle")}
-            description={L("skills.review.approveDescription")}
-            okText={L("skills.action.approve")}
-            cancelText={L("common.cancel")}
-            onConfirm={() =>
-              runAction(() => reviewSkillDraft(draft.name, "approve"), L("skills.error.review"))
-            }
-          >
-            <Button
-              type="primary"
-              icon={<CheckCircleOutlined />}
-              disabled={!draft.ready_for_review || draft.qualification_status !== "eligible"}
-              title={
-                draft.qualification_status === "eligible"
-                  ? undefined
-                  : L("skills.qualification.stageHint")
-              }
-            >
-              {L("skills.action.approve")}
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
 
   const resourceColumns: ColumnsType<SkillResourceSummary> = [
     {
@@ -525,27 +284,7 @@ export function SkillBoardPanel({
   return (
     <Panel title={L("skills.title")} eyebrow={L("skills.eyebrow")} span="span-12">
       {skillNotice ? <Alert type="info" showIcon title={skillNotice} className="skill-notice" /> : null}
-      <Tabs
-        items={[
-          { key: "library", label: L("skills.tab.library"), children: library },
-          {
-            key: "drafts",
-            label: `${L("skills.tab.drafts")} (${drafts.length})`,
-            children: (
-              <Table
-                className="skill-library-table"
-                rowKey={(draft) => `${draft.name}@${draft.version}`}
-                columns={draftColumns}
-                dataSource={drafts}
-                tableLayout="fixed"
-                pagination={false}
-                scroll={{ x: 760 }}
-                locale={{ emptyText: <Empty description={L("skills.empty.drafts")} /> }}
-              />
-            ),
-          },
-        ]}
-      />
+      {library}
 
       <Modal
         open={createOpen}

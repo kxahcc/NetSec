@@ -231,7 +231,7 @@ Read-only/Offline。错误状态必须提供可读原因与下一步，不显示
 
 - 新页面放在 `features/projects`、`features/agent-chat`、`features/professional`、`features/project-tasks`；
 - API、类型、ContextBar、状态组件、树/上下文/决策面板分别独立模块；
-- 不把 R3 页面逻辑塞回 `App.tsx`、`app_helpers.py` 或 `consoleWorkspaceElements.tsx` 巨型闭包；
+- 不把 R3 页面逻辑塞回 `App.tsx` 或任何单一聚合组件；新增逻辑按 feature/component 职责拆分；
 - 旧 `ScopePage` 不再作为新入口后必须删除/清理无用旧模式文案，不能留下“新页面 + 旧 Scope 页面”双轨；
 - 新增前端逻辑必须有类型检查、构建/文案/词汇门禁与浏览器验收；不能只凭 JSON 接口返回判定页面成功。
 

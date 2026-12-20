@@ -1,7 +1,14 @@
 import { Alert, Button, Collapse, Drawer, Form, Input, InputNumber, Select, Space, Switch, Typography } from "antd";
 import { useEffect } from "react";
 
-import { DEFAULT_PROJECT_QUOTAS } from "../../app-support";
+const DEFAULT_PROJECT_QUOTAS = {
+  passive_candidates: 10000,
+  dns_verification: 5000,
+  http_probe: 500,
+  port_scan: 100,
+  deep_test_targets: 5,
+  auto_approve_candidates: true,
+};
 import { useI18n } from "../../i18n";
 import type { ScopeQuotas } from "../../types/system";
 import type { ProductView } from "../../types/product-v3";

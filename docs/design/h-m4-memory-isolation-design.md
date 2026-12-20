@@ -21,10 +21,10 @@ artifact/evidence 中。实现遵循单一 Kernel 和统一 MemoryPort，不按�
 | `project` | `project_id` | 项目内只读共享，跨 Session 可见 | 平台/Judge/Verifier 确认的资产、覆盖、资源策略、accepted facts |
 | `global_knowledge` | 全局固定 scope | 全局只读、按需检索，不含项目私有事实 | 可复用的安全方法、公开知识/技能索引；默认不自动注入 |
 
-`project_id` 依次取自 `metadata.project_id`、`metadata.engagement_id`；`work_session_id` 依次取自
-`metadata.work_session_id`、`control_plane_conversation_id`、`conversation_id`、Sustained
-Operation 的 `work_session_id`。没有显式项目时的 Run 不写 Project 层；没有显式会话时的
-WorkSession 只回退到当前 Run，不产生跨 Run 共享。所有 scope key 使用规范化复合键哈希，
+`project_id` 只取自 `metadata.project_id`；`work_session_id` 只取自
+`metadata.work_session_id`，Sustained Operation 在创建子 Run 时显式继承该字段。没有显式项目时
+的 Run 不写 Project 层；没有显式会话时的 WorkSession 作用域回退到当前 Run，不产生跨 Run 共享。
+所有 scope key 使用规范化复合键哈希，
 数据库同时保存可读的 `project_id/work_session_id/run_id/agent_instance_id` 供审计。
 
 ## 2. 策略与模式

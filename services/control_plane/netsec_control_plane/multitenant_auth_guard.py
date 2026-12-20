@@ -1,39 +1,45 @@
+"""Authentication and tenant ownership guard for the V3 product API."""
+
 from __future__ import annotations
 
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import unquote
 
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from netsec_skill_service.registry import (
     reset_skill_user_overlay,
     set_skill_user_overlay,
 )
 
-from .app_helpers import _require_knowledge_document_service
+
+def _require_document_service(service: Any) -> Any:
+    if service is None:
+        raise StarletteHTTPException(
+            status_code=503,
+            detail="SQL-backed knowledge document storage is unavailable.",
+        )
+    return service
 
 
 def install_multitenant_auth_guard(
     app: Any,
     *,
     auth_backend: Any,
-    active_store: Any,
+    product_store: Any,
     auth_exempt_path: Callable[[str], bool],
-    runtime_getter: Callable[[], Any],
-    locate_mission: Callable[..., tuple[str, Any, Any]],
-    locate_conversation: Callable[..., tuple[str, Any, Any]],
-    report_snapshot_by_id: Callable[[str], Any],
     knowledge_document_service: Any,
     knowledge_catalog_store: Any,
 ) -> None:
-    engagement_path = re.compile(r"^/engagements/([^/]+)(?:/|$)")
-    mission_path = re.compile(r"^/missions/([^/]+)(?:/|$)")
-    conversation_path = re.compile(r"^/conversations/([^/]+)(?:/|$)")
-    report_path = re.compile(r"^/reports/([^/]+)(?:/|$)")
+    project_path = re.compile(r"^/runtime-v3/projects/([^/]+)(?:/|$)")
     knowledge_document_path = re.compile(
         r"^/knowledge/documents/([^/]+)(?:/|$)"
     )
-    knowledge_source_path = re.compile(r"^/knowledge/sources/([^/]+)(?:/|$)")
+    knowledge_source_path = re.compile(
+        r"^/knowledge/sources/([^/]+)(?:/|$)"
+    )
 
     @app.middleware("http")
     async def auth_guard(request: Any, call_next: Any) -> Any:
@@ -41,8 +47,6 @@ def install_multitenant_auth_guard(
         if auth_exempt_path(path):
             return await call_next(request)
         authorization = request.headers.get("authorization") or ""
-        # EventSource/SSE cannot set an Authorization header, so streaming
-        # endpoints may pass the token as a query parameter.
         if not authorization:
             token_param = request.query_params.get("access_token") or ""
             if token_param:
@@ -54,6 +58,12 @@ def install_multitenant_auth_guard(
                 status_code=401,
                 content={"detail": "authentication required"},
             )
+        if current is None:
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "authentication required"},
+            )
+        request.state.current_user = current
         if str(getattr(current, "role", "") or "") == "admin":
             return await call_next(request)
 
@@ -63,56 +73,22 @@ def install_multitenant_auth_guard(
             content={"detail": "resource not found"},
         )
 
-        def engagement_owner_ok(engagement_id: str) -> bool:
-            try:
-                record = active_store.get_engagement(engagement_id)
-            except Exception:
-                return False
-            return record.owner_user_id == owner
-
-        match = engagement_path.match(path)
-        if match is not None and not engagement_owner_ok(
-            unquote(match.group(1))
-        ):
-            return denied
-        match = mission_path.match(path)
+        match = project_path.match(path)
         if match is not None:
             try:
-                engagement_id, _, _ = locate_mission(
-                    unquote(match.group(1)),
-                    runtime=runtime_getter(),
-                )
-            except Exception:
+                project = product_store.get_project(unquote(match.group(1)))
+            except (KeyError, ValueError):
                 return denied
-            if not engagement_owner_ok(engagement_id):
-                return denied
-        match = conversation_path.match(path)
-        if match is not None:
-            try:
-                engagement_id, _, _ = locate_conversation(
-                    unquote(match.group(1)),
-                    runtime=runtime_getter(),
-                )
-            except Exception:
-                return denied
-            if not engagement_owner_ok(engagement_id):
-                return denied
-        match = report_path.match(path)
-        if match is not None:
-            try:
-                report = report_snapshot_by_id(unquote(match.group(1)))
-            except Exception:
-                return denied
-            if not engagement_owner_ok(report.engagement_id):
+            if project.owner_user_id != owner:
                 return denied
 
-        def knowledge_owner_ok(source_owner: str) -> bool:
+        def source_owner_ok(source_owner: str) -> bool:
             return source_owner in {"global", owner}
 
         match = knowledge_document_path.match(path)
         if match is not None:
             try:
-                document = _require_knowledge_document_service(
+                document = _require_document_service(
                     knowledge_document_service
                 ).detail(unquote(match.group(1)))
             except Exception:
@@ -120,8 +96,9 @@ def install_multitenant_auth_guard(
             document_owner = str(
                 (document.document.metadata or {}).get("owner") or "global"
             )
-            if not knowledge_owner_ok(document_owner):
+            if not source_owner_ok(document_owner):
                 return denied
+
         match = knowledge_source_path.match(path)
         if match is not None:
             try:
@@ -130,11 +107,9 @@ def install_multitenant_auth_guard(
                 )
             except Exception:
                 return denied
-            if not knowledge_owner_ok(str(loaded.source.owner or "global")):
+            if not source_owner_ok(str(loaded.source.owner or "global")):
                 return denied
 
-        # Non-admin requests see their private skills first; the global library
-        # remains read-only and admin manages the global set.
         overlay_token = set_skill_user_overlay(owner)
         try:
             return await call_next(request)

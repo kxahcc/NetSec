@@ -3,19 +3,10 @@
 
 from __future__ import annotations
 
-import argparse
-import json
-import sys
 import urllib.parse
-import urllib.request
-from pathlib import Path
 from typing import Any, Mapping
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "control_plane"))
-
-from netsec_control_plane.class_vocabulary import (  # noqa: E402
+from runtime_v3_acceptance_classes import (
     class_alias,
     is_surface_category,
 )
@@ -127,7 +118,7 @@ def score_report(report: Mapping[str, Any]) -> dict[str, Any]:
     ]
     return {
         "schema_version": SCHEMA_VERSION,
-        "engagement_id": str(report.get("engagement_id") or ""),
+        "project_id": str(report.get("project_id") or ""),
         "confirmed_count": len(rows),
         "unique_confirmed_count": len(unique_rows),
         "duplicate_confirmed_count": len(rows) - len(unique_rows),
@@ -149,40 +140,3 @@ def score_report(report: Mapping[str, Any]) -> dict[str, Any]:
             if not any(_matches(row, claim_class, endpoint) for _, claim_class, endpoint in all_expectations)
         ],
     }
-
-
-def _fetch_report(base_url: str, engagement_id: str) -> dict[str, Any]:
-    engagement = urllib.parse.quote(engagement_id, safe="")
-    query = urllib.parse.urlencode({"language": "en", "kind": "results", "view": "latest"})
-    with urllib.request.urlopen(
-        f"{base_url.rstrip('/')}/engagements/{engagement}/report?{query}", timeout=60
-    ) as response:
-        payload = json.load(response)
-    return dict(payload) if isinstance(payload, Mapping) else {}
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("engagement_id", nargs="?")
-    parser.add_argument("--base-url", default="http://127.0.0.1:18000")
-    parser.add_argument("--report-json", default="")
-    parser.add_argument("--output", default="")
-    args = parser.parse_args(argv)
-    if args.report_json:
-        report = json.loads(Path(args.report_json).read_text(encoding="utf-8"))
-    elif args.engagement_id:
-        report = _fetch_report(args.base_url, args.engagement_id)
-    else:
-        parser.error("engagement_id or --report-json is required")
-    result = score_report(report)
-    rendered = json.dumps(result, ensure_ascii=False, indent=2)
-    print(rendered)
-    if args.output:
-        output = Path(args.output)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(rendered + "\n", encoding="utf-8")
-    return 0 if result["core_recall"] >= 0.8 and result["surface_observation_misclassified"] == 0 else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

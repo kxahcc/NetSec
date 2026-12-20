@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sys
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,13 +26,15 @@ from agent.runtime.sustained_operation import (  # noqa: E402
     OperationStatus,
     SustainedOperationPolicy,
 )
-from netsec_control_plane.roe import RoECreateRequest, RoEStore  # noqa: E402
 from netsec_control_plane.runtime_v3_api_models import RuntimeV3RunRequest  # noqa: E402
 from netsec_control_plane.runtime_v3_bundle import RuntimeV3ExecutionBundle  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import RuntimeV3RunManager  # noqa: E402
 from netsec_control_plane.runtime_v3_live_policy import (  # noqa: E402
-    live_context_policy_for_engagement,
-    live_context_policy_from_roe,
+    live_context_policy_from_project,
+)
+from netsec_control_plane.runtime_v3_product_models import (  # noqa: E402
+    ProjectRiskMode,
+    ProjectScopeSnapshot,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
@@ -54,82 +55,56 @@ from tests.unit.live_context_h52_support import (  # noqa: E402
     _policy,
     _runtime,
 )
-def test_project_roe_and_risk_mode_map_to_frozen_live_policy(tmp_path: Path) -> None:
-    roe_store = RoEStore(tmp_path / "roe.json")
-    start = datetime.now(timezone.utc) + timedelta(minutes=1)
-    end = start + timedelta(hours=2)
-    created = roe_store.upsert(
-        "eng-live",
-        RoECreateRequest(
-            scope_roots=("app.example.test",),
-            denied_patterns=("https://app.example.test/admin",),
-            allowed_methods=("GET", "POST"),
-            destructive_max_score=3,
-            allow_authenticated=False,
-            time_window_start=start,
-            time_window_end=end,
-            notes="project RoE notes",
-        ),
-    )
-    scope = SimpleNamespace(
+def test_project_scope_and_risk_mode_map_to_frozen_live_policy() -> None:
+    def project(scope: ProjectScopeSnapshot) -> SimpleNamespace:
+        return SimpleNamespace(project_id=scope.project_id, scope_snapshot=scope)
+
+    manual_scope = ProjectScopeSnapshot(
         snapshot_id="scope-live-1",
+        project_id="proj-live",
+        title="Live assessment",
         allowed_roots=("app.example.test",),
         denied_patterns=("https://app.example.test/admin",),
-        risk_mode="manual_review",
-        time_window=None,
-        roe_notes="ignored when active RoE exists",
+        risk_mode=ProjectRiskMode.MANUAL_REVIEW,
+        roe_notes="project RoE notes",
     )
-    engagement = SimpleNamespace(
-        engagement_id="eng-live",
-        scope_snapshot=scope,
-    )
-    active_store = SimpleNamespace(get_engagement=lambda _id: engagement)
-    policy = live_context_policy_for_engagement(
-        "eng-live",
-        active_store=active_store,
-        roe_store=roe_store,
-    )
-    assert policy.policy_id == created.roe_id
-    assert policy.engagement_id == "eng-live"
+    policy = live_context_policy_from_project(project(manual_scope))
+    assert policy.policy_id == "scope-scope-live-1"
+    assert policy.project_id == "proj-live"
     assert policy.scope_targets == ("app.example.test", "*.app.example.test")
     assert policy.denied_patterns == ("https://app.example.test/admin",)
-    assert policy.allowed_http_methods == ("GET", "POST")
+    assert "POST" in policy.allowed_http_methods
     assert policy.mutation_mode is LiveMutationMode.APPROVAL_REQUIRED
-    assert policy.raw_execution_mode is LiveRawExecutionMode.APPROVAL_REQUIRED
-    assert policy.destructive_max_score == 3
-    assert policy.allow_authenticated is False
-    assert policy.time_window_start == start
-    assert policy.time_window_end == end
+    assert policy.raw_execution_mode is LiveRawExecutionMode.BLOCKED
+    assert policy.destructive_max_score == 4
+    assert policy.allow_authenticated is True
     assert policy.notes == "project RoE notes"
 
-    safe_scope = SimpleNamespace(
+    safe_scope = ProjectScopeSnapshot(
         snapshot_id="scope-safe",
+        project_id="proj-safe",
+        title="Safe assessment",
         allowed_roots=("https://safe.example.test",),
-        denied_patterns=(),
-        risk_mode="safe_mode",
-        time_window=None,
+        risk_mode=ProjectRiskMode.SAFE_MODE,
         roe_notes="safe fallback",
     )
-    safe = live_context_policy_from_roe(
-        SimpleNamespace(engagement_id="eng-safe", scope_snapshot=safe_scope)
-    )
+    safe = live_context_policy_from_project(project(safe_scope))
     assert safe.mutation_mode is LiveMutationMode.READ_ONLY
     assert safe.raw_execution_mode is LiveRawExecutionMode.BLOCKED
     assert safe.allowed_http_methods == ("GET", "HEAD", "OPTIONS")
     assert safe.destructive_max_score == 1
     assert safe.allow_authenticated is False
 
-    open_scope = SimpleNamespace(
+    open_scope = ProjectScopeSnapshot(
         snapshot_id="scope-open",
+        project_id="proj-open",
+        title="Open assessment",
         allowed_roots=("https://open.example.test",),
         denied_patterns=("https://open.example.test/danger",),
-        risk_mode="open_mode",
-        time_window=None,
+        risk_mode=ProjectRiskMode.OPEN_MODE,
         roe_notes="open fallback",
     )
-    opened = live_context_policy_from_roe(
-        SimpleNamespace(engagement_id="eng-open", scope_snapshot=open_scope)
-    )
+    opened = live_context_policy_from_project(project(open_scope))
     assert opened.mutation_mode is LiveMutationMode.AUTHORIZED
     assert opened.raw_execution_mode is LiveRawExecutionMode.BLOCKED
     assert opened.destructive_max_score == 4
@@ -245,7 +220,7 @@ def test_live_sustained_operation_golden_approval_cleanup_and_continuation(
         secret_provider=lambda: {},
     )
     request = RuntimeV3RunRequest(
-        engagement_id="eng-live",
+        project_id="project-live",
         objective="Perform a bounded live assessment and clean every change.",
         target=target,
         task_type="web",
@@ -400,11 +375,6 @@ def test_live_context_modules_stay_under_mechanical_boundaries() -> None:
         / "control_plane"
         / "netsec_control_plane"
         / "runtime_v3_live_policy.py": 180,
-        ROOT
-        / "services"
-        / "control_plane"
-        / "netsec_control_plane"
-        / "runtime_v3_engagement_scope.py": 100,
     }
     for path, limit in limits.items():
         lines = path.read_text(encoding="utf-8").splitlines()

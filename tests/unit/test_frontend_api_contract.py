@@ -5,17 +5,17 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web_intel"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skills"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 from netsec_control_plane import create_app  # noqa: E402
+from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
-def test_frontend_request_json_routes_exist_in_control_plane() -> None:
+def test_frontend_request_json_routes_exist_in_control_plane(tmp_path: Path) -> None:
     """Keep Web product controls tied to real FastAPI endpoints.
 
     The React app is allowed to hide advanced controls, but when a visible or
@@ -24,22 +24,20 @@ def test_frontend_request_json_routes_exist_in_control_plane() -> None:
     """
 
     frontend_routes = _frontend_request_json_routes(ROOT / "apps" / "web" / "src" / "api.ts")
-    server_routes = _server_routes()
+    server_routes = _server_routes(tmp_path)
 
     missing = sorted(route for route in frontend_routes if route not in server_routes)
 
     assert not missing, "Frontend API route(s) are not served by the control plane: " + ", ".join(missing)
     assert "/runtime-v3/runs/{id}" in server_routes
-    assert "/runtime-v3/engagements/{id}/runs" in server_routes
+    assert "/runtime-v3/projects/{id}" in server_routes
 
 
-def _server_routes() -> set[str]:
-    app = create_app()
+def _server_routes(tmp_path: Path) -> set[str]:
+    app = create_app(settings=runtime_v3_settings(tmp_path))
     routes: set[str] = set()
-    for route in app.routes:
-        path = getattr(route, "path", "")
-        if path:
-            routes.add(_normalize_route(path))
+    for path in app.openapi()["paths"]:
+        routes.add(_normalize_route(path))
     return routes
 
 

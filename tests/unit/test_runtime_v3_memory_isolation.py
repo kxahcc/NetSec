@@ -93,7 +93,6 @@ def _task(
         ),
         metadata={
             "project_id": project,
-            "engagement_id": project,
             "work_session_id": session,
             **(metadata or {}),
         },
@@ -233,7 +232,6 @@ def test_four_memory_layers_respect_scope_and_global_is_explicit() -> None:
             "metadata": {
                 **task_a.metadata,
                 "project_id": "project-b",
-                "engagement_id": "project-b",
             }
         }
     )
@@ -434,7 +432,6 @@ def test_project_promotion_requires_authority_evidence_and_same_project() -> Non
             "metadata": {
                 **task.metadata,
                 "project_id": "project-other",
-                "engagement_id": "project-other",
             }
         }
     )
@@ -921,7 +918,7 @@ def test_sqlite_memory_is_idempotent_audited_and_scrubs_legacy_rows(
         "INSERT INTO runtime_v3_memory VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             "memory-legacy-1",
-            "engagement-legacy",
+            "project-legacy",
             "tool",
             "https://target.test",
             "api_key=legacy-secret raw target text",
@@ -939,7 +936,7 @@ def test_sqlite_memory_is_idempotent_audited_and_scrubs_legacy_rows(
     assert audit and audit[0]["action"] == "deleted"
     assert audit[0]["reason"] == "legacy_schema_migrated"
     assert migrated.recall(
-        task=_task(project="engagement-legacy"),
+        task=_task(project="project-legacy"),
         run_id="legacy-new",
         step=0,
     ) == ()
@@ -1134,7 +1131,6 @@ def test_in_process_delegation_passes_only_shared_memory_to_child() -> None:
             target="https://target.test/app",
             metadata={
                 "project_id": "project-delegation",
-                "engagement_id": "project-delegation",
                 "work_session_id": "session-delegation",
             },
         ),

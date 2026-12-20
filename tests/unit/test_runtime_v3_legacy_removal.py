@@ -12,13 +12,17 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
-from netsec_control_plane import InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_control_plane import ServerSettings, create_app  # noqa: E402
 from netsec_control_plane.cli import build_parser  # noqa: E402
+from netsec_control_plane import runtime_v3_api_models  # noqa: E402
+from tests.unit.runtime_v3_control_plane_support import (  # noqa: E402
+    runtime_v3_settings,
+)
 
 
-def test_product_default_has_no_legacy_execution_settings() -> None:
+def test_product_defaults_expose_only_v3_execution_settings() -> None:
     settings = ServerSettings()
-    assert settings.agent_worker_mode == "disabled"
+    assert not hasattr(settings, "agent_worker_mode")
     assert not hasattr(settings, "allow_legacy_execution")
     cli = build_parser().parse_args([])
     assert not hasattr(cli, "allow_legacy_execution")
@@ -39,17 +43,23 @@ def test_removed_worker_cli_entrypoints_are_rejected(argv) -> None:
         build_parser().parse_args(argv)
 
 
-def test_legacy_graph_host_and_worker_routes_are_removed() -> None:
-    settings = ServerSettings(agent_worker_mode="disabled")
-    app = create_app(store=InMemoryControlPlaneStore(), settings=settings)
-    paths = {getattr(route, "path", "") for route in app.routes}
+def test_legacy_control_plane_routes_and_request_models_are_absent(
+    tmp_path: Path,
+) -> None:
+    settings = runtime_v3_settings(tmp_path)
+    app = create_app(settings=settings)
+    paths = set(app.openapi()["paths"])
 
-    assert not any(path.startswith("/engagements/") and "agent-framework" in path for path in paths)
-    assert not any(path.startswith("/engagements/") and "host-runs" in path for path in paths)
-    assert not any(path.startswith("/engagements/") and "agent-runtime" in path for path in paths)
-    assert not any(path.startswith("/engagements/") and "attack-chains" in path for path in paths)
-    assert not any(path.startswith("/engagements/") and "/actions" in path for path in paths)
-    assert "/action-requests/{action_request_id}:decide" not in paths
+    assert not any(path.startswith("/engagements") for path in paths)
+    assert not any(path.startswith("/missions") for path in paths)
+    assert "/runtime-v3/engagements/{engagement_id}/runs" not in paths
+    assert "/runtime-v3/projects/{project_id}" in paths
+    assert not hasattr(
+        runtime_v3_api_models,
+        "RuntimeV3EngagementRunCreateRequest",
+    )
+    client = TestClient(app)
+    assert client.get("/engagements/eng-1/agent-runtime?lightweight=true").status_code == 404
 
 
 @pytest.mark.parametrize("worker_mode", ("embedded", "external"))
@@ -70,9 +80,10 @@ def test_launch_script_has_no_legacy_worker_switch() -> None:
     assert "NETSEC_V2_AGENT_WORKER_EXECUTION_MODE" not in script
 
 
-def test_system_status_names_runtime_v3_as_the_only_execution_owner() -> None:
-    app = create_app(store=InMemoryControlPlaneStore())
-    client = TestClient(app)
+def test_system_status_names_runtime_v3_as_the_only_execution_owner(
+    tmp_path: Path,
+) -> None:
+    client = TestClient(create_app(settings=runtime_v3_settings(tmp_path)))
     payload = client.get("/system/status?refresh=true").json()
     execution = payload["runtime"]["agent_execution"]
     assert execution["primary_runtime"] == "runtime_v3_agent_kernel"
@@ -80,8 +91,11 @@ def test_system_status_names_runtime_v3_as_the_only_execution_owner() -> None:
     assert execution["worker_pool_role"] == "retired"
     assert payload["runtime"]["runtime_v3"]["status"] == "active"
     assert "legacy_compatibility" not in payload["runtime"]
-    app = create_app(store=InMemoryControlPlaneStore())
-    health = TestClient(app).get("/health").json()
-    assert "runtime_v3" in health["capabilities"]
+
+    health = client.get("/health").json()
+    assert {"runtime_v3", "projects", "work_sessions", "agent_runs"} <= set(
+        health["capabilities"]
+    )
     assert "agent_runtime" not in health["capabilities"]
     assert "langgraph_checkpoint_resume_fork" not in health["capabilities"]
+    assert "agent_worker_mode" not in health

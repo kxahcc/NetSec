@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import sys
 from collections.abc import Iterator
@@ -22,6 +21,7 @@ from netsec_control_plane.model_config import (  # noqa: E402
     model_defaults_from_env,
     resolve_model_provider_status,
 )
+from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
 @contextmanager
@@ -37,11 +37,11 @@ def workspace_temp_dir(prefix: str) -> Iterator[Path]:
 def test_model_defaults_can_be_loaded_from_environment_without_exposing_secret() -> None:
     defaults = model_defaults_from_env(
         {
-            "NETSEC_V2_LLM_PROVIDER": "ollama",
-            "NETSEC_V2_LLM_BACKEND": "litellm",
-            "NETSEC_V2_LLM_MODEL": "llama3.1",
-            "NETSEC_V2_LLM_BASE_URL": "http://127.0.0.1:11434",
-            "NETSEC_V2_LLM_AUTH_ENV": "OLLAMA_API_KEY",
+            "NETSEC_LLM_PROVIDER": "ollama",
+            "NETSEC_LLM_BACKEND": "litellm",
+            "NETSEC_LLM_MODEL": "llama3.1",
+            "NETSEC_LLM_BASE_URL": "http://127.0.0.1:11434",
+            "NETSEC_LLM_AUTH_ENV": "OLLAMA_API_KEY",
         }
     )
     status = resolve_model_provider_status(defaults, environ={})
@@ -204,11 +204,9 @@ def test_model_window_bounded_role_budget_scales_with_model_window() -> None:
 def test_explicit_role_budgets_are_never_silently_raised() -> None:
     """Regression: ``max(configured, derived)`` used to replace every value.
 
-    All eight roles resolved to 256 tool calls and a >=1.31M per-claim token
-    budget while Settings kept displaying 16/24/32/48/160/256 and 250k-1.5M.
-    The persistent run-agent ceiling is 3x the per-claim value, so the same
-    silent override inflated it by the same factor -- the guard against long
-    runaway runs was weaker than the configuration claimed.
+    Runtime V3 has one high-capability execution budget for main/domain roles
+    and a narrower verification budget for judge/verifier roles. The model
+    window must cap context without rewriting those explicit role budgets.
     """
 
     from netsec_control_plane.model_config import (
@@ -225,16 +223,7 @@ def test_explicit_role_budgets_are_never_silently_raised() -> None:
         auth_env="DEEPSEEK_API_KEY",
     )
     environ = {"DEEPSEEK_API_KEY": "secret"}
-    roles = (
-        "supervisor",
-        "web_asset_intelligence",
-        "host_pentest",
-        "knowledge",
-        "skill_distiller",
-        "skill_reviewer",
-        "evidence_judge",
-        "report_writer",
-    )
+    roles = ("main_agent", "evidence_judge", "objective_verifier", "web_security_analyst")
 
     effective_tool_caps: set[int | None] = set()
     for role in roles:
@@ -279,15 +268,15 @@ def test_role_provider_status_budget_follows_model_window() -> None:
             base_url="https://api.deepseek.com",
             auth_env="DEEPSEEK_API_KEY",
         ),
-        default_role_profile("web_asset_intelligence"),
+        default_role_profile("web_security_analyst"),
         environ={"DEEPSEEK_API_KEY": "secret"},
     )
 
     assert status.context_window_tokens == 131072
-    assert status.max_context_tokens == 98304  # the explicit Stage 1 cap, under the window
-    assert status.max_output_tokens == 8192
-    assert status.per_run_token_budget == 700000
-    assert status.max_tool_calls == 160
+    assert status.max_context_tokens == 117964
+    assert status.max_output_tokens == 12288
+    assert status.per_run_token_budget == 1_500_000
+    assert status.max_tool_calls == 256
 
 
 def test_deepseek_flash_opens_host_context_to_one_million() -> None:
@@ -304,7 +293,7 @@ def test_deepseek_flash_opens_host_context_to_one_million() -> None:
             base_url="https://api.deepseek.com",
             auth_env="DEEPSEEK_API_KEY",
         ),
-        default_role_profile("host_pentest"),
+        default_role_profile("main_agent"),
         environ={"DEEPSEEK_API_KEY": "secret"},
     )
 
@@ -320,14 +309,14 @@ def test_evidence_judge_has_reasoning_output_headroom() -> None:
     profile = default_role_profile("evidence_judge")
     assert profile.max_output_tokens >= 16_384
     assert profile.reasoning_effort == "low"
-    assert default_role_profile("report_writer").reasoning_effort == "high"
-    assert default_role_profile("report_writer").max_output_tokens >= 16384
+    verifier = default_role_profile("objective_verifier")
+    assert verifier.max_output_tokens >= 8192
 
 
-def test_host_pentest_keeps_room_for_multichannel_verdict_contracts() -> None:
+def test_domain_role_keeps_room_for_structured_verdicts() -> None:
     from netsec_control_plane.model_config import default_role_profile
 
-    profile = default_role_profile("host_pentest")
+    profile = default_role_profile("web_security_analyst")
 
     assert profile.max_output_tokens >= 12288
 
@@ -380,17 +369,17 @@ def test_model_provider_tenant_override_is_isolated(tmp_path) -> None:
         global_cfg = root / "global.json"
         global_sec = root / "global.env"
         global_cfg.write_text(json.dumps({
-            "schema_version": "netsec-v2-model-provider/1",
+            "schema_version": "netsec.runtime_v3_model_provider/1",
             "provider": "deepseek_official",
             "backend": "auto",
-            "model": "deepseek-v4-pro",
+            "model": "deepseek-flash",
             "base_url": "https://api.deepseek.com",
             "api_path": "/chat/completions",
             "auth_env": "DEEPSEEK_API_KEY",
             "role_profiles": {},
             "updated_by": "system",
         }, ensure_ascii=False), encoding="utf-8")
-        defaults = ModelProviderDefaults(provider="deepseek_official", backend="auto", model="deepseek-v4-pro", base_url="https://api.deepseek.com", api_path="/chat/completions", auth_env="DEEPSEEK_API_KEY")
+        defaults = ModelProviderDefaults(provider="deepseek_official", backend="auto", model="deepseek-flash", base_url="https://api.deepseek.com", api_path="/chat/completions", auth_env="DEEPSEEK_API_KEY")
 
         store = LocalModelConfigStore(defaults, config_path=global_cfg, secret_path=global_sec)
         status_global = store.get_status()
@@ -449,7 +438,7 @@ def test_put_model_provider_partial_body_preserves_base_url() -> None:
     """
     from fastapi.testclient import TestClient
 
-    from netsec_control_plane import InMemoryControlPlaneStore, create_app
+    from netsec_control_plane import create_app
 
     with workspace_temp_dir("model-partial-put") as temp_dir:
         model_store = LocalModelConfigStore(
@@ -469,7 +458,10 @@ def test_put_model_provider_partial_body_preserves_base_url() -> None:
             )
         )
         client = TestClient(
-            create_app(store=InMemoryControlPlaneStore(), model_config_store=model_store)
+            create_app(
+                settings=runtime_v3_settings(temp_dir),
+                model_config_store=model_store,
+            )
         )
         response = client.put(
             "/model-provider",
@@ -487,19 +479,16 @@ def test_put_model_provider_partial_body_preserves_base_url() -> None:
         client.close()
 
 
-def test_write_secret_mirrors_to_dotenv_when_encrypted_store_active() -> None:
-    """The Agent worker loads the key from the plaintext dotenv, so a key saved
-    into the encrypted store must also be mirrored to that dotenv.  Otherwise
-    the encrypted store and the worker diverge and the worker keeps sending a
-    stale key (the H17 401 root cause)."""
+def test_write_secret_uses_the_encrypted_store_without_a_plaintext_mirror() -> None:
     from netsec_control_plane.secret_store import SecretStore
 
-    with workspace_temp_dir("model-secret-mirror") as temp_dir:
+    with workspace_temp_dir("model-secret-single-store") as temp_dir:
         secret_store = SecretStore(temp_dir / "encrypted-secrets")
+        secret_path = temp_dir / "secrets" / "model-provider.env"
         store = LocalModelConfigStore(
             ModelProviderDefaults(),
             config_path=temp_dir / "config" / "model-provider.json",
-            secret_path=temp_dir / "secrets" / "model-provider.env",
+            secret_path=secret_path,
             secret_store=secret_store,
             environ={},
         )
@@ -512,41 +501,14 @@ def test_write_secret_mirrors_to_dotenv_when_encrypted_store_active() -> None:
                 actor_id="operator",
             )
         )
-        # Encrypted store holds the new key.
         assert secret_store.get_secret("MODEL_API_KEY") == "sk-new-secret-key"
-        # The dotenv mirror is also updated so the worker sees the same key.
-        from netsec_control_plane.model_config import _parse_dotenv
+        assert store.secret_environment()["MODEL_API_KEY"] == "sk-new-secret-key"
+        assert not secret_path.exists()
 
-        dotenv = _parse_dotenv((temp_dir / "secrets" / "model-provider.env").read_text(encoding="utf-8"))
-        assert dotenv.get("MODEL_API_KEY") == "sk-new-secret-key"
-
-
-def test_secret_environment_uses_newer_dotenv_when_vault_is_stale() -> None:
-    """A manual or legacy dotenv update must not be shadowed by an older vault.
-
-    The inverse generation order must still let the encrypted store win, so a
-    successful API write can never be overwritten by a stale mirror.
-    """
-    from netsec_control_plane.secret_store import SecretStore
-
-    with workspace_temp_dir("model-secret-generation") as temp_dir:
-        secret_store = SecretStore(temp_dir / "encrypted-secrets")
-        secret_path = temp_dir / "secrets" / "model-provider.env"
-        store = LocalModelConfigStore(
-            ModelProviderDefaults(),
-            config_path=temp_dir / "config" / "model-provider.json",
-            secret_path=secret_path,
-            secret_store=secret_store,
-            environ={},
+        store.update(
+            ModelProviderUpdate(
+                clear_api_key=True,
+                actor_id="operator",
+            )
         )
-
-        secret_store.set_secret("MODEL_API_KEY", "sk-old-vault")
-        secret_path.parent.mkdir(parents=True, exist_ok=True)
-        secret_path.write_text("MODEL_API_KEY=sk-new-dotenv\n", encoding="utf-8")
-        os.utime(secret_path, (2_000_000_000, 2_000_000_000))
-        assert store.secret_environment()["MODEL_API_KEY"] == "sk-new-dotenv"
-
-        secret_path.write_text("MODEL_API_KEY=sk-stale-dotenv\n", encoding="utf-8")
-        os.utime(secret_path, (1, 1))
-        secret_store.set_secret("MODEL_API_KEY", "sk-new-vault")
-        assert store.secret_environment()["MODEL_API_KEY"] == "sk-new-vault"
+        assert "MODEL_API_KEY" not in secret_store.list_names()

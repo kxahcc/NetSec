@@ -142,13 +142,9 @@ class MemoryScopeContext:
 
 def memory_scope_context(task: TaskSpec, run_id: str) -> MemoryScopeContext:
     metadata = task.metadata
-    project_id = _clean_id(
-        metadata.get("project_id") or metadata.get("engagement_id")
-    )
+    project_id = _clean_id(metadata.get("project_id"))
     explicit_session = _clean_id(
         metadata.get("work_session_id")
-        or metadata.get("control_plane_conversation_id")
-        or metadata.get("conversation_id")
         or metadata.get("sustained_operation_id")
         or metadata.get("operation_id")
     )

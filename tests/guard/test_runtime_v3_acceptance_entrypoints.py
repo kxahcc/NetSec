@@ -59,7 +59,10 @@ def test_operator_harnesses_use_runtime_v3_routes() -> None:
         encoding="utf-8"
     )
 
-    assert "/runtime-v3/engagements/" in benchmark
+    assert '"/runtime-v3/projects"' in benchmark
+    assert "/runtime-v3/projects/{project_id}/work-sessions" in benchmark
+    assert "/runtime-v3/work-sessions/{work_session_id}/runs" in benchmark
+    assert '"/engagements' not in benchmark
     assert "/runtime-v3/runs/" in benchmark
     assert "/runtime-v3/runs" in preflight
     assert "/runtime-v3/runs" in watcher

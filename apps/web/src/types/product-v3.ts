@@ -37,7 +37,6 @@ export interface ProductResourceOptions {
 export interface ProductConfigSnapshot {
   schema_version: string;
   project_id: string;
-  engagement_id: string;
   config_snapshot_id: string;
   version: number;
   scope_snapshot: ScopeSnapshotSummary;
@@ -53,7 +52,6 @@ export interface ProductConfigSnapshot {
 export interface ProductView {
   schema_version: string;
   project_id: string;
-  engagement_id: string;
   title: string;
   owner_user_id: string | null;
   created_at: string;

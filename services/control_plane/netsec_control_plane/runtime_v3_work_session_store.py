@@ -502,11 +502,7 @@ class WorkSessionStoreMixin:
         links: list[WorkSessionRunLink] = []
         for row in runtime_store.scan_runs():
             task = runtime_store.task(str(row["run_id"]))
-            project_id = str(
-                task.metadata.get("project_id")
-                or task.metadata.get("engagement_id")
-                or ""
-            )
+            project_id = str(task.metadata.get("project_id") or "")
             session_id = str(task.metadata.get("work_session_id") or "")
             if not project_id or not session_id:
                 continue

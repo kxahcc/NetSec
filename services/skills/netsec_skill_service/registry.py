@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from .models import NetSecSkill, SkillKind, SkillStatus
+from .models import NetSecSkill, SkillKind, SkillStatus, SKILL_SCHEMA_VERSION
 
 
 STANDARD_SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
@@ -1071,7 +1071,7 @@ def _normalize_frontmatter(frontmatter: dict[str, Any]) -> dict[str, Any]:
         normalized.pop("description", None)
     if "allowed-tools" in normalized and "allowed_tools" not in normalized:
         normalized["allowed_tools"] = normalized.pop("allowed-tools")
-    normalized.setdefault("schema_version", "v2.skill/1")
+    normalized.setdefault("schema_version", SKILL_SCHEMA_VERSION)
     normalized.setdefault("version", "1.0.0" if common_skill else "0.1.0")
     raw_tags = normalized.get("tags", ())
     normalized_tags = (

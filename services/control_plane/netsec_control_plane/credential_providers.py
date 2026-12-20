@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Mapping, Sequence
 
 from .mcp_secrets import configured_secret_names
@@ -260,87 +259,6 @@ def provider_rows(
                 "required_keys": list(provider.required_keys),
                 "state": state,
                 "configured": all(key in present for key in provider.keys),
-            }
-        )
-    return tuple(rows)
-
-
-def _local_tool_defaults() -> dict[str, dict[str, object]]:
-    """Read the local tool defaults from the runtime config (single source).
-
-    ZAP, Metasploit and Burp ship with working local defaults (`netsec-pass` for
-    the loopback-only Metasploit RPC, a local ZAP key), so their state starts at
-    "ready with the default" rather than "key missing" - and an operator only
-    touches them to override.  Those defaults are read-only, so the operator's
-    own choices (enable Burp, point ZAP at another port) come from
-    ``runtime/config/integrations.json`` and are merged on top.
-    """
-
-    try:
-        import yaml  # local import keeps module import cheap for callers that never need it
-
-        repo_root = Path(__file__).resolve().parents[3]
-        document = yaml.safe_load((repo_root / "configs" / "shared" / "runtime.defaults.yaml").read_text(encoding="utf-8")) or {}
-    except Exception:  # noqa: BLE001 - defaults are best-effort context
-        return {}
-    tools = document.get("integrations") if isinstance(document, dict) else {}
-    merged: dict[str, dict[str, object]] = (
-        {str(key): dict(value) for key, value in tools.items() if isinstance(value, dict)}
-        if isinstance(tools, dict)
-        else {}
-    )
-    try:
-        from .local_integrations import load_overrides
-
-        for integration_id, values in load_overrides().items():
-            merged[integration_id] = {**merged.get(integration_id, {}), **values}
-    except Exception:  # noqa: BLE001 - an unreadable override falls back to the defaults
-        pass
-    return merged
-
-
-def local_tool_rows(*, configured: Sequence[str] | None = None) -> tuple[dict[str, object], ...]:
-    """Local tools (ZAP / Metasploit / Burp) as provider rows with their defaults."""
-
-    present = set(configured) if configured is not None else _configured()
-    defaults = _local_tool_defaults()
-    specs = (
-        ("metasploit", "Metasploit RPC", "本地 RPC 服务（本机回环）", "MSF_RPC_PASS", "password"),
-        ("zap", "ZAP", "本地 ZAP 代理/扫描守护进程", "NETSEC_ZAP_API_KEY", "api_key"),
-        ("burp", "Burp", "本地 Burp REST 接口", "NETSEC_BURP_API_KEY", "api_key"),
-    )
-    rows: list[dict[str, object]] = []
-    for tool_id, label, purpose, env_name, default_field in specs:
-        config = defaults.get(tool_id) if isinstance(defaults, dict) else None
-        config = config if isinstance(config, dict) else {}
-        enabled = bool(config.get("enabled", tool_id != "burp"))
-        default_secret = str(config.get(default_field) or "").strip()
-        address = str(config.get("base_url") or f"{config.get('host', '127.0.0.1')}:{config.get('port', '')}")
-        has_secret = env_name in present or bool(default_secret)
-        state = "disabled" if not enabled else ("ready" if has_secret else "blocked")
-        # Make the state actionable in one sentence: what to do to make it work.
-        if not enabled:
-            hint = f"；当前未启用：在本页打开开关并填入 {env_name} 后即可调用"
-        elif not has_secret and not default_secret:
-            hint = f"；已启用但缺少 {env_name}，填入后即可调用"
-        elif default_secret and env_name not in present:
-            hint = f"；本地默认凭据已就绪（可通过 {env_name} 覆盖）"
-        else:
-            hint = ""
-        rows.append(
-            {
-                "provider_id": f"local:{tool_id}",
-                "label": label,
-                "purpose": f"{purpose}；地址 {address}{hint}",
-                "source_url": "",
-                "keys": [{"name": env_name, "configured": has_secret, "required": not default_secret}],
-                "required_keys": [] if default_secret else [env_name],
-                "state": state,
-                "configured": has_secret,
-                "local": True,
-                "enabled": enabled,
-                "address": address,
-                "editable": True,
             }
         )
     return tuple(rows)

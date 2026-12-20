@@ -9,11 +9,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "execution"))
 
-from netsec_control_plane.runtime_v3_environment import (  # noqa: E402
-    load_execution_environment,
-    load_runtime_v3_defaults,
-)
+from netsec_control_plane.runtime_v3_defaults import load_runtime_v3_defaults  # noqa: E402
+from netsec_execution_service import load_execution_environment  # noqa: E402
 from netsec_control_plane.server import ServerSettings  # noqa: E402
 from netsec_runtime_v3_contracts import ExecutionEnvironmentKind  # noqa: E402
 

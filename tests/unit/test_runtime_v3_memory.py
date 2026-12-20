@@ -44,7 +44,7 @@ def _task(*, mode: str = "read_write") -> TaskSpec:
             memory_policy=MemoryProfilePolicy(mode=mode, max_records=8),
         ),
         metadata={
-            "engagement_id": "engagement-memory",
+            "project_id": "project-memory",
             "work_session_id": "session-memory",
         },
     )

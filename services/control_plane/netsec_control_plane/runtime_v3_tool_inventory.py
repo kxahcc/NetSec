@@ -1,0 +1,165 @@
+"""Project the installed Runtime V3 capability catalog into the Settings view."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def build_platform_tool_inventory(
+    *,
+    catalog_provider: Any,
+    mcp_config_store: Any | None = None,
+) -> dict[str, Any]:
+    """Return a read-only inventory of installed V3 capabilities and MCP tools."""
+
+    catalog = catalog_provider()
+    items: list[dict[str, Any]] = []
+    seen_capabilities: set[str] = set()
+    for pack in getattr(catalog, "capability_packs", ()) or ():
+        pack_id = str(getattr(pack, "pack_id", "") or "")
+        for capability in getattr(pack, "capabilities", ()) or ():
+            capability_id = str(getattr(capability, "capability_id", "") or "")
+            if not capability_id or capability_id in seen_capabilities:
+                continue
+            seen_capabilities.add(capability_id)
+            domains = tuple(getattr(capability, "domains", ()) or ())
+            layer = (
+                "agent_builtin"
+                if capability_id.startswith(("shell.", "python.", "web.browser."))
+                else "native_adapter"
+            )
+            description = str(getattr(capability, "description", "") or "")
+            items.append(
+                {
+                    "item_id": capability_id,
+                    "title": capability_id,
+                    "layer": layer,
+                    "source": pack_id,
+                    "category": domains[0] if domains else "capability",
+                    "binary": "",
+                    "availability": "available",
+                    "enabled": True,
+                    "registered": True,
+                    "callable": True,
+                    "visible_to_llm": True,
+                    "resolved_path": None,
+                    "tool_ids": [capability_id],
+                    "phases": [],
+                    "risk_level": str(getattr(capability, "risk", "") or ""),
+                    "notes": description,
+                    "repair_hint": None,
+                    "external_mcp_server_id": None,
+                    "credential_mode": "",
+                    "missing_credentials": [],
+                }
+            )
+
+    external_servers = 0
+    external_callable = 0
+    response = getattr(mcp_config_store, "response", lambda: None)() if mcp_config_store else None
+    connectors = tuple(getattr(response, "connectors", ()) or ()) if response else ()
+    connector_by_id = {
+        str(getattr(connector, "server_id", "") or ""): connector
+        for connector in connectors
+    }
+    for server_id, connector in connector_by_id.items():
+        enabled = bool(getattr(connector, "enabled", False))
+        approved = str(getattr(connector, "approval_status", "")).casefold() == "approved"
+        configured = str(getattr(connector, "availability", "")) == "configured"
+        callable_now = enabled and approved and configured
+        external_servers += 1
+        external_callable += int(callable_now)
+        items.append(
+            {
+                "item_id": f"mcp.server.{server_id}",
+                "title": server_id,
+                "layer": "external_mcp",
+                "source": "runtime/config/mcp-connectors.yaml",
+                "category": "mcp",
+                "binary": "",
+                "availability": (
+                    "available"
+                    if callable_now
+                    else "pending_approval"
+                    if enabled and not approved
+                    else "disabled"
+                ),
+                "enabled": enabled,
+                "registered": True,
+                "callable": callable_now,
+                "visible_to_llm": callable_now,
+                "resolved_path": None,
+                "tool_ids": [],
+                "phases": [],
+                "risk_level": str(getattr(connector, "risk_level", "") or ""),
+                "notes": str(getattr(connector, "notes", "") or ""),
+                "repair_hint": None,
+                "external_mcp_server_id": server_id,
+                "credential_mode": "",
+                "missing_credentials": [],
+            }
+        )
+
+    external_total = 0
+    for schema in getattr(response, "tool_schemas", ()) if response else ():
+        server_id = str(getattr(schema, "server_id", "") or "")
+        tool_name = str(getattr(schema, "tool_name", "") or "")
+        if not server_id or not tool_name:
+            continue
+        connector = connector_by_id.get(server_id)
+        enabled = bool(getattr(connector, "enabled", False)) if connector else False
+        approved = (
+            str(getattr(connector, "approval_status", "")).casefold() == "approved"
+            if connector
+            else False
+        )
+        callable_now = enabled and approved
+        external_total += 1
+        external_callable += int(callable_now)
+        items.append(
+            {
+                "item_id": f"mcp.tool.{server_id}.{tool_name}",
+                "title": str(getattr(schema, "title", "") or tool_name),
+                "layer": "external_mcp",
+                "source": server_id,
+                "category": "mcp",
+                "binary": "",
+                "availability": "available" if callable_now else "disabled",
+                "enabled": enabled,
+                "registered": True,
+                "callable": callable_now,
+                "visible_to_llm": callable_now,
+                "resolved_path": None,
+                "tool_ids": [f"mcp.{server_id}.{tool_name}"],
+                "phases": [],
+                "risk_level": "",
+                "notes": str(getattr(schema, "description", "") or ""),
+                "repair_hint": None,
+                "external_mcp_server_id": server_id,
+                "credential_mode": "",
+                "missing_credentials": [],
+            }
+        )
+
+    builtins = [item for item in items if item["layer"] == "agent_builtin"]
+    adapters = [item for item in items if item["layer"] == "native_adapter"]
+    return {
+        "schema_version": "netsec.platform_tool_inventory/2",
+        "registry_path": "configs/runtime-v3/defaults.yaml",
+        "mcp_catalog_path": "runtime/config/mcp-connectors.yaml",
+        "mcp_runtime_store_path": "runtime/config/mcp-connectors.yaml",
+        "discovery_strategy": "runtime_v3_capability_catalog",
+        "items": items,
+        "warnings": [],
+        "metrics": {
+            "builtin_total": len(builtins),
+            "builtin_callable": len(builtins),
+            "adapter_total": len(adapters),
+            "adapter_callable": len(adapters),
+            "external_mcp_total": external_total,
+            "external_mcp_callable": external_callable,
+            "external_mcp_server_count": external_servers,
+            "missing_count": 0,
+        },
+    }
+

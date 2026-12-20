@@ -78,7 +78,7 @@ Start it with:
   bash deploy/scripts/kali/start-control-plane.sh
 
 For restart-recovery validation:
-  The default Web-managed SQLite store is runtime/state/netsec-control-plane.sqlite3.
+  The default Runtime V3 SQLite store is runtime/state/netsec-runtime-v3.sqlite3.
   Stop and restart the same command, then resume the task from /app/.
 
 For the production-shaped Knowledge stack:
@@ -94,8 +94,9 @@ After the control plane is running:
 Open on the Kali VM:
   http://${HOST}:${PORT}/app/
 
-After creating an engagement, inspect read-only deployment readiness with:
-  curl http://${HOST}:${PORT}/engagements/<engagement_id>/readiness
+After startup, inspect the Runtime V3 service status with:
+  curl http://${HOST}:${PORT}/health
+  curl http://${HOST}:${PORT}/system/status
 
 For machine-readable Kali Tool Runtime readiness:
   bash deploy/scripts/kali/check-tooling.sh --json

@@ -33,7 +33,7 @@ class RuntimeV3WorkSessionRuntimeMixin:
             and request.project_id != session.project_id
         ):
             raise ValueError("work session belongs to a different project")
-        _engagement, config = self.ensure_project(project_id)
+        _project, config = self.ensure_project(project_id)
         contract = session.delivery_contract
         self._validate_delivery_contract(contract, project_config=config)
         session_meta = dict(session.metadata or {})
@@ -132,7 +132,7 @@ class RuntimeV3WorkSessionRuntimeMixin:
             ),
         }
         launched = self._start_run(
-            engagement_id=project_id,
+            project_id=project_id,
             objective=objective,
             target=versioned_value(
                 "target",
@@ -186,11 +186,8 @@ class RuntimeV3WorkSessionRuntimeMixin:
                 contract.continuity_mode if contract is not None else "",
             )
             or "single_run",
-            mission_id="",
-            conversation_id="",
             actor_id=request.actor_id,
             title=request.title.strip() or session.title or objective[:120],
-            asset_ids=request.asset_ids,
             metadata=metadata,
             work_session_id=work_session_id,
             work_session_version=session.current_version,
@@ -207,7 +204,7 @@ class RuntimeV3WorkSessionRuntimeMixin:
             config_snapshot_id=str(launched["config_snapshot_id"]),
             run_id=str(launched["run_id"]),
             operation_id=str(launched.get("operation_id") or ""),
-            task_id=str(launched["task_id"]),
+            task_id=str(launched.get("task_id") or ""),
             capability_packs=tuple(launched.get("capability_packs") or ()),
             environment_profile=str(launched.get("environment_profile") or ""),
         )

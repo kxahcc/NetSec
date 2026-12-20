@@ -25,7 +25,7 @@ export interface AuthStatus {
 const ACCESS_KEY = "netsec.access_token";
 const REFRESH_KEY = "netsec.refresh_token";
 const USER_KEY = "netsec.auth_user";
-const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
+const API_BASE_STORAGE_KEY = "netsec.v3.apiBase";
 const CONTROL_PLANE_DEFAULT_PORT = 8000;
 
 export function apiUrl(path: string): string {

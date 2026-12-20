@@ -561,7 +561,6 @@ def test_child_agent_instance_inherits_project_and_work_session_scope() -> None:
         update={
             "metadata": {
                 "project_id": "project-memory",
-                "engagement_id": "project-memory",
                 "work_session_id": "session-memory",
                 "work_session_version": 3,
                 "config_snapshot_id": "projcfg-parent",
@@ -601,7 +600,6 @@ def test_child_agent_instance_inherits_project_and_work_session_scope() -> None:
 
     assert resolved.task.agent_instance_id != parent.agent_instance_id
     assert resolved.task.metadata["project_id"] == "project-memory"
-    assert resolved.task.metadata["engagement_id"] == "project-memory"
     assert resolved.task.metadata["work_session_id"] == "session-memory"
     assert resolved.task.metadata["work_session_version"] == 3
     assert resolved.task.metadata["config_snapshot_id"] == "projcfg-parent"

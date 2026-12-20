@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from agent.llm.stream_guard import bounded_stream
+from agent.providers.llm.stream_guard import bounded_stream
 
 
 def test_bounded_stream_finishes_in_time():
@@ -21,8 +21,8 @@ def test_bounded_stream_raises_when_stalled():
             pass
 
 def test_provider_modules_bind_bounded_stream() -> None:
-    import agent.llm.litellm_provider as lp
-    import agent.llm.openai_compatible as oc
+    import agent.providers.llm.litellm_provider as lp
+    import agent.providers.llm.openai_compatible as oc
 
     assert callable(getattr(oc, "bounded_stream", None))
     assert callable(getattr(lp, "bounded_stream", None))

@@ -202,7 +202,7 @@ def _task(*, judge_model: str = "deepseek-flash") -> TaskSpec:
             cleanup_required=True,
         ),
         metadata={
-            "engagement_id": "eng-acceptance",
+            "project_id": "eng-acceptance",
             "model_bindings": {
                 "planner": {
                     "provider": "deepseek_official",
@@ -314,7 +314,7 @@ def _evaluate(
         task=_task() if task is None else task,
         health=docs["health"],
         manifest=docs["manifest"],
-        engagement_id="eng-acceptance",
+        project_id="eng-acceptance",
         active_leases=active_leases,
         required_model=required_model,
         expected_commit="a" * 40,

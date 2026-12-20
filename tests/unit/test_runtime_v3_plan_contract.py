@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = ROOT / "最终改进方案.md"
-V3_CORE = ROOT / "services" / "control_plane" / "netsec_agent_framework" / "runtime_v3"
+V3_CORE = ROOT / "agent"
 V3_CONTRACTS = ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts"
 PHASE1_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "12-phase-1-agent-kernel.md"
 PHASE2_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "13-phase-2-tool-runtime.md"
@@ -233,12 +233,28 @@ def test_phase8_and_architecture_map_use_scoped_release_evidence() -> None:
     assert "runtime_v3_model_runtime.py" in architecture
     assert "runtime_v3_verification.py" in architecture
     assert "runtime_v3_bundle.py" in architecture
-    assert "runtime_v3_environment.py" in architecture
-    assert "runtime_v3_reconciliation.py" in architecture
-    assert "runtime_v3/memory.py" in architecture
+    assert "runtime_v3_defaults.py" in architecture
+    assert "services/execution/.../profiles.py" in architecture
+    assert "services/execution/.../adapters.py" in architecture
+    assert "agent/harness/memory.py" in architecture
+    assert "mcp_tool_call.py" in architecture
     assert "Provider adaptation" in architecture
     assert "Phase 8 blocking" in architecture
     assert "21-runtime-architecture-map.md" in index
+
+    for relative in (
+        "agent/kernel/kernel.py",
+        "agent/harness/context.py",
+        "agent/harness/memory.py",
+        "agent/runtime/event_store.py",
+        "agent/providers/providers.py",
+        "agent/tools/tool_runtime.py",
+        "agent/verification/viewmodel.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_defaults.py",
+        "services/execution/netsec_execution_service/profiles.py",
+        "services/execution/netsec_execution_service/adapters.py",
+    ):
+        assert (ROOT / relative).is_file(), relative
 
 
 def test_product_blueprint_is_the_supported_overall_product_baseline() -> None:

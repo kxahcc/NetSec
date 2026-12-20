@@ -17,7 +17,6 @@ import type {
   RoleModelProviderStatus,
   RuntimeV3ModelRoleDefinition,
   SystemStatus,
-  ToolAvailability,
 } from "../../types";
 
 export type L10n = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -108,7 +107,6 @@ export type SettingsPageProps = {
   knowledgeCatalog: KnowledgeCatalogEntry[];
   knowledgeHits: KnowledgeSearchHit[];
   knowledgeIndexRuns: KnowledgeIndexRunRecord[];
-  webTools: ToolAvailability[];
   runAction: RunAction;
   refreshGlobal: () => Promise<unknown> | unknown;
   saveModelProvider: () => Promise<unknown> | unknown;

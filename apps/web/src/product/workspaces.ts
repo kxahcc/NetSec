@@ -116,6 +116,9 @@ export const PRODUCT_WORKSPACES: ProductWorkspace[] = [
 
 export const WORKSPACE_PATH_BY_ID = new Map(PRODUCT_WORKSPACES.map((workspace) => [workspace.id, workspace.path]));
 export const WORKSPACE_ID_BY_PATH = new Map(PRODUCT_WORKSPACES.map((workspace) => [workspace.path, workspace.id]));
+export const WORKSPACE_META = Object.fromEntries(
+  PRODUCT_WORKSPACES.map((workspace) => [workspace.id, workspace]),
+) as Record<WorkspaceId, ProductWorkspace>;
 
 const RUNTIME_V3_PRODUCT_WORKSPACES: ReadonlySet<WorkspaceId> = new Set([
   "agent_chat",

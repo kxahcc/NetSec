@@ -11,8 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
-from netsec_control_plane import InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
-from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
+from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.model_config import (  # noqa: E402
     LocalModelConfigStore,
     ModelProviderDefaults,
@@ -25,6 +24,7 @@ from netsec_control_plane.runtime_v3_product_store import (  # noqa: E402
     RuntimeV3ProductStore,
 )
 from netsec_runtime_v3_contracts import TaskSpec  # noqa: E402
+from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
 def _client(
@@ -42,20 +42,13 @@ def _client(
         secret_path=tmp_path / "secrets" / "model-provider.env",
         environ={},
     )
-    settings = ServerSettings(
-        agent_worker_mode="disabled",
+    settings = runtime_v3_settings(
+        tmp_path,
         auth_enabled=auth_enabled,
         allow_self_registration=allow_self_registration,
-        runtime_v3_database_path=str(tmp_path / "runtime-v3.sqlite3"),
-        runtime_v3_memory_enabled=False,
-        runtime_v3_artifact_directory=str(tmp_path / "artifacts"),
-        runtime_v3_workspace_directory=str(tmp_path / "workspaces"),
-        runtime_v3_package_directory=str(tmp_path / "packages"),
-        runtime_v3_auto_recover=False,
     )
     return TestClient(
         create_app(
-            store=InMemoryControlPlaneStore(),
             model_config_store=model_store,
             settings=settings,
         )
@@ -64,15 +57,15 @@ def _client(
 
 def _create_project(client: TestClient, project_id: str = "eng-r2-api") -> None:
     response = client.post(
-        "/engagements",
+        "/runtime-v3/projects",
         json={
-            "engagement_id": project_id,
+            "project_id": project_id,
             "title": "R2 API project",
-            "root_domains": ["example.test"],
+            "targets": ["example.test"],
             "risk_mode": "manual_review",
         },
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 201, response.text
 
 
 def test_r2_project_work_session_resource_policy_and_read_model_api(
@@ -85,7 +78,7 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     project = client.get("/runtime-v3/projects/eng-r2-api")
     assert project.status_code == 200, project.text
     project_payload = project.json()
-    assert project_payload["project_id"] == project_payload["engagement_id"] == "eng-r2-api"
+    assert project_payload["project_id"] == "eng-r2-api"
     config_v1 = project_payload["config_snapshot"]
     assert config_v1["version"] == 1
     assert "web-api" in config_v1["resource_policy"]["capability_packs"]["ids"]
@@ -100,7 +93,7 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     assert "web-api" in options_payload["options"]["capability_packs"]
     assert options_payload["options"]["environment_profiles"]
     catalog = client.get(
-        "/runtime-v3/engagements/eng-r2-api/catalog"
+        "/runtime-v3/projects/eng-r2-api/catalog"
     ).json()
     assert {item["preset_id"] for item in catalog["presets"]} >= {
         "main",
@@ -315,7 +308,7 @@ def test_r2_project_create_rename_and_scope_validation_preserve_history(
     )
     assert created.status_code == 201, created.text
     created_body = created.json()
-    assert created_body["project_id"] == created_body["engagement_id"] == "eng-r2-created"
+    assert created_body["project_id"] == "eng-r2-created"
     config_v1 = created_body["config_snapshot"]
     assert config_v1["version"] == 1
     roots_v1 = set(config_v1["scope_snapshot"]["allowed_roots"])
@@ -735,16 +728,16 @@ def test_r2_project_and_session_access_is_owner_scoped(tmp_path: Path, monkeypat
         "Authorization": f"Bearer {bob.json()['tokens']['access_token']}"
     }
     created = client.post(
-        "/engagements",
+        "/runtime-v3/projects",
         headers=alice_headers,
         json={
-            "engagement_id": "eng-r2-auth",
+            "project_id": "eng-r2-auth",
             "title": "Alice project",
-            "root_domains": ["example.test"],
+            "targets": ["example.test"],
             "risk_mode": "manual_review",
         },
     )
-    assert created.status_code == 200, created.text
+    assert created.status_code == 201, created.text
 
     assert client.get(
         "/runtime-v3/projects/eng-r2-auth", headers=bob_headers
@@ -784,43 +777,6 @@ def test_r2_project_and_session_access_is_owner_scoped(tmp_path: Path, monkeypat
     assert session_id not in {item["work_session_id"] for item in bob_sessions}
 
 
-def test_legacy_engagement_runs_reuse_an_agent_chat_work_session(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    client = _client(tmp_path, monkeypatch)
-    _create_project(client, "eng-r2-legacy")
-    launched = []
-    for _ in range(2):
-        response = client.post(
-            "/runtime-v3/engagements/eng-r2-legacy/runs",
-            json={
-                "objective": "Assess the legacy entrypoint.",
-                "task_type": "web",
-                "title": "Legacy compatible run",
-                "capability_packs": ["web-api"],
-                "max_steps": 1,
-            },
-        )
-        assert response.status_code == 202, response.text
-        launched.append(response.json())
-    assert launched[0]["work_session_id"] == launched[1]["work_session_id"]
-    sessions = client.get(
-        "/runtime-v3/projects/eng-r2-legacy/work-sessions?kind=agent_chat"
-    ).json()["work_sessions"]
-    assert len(sessions) == 1
-    assert sessions[0]["work_session_id"] == launched[0]["work_session_id"]
-    session_view = client.get(
-        f"/runtime-v3/work-sessions/{launched[0]['work_session_id']}"
-    ).json()
-    assert session_view["versions"][0]["config_snapshot_id"]
-    tasks = client.get("/runtime-v3/projects/eng-r2-legacy/tasks").json()
-    assert tasks["total"] == 2
-    assert {item["work_session_id"] for item in tasks["tasks"]} == {
-        launched[0]["work_session_id"]
-    }
-
-
 def test_app_startup_rebuilds_product_run_link_index(
     tmp_path: Path,
     monkeypatch,
@@ -834,7 +790,6 @@ def test_app_startup_rebuilds_product_run_link_index(
             objective="Verify startup reconciliation.",
             metadata={
                 "project_id": "eng-startup",
-                "engagement_id": "eng-startup",
                 "work_session_id": "ws-startup",
                 "work_session_version": 2,
                 "source_kind": "professional_task",
@@ -852,27 +807,12 @@ def test_app_startup_rebuilds_product_run_link_index(
         secret_path=tmp_path / "secrets" / "model-provider.env",
         environ={},
     )
-    settings = ServerSettings(
-        agent_worker_mode="disabled",
-        auth_enabled=False,
+    settings = runtime_v3_settings(
+        tmp_path,
         runtime_v3_database_path=str(db_path),
-        runtime_v3_memory_enabled=False,
-        runtime_v3_artifact_directory=str(tmp_path / "artifacts"),
-        runtime_v3_workspace_directory=str(tmp_path / "workspaces"),
-        runtime_v3_package_directory=str(tmp_path / "packages"),
-        runtime_v3_auto_recover=False,
-    )
-    control_store = InMemoryControlPlaneStore()
-    control_store.create_engagement(
-        EngagementCreateRequest(
-            engagement_id="eng-startup",
-            title="Startup project",
-            root_domains=("example.test",),
-            risk_mode="manual_review",
-        )
+        auth_enabled=False,
     )
     create_app(
-        store=control_store,
         model_config_store=model_store,
         settings=settings,
     )

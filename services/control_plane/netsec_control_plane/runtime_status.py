@@ -17,21 +17,19 @@ from sqlalchemy.engine import Engine, make_url
 
 
 CONTROL_PLANE_SERVICE_ID = "netsec-control-plane"
-CONTROL_PLANE_API_VERSION = "2.0"
-CONTROL_PLANE_CONTRACT_VERSION = "netsec.control_plane/2"
+CONTROL_PLANE_API_VERSION = "3.0"
+CONTROL_PLANE_CONTRACT_VERSION = "netsec.control_plane/3"
 CONTROL_PLANE_CAPABILITIES = (
-    "missions",
-    "conversations",
-    "action_requests",
     "runtime_v3",
+    "projects",
+    "work_sessions",
+    "agent_runs",
     "knowledge",
     "skills",
-    "reports",
+    "model_provider",
+    "mcp_connectors",
+    "secrets",
     "runtime_configuration",
-    "pgvector_migration",
-    "external_mcp_client",
-    "websocket_events",
-    "sse_events",
 )
 _PROCESS_STARTED_AT = datetime.now(timezone.utc).isoformat()
 

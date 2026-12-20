@@ -20,7 +20,7 @@ from netsec_skill_service import SkillRegistry  # noqa: E402
 
 def _frontmatter(name: str, *, summary: str = "Snapshot regression Skill.") -> str:
     return (
-        "schema_version: v2.skill/1\n"
+        "schema_version: netsec.runtime_v3_skill/1\n"
         f"name: {name}\n"
         "version: 1.0.0\n"
         "status: approved\n"

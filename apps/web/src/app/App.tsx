@@ -1,207 +1,127 @@
-﻿import { useQueryClient } from "@tanstack/react-query";
-import { Suspense, useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Suspense, useEffect, useState } from "react";
 
-import { useI18n } from "../i18n";
-import { useConsoleStateGraph } from "./useConsoleStateGraph";
-import { useEngagementEventFeed } from "./useEngagementEventFeed";
-import { useConsoleLabels } from "./useConsoleLabels";
-import { useConsoleDataRefresh } from "./useConsoleDataRefresh";
-import { useConsoleActionBundles } from "./useConsoleActionBundles";
-import { useConsoleLifecycleEffects } from "./useConsoleLifecycleEffects";
-import { useRunAction } from "./useRunAction";
-import { useGlobalNotifications } from "./useGlobalNotifications";
-import { AppLayout } from "./layout";
-import { useActionFeedback } from "../product/feedback";
-import { useWorkspaceNavigation } from "../product/workspace-navigation";
-import { AppWorkspaceRouter } from "./routes";
+import { api } from "../api";
 import { AuthGate } from "../features/auth/AuthGate";
-import { createConsoleWorkspaceElements } from "./consoleWorkspaceElements";
-import { WORKSPACE_ITEMS } from "../app-support";
+import {
+  AgentChatPage,
+  AssetsPage,
+  KnowledgePage,
+  ProfessionalModePage,
+  ProjectManagementPage,
+  ProjectTasksPage,
+  ReportsPage,
+  RuntimeV3AnalyticsPage,
+  SettingsPage,
+  SkillsPage,
+} from "./lazyWorkspacePages";
+import { AppLayout } from "./layout";
+import { AppWorkspaceRouter } from "./routes";
+import { useI18n } from "../i18n";
+import { netsecQueryKeys } from "../product/query-keys";
+import { useProductProjects } from "../product/use-product-projects";
+import { useWorkspaceNavigation } from "../product/workspace-navigation";
+import type { HealthStatus, ModelProviderStatusResponse } from "../types";
+
+const CURRENT_PROJECT_KEY = "netsec.v3.currentProjectId";
+
+function readStoredProjectId(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(CURRENT_PROJECT_KEY) || "";
+}
 
 export default function App() {
-  const { locale, responseLanguage, t, L } = useI18n();
-  useGlobalNotifications();
-  const feedback = useActionFeedback();
+  const { t, L } = useI18n();
   const queryClient = useQueryClient();
   const { activeWorkspace, activeWorkspaceItem, setActiveWorkspace } = useWorkspaceNavigation();
+  const projectsQuery = useProductProjects();
+  const projects = projectsQuery.projects;
+  const [currentProjectId, setCurrentProjectId] = useState(readStoredProjectId);
+  const healthQuery = useQuery({
+    queryKey: netsecQueryKeys.global.health,
+    queryFn: () => api.health() as Promise<HealthStatus>,
+    refetchInterval: 30_000,
+  });
+  const modelProviderQuery = useQuery({
+    queryKey: netsecQueryKeys.global.modelProvider,
+    queryFn: () => api.modelProvider() as Promise<ModelProviderStatusResponse>,
+    refetchInterval: 60_000,
+  });
   useEffect(() => {
-    const handler = () => setActiveWorkspace("settings");
-    window.addEventListener("netsec:open-user-management", handler);
-    return () => window.removeEventListener("netsec:open-user-management", handler);
-  }, [setActiveWorkspace]);
-  const labels = useConsoleLabels(t);
-  const { localState, remoteState, derivedState } = useConsoleStateGraph({ locale, t, activeWorkspace });
-  const {
-    currentEngagementId,
-    busy,
-    eventCursor,
-    eventFeedTransport,
-    liveEventsEnabled,
-    setBusy,
-    setEventCursor,
-    setEventFeedStatus,
-    setNotice,
-  } = localState;
-  const { health, modelProvider, setEvents } = remoteState;
-  const { hostModelReady } = derivedState;
+    if (!projects.length) {
+      if (currentProjectId) {
+        setCurrentProjectId("");
+        window.localStorage.removeItem(CURRENT_PROJECT_KEY);
+      }
+      return;
+    }
+    if (currentProjectId && projects.some((project) => project.project_id === currentProjectId)) {
+      return;
+    }
+    const next = projects[0].project_id;
+    setCurrentProjectId(next);
+    window.localStorage.setItem(CURRENT_PROJECT_KEY, next);
+    void queryClient.invalidateQueries({ queryKey: ["runtime-v3-runs"] });
+  }, [currentProjectId, projects, queryClient]);
+  const selectProject = (projectId: string) => {
+    setCurrentProjectId(projectId);
+    if (projectId) {
+      window.localStorage.setItem(CURRENT_PROJECT_KEY, projectId);
+    } else {
+      window.localStorage.removeItem(CURRENT_PROJECT_KEY);
+    }
+    void queryClient.invalidateQueries({ queryKey: ["runtime-v3-runs"] });
+  };
+  const model = modelProviderQuery.data?.model_provider || null;
+  const modelReady = Boolean(model?.configured);
+  const modelLabel = model ? `${model.provider} · ${model.model}` : "";
+  const loading = projectsQuery.isFetching || healthQuery.isFetching;
 
-  const { refreshGlobal, refreshMission, refreshEngagement } = useConsoleDataRefresh({
-    currentEngagementId,
-    activeWorkspace,
-    eventFeedTransport,
-    localState,
-    remoteState,
-    responseLanguage,
-    t,
-    L,
-  });
-  const runAction = useRunAction({
-    feedback,
-    t,
-    setBusy,
-    setNotice,
-  });
-
-  const {
-    hostRecoveryActions,
-    engagementWorkflowActions,
-    workspaceActions,
-  } = useConsoleActionBundles({
-    L,
-    locale,
-    responseLanguage,
-    t,
-    queryClient,
-    feedback,
-    localState,
-    remoteState,
-    derivedState,
-    labels,
-    runAction,
-    refreshGlobal,
-    refreshMission,
-    refreshEngagement,
-    setActiveWorkspace,
-  });
-  const { loadHostRunRecovery, loadHostEvidenceSyncDetail, syncHostRunEvidence, prepareResumeHostRun } =
-    hostRecoveryActions;
-  const {
-    saveApiBase,
-    planOperatorIntake,
-    commitOperatorIntake,
-    createEngagement,
-    selectExistingEngagement,
-    adjustEngagementQuotas,
-    toggleAsset,
-    toggleSkill,
-    refreshLocalizedDefaults,
-    selectMission,
-  } = engagementWorkflowActions;
-
-  // The reports workspace reads audit events lazily inside its audit tab;
-  // subscribing to the live event stream there pulled multi-MB payloads for
-  // large projects on every first paint.  Cockpit/assets/host keep live events.
-  const eventFeedEngagementId =
-    ["assets", "analytics"].includes(activeWorkspace) &&
-    remoteState.engagements.some((engagement) => engagement.engagement_id === currentEngagementId)
-      ? currentEngagementId
-      : "";
-  const selectedProductConversation = remoteState.missionDetail?.conversations.find(
-    (conversation) => conversation.conversation_id === localState.selectedConversationId,
-  );
-  const engagementEventFeed = useEngagementEventFeed({
-    engagementId: eventFeedEngagementId,
-    enabled: liveEventsEnabled,
-    transport: eventFeedTransport,
-    eventCursor,
-    selectedMissionId: localState.selectedMissionId,
-    selectedConversationId: localState.selectedConversationId,
-    aggregateMissionEvents: selectedProductConversation?.conversation_type === "primary",
-    productConversationIds: (remoteState.missionDetail?.conversations || []).map(
-      (conversation) => conversation.conversation_id,
-    ),
-    setEventCursor,
-    setEvents,
-    setEventFeedStatus,
-  });
-  useConsoleLifecycleEffects({
-    locale,
-    activeWorkspace,
-    t,
-    L,
-    localState,
-    remoteState,
-    derivedState,
-    refreshGlobal,
-    refreshLocalizedDefaults,
-    loadHostRunRecovery,
-    loadHostEvidenceSyncDetail,
-    resetEventFeedCursor: engagementEventFeed.resetEventFeedCursor,
-  });
-
-  const workspaceElements = createConsoleWorkspaceElements({
-    ...localState,
-    ...remoteState,
-    ...derivedState,
-    ...labels,
-    ...workspaceActions,
-    ...engagementEventFeed,
-    selectedSkillRefs: currentEngagementId ? remoteState.selectedSkillRefs : localState.pendingSkillRefs,
-    L,
-    t,
-    locale,
-    responseLanguage,
-    runAction,
-    setActiveWorkspace,
-    saveApiBase,
-    refreshGlobal,
-    refreshMission,
-    refreshEngagement,
-    selectMission,
-    planOperatorIntake,
-    commitOperatorIntake,
-    createEngagement,
-    selectExistingEngagement,
-    adjustEngagementQuotas,
-    toggleAsset,
-    toggleSkill,
-    loadHostRunRecovery,
-    syncHostRunEvidence,
-    prepareResumeHostRun,
-  });
-
-  // The shell describes the product default route. Role-specific routes are
-  // shown in the active task/context rail; preferring the Host profile here
-  // made every Stage 1 conversation look as if it used the Host model.
-  const shellModelLabel = modelProvider ? `${modelProvider.model}` : "";
+  const sharedProps = {
+    currentProjectId,
+    onSelectProject: selectProject,
+    onOpenWorkspace: setActiveWorkspace,
+  };
 
   return (
     <AuthGate>
-    <AppLayout
-      t={t}
-      health={health}
-      modelLabel={shellModelLabel}
-      modelReady={hostModelReady}
-      currentEngagementId={currentEngagementId}
-      loading={busy}
-      activeWorkspace={activeWorkspace}
-      activeWorkspaceItem={activeWorkspaceItem}
-      workspaces={WORKSPACE_ITEMS}
-      onWorkspaceChange={setActiveWorkspace}
-    >
-      <Suspense
-        fallback={
-          <section className="panel span-12 workspace-loading-panel">
-            <div className="workspace-loading-card">
-              <span className="loading-dot" />
-              <p>{L("generated.loadingWorkspace")}</p>
-            </div>
-          </section>
-        }
+      <AppLayout
+        t={t}
+        health={healthQuery.data ?? null}
+        modelLabel={modelLabel}
+        modelReady={modelReady}
+        currentProjectId={currentProjectId}
+        loading={loading}
+        activeWorkspace={activeWorkspace}
+        activeWorkspaceItem={activeWorkspaceItem}
+        onWorkspaceChange={setActiveWorkspace}
       >
-        <AppWorkspaceRouter elements={workspaceElements} />
-      </Suspense>
-    </AppLayout>
+        <Suspense
+          fallback={(
+            <section className="panel span-12 workspace-loading-panel">
+              <div className="workspace-loading-card">
+                <span className="loading-dot" />
+                <p>{L("generated.loadingWorkspace")}</p>
+              </div>
+            </section>
+          )}
+        >
+          <AppWorkspaceRouter
+            elements={{
+              agent_chat: <AgentChatPage {...sharedProps} />,
+              professional: <ProfessionalModePage {...sharedProps} />,
+              projects: <ProjectManagementPage {...sharedProps} />,
+              project_tasks: <ProjectTasksPage {...sharedProps} />,
+              assets: <AssetsPage {...sharedProps} />,
+              analytics: <RuntimeV3AnalyticsPage {...sharedProps} />,
+              reports: <ReportsPage {...sharedProps} />,
+              knowledge: <KnowledgePage />,
+              skills: <SkillsPage />,
+              settings: <SettingsPage />,
+            }}
+          />
+        </Suspense>
+      </AppLayout>
     </AuthGate>
-    );
+  );
 }

@@ -3,6 +3,39 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .runtime_status import build_runtime_metadata, process_memory_snapshot
+
+
+def register_health_routes(app: Any, *, active_settings: Any) -> None:
+    """Expose the lightweight Runtime V3 control-plane health contract."""
+
+    @app.get("/health")
+    def health() -> dict[str, Any]:
+        metadata = build_runtime_metadata()
+        return {
+            "schema_version": "netsec.health/3",
+            "service_id": "netsec-control-plane",
+            "api_version": "3.0",
+            "contract_version": "netsec.control_plane/3",
+            "build_revision": str(metadata.get("build_revision") or ""),
+            "process_memory": process_memory_snapshot(),
+            "capabilities": [
+                "runtime_v3",
+                "projects",
+                "work_sessions",
+                "agent_runs",
+                "knowledge",
+                "skills",
+                "model_provider",
+                "mcp_connectors",
+                "secrets",
+            ],
+            "status": "ok",
+            "host": active_settings.host,
+            "port": active_settings.port,
+            "auth_enabled": bool(active_settings.auth_enabled),
+        }
+
 
 class RouteHealthRegistry:
     """EWMA latency + failure-score registry for LLM routes (G67).

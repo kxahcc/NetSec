@@ -1,1840 +1,180 @@
+"""NetSec Runtime V3 control-plane application composition."""
+
 from __future__ import annotations
 
 import json
-import logging
-import os
 import threading
-import time
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-import sys
-from typing import Any, Literal, Mapping
-from types import SimpleNamespace
-from functools import partial
+from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-_KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge"
-if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
-    sys.path.insert(0, str(_KNOWLEDGE_SERVICE_ROOT))
-_AGENT_FRAMEWORK_ROOT = Path(__file__).resolve().parents[2] / "control_plane"
-if str(_AGENT_FRAMEWORK_ROOT) not in sys.path:
-    sys.path.insert(0, str(_AGENT_FRAMEWORK_ROOT))
-
-from netsec_agent_framework import (
-    build_runtime_task_execution_envelope,
-    LangGraphExecutionCoreRegistry,
-)
-from netsec_skill_service import SkillRegistry, SkillStatus
-from netsec_skill_service import (
-    SkillDistillationInput,
-    SkillDistillationRequest,
-    SkillDistiller,
-    SkillDraftStore,
-    SkillLifecycleStore,
-    SkillLearningStore,
-    SkillQualification,
-)
 from netsec_knowledge_service import (
     KnowledgeCatalogStore,
     KnowledgeOnlineSearchGateway,
     KnowledgeRegistry,
 )
-from netsec_v2_contracts import (
-    ActionRequest,
-    ActionRequestStatus,
-    AgentEvent,
-    AssetType,
-    AssetStatus,
-    ContractViolation,
-    HostRunRecord,
-    HostRunStatus,
-)
-from netsec_v2_contracts import (
-    AgentActionCandidateStatus as _AgentActionCandidateStatus,
-)
+from netsec_skill_service import SkillRegistry
 
-AgentActionCandidateStatus = _AgentActionCandidateStatus
-from netsec_web_intel_agent import DiscoveredAsset
-
-from .agent_interrupts import signal_agent_task_interrupt
+from .app_cache import AppScopedViewCache
 from .app_auth_composition import install_authentication
-from .app_cold_start import install_cold_start_warmer
-from .agent_runtime import (
-    AgentRuntimeSnapshot,
-    AgentRuntimeTask,
-    AgentRuntimeTaskReleaseRequest,
-    build_agent_runtime_snapshot as _build_agent_runtime_snapshot_impl,
-    build_runtime_explicit_tasks as _build_runtime_explicit_tasks_impl,
-    task_with_release,
-)
-
-build_agent_runtime_snapshot = _build_agent_runtime_snapshot_impl
-build_runtime_explicit_tasks = _build_runtime_explicit_tasks_impl
-from .interactions import (
-    InteractionServer,
-    LdapInteractionServer,
-    InteractionStore,
-)
-from .dns_interactions import DnsInteractionServer
-from .http_exchanges import HttpExchangeStore
-from .event_emitter import emit_control_plane_event
-from .host_phase import project_host_run_phase
-from .hooks import HookRegistry
-from .schedules import ScheduleRegistry
-from .notifications import (
-    NotificationOutbox,
-    NotificationRegistry,
-    ensure_default_notification_rules,
-)
-from .retention import RetentionPolicy, run_retention
+from .control_plane_errors import ControlPlaneContractError
 from .config_audit import ConfigSnapshotStore
-from .auth import auth_required, auth_role
-
-
-from .host_evidence import (
-    collect_evidence_refs,
-)
-from .project_memory import (
-    LocalProjectMemoryStore,
-    compact_project_memory_for_prompt,
-)
-from .model_config import (
-    LocalModelConfigStore,
-)
-from .mission_identity import (
-    runtime_conversation_id,
-    stable_product_id,
-    stage1_mission_id,
-)
-from .missions import ActionRequestDecisionRequest
-from .mcp_config import (
-    LocalMCPConnectorConfigStore,
-)
-from .mcp_probe import (
-    MCPConnectorProber,
-)
-from .mcp_tool_call import (
-    MCPExternalToolCaller,
-    MCPResourceCaller,
-)
-from .operator_intake import (
-    OperatorIntakeAmendRequest,
-    OperatorIntakeAmendResponse,
-    OperatorIntakePlan,
-)
-from .operator_intake import plan_operator_intake_amendment
-from .operator_intake import _initial_discoveries
-from .server import ServerSettings
-from .system_config import (
-    LocalSystemConfigStore,
-)
-from .store import ControlPlaneStore
-from .app_helpers import (
-    _llm_usage_from_ledger,
-    _build_agent_context_response,
-    _build_llm_intake_router_from_model_config,
+from .console_static import (
     _mount_console_entry_redirects,
     _mount_operator_console,
-    _require_configured_model_role,
-    _runtime_task_knowledge_enabled,
-    _stage1_action_lineage,
-    _warmup_context_caches,
 )
-from .mission_report_projection import (
-    _build_evidence_material_index as _build_evidence_material_index,
-    _current_mission_projection as _current_mission_projection,
-    _live_report_cache as _live_report_cache,
-    _live_report_cached as _live_report_cached,
-    _live_report_cache_flights as _live_report_cache_flights,
-    _live_report_cache_lock as _live_report_cache_lock,
-    _mission_projection_cache as _mission_projection_cache,
-    _report_writer_dossier as _report_writer_dossier,
-    _zh_report_stage_label as _zh_report_stage_label,
-    build_current_engagement_agent_runtime as build_current_engagement_agent_runtime,
-    build_mission_control_projection as build_mission_control_projection,
-    current_engagement_agent_runtime as current_engagement_agent_runtime,
-    current_engagement_report as current_engagement_report,
-    current_mission_projection as current_mission_projection,
-    current_mission_report as current_mission_report,
-    locate_mission as locate_mission,
-)
-from .control_plane_runtime_services import (
-    _build_flow_state as _build_flow_state,
-    _MAX_HOST_TARGET_INPUT_EVIDENCE_IDS as _MAX_HOST_TARGET_INPUT_EVIDENCE_IDS,
-    _REF_SUCCESS_LEVELS as _REF_SUCCESS_LEVELS,
-    _agent_worker_status_snapshot as _agent_worker_status_snapshot,
-    _auto_cve_enrich_web_assessment as _auto_cve_enrich_web_assessment,
-    _compact_conversation_memory_for_prompt as _compact_conversation_memory_for_prompt,
-    _deferred_knowledge_reindex_loop as _deferred_knowledge_reindex_loop,
-    _host_target_obligations_for_target as _host_target_obligations_for_target,
-    _host_target_recorded_evidence_ids as _host_target_recorded_evidence_ids,
-    _host_target_response_language as _host_target_response_language,
-    _host_target_root_runtime_task as _host_target_root_runtime_task,
-    _ledger_has_accepted_deep_claim as _ledger_has_accepted_deep_claim,
-    _memory_item_or_raise as _memory_item_or_raise,
-    _model_stream_tail as _model_stream_tail,
-    _parse_int_query_value as _parse_int_query_value,
-    _regenerate_learning_recommendations as _regenerate_learning_recommendations,
-    _resolve_model_owner as _resolve_model_owner,
-    _runtime_assembly_citation_ref as _runtime_assembly_citation_ref,
-    _runtime_session_cockpit_next_action as _runtime_session_cockpit_next_action,
-    _runtime_session_cockpit_operations as _runtime_session_cockpit_operations,
-    _runtime_task_context_plan_summary as _runtime_task_context_plan_summary,
-    _runtime_task_context_role as _runtime_task_context_role,
-    _runtime_task_framework_assembly_summary as _runtime_task_framework_assembly_summary,
-    _runtime_worker_pool_recovery_recommendations as _runtime_worker_pool_recovery_recommendations,
-    _runtime_worker_pool_status as _runtime_worker_pool_status,
-    _skill_distiller_success_level as _skill_distiller_success_level,
-    _snapshot_config_before_change as _snapshot_config_before_change,
-    _tenant_owner_from_request as _tenant_owner_from_request,
-    _try_sync_asset_graph_neo4j as _try_sync_asset_graph_neo4j,
-    _visible_mission_list as _visible_mission_list,
-    _web_surface_bootstrap_lock as _web_surface_bootstrap_lock,
-    _zap_client as _zap_client,
-    cache_operator_intake_plan as cache_operator_intake_plan,
-    cached_operator_intake_plan as cached_operator_intake_plan,
-    current_engagement_conversation_memory as current_engagement_conversation_memory,
-    current_engagement_readiness as current_engagement_readiness,
-    current_mission_projection_with_events as current_mission_projection_with_events,
-    locate_conversation as locate_conversation,
-    operator_intake_cache_input as operator_intake_cache_input,
-    runtime_config_snapshot as runtime_config_snapshot,
-)
-from .report_writer_service import (
-    REPORT_WRITER_COMPONENT_OUTPUT_TOKENS as REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
-    REPORT_WRITER_FINDING_MAX as REPORT_WRITER_FINDING_MAX,
-    REPORT_WRITER_FINDING_LIMIT as REPORT_WRITER_FINDING_LIMIT,
-    _BENCHMARK_ORACLE_CONTRACT_EVENT as _BENCHMARK_ORACLE_CONTRACT_EVENT,
-    _BENCHMARK_PROOF_TEXT_LIMIT as _BENCHMARK_PROOF_TEXT_LIMIT,
-    _REPORT_NARRATIVE_ATTEMPTS as _REPORT_NARRATIVE_ATTEMPTS,
-    _REPORT_WATERMARK_PLUMBING_EVENTS as _REPORT_WATERMARK_PLUMBING_EVENTS,
-    _append_report_lifecycle_event as _append_report_lifecycle_event,
-    _benchmark_channels as _benchmark_channels,
-    _benchmark_closure_enabled as _benchmark_closure_enabled,
-    _benchmark_proof_submission as _benchmark_proof_submission,
-    _benchmark_proof_text as _benchmark_proof_text,
-    _benchmark_record_oracle_contract as _benchmark_record_oracle_contract,
-    _benchmark_submission_payload as _benchmark_submission_payload,
-    _complete_report_writer_visibility_tasks as _complete_report_writer_visibility_tasks,
-    _contract_from_event_payload as _contract_from_event_payload,
-    _create_persisted_report_draft as _create_persisted_report_draft,
-    _current_open_report_at_source as _current_open_report_at_source,
-    _deterministic_report_markdown as _deterministic_report_markdown,
-    _enqueue_report_writer as _enqueue_report_writer,
-    _finalize_report_writer_draft_if_complete as _finalize_report_writer_draft_if_complete,
-    _host_target_report_readiness as _host_target_report_readiness,
-    _is_report_maintenance_event as _is_report_maintenance_event,
-    _link_project_report_to_host_conversation as _link_project_report_to_host_conversation,
-    _load_mission_report_scopes as _load_mission_report_scopes,
-    _maybe_auto_report_drafts as _maybe_auto_report_drafts,
-    _mission_report_scope_path as _mission_report_scope_path,
-    _obligation_close_advisory as _obligation_close_advisory,
-    _read_benchmark_artifact as _read_benchmark_artifact,
-    _reconcile_interrupted_report_writer_tasks as _reconcile_interrupted_report_writer_tasks,
-    _remember_mission_report_scope as _remember_mission_report_scope,
-    _report_draft_watermark as _report_draft_watermark,
-    _report_draft_watermarks as _report_draft_watermarks,
-    _report_lifecycle_projection as _report_lifecycle_projection,
-    _report_material_regresses as _report_material_regresses,
-    _report_material_signal as _report_material_signal,
-    _report_narrative_facts as _report_narrative_facts,
-    _report_result_signature as _report_result_signature,
-    _report_snapshot_by_id as _report_snapshot_by_id,
-    _report_with_full_markdown as _report_with_full_markdown,
-    _report_writer_batches as _report_writer_batches,
-    _report_writer_findings as _report_writer_findings,
-    _report_writer_watermarks as _report_writer_watermarks,
-    _resolve_engagement_report_language as _resolve_engagement_report_language,
-    _resolve_report_view as _resolve_report_view,
-    _run_report_writer as _run_report_writer,
-    _supersede_legacy_template_revisions as _supersede_legacy_template_revisions,
-    _transition_persisted_report as _transition_persisted_report,
-    _with_report_narrative as _with_report_narrative,
-    _write_report_markdown as _write_report_markdown,
-)
-from .report_writer_projection import (
-    REPORT_WRITER_CANDIDATE_FINDING_BATCH as REPORT_WRITER_CANDIDATE_FINDING_BATCH,
-    REPORT_WRITER_CONFIRMED_FINDING_BATCH as REPORT_WRITER_CONFIRMED_FINDING_BATCH,
-    _CVSS31_METRICS_RE as _CVSS31_METRICS_RE,
-    _REPORT_WRITER_AUDIT_HEADINGS as _REPORT_WRITER_AUDIT_HEADINGS,
-    _REPORT_WRITER_INTERNAL_IDENTIFIER_PATTERNS as _REPORT_WRITER_INTERNAL_IDENTIFIER_PATTERNS,
-    _REPORT_WRITER_RESULTS_HEADINGS as _REPORT_WRITER_RESULTS_HEADINGS,
-    _REPORT_WRITER_STABLE_RULES as _REPORT_WRITER_STABLE_RULES,
-    _ReportWriterOutputExhausted as _ReportWriterOutputExhausted,
-    _count_finding_entries as _count_finding_entries,
-    _count_listed_items as _count_listed_items,
-    _coverage_gaps as _coverage_gaps,
-    _json_dumps_readable as _json_dumps_readable,
-    _readable_audit_dossier as _readable_audit_dossier,
-    _readable_results_dossier as _readable_results_dossier,
-    _readable_scope as _readable_scope,
-    _report_bounded_sentences as _report_bounded_sentences,
-    _report_context_readable as _report_context_readable,
-    _report_section_body as _report_section_body,
-    _report_semantic_gaps as _report_semantic_gaps,
-    _report_writer_full_markdown as _report_writer_full_markdown,
-    _report_writer_json_object as _report_writer_json_object,
-    _report_writer_required_headings as _report_writer_required_headings,
-    _sanitize_report_internal_identifiers as _sanitize_report_internal_identifiers,
-    _valid_cvss31_vector as _valid_cvss31_vector,
-)
-from .agent_tool_loop_projection import (
-    _agent_tool_loop_turn_records as _agent_tool_loop_turn_records,
-    _compact_mapping_for_event as _compact_mapping_for_event,
-    _compact_tool_loop_call as _compact_tool_loop_call,
-    _compact_tool_loop_message as _compact_tool_loop_message,
-    _host_target_tool_loop_turn_records as _host_target_tool_loop_turn_records,
-)
-from .app_models import (
-    ActionRequestProposalRequest,
-    AgentContextRequest,
-    AgentContextResponse,
-    AgentRuntimeSessionCockpitResponse,
-    SkillDraftDistillationResponse,
-)
-
-# ---------------------------------------------------------------------------
-# Compatibility re-exports: retired.
-#
-# When the wildcard `from .app_helpers import *` was removed, the private names
-# it had leaked were re-exported here by name so callers would not break.  Those
-# callers have since been migrated to import from the module that defines the
-# name (`scripts/migrate_app_reexport_callers.py` performed the migration), so
-# the block is gone and `netsec_control_plane.app` no longer advertises
-# app_helpers' private surface as its own.
-# ---------------------------------------------------------------------------
-from .route_settings import register_settings_routes
-from .route_project_memory import register_project_memory_routes
-from .route_agent_runtime_config import register_agent_runtime_config_routes
-from .route_operator_intake import register_operator_intake_routes
-from .route_web_intel import register_web_intel_routes
-from .route_regression import register_regression_routes
-from .route_agent_conversations import register_agent_conversations_routes
-from .route_engagement_lifecycle import register_engagement_lifecycle_routes
-
-logger = logging.getLogger("netsec.control_plane")
+from .exception_handlers import install_exception_handlers
+from .knowledge_bootstrap import build_knowledge_services
+from .mcp_config import LocalMCPConnectorConfigStore
+from .mcp_probe import DefaultMCPConnectorProber, MCPConnectorProber
+from .model_config import LocalModelConfigStore
+from .runtime_config_view import runtime_config_snapshot as _runtime_config_snapshot
+from .runtime_v3_app_integration import install_runtime_v3_product_surface
+from .runtime_v3_product_store import RuntimeV3ProductStore
+from .route_health import register_health_routes
+from .route_knowledge import register_knowledge_routes
+from .route_mcp_connectors import register_mcp_connectors_routes
+from .route_model_provider import register_model_provider_routes
+from .route_platform_status import register_platform_status_routes
+from .route_runtime_config import register_runtime_config_routes
+from .route_secrets import register_secrets_routes
+from .route_skills import register_skills_routes
+from .secret_store import SecretStore
+from .server import ServerSettings, require_safe_bind, resolve_server_settings_paths
+from .system_config import LocalSystemConfigStore
 
 
-_passive_discovery_bootstrap_last: dict[str, float] = {}
-_PASSIVE_DISCOVERY_RERUN_COOLDOWN_SECONDS = 900.0
-_web_surface_probe_last_attempt: dict[str, float] = {}
-_web_surface_probe_attempted: dict[str, set[str]] = {}
-_web_surface_retry_until: dict[str, float] = {}
-_WEB_SURFACE_PROBE_COOLDOWN_SECONDS = 120.0
-_WEB_SURFACE_PROBE_CHUNK_SIZE = 50
-_graph_continuation_lock = threading.Lock()
-_graph_continuation_running: set[str] = set()
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-AgentRuntimeSessionCockpitResponse.model_rebuild()
+def _bearer_token(request: Request) -> str:
+    authorization = request.headers.get("authorization") or ""
+    if authorization.lower().startswith("bearer "):
+        return authorization
+    token = request.query_params.get("access_token") or ""
+    return f"Bearer {token}" if token else ""
 
 
-# How many finding rows the report writer is asked to describe.
-# Rows handed to the report writer in one model call (F90: the ask is batched,
-#: so this is a batch size, not a ceiling on how many rows get model text).
-#: Hard safety bound on how many rows the facts bundle carries at all (the
-#: numbered-facts block is capped at 60 by ``report_self_check``; the row list
-#: stops at the same order of magnitude so a pathological run cannot blow up the
-#: prompt).  Every row inside this bound is described by the model.
+def _tenant_owner(
+    request: Request,
+    *,
+    active_settings: Any,
+    active_auth_backend: Any,
+) -> tuple[str | None, bool]:
+    if not active_settings.auth_enabled:
+        return None, True
+    try:
+        current = active_auth_backend.resolve_bearer(_bearer_token(request))
+    except Exception:
+        current = None
+    if current is None:
+        return None, False
+    is_admin = str(getattr(current, "role", "") or "") == "admin"
+    if is_admin:
+        return None, True
+    return str(getattr(current, "user_id", "") or ""), False
 
 
-#: How many times the report writer is asked for the narrative in one draft pass.
-#: Bounded on purpose: the answer to "the model did not say it" is to ask the model
-#: again, and a writer that keeps failing must not turn the platform into the author.
-
-
-#: The level a reference states, as the prefix the platform wrote on it.  The refs a
-#: distiller task carries were produced by the proof loop with one of these prefixes, so
-#: the level is a fact in the data.
-
-
-_HOST_STAGE_OBJECTIVE_CHANNEL_NODES = frozenset(
-    {
-        "web_attack_channel_review",
-        "web_existence_validation",
-        "web_access_validation",
-        "l2_hypothesis_generation",
-        "l3_safe_validation",
-        "poc_strategy_selection",
-        "command_primitive_verification",
-        "l4_control_validation",
-        "l5_impact_validation",
-        "host_evidence_judge",
-    }
-)
-
-
-from .web_assessment_normalization import (
-    _coerce_web_surface_service_observations as _coerce_web_surface_service_observations,
-)
-
-from .app_service_builders import (
-    _build_core_services as _build_core_services,
-    _build_knowledge_services as _build_knowledge_services,
-)
-
-
-def _require_admin() -> None:
-    if auth_required() and auth_role() != "admin":
-        raise ContractViolation("admin role required")
-
-
-def _audit_governance(
-    event_type: str, payload: dict[str, Any], *, actor: str = "operator"
+def _require_admin(
+    request: Request,
+    *,
+    active_settings: Any,
 ) -> None:
-    path = Path.cwd() / "runtime" / "state" / "governance-audit.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(
-            json.dumps(
-                {
-                    "event_type": event_type,
-                    "actor": actor,
-                    "payload": payload,
-                    "at": datetime.now(timezone.utc).isoformat(),
-                },
-                ensure_ascii=False,
-            )
-            + "\n"
-        )
-
-
-_TERMINAL_HOST_RUN_STATUSES: frozenset[HostRunStatus] = frozenset(
-    {
-        HostRunStatus.SUCCEEDED,
-        HostRunStatus.FAILED,
-        HostRunStatus.CANCELLED,
-        HostRunStatus.BUDGET_EXHAUSTED,
-    }
-)
-
-
-from .coverage_evidence_service import (
-    _accepted_evidence_ids as _accepted_evidence_ids,
-    _channel_terminal_states_record as _channel_terminal_states_record,
-    _coverage_gap_guidance as _coverage_gap_guidance,
-    _evidence_ids_in_payload as _evidence_ids_in_payload,
-    _final_report_ids as _final_report_ids,
-    _host_report_recovery_lineage as _host_report_recovery_lineage,
-    _input_evidence_context_from_refs as _input_evidence_context_from_refs,
-    _knowledge_evidence_guidance as _knowledge_evidence_guidance,
-    _merge_host_target_input_evidence_ids as _merge_host_target_input_evidence_ids,
-    _normalize_target_token as _normalize_target_token,
-    _recorded_channel_terminal_rows as _recorded_channel_terminal_rows,
-    _runtime_task_input_evidence_context as _runtime_task_input_evidence_context,
-    _target_asset_tokens as _target_asset_tokens,
-    _target_bound_evidence_ids as _target_bound_evidence_ids,
-)
-
-
-def _engagement_skill_qualification(
-    engagement_id: str, *, runtime: Any
-) -> SkillQualification:
-    """Single control-plane authority for Experience Skill eligibility.
-
-    A stage observation is auditable, but it is not a reusable whole-target
-    experience.  Publication requires the complete target workflow: every
-    approved target asset covered by the current Web assessment, no Host run
-    left active, target-bound evidence lineage, and a final report (or an
-    explicit report-recovery lineage).  ASM-only engagements may qualify
-    without Host runs; Host runs are never *required*, only bounded when they
-    exist.
-    """
-    assets = runtime.active_store.list_assets(engagement_id)
-    approved_assets = tuple(
-        asset for asset in assets if asset.status is AssetStatus.APPROVED
-    )
-    assessment = runtime.active_store.get_web_assessment(engagement_id)
-    assessed_ids = set(assessment.asset_ids) if assessment is not None else set()
-    covered_assets = tuple(
-        asset for asset in approved_assets if asset.asset_id in assessed_ids
-    )
-    host_runs = runtime.active_store.list_host_runs(engagement_id)
-    events = runtime.active_store.list_events(engagement_id)
-    target_asset_ids = {asset.asset_id for asset in approved_assets}
-    host_run_ids = {run.run_id for run in host_runs}
-    evidence_lineage = _target_bound_evidence_ids(
-        assessment,
-        target_asset_ids=target_asset_ids,
-        target_tokens=_target_asset_tokens(approved_assets),
-        host_run_ids=host_run_ids,
-    )
-    report_lineage = _final_report_ids(events, engagement_id)
-    recovery_lineage = _host_report_recovery_lineage(events)
-    accepted_ids = _accepted_evidence_ids(events, engagement_id)
-    accepted_lineage = tuple(
-        evidence_id for evidence_id in evidence_lineage if evidence_id in accepted_ids
-    )
-    terminal_run_ids = tuple(
-        run.run_id for run in host_runs if run.status in _TERMINAL_HOST_RUN_STATUSES
-    )
-    active_run_ids = tuple(
-        run.run_id for run in host_runs if run.status not in _TERMINAL_HOST_RUN_STATUSES
-    )
-    graph_run_ids = {
-        str(event.graph_run_id)
-        for event in events
-        if getattr(event, "graph_run_id", None)
-    }
-
-    reasons: list[str] = []
-    if not approved_assets:
-        reasons.append("no approved target asset exists yet")
-    elif len(covered_assets) != len(approved_assets):
-        missing = len(approved_assets) - len(covered_assets)
-        reasons.append(
-            f"web assessment does not cover {missing} approved target asset(s)"
-        )
-    if active_run_ids:
-        reasons.append("host run(s) still active: " + ", ".join(active_run_ids[:3]))
-    if not evidence_lineage:
-        reasons.append("no target-bound evidence lineage")
-    elif not accepted_lineage:
-        reasons.append(
-            "no evidence-judge-accepted (or final-report-cited) evidence is bound to the distilled target"
-        )
-    if not report_lineage and not recovery_lineage:
-        reasons.append("no final report or report-recovery lineage")
-    if not terminal_run_ids and not recovery_lineage and not graph_run_ids:
-        reasons.append("no terminal host run or graph run lineage")
-
-    eligible = not reasons
-    return SkillQualification(
-        kind="complete_target_experience" if eligible else "stage_candidate",
-        status="eligible" if eligible else "blocked",
-        reasons=tuple(reasons),
-        source_engagement_id=engagement_id,
-        covered_asset_ids=tuple(asset.asset_id for asset in covered_assets),
-        target_asset_ids=tuple(sorted(target_asset_ids)),
-        evidence_lineage=evidence_lineage,
-        report_lineage=tuple((*report_lineage, *recovery_lineage)),
-        terminal_run_ids=terminal_run_ids,
-    )
-
-
-#: The structured field each Host node owes before it may be treated as done.  The strict
-#: contract lives in ``_target_tool_loop_worker_report_projection``; this mapping exists
-#: so the *downgrade* path can name the same debt instead of laundering it away.
-_HOST_NODE_CONTRACT_FIELDS: dict[str, str] = {
-    "web_attack_channel_review": "work_order_refs",
-    "web_existence_validation": "web_existence_refs",
-    "web_access_validation": "web_access_refs",
-    "l1_service_recheck": "service_finding_refs",
-    "l2_hypothesis_generation": "hypothesis_refs",
-    "l3_safe_validation": "l3_candidate_refs",
-}
-
-
-_HOST_TERMINAL_BLOCKERS = frozenset(
-    {
-        "repair_budget_exhausted",
-        "coverage_downgraded",
-        "poc_strategy_unresolved_terminal",
-        "host_runtime_failed",
-        "host_runtime_cancelled",
-        "host_checkpoint_unavailable",
-        "host_checkpoint_resume_requires_operator_decision",
-        "host_checkpoint_resume_prepare_failed",
-        "high_risk_action_rejected",
-        "operator_rejected_or_paused",
-        "repair_blocked_or_operator_review",
-    }
-)
-
-
-_HOST_STAGE_NODE_NO_PROGRESS_DOWNGRADE_SECONDS = 600.0
-
-
-def _cancel_host_runtime_tasks(
-    record: HostRunRecord,
-    *,
-    actor_id: str,
-    reason: str,
-    blocker: str = "host_run_cancelled",
-    action_request_id: str = "",
-    active_model_config_store,
-    active_store,
-) -> tuple[str, ...]:
-    cancelled: list[str] = []
-    snapshot = current_engagement_agent_runtime(
-        record.engagement_id,
-        active_model_config_store=active_model_config_store,
-        active_store=active_store,
-    )
-    for task in snapshot.tasks:
-        if task.host_run_id != record.run_id or task.status in {
-            "completed",
-            "failed",
-            "cancelled",
-        }:
-            continue
-        if task.status == "running" or (
-            task.lease is not None and task.lease.status == "active"
-        ):
-            signal_agent_task_interrupt(
-                record.engagement_id,
-                task.task_id,
-                reason=reason,
-            )
-        emit_control_plane_event(
-            active_store,
-            record.engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=actor_id,
-            run_id=record.run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload={
-                "task_id": task.task_id,
-                "update": {
-                    "status": "cancelled",
-                    # A code the console phrases: the blocker above already names why it was
-                    # cancelled, so the platform does not need to narrate it in English.
-                    "next_action": "host_mission_cancelled",
-                    "blockers": [blocker],
-                    "metadata": {
-                        "host_runtime_start_rejected": blocker
-                        == "operator_rejected_host_runtime_start",
-                        "host_runtime_start_action_request_id": action_request_id,
-                        "cancellation_reason": reason,
-                    },
-                },
-            },
-        )
-        if task.lease is not None and task.lease.status == "active":
-            released_task = task_with_release(
-                task,
-                AgentRuntimeTaskReleaseRequest(
-                    lease_id=task.lease.lease_id,
-                    status="cancelled",
-                    actor_id=actor_id,
-                    reason=reason,
-                    metadata={
-                        "host_run_cancelled": True,
-                        "cancellation_reason": reason,
-                    },
-                ),
-            )
-            if released_task.lease is not None:
-                active_store.persist_runtime_lease(
-                    record.engagement_id,
-                    released_task.task_id,
-                    released_task.lease,
-                )
-            emit_control_plane_event(
-                active_store,
-                record.engagement_id,
-                event_type="agent_runtime.task_released",
-                actor=actor_id,
-                run_id=record.run_id,
-                mission_id=task.mission_id,
-                conversation_id=task.conversation_id,
-                graph_run_id=task.graph_run_id,
-                payload={
-                    "task_id": task.task_id,
-                    "status": released_task.status,
-                    "lease": released_task.lease.model_dump(mode="json")
-                    if released_task.lease
-                    else None,
-                    "reason": reason,
-                    "metadata": {
-                        "host_run_cancelled": True,
-                        "cancellation_reason": reason,
-                    },
-                },
-            )
-        cancelled.append(task.task_id)
-    return tuple(cancelled)
-
-
-def _cancel_superseded_stage1_tasks(
-    engagement_id: str,
-    *,
-    active_model_config_store,
-    active_store,
-) -> tuple[str, ...]:
-    """Supersede Stage 1 enrichment lanes once Stage 2 Host runs are prepared.
-
-    The graph service-status contract marks ``safe_validation`` /
-    ``knowledge_retriever`` / ``skill_loader`` / ``attack_correlator`` as
-    best-effort enrichment that must not gate the handoff (the deterministic
-    web-surface derivation and the Host proof-loop own the real coverage).
-    Once Stage 2 starts these host_run-less lanes are no longer claimable and
-    would otherwise linger "ready" forever, so they are explicitly superseded.
-    ``evidence_judge`` is Stage 2 (after host_pentest) and is left untouched.
-    """
-
-    enrichment_kinds = frozenset(
-        {
-            "web_surface",
-            "safe_validation",
-            "knowledge_retriever",
-            "skill_loader",
-            "attack_correlator",
-        }
-    )
-    cancelled: list[str] = []
-    try:
-        snapshot = current_engagement_agent_runtime(
-            engagement_id,
-            active_model_config_store=active_model_config_store,
-            active_store=active_store,
-        )
-    except Exception:  # noqa: BLE001 - best-effort cleanup, never block handoff.
-        return tuple(cancelled)
-    for task in snapshot.tasks:
-        if task.host_run_id or task.worker_kind not in enrichment_kinds:
-            continue
-        if task.status not in {"ready", "planned", "running"}:
-            continue
-        if task.status == "running":
-            signal_agent_task_interrupt(engagement_id, task.task_id)
-        # Distinguish "superseded after doing its job" from "never got a chance":
-        # a task with no lease/attempt was cancelled before any worker executed it
-        # (r11's three validators).  Recording that lets the cockpit and the
-        # report say so instead of implying the enrichment ran and was redundant.
-        never_executed = not getattr(task, "lease", None) and not getattr(
-            task, "attempt_count", 0
-        )
-        emit_control_plane_event(
-            active_store,
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor="system:stage2_handoff",
-            run_id=task.host_run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload={
-                "task_id": task.task_id,
-                "update": {
-                    "status": "cancelled",
-                    "next_action": (
-                        "superseded_by_stage2_before_claim"
-                        if never_executed
-                        else "superseded_by_stage2"
-                    ),
-                    "metadata": {
-                        "superseded_by_stage2": True,
-                        "superseded_without_execution": bool(never_executed),
-                    },
-                },
-            },
-        )
-        lease = task.lease
-        lease_status = (
-            str(lease.get("status") or "")
-            if isinstance(lease, Mapping)
-            else str(getattr(lease, "status", "") or "")
-        )
-        if lease is not None and lease_status == "active":
-            released_task = task_with_release(
-                task,
-                AgentRuntimeTaskReleaseRequest(
-                    status="cancelled",
-                    actor_id="system:stage2_handoff",
-                    reason="superseded by Stage 2 Host handoff",
-                    metadata={
-                        "superseded_by_stage2": True,
-                        "superseded_without_execution": bool(never_executed),
-                    },
-                ),
-            )
-            emit_control_plane_event(
-                active_store,
-                engagement_id,
-                event_type="agent_runtime.task_released",
-                actor="system:stage2_handoff",
-                run_id=task.host_run_id,
-                mission_id=task.mission_id,
-                conversation_id=task.conversation_id,
-                graph_run_id=task.graph_run_id,
-                payload={
-                    "task_id": task.task_id,
-                    "status": "cancelled",
-                    "lease": (
-                        released_task.lease.model_dump(mode="json")
-                        if released_task.lease is not None
-                        else None
-                    ),
-                    "reason": "superseded by Stage 2 Host handoff",
-                    "metadata": released_task.metadata,
-                },
-            )
-        cancelled.append(task.task_id)
-    return tuple(cancelled)
-
-
-def _complete_host_runtime_start_coordination_tasks(
-    record: HostRunRecord,
-    *,
-    action_request: ActionRequest,
-    actor_id: str,
-    active_model_config_store,
-    active_store,
-) -> tuple[AgentEvent, ...]:
-    """Retire the pre-start coordinator after the Host runtime is active.
-
-    The coordinator is a user-facing planning task, not a second Host
-    executor.  Leaving it in ``waiting_user`` after its ActionRequest was
-    consumed made Cockpit report a false pending gate while the real
-    LangGraph/Worker proof-loop was already running.
-    """
-
-    updated: list[AgentEvent] = []
-    snapshot = current_engagement_agent_runtime(
-        record.engagement_id,
-        active_model_config_store=active_model_config_store,
-        active_store=active_store,
-    )
-    for task in snapshot.tasks:
-        if task.host_run_id != record.run_id or task.worker_kind != "host_pentest":
-            continue
-        if task.metadata.get("source") == "host_stage_langgraph_materializer":
-            continue
-        requires_start = bool(task.metadata.get("requires_explicit_host_runtime_start"))
-        has_start_blocker = "host_runtime_start_required" in set(task.blockers)
-        is_planned_node = task.status == "planned"
-        if not (requires_start or has_start_blocker or is_planned_node):
-            continue
-        # The coordination task is the persistent Host target run agent.
-        # After runtime start it stays ready and the target-loop checkpoint
-        # owns its status/current phase; it never completes as a shell.
-        next_status = "ready"
-        updated.append(
-            emit_control_plane_event(
-                active_store,
-                record.engagement_id,
-                event_type="agent_runtime.task_updated",
-                actor=actor_id,
-                run_id=record.run_id,
-                mission_id=task.mission_id,
-                conversation_id=task.conversation_id,
-                graph_run_id=task.graph_run_id,
-                payload={
-                    "task_id": task.task_id,
-                    "update": {
-                        "status": next_status,
-                        "next_action": "continue_host_target_loop",
-                        "blockers": [],
-                        "metadata": {
-                            "requires_explicit_host_runtime_start": False,
-                            "host_runtime_started": True,
-                            "host_runtime_start_action_request_id": action_request.action_request_id,
-                        },
-                    },
-                },
-            )
-        )
-    return tuple(updated)
-
-
-_L2_WEB_CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("sql_injection", ("sqli", "sql injection")),
-    ("command_injection", ("command injection", "rce", "exec")),
-    ("xss", ("xss", "cross-site scripting")),
-    ("path_traversal", ("file inclusion", "lfi", "path traversal")),
-    ("file_upload", ("file upload", "upload")),
-    ("auth", ("auth", "authentication", "credential", "session", "login")),
-    ("csrf", ("csrf",)),
-    ("access_control", ("access control", "idor", "authorization")),
-)
-
-
-def _maybe_run_auto_retention(*, active_store, _retention_state) -> None:
-    auto_enabled = os.environ.get("NETSEC_AUTO_RETENTION", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }
-    if not auto_enabled:
+    if not active_settings.auth_enabled:
         return
-    if time.monotonic() - _retention_state["last_run"] < 21600:
-        return
-    _retention_state["last_run"] = time.monotonic()
-    run_retention(
-        Path.cwd(),
-        active_store,
-        "system",
-        policy=RetentionPolicy(dry_run=not auto_enabled),
-        audit=lambda event_type, payload: _audit_governance(event_type, payload),
-        skip_store_event=True,
-    )
-
-
-def _ensure_skill_publication_action_request(
-    engagement_id: str,
-    skill_name: str,
-    *,
-    actor_id: str,
-    mission_id: str = "",
-    conversation_id: str = "",
-    graph_run_id: str = "",
-    source_run_id: str = "",
-    runtime,
-) -> ActionRequest:
-    # Qualification is recomputed from the live Engagement at gate time so a
-    # draft that was eligible earlier (or whose manifest says so) cannot be
-    # published after its coverage/lineage changed, and a stage candidate can
-    # never open a publication gate.
-    runtime.active_store.get_engagement(engagement_id)
-    recomputed = _engagement_skill_qualification(engagement_id, runtime=runtime)
-    record = runtime.active_skill_draft_store.refresh_qualification(
-        skill_name, recomputed
-    )
-    if recomputed.status != "eligible":
-        raise ContractViolation(
-            f"Skill draft {skill_name} is not a complete target experience: "
-            + "; ".join(recomputed.reasons or ("qualification not established",))
-        )
-    if not record.ready_for_review:
-        raise ContractViolation(
-            f"Skill draft {skill_name} is not ready for publication review"
-        )
-    projection = current_mission_projection(engagement_id, runtime=runtime)
-    if source_run_id and not mission_id:
-        source_host_run = next(
-            (
-                item
-                for item in runtime.active_store.list_host_runs(engagement_id)
-                if item.run_id == source_run_id
-            ),
-            None,
-        )
-        if source_host_run is not None:
-            mission_id = source_host_run.mission_id
-            conversation_id = source_host_run.conversation_id
-            graph_run_id = source_host_run.graph_run_id
-    if not mission_id or not conversation_id or not graph_run_id:
-        default_mission_id, default_conversation_id, default_graph_run_id = (
-            _stage1_action_lineage(
-                engagement_id,
-                projection=projection,
-            )
-        )
-        mission_id = mission_id or default_mission_id
-        conversation_id = conversation_id or default_conversation_id
-        graph_run_id = graph_run_id or default_graph_run_id
-    existing = next(
-        (
-            item
-            for item in projection.action_requests
-            if item.gate_type == "skill_publication"
-            and item.status
-            in {
-                ActionRequestStatus.PROPOSED,
-                ActionRequestStatus.WAITING_USER,
-                ActionRequestStatus.FAILED,
-            }
-            and str(item.resume_payload.get("skill_name") or "") == record.skill.name
-            and str(item.resume_payload.get("skill_version") or "")
-            == record.skill.version
-        ),
-        None,
-    )
-    if existing is not None:
-        return existing
-    action_request = ActionRequest(
-        action_request_id=stable_product_id(
-            "action_request",
-            graph_run_id,
-            "skill_publication",
-            record.skill.name,
-            record.skill.version,
-        ),
-        engagement_id=engagement_id,
-        mission_id=mission_id,
-        conversation_id=conversation_id,
-        graph_run_id=graph_run_id,
-        gate_type="skill_publication",
-        risk="operator_gate",
-        title="Review distilled Skill publication",
-        proposed_action=(
-            f"Review and publish experience Skill {record.skill.name}@{record.skill.version} for cross-run reuse."
-        ),
-        status=ActionRequestStatus.WAITING_USER,
-        resume_payload={
-            "graph_kind": "skill_publication",
-            "decision_options": ["approve", "reject"],
-            "source_thread_id": conversation_id,
-            "checkpoint_id": f"skill-draft:{record.skill.name}:{record.skill.version}",
-            "skill_name": record.skill.name,
-            "skill_version": record.skill.version,
-            "skill_kind": record.skill.kind.value,
-            "draft_path": record.markdown_path,
-            "manifest_path": record.manifest_path or "",
-            "evidence_refs": list(record.skill.upstream_refs),
-        },
-    )
-    emit_control_plane_event(
-        runtime.active_store,
-        engagement_id,
-        event_type="action_request.created",
-        actor=actor_id,
-        mission_id=mission_id,
-        conversation_id=conversation_id,
-        graph_run_id=graph_run_id,
-        payload={"action_request": action_request.model_dump(mode="json")},
-    )
-    return action_request
-
-
-#: engagement id -> newest non-report event the open report drafts were refreshed against.
-#: In-process on purpose: after a restart the first call rebuilds once, which is cheaper than
-#: persisting the watermark and having it disagree with the event stream.
-
-#: engagement id -> newest non-report event the report *writer* was last launched for.  The
-#: writer is a model pass that authors the results and audit reports; launching it again for
-#: an event stream that has not moved re-writes the same prose.  Measured 2026-09-21 on a run
-#: whose Host run was parked `paused` (which is one of the states that may publish): every
-#: graph advance launched another writer pass, and each one minted a results and an audit
-#: draft.  The launch stays idempotent per content watermark instead.
-
-#: Events a graph advance or stage projection writes by itself, whether or not they changed
-#: anything. The watermark skips exactly these: they moved it on every advance of a run whose facts
-#: were frozen, so the model writer re-ran every couple of minutes (measured on the fourth
-#: acceptance run, 2026-09-21: drafts at 09:48, 09:49, 09:51, 09:53, 09:54, 10:03 and 10:08).
-#: Deliberately narrow: a worker turn or a task update *can* carry news, so those stay in.
-
-
-@dataclass(frozen=True)
-class HostTargetMaterialization:
-    engagement_id: str
-    run_id: str
-    created_task_ids: tuple[str, ...]
-    reused_task_ids: tuple[str, ...]
-    events: tuple[AgentEvent, ...]
-    agent_context_file: str
-    target_context_file: str
-    agent_context_fingerprint: str
-    snapshot: AgentRuntimeSnapshot
-
-
-from .benchmark_verdict_service import (
-    _benchmark_oracle_contract as _benchmark_oracle_contract,
-    _benchmark_submission_verdict as _benchmark_submission_verdict,
-    _benchmark_verdict_base_url as _benchmark_verdict_base_url,
-    _benchmark_verdict_probe as _benchmark_verdict_probe,
-    _classify_benchmark_verdict as _classify_benchmark_verdict,
-)
-
-
-def _apply_operator_intake_amendment(
-    request: OperatorIntakeAmendRequest, *, runtime
-) -> tuple[OperatorIntakeAmendResponse, AgentEvent]:
-    engagement = runtime.active_store.get_engagement(request.engagement_id)
-    scope = engagement.scope_snapshot
-    existing_roots = tuple(str(root) for root in scope.allowed_roots)
-    try:
-        projection = current_mission_projection(request.engagement_id, runtime=runtime)
-        existing_goal = next(
-            (
-                str(getattr(mission, "objective", "") or "")
-                for mission in projection.missions
-                if getattr(mission, "objective", "")
-            ),
-            "",
-        )
-    except Exception:  # noqa: BLE001 - mission projection is advisory for amendment routing.
-        existing_goal = ""
-    response = plan_operator_intake_amendment(
-        request,
-        existing_roots=existing_roots,
-        existing_goal=existing_goal,
-        llm_router=_build_llm_intake_router_from_model_config(
-            runtime.active_model_config_store
-        ),
-    )
-    action_request_id = ""
-    asset_ids: tuple[str, ...] = ()
-    if (
-        response.amendment_kind == "scope_add"
-        and response.requires_confirmation
-        and response.detected_targets
-    ):
-        discoveries = _initial_discoveries(response.detected_targets)
-        ingestion = runtime.active_store.ingest_discovered_assets(
-            request.engagement_id,
-            discoveries,
-            actor=request.actor_id,
-        )
-        asset_ids = tuple(
-            asset.asset_id
-            for asset in ingestion.assets
-            if asset.status is AssetStatus.CANDIDATE
-        )
-        if asset_ids:
-            propose_callback = runtime.route_callbacks.get("propose_action_request")
-            if propose_callback is None:
-                raise ContractViolation(
-                    "action request route callback is not registered"
-                )
-            proposal = propose_callback(
-                request.engagement_id,
-                ActionRequestProposalRequest(
-                    gate_type="scope_amendment",
-                    asset_ids=asset_ids,
-                    scope_roots=response.new_roots,
-                    actor_id=request.actor_id,
-                    reason=f"operator_intake.amended: {response.summary}",
-                    title="确认追加授权范围（operator amendment）",
-                    proposed_action=response.summary,
-                ),
-            )
-            action_request_id = proposal.action_request.action_request_id
-    response = response.model_copy(
-        update={
-            "action_request_id": action_request_id,
-            "asset_ids": asset_ids,
-        }
-    )
-    event = emit_control_plane_event(
-        runtime.active_store,
-        request.engagement_id,
-        event_type="operator_intake.amended",
-        actor=request.actor_id,
-        payload={
-            "amendment_id": response.amendment_id,
-            "amendment_kind": response.amendment_kind,
-            "message": response.normalized_message,
-            "summary": response.summary,
-            "recommended_actions": list(response.recommended_actions),
-            "requires_confirmation": response.requires_confirmation,
-            "detected_targets": [
-                target.model_dump(mode="json") for target in response.detected_targets
-            ],
-            "existing_roots": list(response.existing_roots),
-            "action_request_id": action_request_id,
-            "asset_ids": list(asset_ids),
-        },
-    )
-    return response, event
-
-
-def _seed_one_click_root_urls(
-    engagement_id: str, urls: tuple[str, ...], *, runtime
-) -> None:
-    """One-click URL intake: promote each operator-authorized root URL to an
-    approved URL asset and launch Stage 1 in the background."""
-    try:
-        discoveries = tuple(
-            DiscoveredAsset(
-                asset_type=AssetType.URL,
-                value=url,
-                source_id="operator_root_url",
-                source_type="operator_scope",
-            )
-            for url in urls
-        )
-        ingestion = runtime.active_store.ingest_discovered_assets(
-            engagement_id,
-            discoveries,
-            actor="operator",
-        )
-        asset_ids = tuple(asset.asset_id for asset in ingestion.assets)
-        if asset_ids:
-            runtime.active_store.approve_assets(
-                engagement_id,
-                asset_ids,
-                actor_id="operator",
-                reason="operator authorized one-click URL target intake",
-            )
-        emit_control_plane_event(
-            runtime.active_store,
-            engagement_id,
-            event_type="operator_intake.url_targets_seeded",
-            actor="operator",
-            payload={
-                "schema_version": "netsec.one_click_url_intake/1",
-                "urls": list(urls),
-                "asset_ids": list(asset_ids),
-                "launch_stage1": False,
-                "execution_owner": "runtime_v3_run_manager",
-            },
-        )
-    except Exception as exc:  # noqa: BLE001 - seeding is best-effort; scope creation already succeeded.
-        print(
-            f"[one-click] URL seed failed for {engagement_id}: {type(exc).__name__}: {exc}",
-            flush=True,
-        )
-        return
-
-
-def _distill_skill_draft_from_web_assessment(
-    engagement_id: str,
-    *,
-    actor_id: str,
-    name: str | None,
-    title: str | None,
-    source_run_id: str | None,
-    success_level: Literal[
-        "stage1_candidate",
-        "l3_candidate",
-        "command_primitive",
-        "l4_control",
-        "l5_impact",
-    ],
-    include_host_runs: bool,
-    event_type_prefix: str,
-    mission_id: str = "",
-    conversation_id: str = "",
-    graph_run_id: str = "",
-    runtime,
-) -> SkillDraftDistillationResponse:
-    record = runtime.active_store.get_engagement(engagement_id)
-    assessment = runtime.active_store.get_web_assessment(engagement_id)
-    if assessment is None:
-        raise ContractViolation(
-            "Skill Distiller requires a Web assessment with target-bound evidence context"
-        )
-    all_assets = runtime.active_store.list_assets(engagement_id)
-    assessed_asset_ids = set(assessment.asset_ids)
-    approved_assessed_assets = tuple(
-        asset
-        for asset in all_assets
-        if asset.status is AssetStatus.APPROVED and asset.asset_id in assessed_asset_ids
-    )
-    if not approved_assessed_assets:
-        raise ContractViolation(
-            "Skill Distiller requires approved assets covered by the latest Web assessment"
-        )
-    host_runs = (
-        runtime.active_store.list_host_runs(engagement_id) if include_host_runs else ()
-    )
-    candidate_evidence = tuple(
-        {
-            ref.evidence_id: ref
-            for finding in assessment.candidate_findings
-            for ref in (finding.evidence_refs or ())
-            if getattr(ref, "evidence_id", None)
-        }.values()
-    )
-    event_evidence = collect_evidence_refs(
-        assessment_refs=assessment.evidence_refs,
-        host_events=runtime.active_store.list_events(engagement_id),
-    )
-    evidence_refs = tuple(
-        {
-            ref.evidence_id: ref
-            for ref in (*assessment.evidence_refs, *candidate_evidence, *event_evidence)
-            if getattr(ref, "evidence_id", None)
-        }.values()
-    )
-    existing_skills = (
-        *runtime.active_skill_registry.list_skills(statuses=tuple(SkillStatus)),
-        *runtime.active_skill_draft_store.list_drafts(),
-    )
-    qualification = _engagement_skill_qualification(engagement_id, runtime=runtime)
-    result = SkillDistiller().distill(
-        SkillDistillationInput(
-            engagement_id=engagement_id,
-            risk_mode=record.scope_snapshot.risk_mode,
-            assets=approved_assessed_assets,
-            web_surface=assessment.web_surface,
-            candidate_findings=assessment.candidate_findings,
-            evidence_refs=evidence_refs,
-            host_runs=host_runs,
-            existing_skills=existing_skills,
-            qualification=qualification,
-        ),
-        SkillDistillationRequest(
-            actor_id=actor_id,
-            name=name,
-            title=title,
-            source_run_id=source_run_id,
-            success_level=success_level,
-            include_host_runs=include_host_runs,
-        ),
-    )
-    # Stage candidates are durable too: they stay auditable and explain on the
-    # Skills page why they cannot be published yet.  Only a complete target
-    # experience opens the publication gate.
-    draft_path = str(runtime.active_skill_draft_store.save_draft(result))
-    if result.ready_for_review:
-        _ensure_skill_publication_action_request(
-            engagement_id,
-            result.skill.name,
-            actor_id=actor_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            source_run_id=source_run_id or "",
-            runtime=runtime,
-        )
-    event = emit_control_plane_event(
-        runtime.active_store,
-        engagement_id,
-        event_type=(
-            f"{event_type_prefix}_created"
-            if result.ready_for_review
-            else f"{event_type_prefix}_stage_candidate"
-        ),
-        actor=actor_id,
-        payload={
-            "skill_name": result.skill.name,
-            "ready_for_review": result.ready_for_review,
-            "draft_path": draft_path,
-            "checks": [check.model_dump(mode="json") for check in result.checks],
-            "duplicate_candidates": list(result.duplicate_candidates),
-            "qualification": qualification.model_dump(mode="json"),
-        },
-    )
-    return SkillDraftDistillationResponse(
-        engagement_id=engagement_id,
-        result=result,
-        draft_path=draft_path,
-        event=event,
-    )
-
-
-def _cockpit_host_phase(
-    engagement_id: str,
-    *,
-    session: Any,
-    events: tuple[Any, ...],
-    runtime: Any,
-    target_session: Any = None,
-) -> tuple[str, str]:
-    """Project a Host session's phase through the single authority.
-
-    The cockpit let the UI read the phase straight off the session and focus
-    task, which are runtime projections -- so the task centre could show a
-    different phase from the conversation for the same run. Returns
-    ``(phase, source)``; ``("", "")`` for a session that is not a Host run.
-    """
-
-    host_run_id = str(getattr(session, "host_run_id", "") or "")
-    if not host_run_id:
-        return "", ""
-    projected_phase = str(getattr(target_session, "phase", "") or "").strip()
-    if projected_phase:
-        return projected_phase, "target_session"
-    try:
-        host_run = runtime.active_store.get_host_run(engagement_id, host_run_id)
-    except Exception:  # noqa: BLE001 - a projection must not fail the cockpit
-        return "", ""
-    if host_run is None:
-        return "", ""
-    return project_host_run_phase(
-        run_status=str(getattr(host_run.status, "value", host_run.status) or ""),
-        node_tasks=(),
-        recorded_phase=str(getattr(session, "phase", "") or ""),
-    )
-
-
-def _build_runtime_task_agent_context(
-    engagement_id: str, task: AgentRuntimeTask, *, runtime
-) -> AgentContextResponse:
-    previous_framework = (
-        task.metadata.get("framework_context_assembly_summary")
-        if isinstance(task.metadata.get("framework_context_assembly_summary"), dict)
-        else {}
-    )
-    previous_retrieval_guard = (
-        task.metadata.get("knowledge_retrieval_guard")
-        if isinstance(task.metadata.get("knowledge_retrieval_guard"), dict)
-        else previous_framework.get("retrieval_guard")
-        if isinstance(previous_framework.get("retrieval_guard"), dict)
-        else {}
-    )
-    runtime_config = runtime.active_agent_runtime_config_store.get_document()
-    enable_knowledge = _runtime_task_knowledge_enabled(
-        runtime.active_store,
-        task,
-        default=runtime_config.enable_knowledge_default,
-    )
-    return _build_agent_context_response(
-        engagement_id,
-        AgentContextRequest(
-            agent_role=_runtime_task_context_role(
-                engagement_id,
-                task,
-                active_model_config_store=runtime.active_model_config_store,
-                active_store=runtime.active_store,
-            ),
-            worker_kind=task.worker_kind,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            asset_ids=task.target_asset_ids,
-            host_run_id=task.host_run_id,
-            explicit_goal=task.objective,
-            max_knowledge_hits=runtime_config.max_knowledge_hits,
-            include_untrusted_knowledge=True,
-            include_expired_knowledge=False,
-            forced_skill_names=tuple(
-                str(item)
-                for item in (task.metadata.get("skills") or ())
-                if str(item).strip()
-            )[: runtime_config.max_forced_skills],
-            retrieval_guard=dict(previous_retrieval_guard or {}),
-        ),
-        store=runtime.active_store,
-        model_config_store=runtime.active_model_config_store,
-        skill_registry=runtime.active_skill_registry,
-        knowledge_registry=runtime.active_knowledge_registry,
-        knowledge_sql_store=runtime.active_knowledge_sql_store,
-        knowledge_embedding_provider=runtime.active_knowledge_embedding_provider,
-        knowledge_catalog_store=runtime.active_knowledge_catalog_store,
-        tools_path=runtime.active_settings.tools_path,
-        mcp_servers_path=runtime.active_mcp_connector_store.catalog_path(),
-        enable_knowledge=enable_knowledge,
-    )
-
-
-def _runtime_task_agent_execution_envelope(
-    engagement_id: str,
-    task: AgentRuntimeTask,
-    context: AgentContextResponse | None = None,
-    *,
-    runtime,
-) -> tuple[dict[str, Any], str, tuple[str, ...]]:
-    warnings: list[str] = []
-    context = context or _build_runtime_task_agent_context(
-        engagement_id, task, runtime=runtime
-    )
-    if (
-        task.metadata.get("host_stage_run_agent")
-        and task.host_run_id
-        and not task.metadata.get("host_target_loop")
-    ):
-        raise ContractViolation(
-            "legacy_host_stage_graph_retired: a legacy Host stage run-agent "
-            "cannot receive an execution envelope"
-        )
-    if (
-        task.metadata.get("source") == "host_stage_langgraph_materializer"
-        and task.host_run_id
-    ):
-        raise ContractViolation(
-            "legacy_host_stage_graph_retired: a Host stage node task cannot "
-            "receive an execution envelope"
-        )
-
-    raw_envelope = task.metadata.get("agent_execution_envelope")
-    if isinstance(raw_envelope, dict) and raw_envelope.get("schema_version"):
-        warnings.append(
-            "Rebuilt the execution envelope from current runtime context; the prior compact envelope remains audit history only."
-        )
-
-    envelope = build_runtime_task_execution_envelope(
-        task=task.model_dump(mode="json"),
-        agent_context=context.model_dump(mode="json"),
-        objective=task.objective,
-        context_plan_summary=_runtime_task_context_plan_summary(context),
-        framework_context_assembly_summary=_runtime_task_framework_assembly_summary(
-            context
-        ),
-        tool_catalog=context.tool_catalog.model_dump(mode="json"),
-        tool_result_envelopes=tuple(
-            envelope.model_dump(mode="json")
-            for envelope in context.tool_result_envelopes
-        ),
-        extra_context_refs={
-            "source": "control_plane_generic_runtime_envelope_builder",
-            "event_count": len(runtime.active_store.list_events(engagement_id)),
-            "agent_context_warning_count": len(context.context_plan.warnings),
-            "previous_execution_envelope_id": (
-                str(raw_envelope.get("execution_id") or "")
-                if isinstance(raw_envelope, dict)
-                else ""
-            ),
-            **_runtime_task_input_evidence_context(
-                engagement_id, task, active_store=runtime.active_store
-            ),
-        },
-    )
-    warnings.append(
-        "Built generic production AgentNodeExecutionEnvelope for this runtime worker task."
-    )
-    payload = envelope.model_dump(mode="json")
-    payload["conversation_memory"] = _compact_conversation_memory_for_prompt(
-        getattr(context, "conversation_memory", None)
-    )
-    payload["project_memory"] = compact_project_memory_for_prompt(
-        runtime.active_project_memory_store.response()
-    )
-    return payload, context.context_fingerprint, tuple(warnings)
-
-
-def _should_write_negative_experience_draft(
-    *, evidence_ref_count: int, accepted_finding_count: int
-) -> bool:
-    """F83: the rule is "a run that confirmed nothing", not "a run with no evidence".
-
-    r22 (2026-09-17) had probe evidence and zero accepted findings: it satisfied
-    neither the old negative-draft trigger (``no evidence refs``) nor the
-    positive distillation (``confirmed findings``), so the run left no learning
-    artifact at all.
-    """
-
-    return evidence_ref_count == 0 or accepted_finding_count == 0
-
-
-def _load_action_request_decision_context(
-    action_request_id: str, request: ActionRequestDecisionRequest, *, runtime: Any
-) -> tuple[Any, str, Any, str, str, str, str]:
-    selected = None
-    selected_engagement_id = ""
-    selected_projection = None
-    for engagement in runtime.active_store.list_engagements():
-        projection = current_mission_projection(
-            engagement.engagement_id, runtime=runtime
-        )
-        selected = next(
-            (
-                item
-                for item in projection.action_requests
-                if item.action_request_id == action_request_id
-            ),
-            None,
-        )
-        if selected is not None:
-            selected_engagement_id = engagement.engagement_id
-            selected_projection = projection
-            break
-    if selected is None:
-        raise ValueError(f"unknown action request {action_request_id}")
-    if selected.status.value not in {"proposed", "waiting_user", "failed"}:
-        raise ValueError(
-            f"action request {action_request_id} is already {selected.status.value}"
-        )
-    checkpoint_id = str(selected.resume_payload.get("checkpoint_id") or "")
-    source_thread_id = str(selected.resume_payload.get("source_thread_id") or "")
-    source_checkpoint_namespace = str(
-        selected.resume_payload.get("source_checkpoint_namespace") or ""
-    )
-    graph_kind = str(selected.resume_payload.get("graph_kind") or "global")
-    if graph_kind not in {
-        "agent_tool",
-        "host_start",
-        "host_target_loop",
-        "control_plane_proposal",
-        "skill_publication",
-    } and (not checkpoint_id or not source_thread_id):
-        raise ContractViolation(
-            f"action request {action_request_id} is not backed by a durable LangGraph interrupt"
-        )
-    if graph_kind == "host_start" and request.decision.value == "approve":
-        _require_configured_model_role(
-            runtime.active_model_config_store,
-            "host_pentest",
-            operation="starting the Host Agent runtime",
-        )
-
-    existing_events = runtime.active_store.list_events(selected_engagement_id)
-    if not any(
-        event.event_type == "action_request.created"
-        and str(
-            event.payload.get("action_request", {}).get("action_request_id")
-            if isinstance(event.payload.get("action_request"), dict)
-            else ""
-        )
-        == action_request_id
-        for event in existing_events
-    ):
-        emit_control_plane_event(
-            runtime.active_store,
-            selected_engagement_id,
-            event_type="action_request.created",
-            actor="control_plane",
-            run_id=selected.host_run_id,
-            mission_id=selected.mission_id,
-            conversation_id=selected.conversation_id,
-            graph_run_id=selected.graph_run_id,
-            payload={"action_request": selected.model_dump(mode="json")},
-        )
-    return (
-        selected,
-        selected_engagement_id,
-        selected_projection,
-        checkpoint_id,
-        source_thread_id,
-        source_checkpoint_namespace,
-        graph_kind,
-    )
-
-
-def _append_action_request_decision_events(
-    selected: Any,
-    selected_engagement_id: str,
-    request: ActionRequestDecisionRequest,
-    *,
-    runtime: Any,
-) -> tuple[Any, Any]:
-    decision_event = emit_control_plane_event(
-        runtime.active_store,
-        selected_engagement_id,
-        event_type="action_request.decided",
-        actor=request.actor_id,
-        run_id=selected.host_run_id,
-        mission_id=selected.mission_id,
-        conversation_id=selected.conversation_id,
-        graph_run_id=selected.graph_run_id,
-        payload={
-            "action_request_id": selected.action_request_id,
-            "decision": request.decision.value,
-            "actor_id": request.actor_id,
-            "reason": request.reason,
-            # Do not overwrite ActionRequest.resume_payload: it is the
-            # immutable LangGraph interrupt/checkpoint snapshot. This is
-            # the operator's input for this audited execution attempt.
-            "requested_resume_payload": request.resume_payload,
-        },
-    )
-    execution_started_event = emit_control_plane_event(
-        runtime.active_store,
-        selected_engagement_id,
-        event_type="action_request.execution_started",
-        actor=request.actor_id,
-        run_id=selected.host_run_id,
-        mission_id=selected.mission_id,
-        conversation_id=selected.conversation_id,
-        graph_run_id=selected.graph_run_id,
-        payload={
-            "action_request_id": selected.action_request_id,
-            "decision": request.decision.value,
-            "attempt": selected.execution_attempts + 1,
-        },
-    )
-
-    return decision_event, execution_started_event
-
-
-def _decide_skill_publication_request(
-    action_request_id: str,
-    request: ActionRequestDecisionRequest,
-    *,
-    runtime: Any,
-) -> dict[str, object]:
-    """Apply a Skill publication gate without entering the retired execution graph."""
-
-    (
-        selected,
-        selected_engagement_id,
-        _selected_projection,
-        _checkpoint_id,
-        _source_thread_id,
-        _source_checkpoint_namespace,
-        graph_kind,
-    ) = _load_action_request_decision_context(
-        action_request_id, request, runtime=runtime
-    )
-    if graph_kind != "skill_publication" or selected.gate_type != "skill_publication":
-        raise ContractViolation(
-            "Skill publication endpoint received a non-publication action request"
-        )
-
-    decision_event, execution_started_event = _append_action_request_decision_events(
-        selected,
-        selected_engagement_id,
-        request,
-        runtime=runtime,
-    )
-    execution_error = ""
-    resumed = False
-    try:
-        skill_name = str(selected.resume_payload.get("skill_name") or "").strip()
-        if not skill_name:
-            raise ContractViolation(
-                "Skill publication gate is missing its immutable draft reference"
-            )
-        if request.decision.value == "approve":
-            skill, approved_path = runtime.active_skill_draft_store.approve_draft(
-                skill_name,
-                actor_id=request.actor_id,
-                notes=request.reason
-                or "Approved through the Skill publication Human Gate.",
-                qualification=_engagement_skill_qualification(
-                    selected_engagement_id,
-                    runtime=runtime,
-                ),
-            )
-            runtime.active_skill_registry.set_enabled(skill.name, True)
-            emit_control_plane_event(
-                runtime.active_store,
-                selected_engagement_id,
-                event_type="skill.approved",
-                actor=request.actor_id,
-                mission_id=selected.mission_id,
-                conversation_id=selected.conversation_id,
-                graph_run_id=selected.graph_run_id,
-                payload={
-                    "skill_name": skill.name,
-                    "skill_version": skill.version,
-                    "approved_path": str(approved_path),
-                    "action_request_id": selected.action_request_id,
-                },
-            )
-            completion_payload = {
-                "action_request_id": selected.action_request_id,
-                "graph_status": "skill_published",
-                "skill_name": skill.name,
-                "skill_version": skill.version,
-                "approved_path": str(approved_path),
-            }
-            resumed = True
-        else:
-            skill, rejected_path = runtime.active_skill_draft_store.reject_draft(
-                skill_name,
-                actor_id=request.actor_id,
-                notes=request.reason
-                or "Rejected through the Skill publication Human Gate.",
-            )
-            emit_control_plane_event(
-                runtime.active_store,
-                selected_engagement_id,
-                event_type="skill.rejected",
-                actor=request.actor_id,
-                mission_id=selected.mission_id,
-                conversation_id=selected.conversation_id,
-                graph_run_id=selected.graph_run_id,
-                payload={
-                    "skill_name": skill.name,
-                    "skill_version": skill.version,
-                    "rejected_path": str(rejected_path),
-                    "action_request_id": selected.action_request_id,
-                },
-            )
-            completion_payload = {
-                "action_request_id": selected.action_request_id,
-                "graph_status": "skill_rejected",
-                "skill_name": skill.name,
-                "skill_version": skill.version,
-                "rejected_path": str(rejected_path),
-            }
-        emit_control_plane_event(
-            runtime.active_store,
-            selected_engagement_id,
-            event_type="action_request.completed",
-            actor="agent_runtime",
-            run_id=selected.host_run_id,
-            mission_id=selected.mission_id,
-            conversation_id=selected.conversation_id,
-            graph_run_id=selected.graph_run_id,
-            payload=completion_payload,
-        )
-    except Exception as exc:  # noqa: BLE001 - preserve the decision audit and report the failure.
-        execution_error = str(exc) or exc.__class__.__name__
-        emit_control_plane_event(
-            runtime.active_store,
-            selected_engagement_id,
-            event_type="action_request.execution_failed",
-            actor="agent_runtime",
-            run_id=selected.host_run_id,
-            mission_id=selected.mission_id,
-            conversation_id=selected.conversation_id,
-            graph_run_id=selected.graph_run_id,
-            payload={
-                "action_request_id": selected.action_request_id,
-                "error": execution_error,
-                "error_type": exc.__class__.__name__,
-                "retryable": True,
-                "attempt": selected.execution_attempts + 1,
-            },
-        )
-
-    updated_projection = current_mission_projection(
-        selected_engagement_id, runtime=runtime
-    )
-    updated = next(
-        item
-        for item in updated_projection.action_requests
-        if item.action_request_id == action_request_id
-    )
-    return {
-        "action_request": updated.model_dump(mode="json"),
-        "decision_event": decision_event.model_dump(mode="json"),
-        "execution_started_event": execution_started_event.model_dump(mode="json"),
-        "graph_resumed": resumed,
-        "execution_error": execution_error,
-        "graph_run": None,
-        "host_graph_run": None,
-    }
+    current = getattr(request.state, "current_user", None)
+    if current is None or str(getattr(current, "role", "") or "") != "admin":
+        raise HTTPException(status_code=403, detail="admin role required")
 
 
 def create_app(
     *,
-    store: ControlPlaneStore | None = None,
     settings: ServerSettings | None = None,
-    skill_registry: SkillRegistry | None = None,
-    skill_draft_store: SkillDraftStore | None = None,
-    skill_lifecycle_store: SkillLifecycleStore | None = None,
-    skill_learning_store: SkillLearningStore | None = None,
-    knowledge_registry: KnowledgeRegistry | None = None,
-    knowledge_catalog_store: KnowledgeCatalogStore | None = None,
-    model_config_store: LocalModelConfigStore | None = None,
-    project_memory_store: LocalProjectMemoryStore | None = None,
     system_config_store: LocalSystemConfigStore | None = None,
+    model_config_store: LocalModelConfigStore | None = None,
     mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
     mcp_connector_prober: MCPConnectorProber | None = None,
-    mcp_external_tool_caller: MCPExternalToolCaller | None = None,
-    mcp_resource_caller: MCPResourceCaller | None = None,
+    secret_store: SecretStore | None = None,
+    skill_registry: SkillRegistry | None = None,
+    knowledge_registry: KnowledgeRegistry | None = None,
+    knowledge_catalog_store: KnowledgeCatalogStore | None = None,
     knowledge_embedding_provider: Any | None = None,
     knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None = None,
+    user_store: Any | None = None,
     enable_background_services: bool = False,
 ) -> FastAPI:
-    _core = _build_core_services(
-        settings=settings,
-        store=store,
-        skill_learning_store=skill_learning_store,
-        skill_registry=skill_registry,
-        skill_draft_store=skill_draft_store,
-        skill_lifecycle_store=skill_lifecycle_store,
-        system_config_store=system_config_store,
-        project_memory_store=project_memory_store,
-        model_config_store=model_config_store,
-        mcp_connector_store=mcp_connector_store,
-        mcp_connector_prober=mcp_connector_prober,
-        mcp_external_tool_caller=mcp_external_tool_caller,
-        mcp_resource_caller=mcp_resource_caller,
+    requested_settings = resolve_server_settings_paths(settings or ServerSettings())
+    require_safe_bind(requested_settings)
+
+    active_system_config_store = system_config_store or LocalSystemConfigStore(
+        config_path=Path(requested_settings.system_config_path),
+        secret_path=Path(requested_settings.system_secret_path),
+        defaults_path=Path(requested_settings.control_plane_defaults_path),
     )
-    active_settings = _core.active_settings
-    active_store = _core.active_store
-    conversations_view_cache = _core.conversations_view_cache
-    missions_view_cache = _core.missions_view_cache
-    knowledge_catalog_view_cache = _core.knowledge_catalog_view_cache
-    engagements_view_cache = _core.engagements_view_cache
-    daemon_engagements_view_cache = _core.daemon_engagements_view_cache
-    active_skill_learning_store = _core.active_skill_learning_store
-    active_skill_registry = _core.active_skill_registry
-    active_skill_draft_store = _core.active_skill_draft_store
-    active_skill_lifecycle_store = _core.active_skill_lifecycle_store
-    active_system_config_store = _core.active_system_config_store
-    active_agent_runtime_config_store = _core.active_agent_runtime_config_store
-    active_test_identity_store = _core.active_test_identity_store
-    active_channel_journal_store = _core.active_channel_journal_store
-    active_canary_store = _core.active_canary_store
-    active_web_traffic_store = _core.active_web_traffic_store
-    active_poc_store = _core.active_poc_store
-    active_browser_session_store = _core.active_browser_session_store
-    active_cve_intel_store = _core.active_cve_intel_store
-    active_roe_store = _core.active_roe_store
-    active_capability_telemetry_store = _core.active_capability_telemetry_store
-    active_learning_loop_store = _core.active_learning_loop_store
-    active_subagent_consistency_store = _core.active_subagent_consistency_store
-    active_spa_snapshot_store = _core.active_spa_snapshot_store
-    active_api_contract_store = _core.active_api_contract_store
-    active_proxy_session_store = _core.active_proxy_session_store
-    active_project_memory_store = _core.active_project_memory_store
-    active_secret_store = _core.active_secret_store
-    active_model_config_store = _core.active_model_config_store
-    active_mcp_connector_store = _core.active_mcp_connector_store
-    active_mcp_connector_prober = _core.active_mcp_connector_prober
-    active_mcp_external_tool_caller = _core.active_mcp_external_tool_caller
-    active_mcp_resource_caller = _core.active_mcp_resource_caller
-    _knowledge = _build_knowledge_services(
+    saved_system_config = active_system_config_store.get_document()
+    explicit_fields = set(getattr(settings, "model_fields_set", ())) if settings else set()
+    runtime_updates: dict[str, Any] = {
+        "system_config_path": str(active_system_config_store.config_path),
+        "system_secret_path": str(active_system_config_store.secret_path),
+    }
+    if "database_url" not in explicit_fields or requested_settings.database_url is None:
+        if (
+            active_system_config_store.source() != "runtime_config"
+            and saved_system_config.database.backend == "sqlite"
+        ):
+            # A fresh V3 deployment uses the same SQLite file for product
+            # state and Knowledge until an operator persists a separate
+            # database document under runtime/config.
+            runtime_updates["database_url"] = (
+                "sqlite:///"
+                + Path(requested_settings.runtime_v3_database_path).as_posix()
+            )
+        else:
+            runtime_updates["database_url"] = (
+                active_system_config_store.effective_database_url(
+                    saved_system_config
+                )
+            )
+    if "knowledge_embedding" not in explicit_fields:
+        runtime_updates["knowledge_embedding"] = (
+            active_system_config_store.effective_embedding_config(saved_system_config)
+        )
+    if "knowledge_vector_index" not in explicit_fields:
+        runtime_updates["knowledge_vector_index"] = saved_system_config.vector_index
+    if "knowledge_reranker" not in explicit_fields:
+        runtime_updates["knowledge_reranker"] = saved_system_config.reranker
+    if "knowledge_search_index" not in explicit_fields:
+        runtime_updates["knowledge_search_index"] = saved_system_config.search_index
+    if "knowledge_graph" not in explicit_fields:
+        runtime_updates["knowledge_graph"] = saved_system_config.knowledge_graph
+    if "knowledge_object_storage" not in explicit_fields:
+        runtime_updates["knowledge_object_storage"] = saved_system_config.object_storage
+    active_settings = requested_settings.model_copy(update=runtime_updates)
+
+    active_secret_store = secret_store or SecretStore(
+        Path(active_settings.system_secret_path).parent
+    )
+    active_model_config_store = model_config_store or LocalModelConfigStore(
+        active_settings.model_defaults,
+        config_path=Path(active_settings.model_config_path),
+        secret_path=Path(active_settings.model_secret_path),
+        secret_store=active_secret_store,
+    )
+    active_mcp_connector_store = (
+        mcp_connector_store
+        or LocalMCPConnectorConfigStore(
+            defaults_path=Path(active_settings.control_plane_defaults_path)
+        )
+    )
+    active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
+    active_skill_registry = skill_registry or SkillRegistry()
+    knowledge = build_knowledge_services(
         active_settings=active_settings,
         active_system_config_store=active_system_config_store,
         active_model_config_store=active_model_config_store,
@@ -1844,199 +184,49 @@ def create_app(
         knowledge_catalog_store=knowledge_catalog_store,
         enable_background_services=enable_background_services,
     )
-    active_knowledge_registry = _knowledge.active_knowledge_registry
-    active_system_environment = _knowledge.active_system_environment
-    active_knowledge_sql_store = _knowledge.active_knowledge_sql_store
-    active_knowledge_embedding_provider = _knowledge.active_knowledge_embedding_provider
-    active_knowledge_reranker = _knowledge.active_knowledge_reranker
-    active_knowledge_graph_replica = _knowledge.active_knowledge_graph_replica
-    active_embedding_secret_fingerprint = _knowledge.active_embedding_secret_fingerprint
-    active_reranker_secret_fingerprint = _knowledge.active_reranker_secret_fingerprint
-    active_search_index_secret_fingerprint = (
-        _knowledge.active_search_index_secret_fingerprint
-    )
-    active_knowledge_graph_secret_fingerprint = (
-        _knowledge.active_knowledge_graph_secret_fingerprint
-    )
-    active_object_storage_access_key_fingerprint = (
-        _knowledge.active_object_storage_access_key_fingerprint
-    )
-    active_object_storage_secret_key_fingerprint = (
-        _knowledge.active_object_storage_secret_key_fingerprint
-    )
-    active_knowledge_catalog_store = _knowledge.active_knowledge_catalog_store
-    active_knowledge_document_service = _knowledge.active_knowledge_document_service
-    active_knowledge_refresh_service = _knowledge.active_knowledge_refresh_service
-    knowledge_maintenance_daemon = _knowledge.knowledge_maintenance_daemon
-    execution_core_registry = LangGraphExecutionCoreRegistry()
-    if enable_background_services:
-        threading.Thread(
-            target=_warmup_context_caches,
-            kwargs={
-                "skill_registry": active_skill_registry,
-                "tools_path": active_settings.tools_path,
-                "mcp_servers_path": active_mcp_connector_store.catalog_path(),
-            },
-            daemon=True,
-            name="context-cache-warmup",
-        ).start()
-    # Tool approvals are single-use capabilities. FastAPI sync routes execute
-    # in a thread pool, so serialize projection-read + consume-event append in
-    # this Control Plane process. The durable consumed record remains the
-    # source of truth across restarts.
-    tool_gate_consume_lock = threading.RLock()
-    # Transient model-output stream used by the live cockpit view. Tokens are
-    # observability only and never persisted; the durable model_call events and
-    # tool-loop turns remain the source of truth.
-    model_stream_store: dict[str, deque[dict[str, Any]]] = {}
-    model_stream_lock = threading.RLock()
-    _MODEL_STREAM_ENTRY_LIMIT = 400
-    # Mutations that would otherwise trigger a full synchronous reindex
-    # (graph candidate review, purge, rollback) signal this event instead; a
-    # background worker rebuilds derived replicas once, so HTTP requests stay
-    # fast and the frontend can poll index runs for progress.
+    product_store = RuntimeV3ProductStore(active_settings.runtime_v3_database_path)
+
     knowledge_reindex_pending = threading.Event()
     knowledge_reindex_lock = threading.Lock()
+    knowledge_catalog_view_cache = AppScopedViewCache(max_age_seconds=30.0)
+    knowledge_daemon = knowledge.maintenance_daemon
+    reindex_stop = threading.Event()
 
-    _MODEL_STREAM_KEY_LIMIT = 200
+    def _reindex_loop() -> None:
+        while not reindex_stop.is_set():
+            if not knowledge_reindex_pending.wait(timeout=1.0):
+                continue
+            knowledge_reindex_pending.clear()
+            with knowledge_reindex_lock:
+                try:
+                    knowledge.catalog_store.reindex()
+                except Exception:  # noqa: BLE001 - background maintenance must not die
+                    continue
 
-    # The Web "role model settings" page may override the global engagement
-    # budget; a value >0 there is authoritative over the server/env default.
-    try:
-        _model_budget_doc = active_model_config_store.get_config_document()
-        # The model config document is authoritative: 0 means "unlimited" (the
-        # daemon treats a 0 cap as disabled). Its token-budget default is 1M,
-        # matching the server default, so the Web form shows the real limit.
-        _effective_uncached_budget = int(_model_budget_doc.global_uncached_token_budget)
-        _effective_cost_budget = float(_model_budget_doc.global_cost_budget_usd)
-        _effective_tool_budget = int(_model_budget_doc.global_tool_call_budget)
-    except Exception:  # noqa: BLE001 - budget resolution must not block startup.
-        _effective_uncached_budget = (
-            active_settings.agent_worker_max_uncached_tokens_per_engagement
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if knowledge_daemon is not None:
+            knowledge_daemon.start()
+        reindex_thread = threading.Thread(
+            target=_reindex_loop,
+            name="knowledge-deferred-reindex",
+            daemon=True,
         )
-        _effective_cost_budget = (
-            active_settings.agent_worker_max_cost_per_engagement_usd
-        )
-        _effective_tool_budget = 0
-    # Say the effective engagement budgets out loud.  The model-config document
-    # is authoritative over the CLI/env defaults, so an operator who started the
-    # process with --agent-worker-max-cost-usd (or the matching env var) and saw
-    # no message could believe a cap was armed when the document overrode it.
-    # Measured live on 2026-09-16: started with $0.05, ran to $0.071 because the
-    # document's $1.5 was the real gate and nothing said so.
-    print(
-        "[budget] effective engagement caps "
-        f"uncached_tokens={_effective_uncached_budget} "
-        f"cost_usd={_effective_cost_budget} "
-        f"tool_calls={_effective_tool_budget} "
-        "(model-config document is authoritative over CLI/env defaults)",
-        flush=True,
-    )
-
-    def _engagement_uncached_remaining(engagement_id: str) -> int | None:
-        """Unspent part of this engagement's uncached-token budget, or ``None``.
-
-        ``None`` means "publish no number": either no cap is armed (0 means
-        unlimited, matching the daemon) or the usage ledger could not be read.
-        Absence and zero are different values on purpose -- a Worker that read a
-        missing number as zero would stop a run the operator never capped.
-
-        One budget, one reading: this is the same ledger sum the daemon's pool
-        gate and the engagement metrics already use.
-        """
-
+        reindex_thread.start()
         try:
-            effective_budget = int(
-                active_model_config_store.get_config_document().global_uncached_token_budget
-            )
-        except Exception:  # noqa: BLE001 - fall back to the startup reading.
-            effective_budget = _effective_uncached_budget
-        if effective_budget <= 0:
-            return None
-        try:
-            _total_tokens, uncached_tokens, _cost = _llm_usage_from_ledger(
-                active_store.list_model_usage(engagement_id)
-            )
-        except Exception:  # noqa: BLE001 - a budget reading must never fail a claim.
-            return None
-        return max(0, effective_budget - int(uncached_tokens))
+            yield
+        finally:
+            reindex_stop.set()
+            knowledge_reindex_pending.set()
+            reindex_thread.join(timeout=2.0)
+            if knowledge_daemon is not None:
+                knowledge_daemon.stop()
 
-    interaction_store = InteractionStore()
-    http_exchange_store = HttpExchangeStore()
-    interaction_server = (
-        InteractionServer(
-            interaction_store,
-            host=active_settings.interaction_callback_host,
-            port=active_settings.interaction_callback_port,
-        )
-        if active_settings.interaction_callback_enabled
-        else None
+    app = FastAPI(
+        title="NetSec Runtime V3 Control Plane",
+        version="3.0.0",
+        lifespan=lifespan,
     )
-    ldap_interaction_server = (
-        LdapInteractionServer(
-            interaction_store,
-            host=active_settings.interaction_callback_host,
-            port=active_settings.interaction_callback_ldap_port,
-        )
-        if active_settings.interaction_callback_enabled
-        else None
-    )
-    dns_interaction_server = (
-        DnsInteractionServer(
-            interaction_store,
-            host=active_settings.interaction_callback_host,
-            port=active_settings.interaction_callback_dns_port,
-        )
-        if active_settings.interaction_callback_enabled
-        and active_settings.interaction_callback_dns_domain.strip()
-        else None
-    )
-
-    from .app_lifespan import AppLifecycleCallbacks, build_app_lifespan
-
-    lifespan = build_app_lifespan(
-        lambda: runtime,
-        AppLifecycleCallbacks(
-            deferred_knowledge_reindex_loop=(_deferred_knowledge_reindex_loop),
-            reconcile_interrupted_report_writer_tasks=(
-                _reconcile_interrupted_report_writer_tasks
-            ),
-        ),
-    )
-    app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
-    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
-
-    active_auth_backend = install_authentication(
-        app,
-        active_settings=active_settings,
-        active_store=active_store,
-        runtime_getter=lambda: runtime,
-        locate_mission=locate_mission,
-        locate_conversation=locate_conversation,
-        report_snapshot_by_id=partial(
-            _report_snapshot_by_id,
-            active_store=active_store,
-        ),
-        knowledge_document_service=active_knowledge_document_service,
-        knowledge_catalog_store=active_knowledge_catalog_store,
-    )
-
-    # Planning may involve an LLM call. Keep the exact plan shown in the Web
-    # confirmation card briefly so commit does not spend a second model call
-    # for the same request. The cache is intentionally process-local and
-    # bounded; a restart simply falls back to a fresh, deterministic replan.
-
-    operator_intake_plan_cache: dict[
-        str, tuple[float, OperatorIntakePlan, dict[str, Any]]
-    ] = {}
-    operator_intake_plan_cache_lock = threading.RLock()
-    task_execution_envelope_cache: dict[
-        tuple[str, str, str],
-        tuple[float, dict[str, Any], str, tuple[str, ...]],
-    ] = {}
-    task_execution_envelope_flights: dict[tuple[str, str, str], threading.Event] = {}
-    task_execution_envelope_cache_lock = threading.RLock()
-
     app.add_middleware(
         CORSMiddleware,
         allow_origins=(
@@ -2047,498 +237,164 @@ def create_app(
         ),
         allow_origin_regex=r"^http://(?:127\.0\.0\.1|localhost)(?::\d+)?$",
         allow_credentials=True,
-        allow_methods=("GET", "POST", "PUT", "DELETE", "OPTIONS"),
+        allow_methods=("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"),
         allow_headers=("*",),
     )
-    app.state.store = active_store
-    app.state.settings = active_settings
-    app.state.skill_registry = active_skill_registry
-    app.state.skill_draft_store = active_skill_draft_store
-    app.state.skill_lifecycle_store = active_skill_lifecycle_store
-    app.state.skill_learning_store = active_skill_learning_store
-    app.state.knowledge_registry = active_knowledge_registry
-    app.state.knowledge_embedding_provider = active_knowledge_embedding_provider
-    app.state.knowledge_sql_store = active_knowledge_sql_store
-    app.state.knowledge_catalog_store = active_knowledge_catalog_store
-    app.state.knowledge_document_service = active_knowledge_document_service
-    app.state.knowledge_maintenance_daemon = knowledge_maintenance_daemon
-    app.state.knowledge_refresh_service = active_knowledge_refresh_service
-    app.state.model_config_store = active_model_config_store
-    app.state.system_config_store = active_system_config_store
-    app.state.mcp_connector_store = active_mcp_connector_store
-    app.state.mcp_connector_prober = active_mcp_connector_prober
-    app.state.mcp_external_tool_caller = active_mcp_external_tool_caller
-    app.state.mcp_resource_caller = active_mcp_resource_caller
-    app.state.agent_runtime_config_store = active_agent_runtime_config_store
-    app.state.test_identity_store = active_test_identity_store
-    app.state.channel_journal_store = active_channel_journal_store
-    app.state.canary_store = active_canary_store
-    app.state.web_traffic_store = active_web_traffic_store
-    app.state.poc_store = active_poc_store
-    app.state.browser_session_store = active_browser_session_store
-    app.state.cve_intel_store = active_cve_intel_store
-    app.state.roe_store = active_roe_store
-    app.state.capability_telemetry_store = active_capability_telemetry_store
-    app.state.learning_loop_store = active_learning_loop_store
-    app.state.subagent_consistency_store = active_subagent_consistency_store
-    app.state.spa_snapshot_store = active_spa_snapshot_store
-    app.state.api_contract_store = active_api_contract_store
-    app.state.proxy_session_store = active_proxy_session_store
-    _mount_operator_console(app)
-    # Cancelling or restoring a project: the decision is an event, and cancelling also stops
-    # every conversation of that project (one reusable pause rule, not a second copy).
-    register_engagement_lifecycle_routes(
-        app,
-        active_store=active_store,
-        invalidate_engagements_view=engagements_view_cache.invalidate,
-    )
-
-    if enable_background_services:
-        install_cold_start_warmer(
-            app,
-            active_store=active_store,
-            active_settings=active_settings,
-            active_mcp_connector_store=active_mcp_connector_store,
-            active_knowledge_catalog_store=active_knowledge_catalog_store,
-            missions_view_cache=missions_view_cache,
-            conversations_view_cache=conversations_view_cache,
-            knowledge_catalog_view_cache=knowledge_catalog_view_cache,
-        )
-
-    from .exception_handlers import install_exception_handlers
-
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     install_exception_handlers(app)
 
-    register_settings_routes(
+    auth_backend = install_authentication(
         app,
-    )
-
-    from .engagement_websocket import register_engagement_event_websocket
-
-    register_engagement_event_websocket(app, lambda: runtime)
-
-    _asset_graph_sync_cooldown: dict[str, float] = {}
-
-    _cve_enrichment_inflight: set[str] = set()
-
-    _runtime_task_light_cache: dict[str, tuple[float, AgentRuntimeTask]] = {}
-
-    # ------------------------------------------------------------------
-    # Stage I: governance & support (hooks, schedules, workers,
-    # notifications, secrets, retention, config audit, playbooks,
-    # regression suite, auth)
-    # ------------------------------------------------------------------
-    active_hook_registry = HookRegistry(Path.cwd() / "runtime" / "state" / "hooks.json")
-    active_schedule_registry = ScheduleRegistry(
-        Path.cwd() / "runtime" / "state" / "schedules.json"
-    )
-    active_notification_registry = NotificationRegistry(
-        Path.cwd() / "runtime" / "state" / "notifications.json"
-    )
-    active_notification_outbox = NotificationOutbox(
-        Path.cwd() / "runtime" / "state" / "notifications-outbox.jsonl"
-    )
-    active_config_snapshot_store = ConfigSnapshotStore(
-        Path.cwd() / "runtime" / "state" / "config-snapshots"
-    )
-    for key, value in (
-        ("hook_registry", active_hook_registry),
-        ("schedule_registry", active_schedule_registry),
-        ("notification_registry", active_notification_registry),
-        ("notification_outbox", active_notification_outbox),
-        ("secret_store", active_secret_store),
-        ("config_snapshot_store", active_config_snapshot_store),
-    ):
-        setattr(app.state, key, value)
-    ensure_default_notification_rules(active_notification_registry)
-    _retention_state: dict[str, float] = {"last_run": 0.0}
-    graph_continuation_executor = ThreadPoolExecutor(
-        max_workers=1,
-        thread_name_prefix="netsec-control-plane-graph-continuation",
-    )
-    graph_continuation_in_flight: set[tuple[str, str]] = set()
-    control_plane_worker_in_flight: set[tuple[str, str]] = set()
-    control_plane_worker_stop = threading.Event()
-    control_plane_worker_client = None
-    control_plane_execution_enabled = enable_background_services
-    graph_continuation_lock = threading.RLock()
-
-    # Single runtime dependency object shared by the route/worker closures.
-    # It collapses the ~20 active_* singletons plus the non-active create_app
-    # locals (locks, caches, daemons, app) into one explicit dependency, so
-    # migrated closures only need a single `runtime` parameter.
-    runtime = SimpleNamespace()
-    runtime.__dict__.update(_core.__dict__)
-    runtime.__dict__.update(_knowledge.__dict__)
-    runtime.execution_core_registry = execution_core_registry
-    runtime.active_auth_backend = active_auth_backend
-    runtime.active_hook_registry = active_hook_registry
-    runtime.active_schedule_registry = active_schedule_registry
-    runtime.active_notification_outbox = active_notification_outbox
-    runtime.active_notification_registry = active_notification_registry
-    runtime.interaction_server = interaction_server
-    runtime.ldap_interaction_server = ldap_interaction_server
-    runtime.dns_interaction_server = dns_interaction_server
-    runtime.interaction_store = interaction_store
-    runtime.active_config_snapshot_store = active_config_snapshot_store
-    runtime.app = app
-    app.state.runtime = runtime
-    runtime.model_stream_lock = model_stream_lock
-    runtime.model_stream_store = model_stream_store
-    runtime.knowledge_reindex_pending = knowledge_reindex_pending
-    runtime.knowledge_reindex_lock = knowledge_reindex_lock
-    runtime.task_execution_envelope_cache = task_execution_envelope_cache
-    runtime.task_execution_envelope_cache_lock = task_execution_envelope_cache_lock
-    runtime.task_execution_envelope_flights = task_execution_envelope_flights
-    runtime._asset_graph_sync_cooldown = _asset_graph_sync_cooldown
-    runtime._retention_state = _retention_state
-    runtime._MODEL_STREAM_ENTRY_LIMIT = _MODEL_STREAM_ENTRY_LIMIT
-    runtime._MODEL_STREAM_KEY_LIMIT = _MODEL_STREAM_KEY_LIMIT
-    runtime.tool_gate_consume_lock = tool_gate_consume_lock
-    runtime.graph_continuation_executor = graph_continuation_executor
-    runtime.graph_continuation_in_flight = graph_continuation_in_flight
-    runtime.control_plane_worker_in_flight = control_plane_worker_in_flight
-    runtime.control_plane_worker_stop = control_plane_worker_stop
-    runtime.control_plane_worker_client = control_plane_worker_client
-    runtime.control_plane_execution_enabled = control_plane_execution_enabled
-    runtime.graph_continuation_lock = graph_continuation_lock
-
-    from .platform_route_composition import (
-        GovernanceRouteCallbacks,
-        PlatformFeatureRouteCallbacks,
-        register_governance_routes,
-        register_platform_feature_routes,
-    )
-
-    register_governance_routes(
-        app,
-        runtime,
-        GovernanceRouteCallbacks(
-            require_admin=_require_admin,
-            audit_governance=_audit_governance,
-        ),
-    )
-
-    from .governance_auth import install_governance_auth_middleware
-
-    install_governance_auth_middleware(
-        app,
-        active_settings=runtime.active_settings,
-    )
-
-    from .admin_route_composition import AdminRouteCallbacks, register_admin_routes
-    from .route_skills import select_engagement_skills
-
-    runtime_config_snapshot_callback = partial(
-        runtime_config_snapshot,
-        active_embedding_secret_fingerprint=active_embedding_secret_fingerprint,
-        active_knowledge_document_service=active_knowledge_document_service,
-        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-        active_knowledge_graph_secret_fingerprint=active_knowledge_graph_secret_fingerprint,
-        active_knowledge_reranker=active_knowledge_reranker,
-        active_knowledge_sql_store=active_knowledge_sql_store,
-        active_object_storage_access_key_fingerprint=active_object_storage_access_key_fingerprint,
-        active_object_storage_secret_key_fingerprint=active_object_storage_secret_key_fingerprint,
-        active_reranker_secret_fingerprint=active_reranker_secret_fingerprint,
-        active_search_index_secret_fingerprint=active_search_index_secret_fingerprint,
         active_settings=active_settings,
-        active_store=active_store,
-        active_system_config_store=active_system_config_store,
-        active_system_environment=active_system_environment,
+        product_store=product_store,
+        user_store=user_store,
+        knowledge_document_service=knowledge.document_service,
+        knowledge_catalog_store=knowledge.catalog_store,
     )
-    register_admin_routes(
-        app,
-        runtime,
-        AdminRouteCallbacks(
-            create_persisted_report_draft=partial(
-                _create_persisted_report_draft,
-                active_model_config_store=active_model_config_store,
-                active_settings=active_settings,
-                active_store=active_store,
-            ),
-            load_mission_report_scopes=_load_mission_report_scopes,
-            report_lifecycle_projection=_report_lifecycle_projection,
-            resolve_report_view=partial(
-                _resolve_report_view, active_store=active_store
-            ),
-            tenant_owner_from_request=partial(
-                _tenant_owner_from_request,
-                active_auth_backend=active_auth_backend,
-                active_settings=active_settings,
-            ),
-            visible_mission_list=partial(_visible_mission_list, runtime=runtime),
-            current_mission_projection=partial(
-                current_mission_projection, runtime=runtime
-            ),
-            current_mission_report=partial(current_mission_report, runtime=runtime),
-            current_engagement_report=partial(
-                current_engagement_report, runtime=runtime
-            ),
-            locate_mission=partial(locate_mission, runtime=runtime),
-            update_engagement_skill_selection=partial(
-                select_engagement_skills,
-                active_store=active_store,
-                active_skill_registry=active_skill_registry,
-                current_mission_projection=partial(
-                    current_mission_projection,
-                    runtime=runtime,
-                ),
-            ),
-            distill_skill_draft=partial(
-                _distill_skill_draft_from_web_assessment,
-                runtime=runtime,
-            ),
-            ensure_skill_publication_action_request=partial(
-                _ensure_skill_publication_action_request,
-                runtime=runtime,
-            ),
-            decide_skill_publication_request=partial(
-                _decide_skill_publication_request,
-                runtime=runtime,
-            ),
-            current_mission_projection_with_events=partial(
-                current_mission_projection_with_events,
-                active_model_config_store=active_model_config_store,
-                active_store=active_store,
-                conversations_view_cache=conversations_view_cache,
-                missions_view_cache=missions_view_cache,
-                engagements_view_cache=engagements_view_cache,
-                daemon_engagements_view_cache=daemon_engagements_view_cache,
-            ),
-            locate_conversation=partial(locate_conversation, runtime=runtime),
-            snapshot_config_before_change=partial(
-                _snapshot_config_before_change,
-                active_config_snapshot_store=active_config_snapshot_store,
-            ),
-            runtime_config_snapshot=runtime_config_snapshot_callback,
-            agent_worker_status_snapshot=partial(
-                _agent_worker_status_snapshot,
-                active_model_config_store=active_model_config_store,
-            ),
-            resolve_model_owner=partial(
-                _resolve_model_owner,
-                active_auth_backend=active_auth_backend,
-                active_settings=active_settings,
-            ),
-            report_snapshot_by_id=_report_snapshot_by_id,
-            transition_persisted_report=partial(
-                _transition_persisted_report,
-                active_settings=active_settings,
-                active_store=active_store,
-            ),
-            require_admin=_require_admin,
-        ),
-    )
-    from .runtime_v3_app_integration import install_runtime_v3_product_surface
 
-    runtime_v3_surface = install_runtime_v3_product_surface(
+    def tenant_owner(request: Request) -> tuple[str | None, bool]:
+        return _tenant_owner(
+            request,
+            active_settings=active_settings,
+            active_auth_backend=auth_backend,
+        )
+
+    def resolve_model_owner(
+        request: Request,
+        explicit_owner: str | None = None,
+    ) -> str | None:
+        owner, is_admin = tenant_owner(request)
+        if explicit_owner and is_admin:
+            return str(explicit_owner).strip() or None
+        return None if is_admin else owner
+
+    def require_admin_for_route(request: Request) -> None:
+        _require_admin(request, active_settings=active_settings)
+
+    governance_lock = threading.Lock()
+    governance_audit_path = (
+        Path(active_settings.system_config_path).resolve().parent.parent
+        / "state"
+        / "governance-audit.jsonl"
+    )
+
+    def audit_governance(
+        event_type: str,
+        payload: dict[str, Any],
+        *,
+        actor: str = "operator",
+    ) -> None:
+        record = {
+            "event_type": event_type,
+            "actor": actor,
+            "payload": payload,
+            "at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            with governance_lock:
+                governance_audit_path.parent.mkdir(parents=True, exist_ok=True)
+                with governance_audit_path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError:
+            return
+
+    config_snapshot_store = ConfigSnapshotStore(
+        Path(active_settings.system_config_path).resolve().parent.parent
+        / "state"
+        / "config-snapshots"
+    )
+
+    def snapshot_config_before_change() -> None:
+        for candidate in (
+            active_system_config_store.config_path,
+            active_model_config_store.config_path,
+            active_mcp_connector_store.config_path,
+        ):
+            path = Path(candidate)
+            if path.is_file():
+                config_snapshot_store.snapshot(path)
+
+    runtime_surface = install_runtime_v3_product_surface(
         app,
-        active_store=active_store,
         active_settings=active_settings,
         model_config_store=active_model_config_store,
         mcp_config_store=active_mcp_connector_store,
         skill_registry=active_skill_registry,
-        knowledge_catalog_store=active_knowledge_catalog_store,
-        roe_store=active_roe_store,
-        owner_resolver=lambda http_request: _tenant_owner_from_request(
-            http_request,
-            active_auth_backend=active_auth_backend,
-            active_settings=active_settings,
-        ),
-        mission_locator=lambda mission_id: locate_mission(
-            mission_id,
-            runtime=runtime,
-        ),
-        conversation_locator=lambda conversation_id: locate_conversation(
-            conversation_id,
-            runtime=runtime,
-        ),
-        stage1_mission_id=stage1_mission_id,
-        runtime_conversation_id=runtime_conversation_id,
-    )
-    register_project_memory_routes(
-        app,
-        active_project_memory_store=active_project_memory_store,
+        knowledge_catalog_store=knowledge.catalog_store,
+        owner_resolver=tenant_owner,
+        product_store=product_store,
     )
 
-    register_agent_runtime_config_routes(
+    register_health_routes(app, active_settings=active_settings)
+    register_platform_status_routes(
         app,
-        _snapshot_config_before_change=partial(
-            _snapshot_config_before_change,
-            active_config_snapshot_store=active_config_snapshot_store,
-        ),
-        active_agent_runtime_config_store=active_agent_runtime_config_store,
-    )
-
-    register_operator_intake_routes(
-        app,
-        _model_stream_tail=partial(
-            _model_stream_tail,
-            model_stream_lock=model_stream_lock,
-            model_stream_store=model_stream_store,
-        ),
-        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_settings=active_settings,
         active_model_config_store=active_model_config_store,
+        active_knowledge_catalog_store=knowledge.catalog_store,
+        active_mcp_connector_store=active_mcp_connector_store,
         active_skill_registry=active_skill_registry,
-        cache_operator_intake_plan=partial(
-            cache_operator_intake_plan,
-            operator_intake_plan_cache=operator_intake_plan_cache,
-            operator_intake_plan_cache_lock=operator_intake_plan_cache_lock,
-        ),
-        model_stream_lock=model_stream_lock,
-        model_stream_store=model_stream_store,
+        product_store=product_store,
+        catalog_provider=runtime_surface.manager.catalog,
     )
-
-    register_web_intel_routes(
+    register_runtime_config_routes(
         app,
-    )
-
-    register_regression_routes(
-        app,
-        _audit_governance=_audit_governance,
-        _require_admin=_require_admin,
-        active_store=active_store,
-    )
-
-    register_agent_conversations_routes(
-        app,
-        _tenant_owner_from_request=partial(
-            _tenant_owner_from_request,
-            active_auth_backend=active_auth_backend,
+        _snapshot_config_before_change=snapshot_config_before_change,
+        active_knowledge_sql_store=knowledge.sql_store,
+        active_settings=active_settings,
+        active_system_config_store=active_system_config_store,
+        runtime_config_snapshot=lambda: _runtime_config_snapshot(
             active_settings=active_settings,
+            active_system_config_store=active_system_config_store,
+            knowledge=knowledge,
         ),
-        active_store=active_store,
-        conversations_view_cache=conversations_view_cache,
-        current_mission_projection=partial(current_mission_projection, runtime=runtime),
+    )
+    register_model_provider_routes(
+        app,
+        _resolve_model_owner=resolve_model_owner,
+        _snapshot_config_before_change=snapshot_config_before_change,
+        active_model_config_store=active_model_config_store,
+    )
+    register_mcp_connectors_routes(
+        app,
+        _snapshot_config_before_change=snapshot_config_before_change,
+        active_mcp_connector_prober=active_mcp_connector_prober,
+        active_mcp_connector_store=active_mcp_connector_store,
+    )
+    register_knowledge_routes(
+        app,
+        _tenant_owner_from_request=tenant_owner,
+        active_knowledge_catalog_store=knowledge.catalog_store,
+        active_knowledge_document_service=knowledge.document_service,
+        active_knowledge_refresh_service=knowledge.refresh_service,
+        active_knowledge_registry=knowledge.registry,
+        active_knowledge_sql_store=knowledge.sql_store,
+        knowledge_maintenance_daemon=knowledge.maintenance_daemon,
+        knowledge_reindex_pending=knowledge_reindex_pending,
+        knowledge_catalog_view_cache=knowledge_catalog_view_cache,
+    )
+    register_skills_routes(
+        app,
+        active_skill_registry=active_skill_registry,
+    )
+    register_secrets_routes(
+        app,
+        active_secret_store=active_secret_store,
+        active_settings=active_settings,
+        _require_admin=require_admin_for_route,
+        _audit_governance=audit_governance,
     )
 
-    from .engagement_route_composition import (
-        EngagementRouteCallbacks,
-        register_engagement_feature_routes,
-    )
+    app.state.settings = active_settings
+    app.state.system_config_store = active_system_config_store
+    app.state.model_config_store = active_model_config_store
+    app.state.mcp_connector_store = active_mcp_connector_store
+    app.state.skill_registry = active_skill_registry
+    app.state.knowledge_registry = knowledge.registry
+    app.state.knowledge_catalog_store = knowledge.catalog_store
+    app.state.product_store = product_store
+    app.state.runtime_v3_manager = runtime_surface.manager
+    app.state.runtime_v3_product_service = runtime_surface.product_service
 
-    runtime.http_exchange_store = http_exchange_store
-    register_engagement_feature_routes(
-        app,
-        runtime,
-        EngagementRouteCallbacks(
-            memory_item_or_raise=partial(
-                _memory_item_or_raise,
-                active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-                active_store=active_store,
-            ),
-            distill_skill_draft=partial(
-                _distill_skill_draft_from_web_assessment,
-                runtime=runtime,
-            ),
-            regenerate_learning_recommendations=partial(
-                _regenerate_learning_recommendations,
-                active_channel_journal_store=active_channel_journal_store,
-                active_learning_loop_store=active_learning_loop_store,
-                active_store=active_store,
-            ),
-            build_evidence_material_index=_build_evidence_material_index,
-            resolve_report_view=partial(
-                _resolve_report_view, active_store=active_store
-            ),
-            current_engagement_conversation_memory=partial(
-                current_engagement_conversation_memory,
-                active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-                active_store=active_store,
-            ),
-            current_engagement_readiness=partial(
-                current_engagement_readiness,
-                active_knowledge_catalog_store=active_knowledge_catalog_store,
-                active_knowledge_sql_store=active_knowledge_sql_store,
-                active_mcp_connector_store=active_mcp_connector_store,
-                active_model_config_store=active_model_config_store,
-                active_settings=active_settings,
-                active_skill_draft_store=active_skill_draft_store,
-                active_skill_registry=active_skill_registry,
-                active_store=active_store,
-            ),
-            current_engagement_report=partial(
-                current_engagement_report, runtime=runtime
-            ),
-            current_engagement_agent_runtime=partial(
-                current_engagement_agent_runtime,
-                active_model_config_store=active_model_config_store,
-                active_store=active_store,
-            ),
-            current_mission_projection=partial(
-                current_mission_projection, runtime=runtime
-            ),
-            auto_cve_enrich_web_assessment=partial(
-                _auto_cve_enrich_web_assessment,
-                active_mcp_connector_store=active_mcp_connector_store,
-                active_settings=active_settings,
-                active_store=active_store,
-                _cve_enrichment_inflight=_cve_enrichment_inflight,
-            ),
-            enqueue_report_writer=partial(_enqueue_report_writer, runtime=runtime),
-            run_report_writer=partial(_run_report_writer, runtime=runtime),
-            seed_one_click_root_urls=partial(
-                _seed_one_click_root_urls, runtime=runtime
-            ),
-            tenant_owner_from_request=partial(
-                _tenant_owner_from_request,
-                active_auth_backend=active_auth_backend,
-                active_settings=active_settings,
-            ),
-            try_sync_asset_graph_neo4j=partial(
-                _try_sync_asset_graph_neo4j,
-                active_knowledge_graph_replica=active_knowledge_graph_replica,
-                active_store=active_store,
-                _asset_graph_sync_cooldown=_asset_graph_sync_cooldown,
-            ),
-            zap_client=partial(_zap_client, active_settings=active_settings),
-        ),
-    )
-    register_platform_feature_routes(
-        app,
-        runtime,
-        PlatformFeatureRouteCallbacks(
-            require_admin=_require_admin,
-            audit_governance=_audit_governance,
-            agent_worker_status_snapshot=partial(
-                _agent_worker_status_snapshot,
-                active_model_config_store=active_model_config_store,
-            ),
-            apply_operator_intake_amendment=partial(
-                _apply_operator_intake_amendment,
-                runtime=runtime,
-            ),
-            tenant_owner_from_request=partial(
-                _tenant_owner_from_request,
-                active_auth_backend=active_auth_backend,
-                active_settings=active_settings,
-            ),
-            cached_operator_intake_plan=partial(
-                cached_operator_intake_plan,
-                operator_intake_plan_cache=operator_intake_plan_cache,
-                operator_intake_plan_cache_lock=operator_intake_plan_cache_lock,
-            ),
-            current_mission_projection=partial(
-                current_mission_projection,
-                runtime=runtime,
-            ),
-            start_runtime_v3_run=runtime_v3_surface.start_runtime_v3_run,
-        ),
-    )
-    # Registered last on purpose: the console's own entry paths (`/host`, `/reports`, …)
-    # have to reach the mount that serves it, and nothing registered here may shadow an
-    # API route that was added earlier.
+    _mount_operator_console(app)
     _mount_console_entry_redirects(app)
     return app
-
-
-# G28: incrementally maintained explicit-task projection (read-model).  Keyed
-# by engagement; the watermark is the last applied event id.  Snapshot
-# rebuilds replay only events after the watermark instead of the full history.
-
-
-# Claims are computed from an event-sourced snapshot and then committed by
-# appending a lease event.  Without serialization two concurrent claimers can
-# select the same task from the same snapshot.  A per-engagement process lock
-# makes claim-next and scheduler-tick atomic for the single-node control plane
-# (multi-node coordination is tracked as G54).

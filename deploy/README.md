@@ -1,10 +1,10 @@
 # NetSec Agent Runtime V3 deployment assets
 
-Runtime V3 reads immutable product defaults from `configs/runtime-v3/` and
-shared capability/tool definitions from `configs/shared/`. Web-managed
-operator settings live under `runtime/config/`, write-only secrets under
-`runtime/secrets/`, and runtime state under `runtime/state/`; these runtime
-directories are not committed.
+Runtime V3 reads immutable product configuration from `configs/runtime-v3/` and
+reviewed operational data (`model-pricing.json`, `provider-probes.yaml`) from
+`configs/shared/`. Web-managed operator settings live under `runtime/config/`,
+write-only secrets under `runtime/secrets/`, and runtime state under
+`runtime/state/`; these runtime directories are not committed.
 
 | File | Purpose |
 | --- | --- |

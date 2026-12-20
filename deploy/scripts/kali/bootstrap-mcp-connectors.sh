@@ -106,7 +106,7 @@ from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPCon
 
 store = LocalMCPConnectorConfigStore(
     config_path=Path("runtime/config/mcp-connectors.yaml"),
-    defaults_path=Path("configs/shared/runtime.defaults.yaml"),
+    defaults_path=Path("configs/runtime-v3/control-plane.yaml"),
 )
 runtime_dir = Path(os.environ["NETSEC_MCP_RUNTIME_DIR"]).resolve()
 repo_dir = Path.cwd().resolve()
@@ -197,7 +197,7 @@ from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPCon
 
 store = LocalMCPConnectorConfigStore(
     config_path=Path("runtime/config/mcp-connectors.yaml"),
-    defaults_path=Path("configs/shared/runtime.defaults.yaml"),
+    defaults_path=Path("configs/runtime-v3/control-plane.yaml"),
 )
 document, _source, _warnings = store.get_document_with_source()
 for connector in document.connectors:

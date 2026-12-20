@@ -13,8 +13,6 @@ from agent.runtime import (
 )
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
-    ExecutionEnvironmentKind,
-    ExecutionEnvironmentSpec,
     TaskSpec,
 )
 
@@ -33,26 +31,13 @@ class RuntimeV3ExecutionBundle:
 
 
 def default_capability_packs() -> tuple[str, ...]:
-    from .runtime_v3_environment import load_runtime_capability_defaults
+    from .runtime_v3_defaults import load_runtime_capability_defaults
 
     return load_runtime_capability_defaults()
 
 
 def spec_safe(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "-", value)[:120].strip("-") or "run"
-
-
-def fallback_execution_environment() -> ExecutionEnvironmentSpec:
-    return ExecutionEnvironmentSpec(
-        environment_id="runtime-v3-local",
-        kind=ExecutionEnvironmentKind.LOCAL_VM,
-        supports_shell=True,
-        supports_binary_execution=True,
-        supports_long_running_process=True,
-        supports_persistent_workspace=True,
-        network_policy="operator_trusted",
-        filesystem_policy="run_workspace",
-    )
 
 
 def mcp_capability_id(server_id: str, tool_name: str) -> str:
@@ -105,7 +90,7 @@ def authorize_adapter_scope(
     denied = [target for target in required if not scope.authorize(target).allowed]
     if denied:
         raise ValueError(
-            "adapter target is outside authorized engagement scope: "
+            "adapter target is outside authorized project scope: "
             + ",".join(denied)
         )
     if evaluator is None:

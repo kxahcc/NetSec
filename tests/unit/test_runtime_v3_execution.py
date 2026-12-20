@@ -13,7 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
-sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "execution"))
 
 from agent.runtime import (  # noqa: E402
     AdapterRegistry,
@@ -41,6 +41,11 @@ from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3ExecutionOutcome,
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
+)
+from netsec_execution_service import (  # noqa: E402
+    create_browser_driver,
+    create_process_runner,
+    process_provider_kind,
 )
 from netsec_control_plane.runtime_v3_bundle import mcp_effect_class  # noqa: E402
 from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
@@ -234,7 +239,7 @@ def test_default_v3_manager_runs_same_kernel_bundle_to_terminal_report(
         secret_provider=lambda: {},
     )
     request = RuntimeV3RunRequest(
-        engagement_id="eng-1",
+        project_id="eng-1",
         objective="Read the fixture and report only what the evidence proves.",
         target="https://target.test",
         task_type="web",
@@ -252,7 +257,7 @@ def test_default_v3_manager_runs_same_kernel_bundle_to_terminal_report(
     assert outcome.evidence_count == 1
     assert outcome.report_status == "final"
     view = RuntimeV3ViewModelProjector().project("v3-default", manager.store)
-    assert view.summary.engagement_id == "eng-1"
+    assert view.summary.project_id == "eng-1"
     assert view.summary.status == RunStatus.SUCCEEDED
     assert view.report.status == "final"
     manager.store.close()
@@ -1545,7 +1550,7 @@ def test_resume_uses_the_model_binding_frozen_at_run_creation(
         auth_env="PROVIDER_JUDGE_KEY",
         backend="openai",
     )
-    statuses = {"host_pentest": planner, "evidence_judge": judge}
+    statuses = {"main_agent": planner, "evidence_judge": judge}
     observed: list[object] = []
     manager = RuntimeV3RunManager(
         store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
@@ -1945,7 +1950,7 @@ def test_product_runtime_builds_remote_shell_from_environment_limits() -> None:
         },
     )
 
-    runner = RuntimeV3RunManager._process_runner_for(environment)
+    runner = create_process_runner(environment)
 
     assert runner is not None
     assert runner.host == "10.134.86.80"
@@ -1968,7 +1973,7 @@ def test_product_runtime_uses_current_container_boundary_for_portable_mode(
         },
     )
 
-    runner = RuntimeV3RunManager._process_runner_for(
+    runner = create_process_runner(
         environment,
         workspace=tmp_path,
     )
@@ -1976,7 +1981,7 @@ def test_product_runtime_uses_current_container_boundary_for_portable_mode(
     assert isinstance(runner, LocalProcessRunner)
     assert runner.timeout_seconds == 45
     assert (
-        RuntimeV3RunManager._process_provider_for(environment)
+        process_provider_kind(environment)
         == CapabilityProviderKind.CONTAINER_PROCESS
     )
 
@@ -1986,7 +1991,7 @@ def test_product_runtime_builds_isolated_container_runner_for_docker_mode(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(
-        "netsec_control_plane.runtime_v3_execution.shutil.which",
+        "netsec_execution_service.adapters.shutil.which",
         lambda _engine: "/usr/bin/docker",
     )
     workspace = tmp_path / "workspace"
@@ -2007,7 +2012,7 @@ def test_product_runtime_builds_isolated_container_runner_for_docker_mode(
         },
     )
 
-    runner = RuntimeV3RunManager._process_runner_for(
+    runner = create_process_runner(
         environment,
         workspace=workspace,
     )
@@ -2027,7 +2032,7 @@ def test_product_runtime_exposes_optional_playwright_browser_driver() -> None:
         limits={"browser_timeout_ms": 12000},
     )
 
-    driver = RuntimeV3RunManager._browser_driver_for(environment)
+    driver = create_browser_driver(environment)
 
     assert driver is not None
     assert driver.timeout_ms == 12000
@@ -2041,7 +2046,7 @@ def test_product_browser_driver_applies_scope_to_requests_and_subresources() -> 
         limits={"browser_timeout_ms": 12000},
     )
     policy = PolicyEngine(scope=ScopeEnvelope(("https://allowed.test/base",)))
-    driver = RuntimeV3RunManager._browser_driver_for(environment, policy)
+    driver = create_browser_driver(environment, policy=policy)
 
     assert driver is not None
     try:
@@ -2092,7 +2097,8 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
                     "connector": actual_connector.server_id,
                     "tool": actual_tool.tool_name,
                     "arguments": request.arguments,
-                    "confirmed": request.confirmed,
+                    "agent_role": request.agent_role,
+                    "project_id": request.project_id,
                 }
             )
             return SimpleNamespace(
@@ -2121,6 +2127,7 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
     )
     request = RuntimeV3RunRequest(
         objective="Inspect the remote artifact.",
+        project_id="proj-mcp",
         target="https://target.test",
         task_type="general",
         scope_targets=("https://target.test",),
@@ -2149,7 +2156,8 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
             "connector": "competition-tools",
             "tool": "inspect_artifact",
             "arguments": {"target": "https://target.test/artifact"},
-            "confirmed": True,
+            "agent_role": task.agent_profile.role if task.agent_profile else "main_agent",
+            "project_id": "proj-mcp",
         }
     ]
     manager.store.close()
@@ -3065,7 +3073,7 @@ def test_recover_running_rehydrates_nonterminal_runs_on_startup(
         objective="Recover after restart.",
         target="https://target.test",
         metadata={
-            "engagement_id": "eng-recover",
+            "project_id": "eng-recover",
             "scope_targets": ["https://target.test"],
             "max_steps": 8,
         },

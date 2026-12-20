@@ -44,7 +44,7 @@ class LiveContextPolicy(V3Model):
         LIVE_CONTEXT_POLICY_SCHEMA_VERSION
     )
     policy_id: str = Field(min_length=1, max_length=240)
-    engagement_id: str = Field(default="", max_length=240)
+    project_id: str = Field(default="", max_length=240)
     status: LivePolicyStatus = LivePolicyStatus.ACTIVE
     scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
@@ -100,10 +100,10 @@ class LiveContextPolicy(V3Model):
         return self
 
     @classmethod
-    def conservative_default(cls, *, engagement_id: str = "") -> LiveContextPolicy:
+    def conservative_default(cls, *, project_id: str = "") -> LiveContextPolicy:
         return cls(
             policy_id="live-conservative-default",
-            engagement_id=engagement_id,
+            project_id=project_id,
             status=LivePolicyStatus.ACTIVE,
             mutation_mode=LiveMutationMode.READ_ONLY,
             raw_execution_mode=LiveRawExecutionMode.BLOCKED,

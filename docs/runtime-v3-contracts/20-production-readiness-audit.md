@@ -50,10 +50,11 @@ exist.
 
 ### Scope authority [closed]
 
-`POST /runtime-v3/runs` accepts caller-supplied `target` and `scope_targets`.
-`RuntimeV3RunManager` builds `ScopeEnvelope` from those values without checking
-the engagement's immutable scope snapshot. The route path is not engagement
-owner-scoped, so body `engagement_id` is not sufficient tenant authorization.
+The former standalone Run create path accepted caller-supplied `target` and
+`scope_targets`, allowing `RuntimeV3RunManager` to build `ScopeEnvelope` without
+checking an immutable project scope snapshot. That route is retired; Run launch
+is now scoped by WorkSession and Project ownership and derives execution scope
+from the project's frozen authorization snapshot.
 
 Required: derive and verify the execution scope from control-plane authority,
 not from the run request.

@@ -13,10 +13,10 @@ sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
-from netsec_control_plane import InMemoryControlPlaneStore  # noqa: E402
-from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
 from netsec_control_plane.runtime_v3_product_models import (  # noqa: E402
+    ProjectRiskMode,
     ProjectResourcePolicy,
+    ProjectScopeSnapshot,
     ResourceSelection,
     ResourceSelectionMode,
     WorkSessionCreateRequest,
@@ -27,15 +27,9 @@ from netsec_control_plane.runtime_v3_product_models import (  # noqa: E402
     WorkSessionUpdateRequest,
     utc_now,
 )
-from netsec_control_plane.runtime_v3_project_config_store import (  # noqa: E402
-    PROJECT_CONFIG_SCHEMA,
-)
 from netsec_control_plane.runtime_v3_product_store import (  # noqa: E402
     PRODUCT_SCHEMA_VERSION,
     RuntimeV3ProductStore,
-)
-from netsec_control_plane.runtime_v3_work_session_store import (  # noqa: E402
-    WORK_SESSION_SCHEMA,
 )
 from netsec_control_plane.runtime_v3_resource_policy import (  # noqa: E402
     ResourceInventory,
@@ -60,44 +54,42 @@ def test_project_snapshots_are_immutable_and_scope_changes_append_version(
     tmp_path: Path,
 ) -> None:
     product_store = RuntimeV3ProductStore(tmp_path / "product.sqlite3")
-    control_store = InMemoryControlPlaneStore()
-    engagement = control_store.create_engagement(
-        EngagementCreateRequest(
-            engagement_id="eng-r2",
-            title="R2 project",
-            root_domains=("example.test",),
-            risk_mode="manual_review",
-        )
+    scope_v1 = ProjectScopeSnapshot(
+        snapshot_id="scope-r2-v1",
+        project_id="eng-r2",
+        title="R2 project",
+        allowed_roots=("example.test",),
+        risk_mode=ProjectRiskMode.MANUAL_REVIEW,
     )
-    first = product_store.ensure_project_config(
+    _project, first = product_store.create_project(
         "eng-r2",
-        engagement.scope_snapshot,
-        default_policy_factory=lambda: default_project_resource_policy(_inventory()),
+        scope_v1,
+        owner_user_id=None,
+        resource_policy=default_project_resource_policy(_inventory()),
     )
     assert first.version == 1
-    assert first.project_id == first.engagement_id == "eng-r2"
+    assert first.project_id == "eng-r2"
     assert first.resource_policy.skills.mode is ResourceSelectionMode.NONE
     assert first.resource_policy.capability_packs.ids == ("web-api",)
 
-    updated_engagement, event = control_store.append_scope_roots(
-        "eng-r2",
-        ("api.example.test",),
-        actor_id="operator",
-        reason="approved expansion",
+    scope_v2 = scope_v1.model_copy(
+        update={
+            "snapshot_id": "scope-r2-v2",
+            "allowed_roots": ("api.example.test", "example.test"),
+        }
     )
-    assert updated_engagement.scope_snapshot.snapshot_id != first.scope_snapshot.snapshot_id
-    assert event.payload["scope_snapshot_id"] == updated_engagement.scope_snapshot.snapshot_id
+    assert scope_v2.snapshot_id != first.scope_snapshot.snapshot_id
 
     second = product_store.ensure_project_config(
         "eng-r2",
-        updated_engagement.scope_snapshot,
+        scope_v2,
         default_policy_factory=lambda: default_project_resource_policy(_inventory()),
         actor_id="operator",
         reason="approved expansion",
     )
     assert second.version == 2
     assert second.previous_config_snapshot_id == first.config_snapshot_id
-    assert second.scope_snapshot.snapshot_id == updated_engagement.scope_snapshot.snapshot_id
+    assert second.scope_snapshot.snapshot_id == scope_v2.snapshot_id
     assert second.resource_policy == first.resource_policy
     restored_first = product_store.get_config_snapshot(
         "eng-r2", first.config_snapshot_id
@@ -120,7 +112,7 @@ def test_project_snapshots_are_immutable_and_scope_changes_append_version(
     )
     third = product_store.append_config_snapshot(
         "eng-r2",
-        updated_engagement.scope_snapshot,
+        scope_v2,
         explicit_policy,
         actor_id="operator",
         reason="enable crypto capability",
@@ -179,7 +171,6 @@ def test_work_session_versions_and_run_link_rebuild(tmp_path: Path) -> None:
         objective="Run project task.",
         metadata={
             "project_id": "eng-r2",
-            "engagement_id": "eng-r2",
             "work_session_id": session.work_session_id,
             "work_session_version": 2,
             "source_kind": "professional_task",
@@ -256,15 +247,71 @@ def test_work_session_kind_boundaries() -> None:
     assert chat.delivery_contract is None
 
 
-def test_product_schema_is_versioned_and_migrates_legacy_tables(
+def test_product_schema_is_versioned_and_retires_legacy_project_alias(
     tmp_path: Path,
 ) -> None:
     legacy = tmp_path / "legacy-product.sqlite3"
     with sqlite3.connect(legacy) as connection:
-        connection.executescript(PROJECT_CONFIG_SCHEMA)
-        connection.executescript(WORK_SESSION_SCHEMA)
+        connection.executescript(
+            """
+            CREATE TABLE runtime_v3_project_snapshots (
+                project_id TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                config_snapshot_id TEXT NOT NULL UNIQUE,
+                engagement_id TEXT NOT NULL,
+                scope_snapshot_id TEXT NOT NULL,
+                scope_json TEXT NOT NULL,
+                resource_policy_json TEXT NOT NULL,
+                policy_sha256 TEXT NOT NULL,
+                config_sha256 TEXT NOT NULL,
+                previous_config_snapshot_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                actor_id TEXT NOT NULL DEFAULT 'platform',
+                reason TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (project_id, version)
+            );
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO runtime_v3_project_snapshots
+            (project_id, version, config_snapshot_id, engagement_id,
+             scope_snapshot_id, scope_json, resource_policy_json,
+             policy_sha256, config_sha256, previous_config_snapshot_id,
+             created_at, actor_id, reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "proj-legacy",
+                1,
+                "cfg-legacy",
+                "proj-legacy",
+                "scope-legacy",
+                "{}",
+                "{}",
+                "a" * 64,
+                "b" * 64,
+                "",
+                "2026-12-18T00:00:00+00:00",
+                "operator",
+                "migration",
+            ),
+        )
     migrated = RuntimeV3ProductStore(legacy)
     assert migrated.schema_version() == PRODUCT_SCHEMA_VERSION
+    with migrated._connection() as connection:
+        columns = {
+            str(row["name"])
+            for row in connection.execute(
+                "PRAGMA table_info(runtime_v3_project_snapshots)"
+            ).fetchall()
+        }
+        row = connection.execute(
+            "SELECT config_snapshot_id FROM runtime_v3_project_snapshots "
+            "WHERE project_id = 'proj-legacy'"
+        ).fetchone()
+    assert "engagement_id" not in columns
+    assert row is not None and row["config_snapshot_id"] == "cfg-legacy"
 
     older_column = tmp_path / "older-column.sqlite3"
     with sqlite3.connect(older_column) as connection:

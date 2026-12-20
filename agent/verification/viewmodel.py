@@ -470,7 +470,7 @@ class RuntimeV3ViewModelProjector:
             summary=RunSummary(
                 run_id=run_id,
                 task_id=task.task_id,
-                engagement_id=str(task.metadata.get("engagement_id") or ""),
+                project_id=str(task.metadata.get("project_id") or ""),
                 objective=_redact(task.objective),
                 task_type=task.task_type,
                 agent_role=profile.role if profile is not None else "",

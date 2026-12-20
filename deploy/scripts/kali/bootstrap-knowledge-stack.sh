@@ -340,7 +340,7 @@ from netsec_control_plane.system_config import (
 store = LocalSystemConfigStore(
     config_path=Path("runtime/config/system.json"),
     secret_path=Path("runtime/secrets/system.env"),
-    defaults_path=Path("configs/shared/runtime.defaults.yaml"),
+    defaults_path=Path("configs/runtime-v3/control-plane.yaml"),
 )
 current = store.get_document()
 updated = store.update(

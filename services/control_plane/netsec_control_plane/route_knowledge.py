@@ -1,6 +1,4 @@
 from __future__ import annotations
-from __future__ import annotations
-from .event_emitter import emit_control_plane_event
 
 import httpx
 from datetime import datetime, timedelta, timezone
@@ -44,7 +42,6 @@ from netsec_knowledge_service import (
     KnowledgeGraphExpandRequest,
     KnowledgeGraphExpandResponse,
     KnowledgeMaintenanceRunResponse,
-    KnowledgeOnlineSearchRequest,
     KnowledgeQuery,
     KnowledgeProjectionReconciliationResponse,
     KnowledgeRetrievalEvaluationListResponse,
@@ -68,21 +65,28 @@ from netsec_knowledge_service import (
     KnowledgeUrlIngestRequest,
     evaluate_knowledge_retrieval,
 )
-from netsec_v2_contracts import (
-    ContractViolation,
+from .control_plane_errors import (
+    ControlPlaneContractError as ContractViolation,
 )
 
 from typing import Any
-from .app_helpers import (
-    _persist_network_context_results,
-    _require_knowledge_document_service,
-)
-from .app_models import (
-    EngagementKnowledgeOnlineSearchResponse,
+from .knowledge_route_models import (
     KnowledgeCatalogMutationResponse,
     KnowledgeIndexRunListResponse,
     KnowledgeSourceListResponse,
 )
+
+
+def _require_knowledge_document_service(service: Any) -> Any:
+    if service is None:
+        raise StarletteHTTPException(
+            status_code=503,
+            detail=(
+                "SQL-backed Knowledge storage is required for document "
+                "ingestion and version management."
+            ),
+        )
+    return service
 
 
 def register_knowledge_routes(
@@ -91,12 +95,9 @@ def register_knowledge_routes(
     _tenant_owner_from_request: Any,
     active_knowledge_catalog_store: Any,
     active_knowledge_document_service: Any,
-    active_knowledge_online_search_gateway: Any,
     active_knowledge_refresh_service: Any,
     active_knowledge_registry: Any,
     active_knowledge_sql_store: Any,
-    active_store: Any,
-    active_agent_runtime_config_store: Any,
     knowledge_maintenance_daemon: Any,
     knowledge_reindex_pending: Any,
     knowledge_catalog_view_cache: Any,
@@ -106,12 +107,9 @@ def register_knowledge_routes(
         _tenant_owner_from_request=_tenant_owner_from_request,
         active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_knowledge_document_service=active_knowledge_document_service,
-        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
         active_knowledge_refresh_service=active_knowledge_refresh_service,
         active_knowledge_registry=active_knowledge_registry,
         active_knowledge_sql_store=active_knowledge_sql_store,
-        active_store=active_store,
-        active_agent_runtime_config_store=active_agent_runtime_config_store,
         knowledge_maintenance_daemon=knowledge_maintenance_daemon,
         knowledge_reindex_pending=knowledge_reindex_pending,
         knowledge_catalog_view_cache=knowledge_catalog_view_cache,
@@ -122,12 +120,9 @@ def register_knowledge_routes(
         _tenant_owner_from_request=_tenant_owner_from_request,
         active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_knowledge_document_service=active_knowledge_document_service,
-        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
         active_knowledge_refresh_service=active_knowledge_refresh_service,
         active_knowledge_registry=active_knowledge_registry,
         active_knowledge_sql_store=active_knowledge_sql_store,
-        active_store=active_store,
-        active_agent_runtime_config_store=active_agent_runtime_config_store,
         knowledge_maintenance_daemon=knowledge_maintenance_daemon,
         knowledge_reindex_pending=knowledge_reindex_pending,
         knowledge_catalog_view_cache=knowledge_catalog_view_cache,
@@ -140,12 +135,9 @@ def _register_knowledge_source_and_catalog_routes(
     _tenant_owner_from_request: Any,
     active_knowledge_catalog_store: Any,
     active_knowledge_document_service: Any,
-    active_knowledge_online_search_gateway: Any,
     active_knowledge_refresh_service: Any,
     active_knowledge_registry: Any,
     active_knowledge_sql_store: Any,
-    active_store: Any,
-    active_agent_runtime_config_store: Any,
     knowledge_maintenance_daemon: Any,
     knowledge_reindex_pending: Any,
     knowledge_catalog_view_cache: Any,
@@ -447,12 +439,9 @@ def _register_knowledge_document_routes(
     _tenant_owner_from_request: Any,
     active_knowledge_catalog_store: Any,
     active_knowledge_document_service: Any,
-    active_knowledge_online_search_gateway: Any,
     active_knowledge_refresh_service: Any,
     active_knowledge_registry: Any,
     active_knowledge_sql_store: Any,
-    active_store: Any,
-    active_agent_runtime_config_store: Any,
     knowledge_maintenance_daemon: Any,
     knowledge_reindex_pending: Any,
     knowledge_catalog_view_cache: Any,
@@ -462,12 +451,9 @@ def _register_knowledge_document_routes(
         _tenant_owner_from_request=_tenant_owner_from_request,
         active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_knowledge_document_service=active_knowledge_document_service,
-        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
         active_knowledge_refresh_service=active_knowledge_refresh_service,
         active_knowledge_registry=active_knowledge_registry,
         active_knowledge_sql_store=active_knowledge_sql_store,
-        active_store=active_store,
-        active_agent_runtime_config_store=active_agent_runtime_config_store,
         knowledge_maintenance_daemon=knowledge_maintenance_daemon,
         knowledge_reindex_pending=knowledge_reindex_pending,
         knowledge_catalog_view_cache=knowledge_catalog_view_cache,
@@ -478,12 +464,9 @@ def _register_knowledge_document_routes(
         _tenant_owner_from_request=_tenant_owner_from_request,
         active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_knowledge_document_service=active_knowledge_document_service,
-        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
         active_knowledge_refresh_service=active_knowledge_refresh_service,
         active_knowledge_registry=active_knowledge_registry,
         active_knowledge_sql_store=active_knowledge_sql_store,
-        active_store=active_store,
-        active_agent_runtime_config_store=active_agent_runtime_config_store,
         knowledge_maintenance_daemon=knowledge_maintenance_daemon,
         knowledge_reindex_pending=knowledge_reindex_pending,
         knowledge_catalog_view_cache=knowledge_catalog_view_cache,
@@ -496,12 +479,9 @@ def _register_knowledge_document_mutation_routes(
     _tenant_owner_from_request: Any,
     active_knowledge_catalog_store: Any,
     active_knowledge_document_service: Any,
-    active_knowledge_online_search_gateway: Any,
     active_knowledge_refresh_service: Any,
     active_knowledge_registry: Any,
     active_knowledge_sql_store: Any,
-    active_store: Any,
-    active_agent_runtime_config_store: Any,
     knowledge_maintenance_daemon: Any,
     knowledge_reindex_pending: Any,
     knowledge_catalog_view_cache: Any,
@@ -924,12 +904,9 @@ def _register_knowledge_preview_and_maintenance_routes(
     _tenant_owner_from_request: Any,
     active_knowledge_catalog_store: Any,
     active_knowledge_document_service: Any,
-    active_knowledge_online_search_gateway: Any,
     active_knowledge_refresh_service: Any,
     active_knowledge_registry: Any,
     active_knowledge_sql_store: Any,
-    active_store: Any,
-    active_agent_runtime_config_store: Any,
     knowledge_maintenance_daemon: Any,
     knowledge_reindex_pending: Any,
     knowledge_catalog_view_cache: Any,
@@ -979,17 +956,7 @@ def _register_knowledge_preview_and_maintenance_routes(
     ) -> KnowledgeSearchResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
         query = query.model_copy(update={"owner": owner or "global"})
-        # Agent-originated searches honor the two agent-scoped retrieval
-        # switches; interactive search keeps its own per-request behavior and
-        # always allows rerank when the reranker backend is configured.
-        if query.from_agent:
-            runtime_config = active_agent_runtime_config_store.get_document()
-            if not runtime_config.enable_agent_query_rewrite_default:
-                query = query.model_copy(update={"rewrite_mode": "never"})
-            skip_reranker = not runtime_config.enable_agent_reranker_default
-        else:
-            skip_reranker = False
-        return active_knowledge_catalog_store.search(query, skip_reranker=skip_reranker)
+        return active_knowledge_catalog_store.search(query, skip_reranker=False)
 
     @app.post(
         "/knowledge/evaluations:run", response_model=KnowledgeRetrievalEvaluationRecord
@@ -1020,60 +987,6 @@ def _register_knowledge_preview_and_maintenance_routes(
             evaluations=active_knowledge_sql_store.list_retrieval_evaluations(
                 limit=limit
             )
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/knowledge/network-context:fetch",
-        response_model=EngagementKnowledgeOnlineSearchResponse,
-    )
-    def fetch_engagement_knowledge_network_context(
-        engagement_id: str,
-        request: KnowledgeOnlineSearchRequest,
-    ) -> EngagementKnowledgeOnlineSearchResponse:
-        active_store.get_engagement(engagement_id)
-        search = active_knowledge_online_search_gateway.search(request)
-        imported_entries: tuple[KnowledgeCatalogEntry, ...] = ()
-        if request.persist_results and search.results:
-            imported_entries = tuple(
-                _persist_network_context_results(
-                    request=request,
-                    search=search,
-                    catalog_store=active_knowledge_catalog_store,
-                    document_service=active_knowledge_document_service,
-                )
-            )
-        event = emit_control_plane_event(
-            active_store,
-            engagement_id,
-            event_type="knowledge.network_context_fetch_completed",
-            actor=request.actor_id,
-            payload={
-                "schema_version": search.schema_version,
-                "provider": search.provider,
-                "query": search.query,
-                "result_count": len(search.results),
-                "imported_source_ids": [
-                    entry.source.source_id for entry in imported_entries
-                ],
-                "result_urls": [result.url for result in search.results[:10]],
-                "warnings": list(search.warnings),
-                "ttl_seconds": request.ttl_seconds,
-                "persist_results": request.persist_results,
-                "status": request.status.value,
-                "reason": request.reason,
-            },
-        )
-        return EngagementKnowledgeOnlineSearchResponse(
-            engagement_id=engagement_id,
-            search=search,
-            imported_entries=imported_entries,
-            event=event,
-            metrics={
-                "result_count": len(search.results),
-                "imported_count": len(imported_entries),
-                "warning_count": len(search.warnings),
-                "persist_results": request.persist_results,
-            },
         )
 
     @app.post(

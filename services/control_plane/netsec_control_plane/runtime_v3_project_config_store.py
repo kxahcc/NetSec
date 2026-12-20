@@ -7,11 +7,10 @@ import sqlite3
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
-from netsec_v2_contracts import ScopePolicySnapshot
-
 from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
     ProjectResourcePolicy,
+    ProjectScopeSnapshot,
     utc_now,
 )
 from .runtime_v3_product_store_helpers import parse_dt
@@ -23,7 +22,6 @@ CREATE TABLE IF NOT EXISTS runtime_v3_project_snapshots (
     project_id TEXT NOT NULL,
     version INTEGER NOT NULL,
     config_snapshot_id TEXT NOT NULL UNIQUE,
-    engagement_id TEXT NOT NULL,
     scope_snapshot_id TEXT NOT NULL,
     scope_json TEXT NOT NULL,
     resource_policy_json TEXT NOT NULL,
@@ -50,10 +48,9 @@ class ProjectConfigStoreMixin:
     def _config_from_row(row: Mapping[str, Any]) -> ProjectConfigSnapshot:
         return ProjectConfigSnapshot(
             project_id=str(row["project_id"]),
-            engagement_id=str(row["engagement_id"]),
             config_snapshot_id=str(row["config_snapshot_id"]),
             version=int(row["version"]),
-            scope_snapshot=ScopePolicySnapshot.model_validate(
+            scope_snapshot=ProjectScopeSnapshot.model_validate(
                 json.loads(row["scope_json"])
             ),
             resource_policy=ProjectResourcePolicy.model_validate(
@@ -116,14 +113,14 @@ class ProjectConfigStoreMixin:
     def ensure_project_config(
         self,
         project_id: str,
-        scope_snapshot: ScopePolicySnapshot,
+        scope_snapshot: ProjectScopeSnapshot,
         *,
         default_policy_factory: Callable[[], ProjectResourcePolicy],
         actor_id: str = "platform",
         reason: str = "project configuration initialized",
     ) -> ProjectConfigSnapshot:
-        if project_id != scope_snapshot.engagement_id:
-            raise ValueError("project_id must equal scope_snapshot.engagement_id")
+        if project_id != scope_snapshot.project_id:
+            raise ValueError("project_id must equal scope_snapshot.project_id")
         with self._lock, self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -167,14 +164,14 @@ class ProjectConfigStoreMixin:
     def append_config_snapshot(
         self,
         project_id: str,
-        scope_snapshot: ScopePolicySnapshot,
+        scope_snapshot: ProjectScopeSnapshot,
         resource_policy: ProjectResourcePolicy,
         *,
         actor_id: str = "operator",
         reason: str = "project configuration updated",
     ) -> ProjectConfigSnapshot:
-        if project_id != scope_snapshot.engagement_id:
-            raise ValueError("project_id must equal scope_snapshot.engagement_id")
+        if project_id != scope_snapshot.project_id:
+            raise ValueError("project_id must equal scope_snapshot.project_id")
         with self._lock, self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -218,7 +215,7 @@ class ProjectConfigStoreMixin:
         *,
         project_id: str,
         version: int,
-        scope_snapshot: ScopePolicySnapshot,
+        scope_snapshot: ProjectScopeSnapshot,
         resource_policy: ProjectResourcePolicy,
         previous_config_snapshot_id: str,
         actor_id: str,
@@ -235,17 +232,16 @@ class ProjectConfigStoreMixin:
         connection.execute(
             """
             INSERT INTO runtime_v3_project_snapshots
-            (project_id, version, config_snapshot_id, engagement_id,
+            (project_id, version, config_snapshot_id,
              scope_snapshot_id, scope_json, resource_policy_json,
              policy_sha256, config_sha256, previous_config_snapshot_id,
              created_at, actor_id, reason)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 project_id,
                 version,
                 snapshot_id,
-                project_id,
                 scope_snapshot.snapshot_id,
                 scope_json,
                 policy_json,
@@ -259,7 +255,6 @@ class ProjectConfigStoreMixin:
         )
         return ProjectConfigSnapshot(
             project_id=project_id,
-            engagement_id=project_id,
             config_snapshot_id=snapshot_id,
             version=version,
             scope_snapshot=scope_snapshot,

@@ -1,55 +1,28 @@
-import { useState, type ComponentProps } from "react";
-import { Button, Space, Switch, Tabs } from "antd";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Button, Space, Tabs } from "antd";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
-import { KnowledgeCatalogPanel, KnowledgeGatewayPanel } from "../../components/knowledge-board";
-import { netsecQueryKeys } from "../../product/query-keys";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
+import { useI18n } from "../../i18n";
+import { netsecQueryKeys } from "../../product/query-keys";
+import { formatTimestamp } from "../../product/time-format";
+import type { KnowledgeIndexRunListResponse } from "../../types";
 import { KnowledgeDocumentWorkspace } from "./KnowledgeDocumentWorkspace";
 import { KnowledgeGraphWorkspace } from "./KnowledgeGraphWorkspace";
 import { KnowledgeRetrievalWorkspace } from "./KnowledgeRetrievalWorkspace";
-import type { KnowledgeIndexRunListResponse } from "../../types";
 import "./knowledge.css";
-import { formatTimestamp } from "../../product/time-format";
 
-type KnowledgeGatewayPanelProps = ComponentProps<typeof KnowledgeGatewayPanel>;
-type KnowledgeCatalogPanelProps = ComponentProps<typeof KnowledgeCatalogPanel>;
+const INDEX_RUN_PAGE_SIZE = 50;
 
-export function KnowledgePage({
-  L,
-  t,
-  sourceCount,
-  indexRunCount,
-  onlineResultCount,
-  missionAvailable,
-  onRefresh,
-  gatewayProps,
-  catalogProps,
-}: {
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
-  t: (key: string) => string;
-  sourceCount: number;
-  indexRunCount: number;
-  onlineResultCount: number;
-  missionAvailable: boolean;
-  onRefresh: () => void;
-  gatewayProps: KnowledgeGatewayPanelProps;
-  catalogProps: KnowledgeCatalogPanelProps;
-}) {
-  const INDEX_RUN_PAGE_SIZE = 50;
+export function KnowledgePage() {
+  const { L, t } = useI18n();
   const [retrievalHitCount, setRetrievalHitCount] = useState(0);
   const queryClient = useQueryClient();
-  const runtimeQuery = useQuery({
-    queryKey: ["netsec", "agent-runtime-config"],
-    queryFn: () =>
-      api.agentRuntimeConfig() as Promise<{
-        config: {
-          enable_knowledge_default: boolean;
-          enable_agent_reranker_default: boolean;
-          enable_agent_query_rewrite_default: boolean;
-        };
-      }>,
+  const catalogQuery = useQuery({
+    queryKey: netsecQueryKeys.global.knowledgeCatalog,
+    queryFn: () => api.knowledgeCatalog() as Promise<{ entries: unknown[] }>,
+    refetchInterval: 30_000,
   });
   const indexRunsQuery = useInfiniteQuery({
     queryKey: [...netsecQueryKeys.global.knowledgeIndexRuns, "paged"],
@@ -63,28 +36,15 @@ export function KnowledgePage({
       lastPage.index_runs.length === INDEX_RUN_PAGE_SIZE
         ? allPages.length * INDEX_RUN_PAGE_SIZE
         : undefined,
-    refetchInterval: 10000,
+    refetchInterval: 10_000,
   });
   const visibleIndexRuns = (indexRunsQuery.data?.pages || [])
     .flatMap((page) => page.index_runs)
     .filter((run, index, array) => array.findIndex((item) => item.index_id === run.index_id) === index);
-  const saveRuntime = useMutation({
-    mutationFn: (update: {
-      enable_knowledge_default?: boolean;
-      enable_agent_reranker_default?: boolean;
-      enable_agent_query_rewrite_default?: boolean;
-    }) =>
-      api.updateAgentRuntimeConfig({
-        ...update,
-        actor_id: "operator",
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["netsec", "agent-runtime-config"] });
-    },
-  });
-  const knowledgeEnabled = runtimeQuery.data?.config.enable_knowledge_default ?? true;
-  const agentRerankerEnabled = runtimeQuery.data?.config.enable_agent_reranker_default ?? true;
-  const agentQueryRewriteEnabled = runtimeQuery.data?.config.enable_agent_query_rewrite_default ?? true;
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.knowledgeCatalog });
+    void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.knowledgeIndexRuns });
+  };
 
   return (
     <>
@@ -93,37 +53,15 @@ export function KnowledgePage({
         title={L("generated.knowledgeBaseAndNetworkCitations")}
         description={L("generated.knowledgeIsConnectedToAgentContextByDefaultUseThisPageFor")}
         metrics={[
-          { label: L("generated.sources"), value: String(sourceCount) },
+          { label: L("generated.sources"), value: String(catalogQuery.data?.entries?.length || 0) },
           { label: L("knowledge.currentRetrievalHits"), value: String(retrievalHitCount) },
-          { label: L("generated.indexRuns.274e3ded"), value: String(indexRunCount) },
-          { label: L("generated.networkResults"), value: String(onlineResultCount) },
+          { label: L("generated.indexRuns.274e3ded"), value: String(visibleIndexRuns.length) },
         ]}
-        actions={
+        actions={(
           <Space wrap>
-            <Switch
-              size="small"
-              checked={knowledgeEnabled}
-              loading={saveRuntime.isPending}
-              onChange={(checked) => saveRuntime.mutate({ enable_knowledge_default: checked })}
-            />
-            <span>{L("ui.knowledgeRetrievalEnabled")}</span>
-            <Switch
-              size="small"
-              checked={agentRerankerEnabled}
-              loading={saveRuntime.isPending}
-              onChange={(checked) => saveRuntime.mutate({ enable_agent_reranker_default: checked })}
-            />
-            <span>{L("ui.agentRerankerEnabled")}</span>
-            <Switch
-              size="small"
-              checked={agentQueryRewriteEnabled}
-              loading={saveRuntime.isPending}
-              onChange={(checked) => saveRuntime.mutate({ enable_agent_query_rewrite_default: checked })}
-            />
-            <span>{L("ui.agentQueryRewriteEnabled")}</span>
-            <Button onClick={onRefresh}>{t("common.refresh")}</Button>
+            <Button onClick={refresh}>{t("common.refresh")}</Button>
           </Space>
-        }
+        )}
       />
       <AdvancedSection
         title={L("generated.knowledgeRecentIndexRuns")}
@@ -133,7 +71,7 @@ export function KnowledgePage({
       >
         {visibleIndexRuns.length ? (
           <div className="knowledge-index-runs">
-            {visibleIndexRuns.slice(0, 8).map((run: any) => (
+            {visibleIndexRuns.slice(0, 8).map((run) => (
               <div className="knowledge-index-run-card" key={run.index_id}>
                 <div className="knowledge-index-run-card-head">
                   <span className="knowledge-index-run-backend">{run.backend}</span>
@@ -166,9 +104,6 @@ export function KnowledgePage({
       <Tabs
         className="knowledge-main-tabs"
         defaultActiveKey="documents"
-        // Keep visited workspaces mounted so query text, selected citations,
-        // graph focus and in-flight review state survive tab switches. Tabs
-        // still mount lazily on first visit, avoiding extra initial requests.
         destroyOnHidden={false}
         items={[
           {
@@ -179,14 +114,7 @@ export function KnowledgePage({
           {
             key: "retrieval",
             label: t("knowledge.tabs.retrieval"),
-            children: (
-              <KnowledgeRetrievalWorkspace
-                selectedKnowledgeRefs={gatewayProps.selectedKnowledgeRefs}
-                onToggleMissionKnowledge={gatewayProps.toggleKnowledgeForMission}
-                missionAvailable={missionAvailable}
-                onResultCountChange={setRetrievalHitCount}
-              />
-            ),
+            children: <KnowledgeRetrievalWorkspace onResultCountChange={setRetrievalHitCount} />,
           },
           {
             key: "graph",

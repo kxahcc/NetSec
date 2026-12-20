@@ -6,25 +6,49 @@ import { Button, Card, Menu, Space } from "antd";
 import type { MenuProps } from "antd";
 
 import { api } from "../../api";
+import { useI18n } from "../../i18n";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Panel } from "../../components/ui";
 import { Badge } from "../../components/ui";
 import { netsecQueryKeys } from "../../product/query-keys";
+import { useActionFeedback } from "../../product/feedback";
+import { useWorkspaceNavigation } from "../../product/workspace-navigation";
 import type { PlatformToolInventoryResponse, RuntimeConfigurationStatus } from "../../types";
 import {
   ControlPlaneSettings,
   KaliToolRuntimeSettings,
   McpConnectorSettings,
   ModelProviderSettings,
-  ReportSettings,
   RoleModelSettings,
 } from "./settings-sections";
 import { CredentialProvidersPanel } from "./CredentialProvidersPanel";
 import { RuntimeDataSettings } from "./runtime-data-settings";
 import { storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
+import { useSettingsController } from "./use-settings-controller";
 
-export function SettingsPage(props: SettingsPageProps) {
+export function SettingsPage() {
+  const feedback = useActionFeedback();
+  const { setActiveWorkspace } = useWorkspaceNavigation();
+  const { L } = useI18n();
+  const runAction = (action: () => Promise<unknown> | unknown, label?: string) => {
+    void (async () => {
+      const release = feedback.loading();
+      try {
+        await action();
+      } catch (error) {
+        feedback.error(error instanceof Error ? error.message : label || L("generated.actionFailed"));
+      } finally {
+        release();
+      }
+    })();
+  };
+  const props = useSettingsController({ runAction, onOpenWorkspace: setActiveWorkspace });
+  return <SettingsPageContent {...props} />;
+}
+
+
+function SettingsPageContent(props: SettingsPageProps) {
   const { user: currentUser } = useAuth();
   const isAdmin = !currentUser || currentUser.role === "admin";
   const {
@@ -117,25 +141,20 @@ export function SettingsPage(props: SettingsPageProps) {
   const builtinCallable = numericMetric(toolMetrics, "builtin_callable");
   const adapterTotal = numericMetric(toolMetrics, "adapter_total");
   const adapterCallable = numericMetric(toolMetrics, "adapter_callable");
-  const kaliKnown = numericMetric(toolMetrics, "kali_known");
-  const kaliDetected = numericMetric(toolMetrics, "kali_detected");
-  // The tool catalog is the Kali binaries plus the local service integrations
-  // (ZAP / Burp / Metasploit RPC), so both summary lines below must count both
-  // or they contradict the tools page ("48/49").
-  const catalogTotal = kaliKnown + numericMetric(toolMetrics, "system_integration_total");
-  const catalogCallable =
-    numericMetric(toolMetrics, "kali_callable") +
-    numericMetric(toolMetrics, "system_integration_callable");
-  const toolMetricsAvailable = builtinTotal > 0 || adapterTotal > 0 || kaliKnown > 0;
+  const externalMcpTotal = numericMetric(toolMetrics, "external_mcp_total");
+  const externalMcpCallable = numericMetric(toolMetrics, "external_mcp_callable");
+  const totalCapabilities = builtinTotal + adapterTotal + externalMcpTotal;
+  const callableCapabilities = builtinCallable + adapterCallable + externalMcpCallable;
+  const toolMetricsAvailable = totalCapabilities > 0;
   const toolStatus = toolMetricsAvailable
-    ? `${catalogCallable}/${catalogTotal}`
+    ? `${callableCapabilities}/${totalCapabilities}`
     : toolInventoryQuery.isPending
       ? t("common.loading")
       : L("settings.tools.awaitingProbe");
   const toolDetail = toolMetricsAvailable
     ? L("settings.tools.navDetail", {
-        callable: catalogCallable,
-        total: catalogTotal,
+        callable: callableCapabilities,
+        total: totalCapabilities,
         adapters: adapterCallable,
       })
     : L("settings.tools.awaitingProbeDetail");
@@ -155,13 +174,6 @@ export function SettingsPage(props: SettingsPageProps) {
       ready: roleCount > 0 && configuredRoleCount === roleCount,
       status: roleRouteStatus,
       detail: roleRouteDetail,
-    },
-    {
-      id: "settings-report",
-      title: L("settings.report.navTitle"),
-      ready: true,
-      status: "",
-      detail: L("settings.report.navDetail"),
     },
     {
       id: "settings-mcp",
@@ -282,7 +294,6 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-connection" ? <ControlPlaneSettings {...props} /> : null}
             {activeSection === "settings-model" ? <ModelProviderSettings {...props} /> : null}
             {activeSection === "settings-roles" ? <RoleModelSettings {...props} /> : null}
-            {activeSection === "settings-report" ? <ReportSettings L={L} t={t} /> : null}
             {activeSection === "settings-mcp" ? <McpConnectorSettings {...props} /> : null}
             {activeSection === "settings-data" ? <RuntimeDataSettings {...props} /> : null}
             {activeSection === "settings-tools" ? <KaliToolRuntimeSettings {...props} /> : null}

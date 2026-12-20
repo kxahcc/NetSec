@@ -17,7 +17,6 @@ import {
 } from "../../product/handoff";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
-import { netsecQueryKeys } from "../../product/query-keys";
 import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
 import type {
@@ -142,7 +141,6 @@ export function ProfessionalModePage({
         : Promise.resolve(),
       queryClient.invalidateQueries({ queryKey: ["runtime-v3-runs"] }),
       queryClient.invalidateQueries({ queryKey: ["product-v3", "tasks"] }),
-      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.engagements }),
     ]);
   };
 

@@ -15,8 +15,8 @@ R2 只建设产品数据底座、资源策略、项目级读模型与能力结�
 
 核心边界：
 
-- Project 身份继续由 `engagement_id` 持久化，R2 对外同时暴露 `project_id`，并强制
-  `project_id == engagement_id`；不新建重复 Project 表；
+- Project 身份统一由 `project_id` 持久化；V3 产品库不再保留 `engagement_id` 别名列或旧
+  `/engagements` 兼容路由；
 - Run 事件流仍是执行、证据、终态和报告的唯一真相；项目读模型、任务列表、资产/覆盖/发现
   聚合全部是可重建投影；
 - WorkSession 只保存产品侧工作上下文与冻结任务版本，不成为第二套执行状态机；
@@ -24,14 +24,13 @@ R2 只建设产品数据底座、资源策略、项目级读模型与能力结�
 - 能力结果只从结构化 capability payload 归一化，不从任意自由文本猜测资产；
 - R2 不进行页面重做，但所有 API 字段必须能被 R3 页面直接消费并保留来源链。
 
-## 2. D2.1 Project / Engagement / ScopeSnapshot 身份与不可变配置
+## 2. D2.1 Project / ProjectScopeSnapshot 身份与不可变配置
 
 ### 2.1 身份映射
 
-- 持久化主键：`engagement_id`；
-- 产品别名：`project_id`，值必须等于 `engagement_id`；
-- 旧 `/engagements` API 保留兼容；新增 Runtime V3 产品 API 使用 `/runtime-v3/projects/{project_id}`；
-- 所有 WorkSession、Run、资源策略快照、项目读模型都引用同一个 `project_id`，不复制 Project 表。
+- 唯一持久化主键与公共身份：`project_id`；
+- Runtime V3 产品 API 使用 `/runtime-v3/projects/{project_id}`；V2 `/engagements` 路由已物理删除；
+- 所有 WorkSession、Run、资源策略快照、项目读模型都引用同一个 `project_id`，不再存在第二套 Project 身份。
 
 ### 2.2 不可变 ProjectConfigSnapshot
 
@@ -44,11 +43,10 @@ R2 只建设产品数据底座、资源策略、项目级读模型与能力结�
 
 规则：
 
-- 新建项目首次读取/启动 Run 时由 `ensure_current()` 以当前 Engagement scope 和默认资源策略生成 v1；
+- 新建项目首次读取/启动 Run 时由 `ensure_current()` 以项目 scope 和默认资源策略生成 v1；
 - scope 或 title 改动必须生成新的 `ScopePolicySnapshot.snapshot_id` 与新的配置版本；旧 Run 保留原
   `scope_snapshot_id`/`config_snapshot_id` provenance；
-- 旧代码直接修改 Engagement 后，`ensure_current()` 通过 scope 指纹检测并追加新配置版本，保证迁移和
-  兼容路径不产生静默漂移；
+- 所有 scope、title、RoE 和资源策略修改都经过项目操作服务追加新配置版本，不允许旁路写库；
 - 产品 API 原生支持 `POST /runtime-v3/projects`、`PATCH /runtime-v3/projects/{project_id}` 与
   `POST /runtime-v3/projects/{project_id}/scope-roots`；创建/扩域的目标根先经过 canonical
   domain/URL/CIDR/ASN 校验与规范化，非法或截断目标 fail-closed，重复输入与重复同名/同 scope
@@ -68,7 +66,7 @@ R2 只建设产品数据底座、资源策略、项目级读模型与能力结�
 - `agent_chat` 可暂不绑定项目，但首次启动 Run 前必须解析到有效项目；
 - 标题、目标、交付合同或执行配置的编辑追加新版本，不重写历史版本；
 - WorkSessionVersion 同时冻结当时的 `config_snapshot_id`；未绑定项目的 `agent_chat` 首次确认项目时
-  追加新版本并绑定当前项目配置快照，legacy 入口创建的会话也同样记录配置 provenance；
+  追加新版本并绑定当前项目配置快照；
 - Agent Chat 与 Professional Task 入口、列表、时间线和 provenance 永不混用。
 
 ### 3.2 Run 关联与 AgentInstance 树
@@ -78,7 +76,7 @@ R2 只建设产品数据底座、资源策略、项目级读模型与能力结�
 不存 Run 状态、证据、报告或终态。
 
 Run 的真实关联以冻结在 `TaskSpec.metadata` 的
-`project_id/engagement_id/work_session_id/work_session_version/config_snapshot_id` 为准；索引可从
+`project_id/work_session_id/work_session_version/config_snapshot_id` 为准；索引可从
 Runtime V3 Store 重建：应用启动时执行一次 reconciliation，运行期作为 maintenance callback 修复漂移；
 旧/错/缺失 link 不会成为权威。`continuity_mode=sustained` 的 WorkSession Run 通过同一
 Sustained Operation 协调器启动并返回 `operation_id`，初始有界 Run 在创建 Operation 前先做请求
@@ -216,8 +214,9 @@ pattern hash，且保持 `unverified`。
 - `GET /runtime-v3/runs/{run_id}/agent-tree`；
 - `GET /runtime-v3/work-sessions/{work_session_id}` 返回已冻结版本与关联 Run 摘要。
 
-旧 `/engagements` 与 `/runtime-v3/engagements/{id}/runs` 保持兼容，但新 Run 也写入
-project/work-session provenance。所有写接口通过现有 owner/admin 权限校验；项目不存在返回 404，
+以上 `/runtime-v3/projects` 与 `/runtime-v3/work-sessions` API 是唯一产品写入口；旧
+`/engagements` 与 `/runtime-v3/engagements/{id}/runs` 已退场。所有写接口都写入
+project/work-session provenance，并通过 owner/admin 权限校验；项目不存在返回 404，
 跨项目 WorkSession 引用返回 400/404，策略外资源请求返回 400。
 
 ## 8. 工程与测试合同
@@ -270,10 +269,12 @@ fail-closed 逻辑，避免单文件聚合继续膨胀。
 - `route_runtime_v3_product.py` + `route_runtime_v3_product_reads.py`：项目/会话/命令路由与
   读模型/结果查询路由分离；两者共享同一 included router，不改变路由表面。
 
-### 9.3 兼容与迁移
+### 9.3 身份迁移与退场
 
-- 旧 Engagement 在首次访问项目 API 或启动 V3 Run 时惰性生成 v1 配置快照，不移除历史事件；
-- 旧 `/runtime-v3/engagements/{engagement_id}/runs` 自动复用或创建 `agent_chat` WorkSession，并把
+- Runtime V3 产品库使用 `project_id` 单一身份；旧 schema v1 的 `engagement_id` 列由显式前向迁移
+  删除，迁移只处理持久化兼容，不在运行时代码保留别名分支；
+- 旧 `/runtime-v3/engagements/{engagement_id}/runs` 与旧 `/engagements` 兼容路由已经物理退场；
+  Run 创建统一经过 `/runtime-v3/work-sessions/{work_session_id}/runs`，并把
   `project_id/work_session_id/config_snapshot_id` 写入冻结 TaskSpec；
 - scope 扩展、项目重命名通过新 `ScopePolicySnapshot.snapshot_id` 和新的配置版本留痕，旧资产按实际值
   在当前 scope 中重新授权，不凭旧 snapshot 标签放行越界资产；

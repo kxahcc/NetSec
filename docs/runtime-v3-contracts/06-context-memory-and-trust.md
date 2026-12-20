@@ -126,7 +126,7 @@ H4.2 memory contract:
 Live context projection adds a frozen `ModelVisibleLiveContext` to the stable
 system/task prefix: policy status, allow/deny scopes (redacted), allowed HTTP
 methods, destructive ceiling, authentication flag, mutation/raw modes, approval
-TTL, time window and redacted notes. `policy_id` and `engagement_id` are
+TTL, time window and redacted notes. `policy_id` and `project_id` are
 excluded. Because ordinary turns and resume reuse the same frozen policy, the
 prefix remains cache-stable; a policy change requires a new Run and produces a
 new prefix identity.

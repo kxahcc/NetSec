@@ -1,0 +1,103 @@
+schema_version: netsec.runtime_v3_control_plane_defaults/1
+
+# Committed, read-only defaults for the Runtime V3 product control plane.
+# Operator changes are stored under ignored runtime/config and runtime/secrets.
+system_defaults:
+  schema_version: netsec.system_config/1
+  database:
+    backend: sqlite
+    sqlite_path: runtime/state/netsec-runtime-v3.sqlite3
+    host: 127.0.0.1
+    port: 5432
+    database: netsec
+    username: netsec
+    password_env: NETSEC_DATABASE_PASSWORD
+    sslmode: prefer
+  embedding:
+    provider: disabled
+    model: bge-m3
+    base_url: http://127.0.0.1:11434
+    api_path:
+    auth_env:
+    dimension: 1024
+    batch_size: 8
+    timeout_seconds: 180
+    max_retries: 2
+    normalize: true
+  vector_index:
+    algorithm: hnsw
+    distance: cosine
+    hnsw_m: 16
+    hnsw_ef_construction: 64
+    hnsw_ef_search: 100
+    ivfflat_lists: 100
+    ivfflat_probes: 10
+  reranker:
+    provider: disabled
+    model: BAAI/bge-reranker-v2-m3
+    base_url: http://127.0.0.1:8081
+    api_path: /rerank
+    auth_env:
+    top_n: 24
+    timeout_seconds: 20
+  search_index:
+    provider: disabled
+    base_url: http://127.0.0.1:9200
+    index_name: netsec-knowledge-v1
+    username:
+    password_env: NETSEC_SEARCH_INDEX_PASSWORD
+    verify_tls: true
+    timeout_seconds: 10
+  knowledge_graph:
+    provider: sql
+    uri: bolt://127.0.0.1:7687
+    database: neo4j
+    username: neo4j
+    password_env: NETSEC_NEO4J_PASSWORD
+    encrypted: false
+    timeout_seconds: 10
+  object_storage:
+    provider: local
+    local_path: knowledge/objects
+    endpoint_url:
+    bucket: netsec
+    prefix: knowledge/objects
+    region_name:
+    access_key_env: NETSEC_OBJECT_STORAGE_ACCESS_KEY
+    secret_key_env: NETSEC_OBJECT_STORAGE_SECRET_KEY
+    secure: true
+
+connectors:
+  mcp:
+    schema_version: netsec.mcp_connectors/3
+    version: 3.0
+    description: External MCP servers with server-level approval and read-only discovered tool catalogs.
+    enabled: true
+    config_store: runtime/config/mcp-connectors.yaml
+    require_server_approval: true
+    servers:
+      - id: github-security
+        enabled: false
+        transport: stdio
+        command: [npx, -y, github-security-mcp@0.1.0]
+        risk_level: low
+        prompt_hint: Search public GitHub security context only after the operator approves this MCP server.
+        notes: Optional connector. Probe its read-only tools/list catalog, then approve and enable the server as one trust boundary.
+        approval_status: pending
+      - id: cve
+        enabled: true
+        transport: stdio
+        command: [npx, -y, cve-mcp@0.2.0]
+        risk_level: low
+        prompt_hint: Retrieve public CVE context as Knowledge, never as target observation evidence.
+        notes: Enabled for CVE enrichment. Public CVE context is Knowledge, not target observation evidence.
+        approval_status: approved
+      - id: osint
+        enabled: false
+        transport: stdio
+        command: [npx, -y, osint-mcp-server@0.2.0]
+        risk_level: low
+        prompt_hint: Use public OSINT only inside approved scope and retain source citations.
+        notes: Optional connector. Probe its read-only tools/list catalog, then approve and enable the server as one trust boundary.
+        approval_status: pending
+    tools: []

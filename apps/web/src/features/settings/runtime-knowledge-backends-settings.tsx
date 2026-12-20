@@ -394,7 +394,6 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
   if (section === "knowledge_graph") {
     const saved = runtimeConfig.saved.knowledge_graph;
     const active = runtimeConfig.active.knowledge_graph;
-    const counts = active.sql_graph || { entity_count: 0, relation_count: 0, mention_count: 0 };
     return (
       <div className="runtime-settings-grid">
         <Card className="settings-card" bordered={false} title={L("settings.knowledgeBackends.graphTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
@@ -423,7 +422,6 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
           <Descriptions column={1} size="small">
             <Descriptions.Item label={L("settings.knowledgeBackends.graphProvider")}>{backendLabel(active.provider, L)}</Descriptions.Item>
             <Descriptions.Item label={L("settings.knowledgeBackends.uri")}>{active.provider === "neo4j" ? active.uri : "SQL"}</Descriptions.Item>
-            <Descriptions.Item label={L("settings.knowledgeBackends.graph")}>{L("settings.knowledgeBackends.graphCounts", { entities: counts.entity_count, relations: counts.relation_count, mentions: counts.mention_count })}</Descriptions.Item>
           </Descriptions>
         </Card>
       </div>

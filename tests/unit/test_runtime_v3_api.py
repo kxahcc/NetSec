@@ -31,7 +31,7 @@ def _store(path: Path) -> RuntimeV3SQLiteStore:
         task_id="task-v3-api",
         objective="Read a verified result.",
         task_type="general",
-        metadata={"engagement_id": "eng-1"},
+        metadata={"project_id": "eng-1"},
     )
     store.create_run("run-1", task)
     artifact = ArtifactRef(
@@ -120,7 +120,7 @@ def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     assert view.status_code == 200
     body = view.json()
     assert body["summary"]["status"] == "succeeded"
-    assert body["summary"]["engagement_id"] == "eng-1"
+    assert body["summary"]["project_id"] == "eng-1"
     assert body["evidence"][0]["evidence_id"] == "evidence-1"
     assert "obligation_id" not in view.text
     assert "settlement" not in view.text
@@ -140,7 +140,7 @@ def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     assert "event: runtime-v3-event" in stream.text
     assert "id: 3" in stream.text
     assert runs.json()[0]["run_id"] == "run-1"
-    assert runs.json()[0]["engagement_id"] == "eng-1"
+    assert runs.json()[0]["project_id"] == "eng-1"
 
 
 def test_retired_v2_compatibility_routes_are_not_registered(tmp_path: Path) -> None:
@@ -156,7 +156,7 @@ def test_retired_v2_compatibility_routes_are_not_registered(tmp_path: Path) -> N
     assert engagement.status_code == 404
 
 
-def test_runtime_v3_run_list_honors_engagement_scope_filter(
+def test_runtime_v3_run_list_honors_project_scope_filter(
     tmp_path: Path,
 ) -> None:
     store = _store(tmp_path / "v3.sqlite3")
@@ -166,7 +166,7 @@ def test_runtime_v3_run_list_honors_engagement_scope_filter(
             task_id="task-v3-api-2",
             objective="Second scoped run.",
             task_type="general",
-            metadata={"engagement_id": "eng-2"},
+            metadata={"project_id": "eng-2"},
         ),
     )
     owners = {"run-1": "eng-1", "run-2": "eng-2"}
@@ -174,20 +174,20 @@ def test_runtime_v3_run_list_honors_engagement_scope_filter(
     app.include_router(
         create_runtime_v3_router(
             store,
-            list_filter=lambda _request, run_id, engagement_id: (
-                engagement_id is None or owners.get(run_id) == engagement_id
+            list_filter=lambda _request, run_id, project_id: (
+                project_id is None or owners.get(run_id) == project_id
             ),
         )
     )
     client = TestClient(app)
 
     all_runs = client.get("/runtime-v3/runs")
-    scoped = client.get("/runtime-v3/runs?engagement_id=eng-2")
+    scoped = client.get("/runtime-v3/runs?project_id=eng-2")
 
     assert {item["run_id"] for item in all_runs.json()} == {"run-1", "run-2"}
     by_run_id = {item["run_id"]: item for item in all_runs.json()}
-    assert by_run_id["run-1"]["engagement_id"] == "eng-1"
-    assert by_run_id["run-2"]["engagement_id"] == "eng-2"
+    assert by_run_id["run-1"]["project_id"] == "eng-1"
+    assert by_run_id["run-2"]["project_id"] == "eng-2"
     assert [item["run_id"] for item in scoped.json()] == ["run-2"]
 
 
@@ -214,47 +214,6 @@ def test_runtime_v3_approval_mutation_is_explicit(
 
     assert decided.status_code == 200
     assert approvals == [("v3-new", "approval-1", True)]
-
-
-def test_only_engagement_run_endpoint_can_create_a_run(
-    tmp_path: Path,
-) -> None:
-    store = _store(tmp_path / "v3.sqlite3")
-    launches: list[tuple[str, object]] = []
-    app = FastAPI()
-    app.include_router(
-        create_runtime_v3_router(
-            store,
-            engagement_run_starter=lambda engagement_id, request, http_request: (
-                launches.append((engagement_id, request))
-                or {"run_id": "v3-owned", "task_id": "task-owned"}
-            ),
-        )
-    )
-    client = TestClient(app)
-
-    created = client.post(
-        "/runtime-v3/engagements/eng-owned/runs",
-        json={
-            "objective": "Assess the approved target.",
-            "task_type": "host",
-            "asset_ids": ["asset-approved"],
-        },
-    )
-    standalone = client.post(
-        "/runtime-v3/runs",
-        json={
-            "objective": "Attempt a caller-owned scope.",
-            "task_type": "web",
-            "target": "https://outside.test",
-            "scope_targets": ["https://outside.test"],
-        },
-    )
-
-    assert created.status_code == 202
-    assert created.json()["task_id"] == "task-owned"
-    assert launches[0][0] == "eng-owned"
-    assert standalone.status_code == 405
 
 
 def test_runtime_v3_lifecycle_control_routes_are_explicit(tmp_path: Path) -> None:

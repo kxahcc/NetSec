@@ -37,7 +37,7 @@ remain a capability-expansion item rather than dead configuration fields.
 
 | Field | Semantics |
 | --- | --- |
-| `policy_id` / `engagement_id` | internal binding and audit provenance |
+| `policy_id` / `project_id` | internal binding and audit provenance |
 | `status` | `active / paused / expired`; non-active policy denies execution |
 | `scope_targets` | optional narrower allow scope; intersected with Run scope |
 | `denied_patterns` | bounded case-insensitive regex patterns matched against the normalized target and always denied |
@@ -172,15 +172,17 @@ and `ToolRuntime` enforce the policy.
 
 ## 8. Module boundaries
 
-- `live_context_contracts.py`: immutable policy and model-visible projection.
-- `runtime_v3/live_context.py`: default policy, task resolution, effect decision
+- `packages/contracts/netsec_runtime_v3_contracts/live_context_contracts.py`:
+  immutable policy and model-visible projection.
+- `agent/kernel/live_context.py`: default policy, task resolution, effect decision
   and target/method/auth/score/raw-execution evaluation.
-- `tool_runtime.py`: calls the evaluator, enforces approval/cleanup outcomes and
+- `agent/tools/tool_runtime.py`: calls the evaluator, enforces approval/cleanup outcomes and
   records live policy provenance in observations.
-- `approvals.py`: adds `operator_required` so environment auto-approval cannot
+- `agent/runtime/approvals.py`: adds `operator_required` so environment auto-approval cannot
   override live RoE approval.
-- `context.py` / `model_runtime.py`: stable model-visible policy projection.
-- `agent_instances.py`: inherits the frozen policy into child tasks.
+- `agent/harness/context.py` / `agent/providers/model_runtime.py`: stable
+  model-visible policy projection.
+- `agent/harness/agent_instances.py`: inherits the frozen policy into child tasks.
 - control-plane `runtime_v3_live_policy.py`: maps project RoE/risk mode to the
   V3 contract without moving V2 RoE logic into the portable runtime.
 - `runtime_v3_execution.py`: freezes policy into TaskSpec/request, validates

@@ -12,8 +12,9 @@ def test_live_guidance_sources_carry_no_class_recipe_payloads() -> None:
     sources = "\n".join(
         path.read_text(encoding="utf-8", errors="ignore")
         for path in (
-            ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime" / "runner_helpers.py",
-            ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime" / "host_target_context.py",
+            ROOT / "configs" / "runtime-v3" / "presets.yaml",
+            ROOT / "configs" / "runtime-v3" / "domain-agents.yaml",
+            ROOT / "agent" / "harness" / "prompt_composer.py",
         )
     )
     for recipe in (

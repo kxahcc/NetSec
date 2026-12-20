@@ -17,11 +17,10 @@ import {
 import { useI18n } from "../../i18n";
 import { formatCount } from "../../product/number-format";
 import { observedText } from "../../product/observed-value";
-import { projectOptionLabel } from "../../product/project-presentation";
 import { formatTimestamp } from "../../product/time-format";
+import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
 import type {
-  EngagementSummary,
   RuntimeV3Evidence,
   RuntimeV3Finding,
   RuntimeV3Observation,
@@ -32,10 +31,8 @@ import type {
 const { Paragraph, Text } = Typography;
 
 type AssetsPageProps = {
-  engagementId?: string;
-  engagements?: EngagementSummary[];
-  linkedRunId?: string;
-  onSelectEngagement?: (engagementId: string) => void;
+  currentProjectId?: string;
+  onSelectProject?: (projectId: string) => void;
   onOpenWorkspace?: (workspace: WorkspaceId) => void;
 };
 
@@ -94,18 +91,19 @@ function countKinds(observations: RuntimeV3Observation[]): Array<[string, number
 }
 
 export function AssetsPage({
-  engagementId = "",
-  engagements = [],
-  linkedRunId = "",
-  onSelectEngagement,
+  currentProjectId = "",
+  onSelectProject,
   onOpenWorkspace,
 }: AssetsPageProps) {
   const { L } = useI18n();
+  const projectsQuery = useProductProjects();
+  const projects = projectsQuery.projects;
+  const projectId = currentProjectId;
   const [selectedRunId, setSelectedRunId] = useState("");
   const runsQuery = useQuery({
-    queryKey: ["runtime-v3-runs", engagementId || "all"],
-    queryFn: () => api.runtimeV3Runs(100, engagementId) as Promise<RuntimeV3RunSummary[]>,
-    enabled: Boolean(engagementId),
+    queryKey: ["runtime-v3-runs", projectId || "all"],
+    queryFn: () => api.runtimeV3Runs(100, projectId) as Promise<RuntimeV3RunSummary[]>,
+    enabled: Boolean(projectId),
     refetchInterval: 4000,
   });
   const runs = useMemo(() => runsQuery.data || [], [runsQuery.data]);
@@ -116,10 +114,9 @@ export function AssetsPage({
       return;
     }
     if (selectedRunId && runs.some((run) => run.run_id === selectedRunId)) return;
-    const linked = linkedRunId ? runs.find((run) => run.run_id === linkedRunId) : undefined;
     const active = runs.find((run) => ["planned", "running", "paused"].includes(run.status));
-    setSelectedRunId(linked?.run_id || active?.run_id || runs[0].run_id);
-  }, [linkedRunId, runs, selectedRunId]);
+    setSelectedRunId(active?.run_id || runs[0].run_id);
+  }, [runs, selectedRunId]);
 
   const selectedSummary = runs.find((run) => run.run_id === selectedRunId) || null;
   const viewQuery = useQuery({
@@ -249,23 +246,23 @@ export function AssetsPage({
           </Space>
         )}
       >
-        {engagements.length > 1 ? (
+        {projects.length > 1 ? (
           <div className="runtime-v3-project-picker">
             <Text type="secondary">{L("analytics.project")}</Text>
             <Select
-              value={engagementId || undefined}
+              value={projectId || undefined}
               placeholder={L("analytics.projectPlaceholder")}
-              onChange={(value) => onSelectEngagement?.(String(value))}
-              options={engagements.map((engagement) => ({
-                value: engagement.engagement_id,
-                label: projectOptionLabel(engagement),
+              onChange={(value) => onSelectProject?.(String(value))}
+              options={projects.map((project) => ({
+                value: project.project_id,
+                label: `${project.title || project.project_id} · ${project.config_snapshot.scope_snapshot.allowed_roots[0] || project.project_id}`,
               }))}
             />
           </div>
         ) : null}
       </WorkspaceOverview>
 
-      {!engagementId ? (
+      {!projectId ? (
         <section className="panel span-12 runtime-v3-assets-empty">
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}

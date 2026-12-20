@@ -13,10 +13,15 @@ from .runtime_v3_product_schema import (
     read_product_schema_version,
 )
 from .runtime_v3_project_config_store import ProjectConfigStoreMixin
+from .runtime_v3_project_registry import ProjectRecordStoreMixin
 from .runtime_v3_work_session_store import WorkSessionStoreMixin
 
 
-class RuntimeV3ProductStore(ProjectConfigStoreMixin, WorkSessionStoreMixin):
+class RuntimeV3ProductStore(
+    ProjectRecordStoreMixin,
+    ProjectConfigStoreMixin,
+    WorkSessionStoreMixin,
+):
     """Co-located product metadata store with responsibility-specific mixins."""
 
     def __init__(self, path: str | Path, *, create_schema: bool = True) -> None:

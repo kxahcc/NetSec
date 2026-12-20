@@ -13,8 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
-from netsec_control_plane import InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
+from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
 def _client(
@@ -32,47 +33,58 @@ def _client(
         secret_path=tmp_path / "secrets" / "model-provider.env",
         environ={},
     )
-    settings = ServerSettings(
-        agent_worker_mode="disabled",
+    settings = runtime_v3_settings(
+        tmp_path,
         auth_enabled=auth_enabled,
         allow_self_registration=allow_self_registration,
-        runtime_v3_database_path=str(tmp_path / "runtime-v3.sqlite3"),
-        runtime_v3_memory_enabled=False,
-        runtime_v3_artifact_directory=str(tmp_path / "artifacts"),
-        runtime_v3_workspace_directory=str(tmp_path / "workspaces"),
-        runtime_v3_package_directory=str(tmp_path / "packages"),
-        runtime_v3_auto_recover=False,
     )
     client = TestClient(
         create_app(
-            store=InMemoryControlPlaneStore(),
             model_config_store=model_store,
             settings=settings,
         )
     )
     if not auth_enabled:
         created = client.post(
-            "/engagements",
+            "/runtime-v3/projects",
             json={
-                "engagement_id": "eng-v3-scope",
+                "project_id": "eng-v3-scope",
                 "title": "V3 scope fixture",
-                "root_domains": ["example.test"],
+                "targets": ["example.test"],
                 "risk_mode": "manual_review",
             },
         )
-        assert created.status_code == 200, created.text
+        assert created.status_code == 201, created.text
     return client
 
 
-def test_engagement_v3_run_uses_control_plane_scope_and_links_task(
+def _start_run(
+    client: TestClient,
+    payload: dict[str, object],
+    *,
+    project_id: str = "eng-v3-scope",
+):
+    session = client.post(
+        "/runtime-v3/work-sessions",
+        json={"kind": "agent_chat", "title": "Runtime V3 scope run"},
+    )
+    assert session.status_code == 201, session.text
+    session_id = session.json()["session"]["work_session_id"]
+    return client.post(
+        f"/runtime-v3/work-sessions/{session_id}/runs",
+        json={"project_id": project_id, **payload},
+    )
+
+
+def test_project_v3_run_uses_control_plane_scope_and_links_task(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
     client = _client(tmp_path, monkeypatch)
 
-    launched = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/runs",
-        json={
+    launched = _start_run(
+        client,
+        {
             "objective": "Assess the authorized domain.",
             "task_type": "web",
             "title": "Authorized V3 web run",
@@ -85,11 +97,10 @@ def test_engagement_v3_run_uses_control_plane_scope_and_links_task(
     run_view = client.get(f"/runtime-v3/runs/{payload['run_id']}")
     assert run_view.status_code == 200, run_view.text
     assert run_view.json()["summary"]["run_id"] == payload["run_id"]
-    assert client.get(
-        "/engagements/eng-v3-scope/agent-runtime?lightweight=true"
-    ).status_code == 404
+    assert client.get("/engagements/eng-v3-scope/agent-runtime?lightweight=true").status_code == 404
     assert run_view.json()["summary"]["task_type"] == "web"
-    catalog = client.get("/runtime-v3/engagements/eng-v3-scope/catalog")
+    assert run_view.json()["summary"]["project_id"] == "eng-v3-scope"
+    catalog = client.get("/runtime-v3/projects/eng-v3-scope/catalog")
     assert catalog.status_code == 200, catalog.text
     catalog_payload = catalog.json()
     assert "cloud" in catalog_payload["task_types"]
@@ -104,15 +115,15 @@ def test_engagement_v3_run_uses_control_plane_scope_and_links_task(
     )
 
 
-def test_engagement_v3_run_binds_explicit_domain_role_and_capability_packs(
+def test_project_v3_run_binds_explicit_domain_role_and_capability_packs(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
     client = _client(tmp_path, monkeypatch)
 
-    launched = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/runs",
-        json={
+    launched = _start_run(
+        client,
+        {
             "objective": "Assess the authorized web target with the selected domain Agent.",
             "task_type": "web",
             "title": "Explicit professional web run",
@@ -138,33 +149,33 @@ def test_engagement_v3_run_binds_explicit_domain_role_and_capability_packs(
     assert summary["capability_packs"] == ["web-api"]
 
 
-def test_engagement_v3_run_rejects_unknown_or_incompatible_domain_role(
+def test_project_v3_run_rejects_unknown_or_incompatible_domain_role(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
     client = _client(tmp_path, monkeypatch)
     before = len(client.get("/runtime-v3/runs").json())
 
-    unknown = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/runs",
-        json={
+    unknown = _start_run(
+        client,
+        {
             "objective": "Reject an unknown Agent role.",
             "task_type": "web",
             "agent_role": "not_a_registered_role",
         },
     )
-    incompatible = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/runs",
-        json={
+    incompatible = _start_run(
+        client,
+        {
             "objective": "Reject an incompatible Agent role.",
             "task_type": "web",
             "agent_role": "cryptography_analyst",
             "agent_profile_id": "runtime-v3-crypto-agent",
         },
     )
-    mismatched = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/runs",
-        json={
+    mismatched = _start_run(
+        client,
+        {
             "objective": "Reject a mismatched Agent role and profile.",
             "task_type": "web",
             "agent_role": "web_security_analyst",
@@ -181,15 +192,15 @@ def test_engagement_v3_run_rejects_unknown_or_incompatible_domain_role(
     assert len(client.get("/runtime-v3/runs").json()) == before
 
 
-def test_engagement_v3_run_rejects_caller_supplied_scope_fields(
+def test_project_v3_run_rejects_caller_supplied_scope_fields(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
     client = _client(tmp_path, monkeypatch)
 
-    response = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/runs",
-        json={
+    response = _start_run(
+        client,
+        {
             "objective": "Attempt scope expansion.",
             "task_type": "web",
             "target": "https://outside.test",
@@ -198,6 +209,15 @@ def test_engagement_v3_run_rejects_caller_supplied_scope_fields(
     )
 
     assert response.status_code == 422
+    outside = _start_run(
+        client,
+        {
+            "objective": "Attempt to target an endpoint outside the project scope.",
+            "task_type": "web",
+            "target": "https://outside.test",
+        },
+    )
+    assert outside.status_code == 400
 
 
 def test_runtime_v3_openapi_exposes_catalog_and_server_owned_profile(
@@ -207,19 +227,21 @@ def test_runtime_v3_openapi_exposes_catalog_and_server_owned_profile(
     client = _client(tmp_path, monkeypatch)
 
     schema = client.get("/openapi.json").json()
-    assert "/runtime-v3/engagements/{engagement_id}/catalog" in schema["paths"]
-    assert "/runtime-v3/engagements/{engagement_id}/packages:upload" in schema["paths"]
+    assert "/runtime-v3/projects/{project_id}/catalog" in schema["paths"]
+    assert "/runtime-v3/projects/{project_id}/packages:upload" in schema["paths"]
+    assert "/runtime-v3/engagements/{engagement_id}/runs" not in schema["paths"]
     request_schema = schema["components"]["schemas"][
-        "RuntimeV3EngagementRunCreateRequest"
+        "WorkSessionRunCreateRequest"
     ]
-    assert "environment_profile" in request_schema["properties"]
-    assert "resource_scope_targets" in request_schema["properties"]
+    assert "project_id" in request_schema["properties"]
     assert "capability_packs" in request_schema["properties"]
     assert "agent_profile_id" in request_schema["properties"]
     assert "agent_role" in request_schema["properties"]
     assert "preset_id" in request_schema["properties"]
     assert "target_context" in request_schema["properties"]
     assert "continuity_mode" in request_schema["properties"]
+    assert "scope_targets" not in request_schema["properties"]
+    assert "environment" not in request_schema["properties"]
     from netsec_control_plane.runtime_v3_api_models import RuntimeV3RunRequest
 
     assert {
@@ -261,7 +283,7 @@ def test_runtime_v3_task_package_upload_installs_once_under_controlled_root(
     payload = _zip_bytes("task/objective.txt", b"assess only the declared scope")
 
     uploaded = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/packages:upload",
+        "/runtime-v3/projects/eng-v3-scope/packages:upload",
         data={"package_name": "fixture-task"},
         files={"file": ("fixture-task.zip", payload, "application/zip")},
     )
@@ -274,7 +296,7 @@ def test_runtime_v3_task_package_upload_installs_once_under_controlled_root(
     assert (tmp_path / "packages" / "fixture-task" / "task" / "objective.txt").read_bytes() == b"assess only the declared scope"
 
     duplicate = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/packages:upload",
+        "/runtime-v3/projects/eng-v3-scope/packages:upload",
         data={"package_name": "fixture-task"},
         files={"file": ("fixture-task.zip", payload, "application/zip")},
     )
@@ -307,21 +329,21 @@ def test_runtime_v3_task_package_upload_rejects_escape_and_non_owner(
     bob_headers = {
         "Authorization": f"Bearer {bob.json()['tokens']['access_token']}"
     }
-    engagement = client.post(
-        "/engagements",
+    project = client.post(
+        "/runtime-v3/projects",
         headers=alice_headers,
         json={
-            "engagement_id": "eng-v3-package-auth",
+            "project_id": "eng-v3-package-auth",
             "title": "Package authorization fixture",
-            "root_domains": ["example.test"],
+            "targets": ["example.test"],
             "risk_mode": "manual_review",
         },
     )
-    assert engagement.status_code == 200, engagement.text
+    assert project.status_code == 201, project.text
     archive = _zip_bytes("../escape.txt", b"must not be written")
 
     denied = client.post(
-        "/runtime-v3/engagements/eng-v3-package-auth/packages:upload",
+        "/runtime-v3/projects/eng-v3-package-auth/packages:upload",
         headers=bob_headers,
         data={"package_name": "escape-task"},
         files={"file": ("escape.zip", archive, "application/zip")},
@@ -329,7 +351,7 @@ def test_runtime_v3_task_package_upload_rejects_escape_and_non_owner(
     assert denied.status_code == 404
 
     rejected = client.post(
-        "/runtime-v3/engagements/eng-v3-package-auth/packages:upload",
+        "/runtime-v3/projects/eng-v3-package-auth/packages:upload",
         headers=alice_headers,
         data={"package_name": "escape-task"},
         files={"file": ("escape.zip", archive, "application/zip")},
@@ -339,29 +361,29 @@ def test_runtime_v3_task_package_upload_rejects_escape_and_non_owner(
     assert not (tmp_path / "packages" / "escape-task").exists()
 
 
-def test_engagement_v3_run_rejects_unapproved_assets_and_evaluatorless_modes(
+def test_project_v3_run_rejects_retired_asset_selection_and_evaluatorless_modes(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
     client = _client(tmp_path, monkeypatch)
 
-    host = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/runs",
-        json={
+    host = _start_run(
+        client,
+        {
             "objective": "Use an unknown asset.",
             "task_type": "host",
             "asset_ids": ["asset-does-not-exist"],
         },
     )
-    benchmark = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/runs",
-        json={
+    benchmark = _start_run(
+        client,
+        {
             "objective": "Submit a benchmark proof.",
             "task_type": "benchmark",
         },
     )
 
-    assert host.status_code == 400
+    assert host.status_code == 422
     assert benchmark.status_code == 400
 
 
@@ -421,9 +443,9 @@ def test_benchmark_adapter_id_passes_the_product_start_guard(
     )
     client = _client(tmp_path, monkeypatch)
 
-    launched = client.post(
-        "/runtime-v3/engagements/eng-v3-scope/runs",
-        json={
+    launched = _start_run(
+        client,
+        {
             "objective": "Run the registered benchmark adapter.",
             "task_type": "benchmark",
             "adapter_id": "fixture-benchmark",

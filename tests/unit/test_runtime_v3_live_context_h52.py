@@ -492,9 +492,9 @@ def test_live_policy_projection_child_inheritance_and_stable_prefix() -> None:
     assert first.live_context is not None
     serialized = first.live_context.model_dump(mode="json")
     assert "policy_id" not in serialized
-    assert "engagement_id" not in serialized
+    assert "project_id" not in serialized
     assert "policy_id" not in first.model_dump_json()
-    assert "engagement_id" not in first.model_dump_json()
+    assert "project_id" not in first.model_dump_json()
     assert "should-not-leak" not in serialized["notes"]
     assert first.stable_prefix_sha256 == second.stable_prefix_sha256
 

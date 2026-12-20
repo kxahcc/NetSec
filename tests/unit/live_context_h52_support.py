@@ -202,7 +202,7 @@ def _live_task(
         objective="Assess only the authorized live target.",
         task_type="web",
         target=target,
-        metadata={"scope_targets": [target], "engagement_id": "eng-live"},
+        metadata={"scope_targets": [target], "project_id": "proj-live"},
     )
     task = registry.apply_task(
         task,
@@ -230,7 +230,7 @@ def _policy(
 ) -> LiveContextPolicy:
     return LiveContextPolicy(
         policy_id=policy_id,
-        engagement_id="eng-live",
+        project_id="proj-live",
         scope_targets=scope,
         denied_patterns=denied,
         allowed_http_methods=methods,

@@ -128,24 +128,24 @@ Project (persistent authorization and result container)
 | Entity | User-facing meaning | Lifecycle | Authoritative owner | Current persistence mapping |
 | --- | --- | --- | --- | --- |
 | Global Resource | Installed MCP server, Skill, knowledge source, capability pack, environment profile or model role | Global config; installation/version changes | Control-plane config stores and registries | MCP config store, skill registry, knowledge stores, model config, pack manifests |
-| Project | Persistent authorization and results container | Created/edited by operator or Agent Chat confirmation; never destroyed by a run | Control-plane project owner | Existing `Engagement` + immutable `ScopeSnapshot`; product label becomes Project |
-| Project Resource Policy | Project-level subset/allowlist and non-secret binding of global resources | Edited in Project Management (or explicit approval from Agent Chat) | Control-plane project configuration | Future explicit project binding; today partially scattered in Mission/conversation events |
-| WorkSession | Operator work context: `agent_chat` or `professional_task` | Persistent; can own multiple Runs; independent from other session kinds | Control-plane product session layer | Future first-class product session; current V2 Mission/Conversation is not sufficient as the product model |
+| Project | Persistent authorization and results container | Created/edited by operator or Agent Chat confirmation; never destroyed by a run | Control-plane project owner | `runtime_v3_projects` + immutable `runtime_v3_project_snapshots`; public identity is `project_id` |
+| Project Resource Policy | Project-level subset/allowlist and non-secret binding of global resources | Edited in Project Management (or explicit approval from Agent Chat) | Control-plane project configuration | Frozen `ProjectResourcePolicy` in config snapshots and enforced during Run resource resolution |
+| WorkSession | Operator work context: `agent_chat` or `professional_task` | Persistent; can own multiple Runs; independent from other session kinds | Control-plane product session layer | Versioned `runtime_v3_work_sessions` with rebuildable Run links; separated from Agent Chat and Professional Mode UI histories |
 | Run | One immutable execution and evidence/terminal attempt under a project and WorkSession | Planned -> running/paused -> terminal | Runtime V3 event store | Existing Runtime V3 Run/event/SQLite store |
-| AgentInstance | One actor inside a Run: root or delegated specialist with its own Preset, Role, objective, context, memory, tools and budget | Created at Run start or delegation; frozen binding; terminal with its task | Harness/runtime provenance over the same Run event stream | Requires R0/R1 provenance extension; current delegation is only an in-process prototype |
-| Delivery/Verification Contract | How this professional task defines a deliverable and who accepts it | Frozen for a Run; editing creates a new version/session activity | Declarative adapter/outcome/evaluator contract on the TaskSpec/Run | Existing adapter/evaluator/OutcomeContract; product read projection still incomplete |
+| AgentInstance | One actor inside a Run: root or delegated specialist with its own Preset, Role, objective, context, memory, tools and budget | Created at Run start or delegation; frozen binding; terminal with its task | Harness/runtime provenance over the same Run event stream | Implemented AgentInstance bindings, isolated working memory, delegation provenance and project Agent Tree projection |
+| Delivery/Verification Contract | How this professional task defines a deliverable and who accepts it | Frozen for a Run; editing creates a new version/session activity | Declarative adapter/outcome/evaluator contract on the TaskSpec/Run | WorkSession delivery contract, frozen Run config, adapter/evaluator trace and project delivery projection |
 | Evidence / Claim / Verdict / Finding | Run-level proof chain and Judge-accepted conclusions | Append-only within Run | Runtime V3 EvidenceLedger/Judge event stream | Existing Runtime V3 contracts and ViewModel |
-| Project Asset Projection | Canonical project-level inventory and observed surface | Rebuilt/updated from normalized observations across Runs | Project read-model projection, derived from Run observations | Not yet first-class in V3 product read model |
-| Project Finding Projection | Cross-run accepted findings with per-run evidence lineage | Rebuilt from canonical Finding/Verdict/Evidence records; no re-grading | Project read-model projection over Runtime V3 findings | Partial; current pages read findings only from one selected Run |
-| Report Archive | Project security dossier plus individual immutable Run reports | Project dossier regenerated; Run reports immutable per run/report revision | Report runtime for Run reports; project report projector for dossier | Run report exists; project dossier is not yet first-class |
+| Project Asset Projection | Canonical project-level inventory and observed surface | Rebuilt/updated from normalized observations across Runs | Project read-model projection, derived from Run observations | Implemented rebuildable assets/coverage/findings/report/outcome projection with deterministic projection hash |
+| Project Finding Projection | Cross-run accepted findings with per-run evidence lineage | Rebuilt from canonical Finding/Verdict/Evidence records; no re-grading | Project read-model projection over Runtime V3 findings | Implemented cumulative project findings plus selected-Run evidence drill-down |
+| Report Archive | Project security dossier plus individual immutable Run reports | Project dossier regenerated; Run reports immutable per run/report revision | Report runtime for Run reports; project report projector for dossier | Implemented immutable Run `ReportView` and rebuildable project dossier |
 
 ### 3.3 Project mapping note
 
-Until a deliberate API migration changes the public name, the existing
-`engagement_id` is the persisted project identifier and `ScopeSnapshot` is the
-immutable authorization snapshot. The product and UI use “项目 / Project”; no
-duplicate Project table or identity may be introduced casually. A module design
-that changes API names must define compatibility and migration explicitly.
+Runtime V3 product persistence uses `project_id` as the single project identity;
+the `engagement_id` column and legacy `/engagements` API compatibility layer
+have been retired. `ProjectScopeSnapshot` is the immutable authorization
+snapshot. The product, API and UI all use “项目 / Project”; no duplicate Project
+identity may be introduced.
 
 Project edits create a new scope/configuration snapshot. Already-running and
 completed Runs retain their original frozen snapshot and provenance; future
@@ -865,11 +865,10 @@ begins only after the module-level detailed designs and R1 gates are satisfied.
 
 The following are not allowed to be guessed during UI implementation:
 
-1. Whether WorkSession is stored as one typed table or separate
-   Agent/Professional session tables and how it links to existing
-   conversation/mission identifiers.
-2. Whether public APIs expose `project_id` while preserving `engagement_id`
-   compatibility, and the migration window.
+1. WorkSession persistence is implemented by Runtime V3 product tables and
+   links to Runs through the rebuildable `runtime_v3_work_session_runs` index.
+2. Public APIs expose `project_id` only; `engagement_id` persistence and legacy
+   route compatibility have been removed rather than preserved as an alias.
 3. ProjectResourcePolicy exact schema, conflict precedence and how a project
    overrides non-secret defaults without weakening global security.
 4. Project aggregate materialization: on-demand projection vs rebuildable

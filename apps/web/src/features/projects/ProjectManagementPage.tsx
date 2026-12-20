@@ -22,7 +22,6 @@ import { Badge } from "../../components/ui";
 import { useI18n } from "../../i18n";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
-import { netsecQueryKeys } from "../../product/query-keys";
 import { rememberSelectedRun } from "../../product/handoff";
 import { formatCount } from "../../product/number-format";
 import { formatTimestamp } from "../../product/time-format";
@@ -113,7 +112,6 @@ export function ProjectManagementPage({
       queryClient.invalidateQueries({ queryKey: productQueryKeys.readModel(projectId) }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.resourceOptions(projectId) }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.configSnapshots(projectId) }),
-      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.engagements }),
     ]);
   };
 

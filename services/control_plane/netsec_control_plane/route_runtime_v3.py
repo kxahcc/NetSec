@@ -15,6 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 def _ensure_runtime_paths() -> None:
     for path in (
         PROJECT_ROOT / "packages" / "contracts",
+        PROJECT_ROOT / "services" / "execution",
         PROJECT_ROOT / "services" / "control_plane",
     ):
         value = str(path)
@@ -31,7 +32,6 @@ from agent.runtime import (  # noqa: E402
 from .runtime_v3_api_models import (  # noqa: E402
     RuntimeV3ApprovalDecision,
     RuntimeV3CatalogResponse,
-    RuntimeV3EngagementRunCreateRequest,
     RuntimeV3PackageInstallResponse,
     RuntimeV3RunControlRequest,
 )
@@ -41,7 +41,6 @@ from .runtime_v3_packages import MAX_ARCHIVE_BYTES  # noqa: E402
 def create_runtime_v3_router(
     store: Any,
     *,
-    engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
     catalog_provider: Callable[[str, Request], Any] | None = None,
     approval_decider: Callable[..., Any] | None = None,
     pause_controller: Callable[[str], Any] | None = None,
@@ -82,7 +81,7 @@ def create_runtime_v3_router(
     def list_runtime_v3_runs(
         http_request: Request,
         limit: int = Query(default=100, ge=1, le=500),
-        engagement_id: str | None = Query(default=None, max_length=200),
+        project_id: str | None = Query(default=None, max_length=200),
     ):
         summaries: list[dict[str, Any]] = []
         for row in store.list_runs(limit=limit):
@@ -92,7 +91,7 @@ def create_runtime_v3_router(
             if list_filter is not None and not list_filter(
                 http_request,
                 run_id,
-                engagement_id,
+                project_id,
             ):
                 continue
             try:
@@ -104,22 +103,12 @@ def create_runtime_v3_router(
                 continue
         return summaries
 
-    @router.post("/engagements/{engagement_id}/runs", status_code=202)
-    def create_engagement_runtime_v3_run(
-        engagement_id: str,
-        request: RuntimeV3EngagementRunCreateRequest,
-        http_request: Request,
-    ) -> Any:
-        if engagement_run_starter is None:
-            raise HTTPException(status_code=503, detail="Runtime V3 execution is unavailable")
-        return engagement_run_starter(engagement_id, request, http_request)
-
     @router.get(
-        "/engagements/{engagement_id}/catalog",
+        "/projects/{project_id}/catalog",
         response_model=RuntimeV3CatalogResponse,
     )
     def get_runtime_v3_catalog(
-        engagement_id: str,
+        project_id: str,
         http_request: Request,
     ) -> Any:
         if catalog_provider is None:
@@ -127,20 +116,20 @@ def create_runtime_v3_router(
                 status_code=503,
                 detail="Runtime V3 catalog is unavailable",
             )
-        return catalog_provider(engagement_id, http_request)
+        return catalog_provider(project_id, http_request)
 
     @router.post(
-        "/engagements/{engagement_id}/packages:upload",
+        "/projects/{project_id}/packages:upload",
         response_model=RuntimeV3PackageInstallResponse,
         status_code=201,
     )
     async def upload_runtime_v3_task_package(
-        engagement_id: str,
+        project_id: str,
         http_request: Request,
         package_name: str = Form(..., min_length=1, max_length=120),
         file: UploadFile = File(...),
     ) -> Any:
-        authorize(package_authorizer, http_request, engagement_id)
+        authorize(package_authorizer, http_request, project_id)
         if package_installer is None:
             raise HTTPException(
                 status_code=503,
@@ -386,13 +375,12 @@ def register_runtime_v3_routes(
     list_authorizer: Callable[[Request, str], bool] | None = None,
     list_filter: Callable[[Request, str, str | None], bool] | None = None,
     control_authorizer: Callable[[Request, str], None] | None = None,
-    engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
     catalog_provider: Callable[[str, Request], Any] | None = None,
 ) -> Any:
     _ensure_runtime_paths()
     from agent.runtime import RuntimeV3SQLiteStore
     from .runtime_v3_adapters import load_adapter_registry
-    from .runtime_v3_environment import load_execution_environment
+    from netsec_execution_service import load_execution_environment
     from .runtime_v3_execution import RuntimeV3RunManager
     from .runtime_v3_packages import install_task_package
 
@@ -430,7 +418,6 @@ def register_runtime_v3_routes(
         package_installer = install_package
     router = create_runtime_v3_router(
         store,
-        engagement_run_starter=engagement_run_starter,
         catalog_provider=catalog_provider,
         approval_decider=manager.decide_approval,
         pause_controller=manager.pause,

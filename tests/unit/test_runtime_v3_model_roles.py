@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -13,7 +14,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
-from netsec_control_plane import InMemoryControlPlaneStore, create_app  # noqa: E402
+from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.model_config import (  # noqa: E402
     LocalModelConfigStore,
     ModelProviderDefaults,
@@ -28,6 +29,7 @@ from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3RunRequest,
 )
 from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
+from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
 def _status(provider: str, model: str) -> SimpleNamespace:
@@ -76,7 +78,7 @@ def test_runtime_v3_model_role_catalog_is_runtime_roles_not_legacy_pipeline_role
     assert all(item.domains or item.group == "core" for item in definitions)
 
 
-def test_model_config_persists_v3_role_override_and_migrates_legacy_overrides(tmp_path: Path) -> None:
+def test_model_config_persists_v3_role_override_and_rejects_retired_roles(tmp_path: Path) -> None:
     store = _store(tmp_path)
     status = store.update_role_profile(
         "web_security_analyst",
@@ -97,9 +99,15 @@ def test_model_config_persists_v3_role_override_and_migrates_legacy_overrides(tm
     assert persisted.model == "deepseek-flash"
     assert persisted.inherit_default is False
 
-    legacy_store = _store(tmp_path / "legacy")
-    legacy_store.config_path.parent.mkdir(parents=True, exist_ok=True)
-    legacy_store.config_path.write_text(
+    with pytest.raises(ValueError, match="unsupported model role"):
+        store.update_role_profile(
+            "host_pentest",
+            ModelRoleProfileUpdate(actor_id="operator"),
+        )
+
+    retired_store = _store(tmp_path / "retired")
+    retired_store.config_path.parent.mkdir(parents=True, exist_ok=True)
+    retired_store.config_path.write_text(
         json.dumps(
             {
                 "schema_version": "netsec-v2-model-provider/1",
@@ -109,44 +117,24 @@ def test_model_config_persists_v3_role_override_and_migrates_legacy_overrides(tm
                 "base_url": "https://api.deepseek.com",
                 "api_path": "/chat/completions",
                 "auth_env": "DEEPSEEK_API_KEY",
-                "role_profiles": {
-                    "host_pentest": {
-                        "role": "host_pentest",
-                        "inherit_default": False,
-                        "inherit_budget_default": True,
-                        "provider": "openai",
-                        "backend": "litellm",
-                        "model": "main-custom",
-                        "base_url": "https://api.openai.com/v1",
-                        "api_path": "/chat/completions",
-                        "auth_env": "OPENAI_API_KEY",
-                    },
-                    "evidence_judge": {
-                        "role": "evidence_judge",
-                        "inherit_default": False,
-                        "inherit_budget_default": True,
-                        "provider": "deepseek_official",
-                        "backend": "litellm",
-                        "model": "judge-custom",
-                        "base_url": "https://api.deepseek.com",
-                        "api_path": "/chat/completions",
-                        "auth_env": "DEEPSEEK_API_KEY",
-                    },
-                },
+                "role_profiles": {},
                 "updated_by": "operator",
             }
         ),
         encoding="utf-8",
     )
-    migrated = legacy_store.get_config_document()
-    assert migrated.role_profiles["main_agent"].model == "main-custom"
-    assert migrated.role_profiles["objective_verifier"].model == "judge-custom"
-    assert legacy_store.get_role_status("main_agent").model == "main-custom"
+    with pytest.raises(ValueError, match="unsupported model provider config schema"):
+        retired_store.get_config_document()
 
 
 def test_runtime_v3_role_api_exposes_and_persists_domain_role(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    client = TestClient(create_app(store=InMemoryControlPlaneStore(), model_config_store=store))
+    client = TestClient(
+        create_app(
+            settings=runtime_v3_settings(tmp_path),
+            model_config_store=store,
+        )
+    )
     response = client.get("/model-provider/v3-roles")
     assert response.status_code == 200
     body = response.json()
@@ -182,7 +170,7 @@ def test_legacy_domain_role_overrides_migrate_to_split_replacements(tmp_path: Pa
     store.config_path.write_text(
         json.dumps(
             {
-                "schema_version": "netsec-v2-model-provider/1",
+                "schema_version": "netsec.runtime_v3_model_provider/1",
                 "provider": "deepseek_official",
                 "backend": "litellm",
                 "model": "deepseek-flash",

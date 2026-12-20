@@ -1418,7 +1418,7 @@ class RunTimelineEvent(V3Model):
 class RunSummary(V3Model):
     run_id: str
     task_id: str
-    engagement_id: str = ""
+    project_id: str = ""
     objective: str = ""
     task_type: str = "general"
     agent_role: str = ""

@@ -1,10 +1,6 @@
 import type { Localizer } from "../../i18n";
 import type { RoleModelProviderStatus } from "../../types";
 
-import {
-  MODEL_AGENT_ROLES,
-  MODEL_AGENT_ROLE_LABELS,
-} from "../../product/model-agent-roles";
 import { providerLabel } from "../../product/model-route";
 import { SETTINGS_ACTION_LABELS } from "./settings-action-codes";
 
@@ -29,8 +25,6 @@ export type ApiProviderPreset = {
   default_api_path?: string | null;
   default_auth_env?: string | null;
 };
-
-export { MODEL_AGENT_ROLES };
 
 export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   {
@@ -233,24 +227,17 @@ export const RISK_MODE_DESCRIPTION_KEYS: Record<string, string> = {
   open_mode: "settings.risk.open_mode.description",
 };
 
-export const ROLE_LABELS = MODEL_AGENT_ROLE_LABELS;
-
 export function roleLabel(role: string, L: Localizer) {
   const v3Key = `runtimeV3.role.${role}.label`;
   const v3Label = L(v3Key);
   if (v3Label !== v3Key) return v3Label;
-  const legacyKey = `settings.role.${role}.label`;
-  const legacyLabel = L(legacyKey);
-  return legacyLabel === legacyKey ? role : legacyLabel;
+  return role;
 }
 
 export function roleDescription(role: string, L: Localizer) {
   const v3Key = `runtimeV3.role.${role}.description`;
   const v3Description = L(v3Key);
-  if (v3Description !== v3Key) return v3Description;
-  const legacyKey = `settings.role.${role}.description`;
-  const legacyDescription = L(legacyKey);
-  return legacyDescription === legacyKey ? "" : legacyDescription;
+  return v3Description === v3Key ? "" : v3Description;
 }
 
 function localizedValue(L: Localizer, key: string, fallback: string): string {

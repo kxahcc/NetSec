@@ -31,24 +31,12 @@ export function ToolRuntimeSettings({
   const metrics = inventory?.metrics || {};
   const groups = useMemo(
     () => ({
-      builtins: items.filter((item) => item.layer === "agent_builtin" || item.layer === "platform_service"),
+      builtins: items.filter((item) => item.layer === "agent_builtin"),
       adapters: items.filter((item) => item.layer === "native_adapter"),
-      kali: items.filter((item) => item.layer === "kali_binary"),
-      integrations: items.filter((item) => item.layer === "local_integration"),
       externalMcp: items.filter((item) => item.layer === "external_mcp"),
     }),
     [items],
   );
-  // "工具目录" is the complete system-integrated tool set: the Kali binaries
-  // plus the local services the control plane drives over their APIs
-  // (ZAP/Burp/Metasploit).  A disabled local service is part of the inventory
-  // too -- hiding it is what made Burp look like it did not exist.
-  const toolCatalog = useMemo(
-    () => [...groups.kali, ...groups.integrations],
-    [groups.integrations, groups.kali],
-  );
-  const missingKali = useMemo(() => groups.kali.filter((item) => item.availability === "missing"), [groups.kali]);
-  const unregisteredKali = useMemo(() => groups.kali.filter((item) => !item.registered), [groups.kali]);
 
   const columns: TableColumnsType<PlatformToolInventoryItem> = [
     {
@@ -151,10 +139,6 @@ export function ToolRuntimeSettings({
         <span>{metric(metrics, "builtin_callable")}/{metric(metrics, "builtin_total")} {L("settings.tools.builtins")}</span>
         <span>{metric(metrics, "adapter_callable")}/{metric(metrics, "adapter_total")} {L("settings.tools.adapters")}</span>
         <span>
-          {metric(metrics, "kali_registered") + metric(metrics, "system_integration_callable")}/
-          {metric(metrics, "kali_known") + metric(metrics, "system_integration_total")} {L("settings.tools.toolCatalog")}
-        </span>
-        <span>
           {metric(metrics, "external_mcp_callable")}/{metric(metrics, "external_mcp_total")} {L("settings.tools.externalMcp")}
         </span>
       </div>
@@ -174,34 +158,6 @@ export function ToolRuntimeSettings({
       <Tabs
         className="tool-inventory-tabs"
         items={[
-          {
-            key: "kali",
-            label: `${L("settings.tools.toolCatalog")} (${toolCatalog.length})`,
-            children: (
-              <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-                <Alert type="info" showIcon title={L("settings.tools.toolCatalogNotice")} />
-                {missingKali.length ? (
-                  <Alert
-                    type="warning"
-                    showIcon
-                    title={L("settings.tools.toolCatalogMissing", { count: String(missingKali.length) })}
-                    description={missingKali
-                      .map((item) => `${item.binary || item.item_id}${item.repair_hint ? ` — ${item.repair_hint}` : ""}`)
-                      .join("\n")}
-                  />
-                ) : null}
-                {unregisteredKali.length ? (
-                  <Alert
-                    type="info"
-                    showIcon
-                    title={L("settings.tools.toolCatalogUnregistered", { count: String(unregisteredKali.length) })}
-                    description={unregisteredKali.map((item) => item.binary || item.item_id).join("、")}
-                  />
-                ) : null}
-                {table(toolCatalog)}
-              </Space>
-            ),
-          },
           { key: "adapters", label: `${L("settings.tools.adapters")} (${groups.adapters.length})`, children: table(groups.adapters) },
           { key: "builtins", label: `${L("settings.tools.builtins")} (${groups.builtins.length})`, children: table(groups.builtins) },
           {
@@ -234,38 +190,12 @@ export function ToolRuntimeSettings({
   );
 }
 
-const BUILTIN_TOOL_KEYS: Record<string, string> = {
-  tool_call: "toolCall",
-  tool_detail: "toolDetail",
-  prompt_get: "promptGet",
-  resource_read: "resourceRead",
-  tool_search: "toolSearch",
-  online_search: "onlineSearch",
-  credential_candidate_query: "credentialCandidateQuery",
-  knowledge_get_chunk: "knowledgeGetChunk",
-  knowledge_get_document_metadata: "knowledgeGetDocumentMetadata",
-  knowledge_get_section: "knowledgeGetSection",
-  knowledge_graph_expand: "knowledgeGraphExpand",
-  knowledge_search: "knowledgeSearch",
-  knowledge_verify_citation: "knowledgeVerifyCitation",
-  skill_load: "skillLoad",
-  skill_search: "skillSearch",
-  skill_unload: "skillUnload",
-  skill_suggest: "skillSuggest",
-  skill_chain: "skillChain",
-  tool_inventory_query: "toolInventoryQuery",
-  tool_registration_enable: "toolRegistrationEnable",
-  tool_registration_propose: "toolRegistrationPropose",
-};
-
 function toolDisplayTitle(
   item: PlatformToolInventoryItem,
-  locale: SettingsPageProps["locale"],
-  L: SettingsPageProps["L"],
+  _locale: SettingsPageProps["locale"],
+  _L: SettingsPageProps["L"],
 ): string {
-  if (locale === "en-US") return item.title;
-  const key = BUILTIN_TOOL_KEYS[item.item_id];
-  return key ? L(`settings.tools.items.${key}.title`) : item.title;
+  return item.title || item.item_id;
 }
 
 function toolDisplayDetails(
@@ -273,50 +203,21 @@ function toolDisplayDetails(
   locale: SettingsPageProps["locale"],
   L: SettingsPageProps["L"],
 ): string {
-  if (item.layer === "external_mcp") {
-    return locale === "en-US" && item.notes ? item.notes : L("settings.tools.details.externalMcp");
-  }
-  if (item.layer === "local_integration") {
-    return item.notes || L("settings.tools.details.localIntegration");
-  }
-  if (item.layer === "kali_binary") {
-    if (item.availability === "missing") {
-      return item.registered
-        ? L("settings.tools.details.missingDependency", { binary: item.binary })
-        : L("settings.tools.details.optionalDependencyMissing", { binary: item.binary });
-    }
-    return item.registered
-      ? L("settings.tools.details.registeredBinary", { count: item.tool_ids.length })
-      : L("settings.tools.details.unregisteredBinary");
-  }
-  if (locale === "en-US") {
-    return item.repair_hint || item.notes || L("settings.tools.noAdditionalDetails");
-  }
-  if (item.repair_hint) {
-    return item.availability === "missing"
-      ? L("settings.tools.details.missingDependency", { binary: item.binary })
-      : L("settings.tools.details.needsReview");
-  }
-  const key = BUILTIN_TOOL_KEYS[item.item_id];
-  if (key) return L(`settings.tools.items.${key}.description`);
+  if (item.repair_hint) return item.repair_hint;
+  if (locale === "en-US" && item.notes) return item.notes;
+  if (item.layer === "external_mcp") return L("settings.tools.details.externalMcp");
   if (item.layer === "native_adapter") return L("settings.tools.details.nativeAdapter");
-  return L("settings.tools.noAdditionalDetails");
+  return item.notes || L("settings.tools.details.builtin");
 }
 
 function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: SettingsPageProps["L"] }) {
-  if (item.layer === "local_integration") {
-    if (!item.enabled) return <Tag>{L("settings.tools.status.disabled")}</Tag>;
-    if (!item.registered) return <Tag color="warning">{L("settings.tools.status.unregistered")}</Tag>;
-    if (item.callable) return <Tag color="success">{L("settings.tools.status.callable")}</Tag>;
-    return <Tag color="error">{L("settings.tools.status.missing")}</Tag>;
-  }
-  if (item.layer === "external_mcp" && item.source === "external_mcp_connector") {
+  if (item.layer === "external_mcp" && item.item_id.startsWith("mcp.server.")) {
     if (item.availability === "available") return <Tag color="success">{L("settings.tools.status.serverReady")}</Tag>;
     if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.pendingApproval")}</Tag>;
     if (item.availability === "invalid") return <Tag color="error">{L("settings.tools.status.serverInvalid")}</Tag>;
     return <Tag>{L("settings.tools.status.serverDisabled")}</Tag>;
   }
-  if (item.layer === "external_mcp" && item.source === "external_mcp_schema") {
+  if (item.layer === "external_mcp") {
     if ((item.credential_mode || "") === "blocked") {
       // The server is approved and enabled, but the tool's service has no key:
       // saying "available with server" here would contradict the Agent catalog,
@@ -335,13 +236,9 @@ function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: Settin
     return <Tag>{L("settings.tools.status.serverDisabled")}</Tag>;
   }
   if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.pendingApproval")}</Tag>;
-  if (item.layer === "kali_binary" && item.availability === "missing" && !item.registered) {
-    return <Tag>{L("settings.tools.status.optionalMissing")}</Tag>;
-  }
   if (item.availability === "missing") return <Tag color="error">{L("settings.tools.status.missing")}</Tag>;
   if (item.availability === "invalid") return <Tag color="error">{L("settings.tools.status.invalid")}</Tag>;
   if (item.availability === "disabled") return <Tag>{L("settings.tools.status.disabled")}</Tag>;
-  if (item.layer === "kali_binary" && !item.registered) return <Tag>{L("settings.tools.status.environmentOnly")}</Tag>;
   if (!item.registered) return <Tag color="warning">{L("settings.tools.status.unregistered")}</Tag>;
   if (item.callable) return <Tag color="success">{L("settings.tools.status.callable")}</Tag>;
   if (item.availability === "internal") return <Tag color="processing">{L("settings.tools.status.internal")}</Tag>;

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 
-from agent.llm.litellm_provider import (  # noqa: E402
+from agent.providers.llm.litellm_provider import (  # noqa: E402
     _litellm_provider_prefixes,
     litellm_custom_provider,
     litellm_model_name,

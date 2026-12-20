@@ -52,7 +52,7 @@ from agent.runtime import (  # noqa: E402
 from agent.kernel.outcomes import (  # noqa: E402
     outcome_contract_for_task,
 )
-from netsec_control_plane.class_vocabulary import (  # noqa: E402
+from runtime_v3_acceptance_classes import (  # noqa: E402
     class_alias,
     is_surface_category,
 )
@@ -344,7 +344,7 @@ def _finding_texts(
 def build_dvwa_candidate_oracle(
     view: Mapping[str, Any],
     *,
-    engagement_id: str,
+    project_id: str,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     evidence_by_id = {
         str(row.get("evidence_id") or ""): row
@@ -429,7 +429,7 @@ def build_dvwa_candidate_oracle(
         )
 
     report = {
-        "engagement_id": engagement_id,
+        "project_id": project_id,
         "sections": [
             {
                 "section_id": "vulnerability_findings",
@@ -673,7 +673,7 @@ def evaluate_runtime_v3_acceptance(
     task: TaskSpec | Mapping[str, Any] | None = None,
     health: Mapping[str, Any] | None = None,
     manifest: Mapping[str, Any] | None = None,
-    engagement_id: str = "",
+    project_id: str = "",
     active_leases: int = 0,
     required_model: str = "",
     expected_commit: str = "",
@@ -697,8 +697,8 @@ def evaluate_runtime_v3_acceptance(
             task_model = TaskSpec.model_validate(task)
         except Exception:  # noqa: BLE001 - diagnostics continue with metadata only
             task_model = None
-    if not engagement_id:
-        engagement_id = str(task_metadata.get("engagement_id") or "")
+    if not project_id:
+        project_id = str(task_metadata.get("project_id") or "")
 
     status = str(summary.get("status") or "")
     report_status = str(report.get("status") or "")
@@ -718,7 +718,7 @@ def evaluate_runtime_v3_acceptance(
     if profile == "dvwa":
         candidate_oracle, _oracle_rows = build_dvwa_candidate_oracle(
             view_payload,
-            engagement_id=engagement_id,
+            project_id=project_id,
         )
     else:
         candidate_oracle = _build_generic_oracle(view_payload)
@@ -1011,7 +1011,7 @@ def evaluate_runtime_v3_acceptance(
         "schema_version": SCORECARD_SCHEMA,
         "generated_at": _utc_now(),
         "run_id": str(summary.get("run_id") or ""),
-        "engagement_id": engagement_id,
+        "project_id": project_id,
         "profile": profile,
         "overall": overall,
         "score": score,
@@ -1080,7 +1080,7 @@ def evaluate_runtime_v3_acceptance(
         "schema_version": REPLAY_SCHEMA,
         "generated_at": _utc_now(),
         "run_id": str(summary.get("run_id") or ""),
-        "engagement_id": engagement_id,
+        "project_id": project_id,
         "commit": str(provenance.get("commit") or ""),
         "dirty": provenance.get("dirty"),
         "events": len(events),
@@ -1118,7 +1118,7 @@ def evaluate_runtime_v3_acceptance(
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now(),
         "run_id": str(summary.get("run_id") or ""),
-        "engagement_id": engagement_id,
+        "project_id": project_id,
         "profile": profile,
         "overall": overall,
         "candidate_oracle": candidate_oracle,
@@ -1160,7 +1160,7 @@ def collect_runtime_v3_acceptance(
         manifest_path = default_manifest if default_manifest.is_file() else None
     manifest = _manifest_payload(manifest_path)
     active_leases = _active_lease_count(database, run_id)
-    engagement_id = str(task.metadata.get("engagement_id") or "")
+    project_id = str(task.metadata.get("project_id") or "")
     return evaluate_runtime_v3_acceptance(
         view,
         events,
@@ -1170,7 +1170,7 @@ def collect_runtime_v3_acceptance(
         task=task,
         health=health,
         manifest=manifest,
-        engagement_id=engagement_id,
+        project_id=project_id,
         active_leases=active_leases,
         required_model=required_model,
         expected_commit=expected_commit,

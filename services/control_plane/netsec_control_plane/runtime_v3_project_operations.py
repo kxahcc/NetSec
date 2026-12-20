@@ -5,28 +5,29 @@ from __future__ import annotations
 from typing import Any, Mapping
 from uuid import uuid4
 
-from netsec_v2_contracts import ContractViolation, LayeredQuotas
 from netsec_runtime_v3_contracts import ExecutionEnvironmentSpec
 
-from .engagements import (
-    EngagementCreateRequest,
-    classify_scope_roots,
-    normalize_scope_roots,
-)
-from .runtime_v3_environment import (
+from netsec_execution_service import (
     load_runtime_v3_environment_profile,
     load_runtime_v3_environment_profiles,
 )
 from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
     ProjectCreateRequest,
+    ProjectQuotas,
+    ProjectRecord,
     ProjectResourcePolicyUpdateRequest,
     ProjectResourceOptionSet,
     ProjectResourceOptions,
+    ProjectScopeSnapshot,
     ProjectScopeExpansionRequest,
     ProjectUpdateRequest,
     ProjectView,
     ResourceSelectionMode,
+)
+from .runtime_v3_project_scope import (
+    classify_scope_roots,
+    normalize_scope_roots,
 )
 from .runtime_v3_project_runtime_views import _as_datetime, _project_runs
 from .runtime_v3_resource_policy import (
@@ -40,9 +41,9 @@ from .runtime_v3_resource_policy import (
 class RuntimeV3ProjectOperationsMixin:
     """Project-facing operations shared by the product application service."""
 
-    def _engagement(self, project_id: str) -> Any:
+    def _project_record(self, project_id: str) -> ProjectRecord:
         try:
-            return self.active_store.get_engagement(project_id)
+            return self.product_store.get_project(project_id)
         except Exception as exc:  # noqa: BLE001 - normalize missing project
             raise KeyError(f"unknown project: {project_id}") from exc
 
@@ -50,20 +51,20 @@ class RuntimeV3ProjectOperationsMixin:
         self,
         project_id: str,
     ) -> tuple[Any, ProjectConfigSnapshot]:
-        engagement = self._engagement(project_id)
+        project = self._project_record(project_id)
         config = self.product_store.ensure_project_config(
             project_id,
-            engagement.scope_snapshot,
+            project.scope_snapshot,
             default_policy_factory=lambda: default_project_resource_policy(
                 self.inventory()
             ),
             actor_id="platform",
             reason="project configuration initialized",
         )
-        return engagement, config
+        return project, config
 
     def project_view(self, project_id: str) -> ProjectView:
-        engagement, config = self.ensure_project(project_id)
+        project, config = self.ensure_project(project_id)
         runs = _project_runs(project_id, self.runtime_store)
         latest_run = (
             max(runs, key=lambda item: str(item[2].get("updated_at") or ""))
@@ -72,10 +73,9 @@ class RuntimeV3ProjectOperationsMixin:
         )
         return ProjectView(
             project_id=project_id,
-            engagement_id=project_id,
-            title=engagement.scope_snapshot.title,
-            owner_user_id=engagement.owner_user_id,
-            created_at=engagement.created_at,
+            title=project.scope_snapshot.title,
+            owner_user_id=project.owner_user_id,
+            created_at=project.created_at,
             config_snapshot=config,
             work_session_count=len(
                 self.product_store.list_work_sessions(project_id=project_id)
@@ -98,33 +98,47 @@ class RuntimeV3ProjectOperationsMixin:
         root_domains, root_urls, cidrs, asns = classify_scope_roots(
             request.targets
         )
-        if not any((root_domains, root_urls, cidrs, asns)):
+        allowed_roots = tuple(
+            sorted({*root_domains, *root_urls, *cidrs, *asns})
+        )
+        if not allowed_roots:
             raise ValueError("project requires at least one authorized target")
-        project_id = request.project_id.strip() or f"eng_{uuid4().hex}"
-        engagement_request = EngagementCreateRequest(
-            engagement_id=project_id,
+        project_id = request.project_id.strip() or f"proj_{uuid4().hex}"
+        scope_snapshot = ProjectScopeSnapshot(
+            snapshot_id=f"scope_{uuid4().hex}",
+            project_id=project_id,
             title=request.title,
-            root_domains=root_domains,
-            root_urls=root_urls,
-            cidrs=cidrs,
-            asns=asns,
+            allowed_roots=allowed_roots,
             risk_mode=request.risk_mode,
-            quotas=request.quotas or LayeredQuotas(),
+            quotas=request.quotas or ProjectQuotas(),
             roe_notes=request.roe_notes,
             objectives=request.objectives,
         )
         try:
-            self.active_store.create_engagement(
-                engagement_request,
+            self.product_store.create_project(
+                project_id,
+                scope_snapshot,
                 owner_user_id=owner_user_id,
+                resource_policy=default_project_resource_policy(self.inventory()),
             )
-        except ContractViolation as exc:
+        except ValueError as exc:
             message = str(exc)
             if "already exists" in message:
                 raise ValueError("project already exists") from exc
             raise ValueError(message) from exc
-        self.ensure_project(project_id)
         return self.project_view(project_id)
+
+    def list_projects(
+        self,
+        *,
+        owner_user_id: str | None = None,
+    ) -> tuple[ProjectView, ...]:
+        return tuple(
+            self.project_view(record.project_id)
+            for record in self.product_store.list_projects(
+                owner_user_id=owner_user_id
+            )
+        )
 
     def update_project(
         self,
@@ -133,27 +147,44 @@ class RuntimeV3ProjectOperationsMixin:
         *,
         actor_id: str = "operator",
     ) -> ProjectView:
-        self.ensure_project(project_id)
-        new_roots = normalize_scope_roots(request.new_roots)
-        updated, event = self.active_store.update_engagement_authorization(
-            project_id,
-            title=request.title,
-            risk_mode=request.risk_mode,
-            quotas=request.quotas,
-            roe_notes=request.roe_notes,
-            objectives=request.objectives,
-            add_roots=new_roots,
-            actor_id=actor_id,
-            reason=request.reason,
+        project, _config = self.ensure_project(project_id)
+        scope = project.scope_snapshot
+        added_roots = (
+            normalize_scope_roots(request.new_roots)
+            if request.new_roots
+            else ()
         )
-        if event is None:
+        allowed_roots = tuple(sorted({*scope.allowed_roots, *added_roots}))
+        title = request.title if request.title is not None else scope.title
+        risk_mode = (
+            request.risk_mode if request.risk_mode is not None else scope.risk_mode
+        )
+        quotas = request.quotas if request.quotas is not None else scope.quotas
+        roe_notes = request.roe_notes if request.roe_notes is not None else scope.roe_notes
+        objectives = request.objectives if request.objectives is not None else scope.objectives
+        if (
+            title == scope.title
+            and risk_mode == scope.risk_mode
+            and quotas == scope.quotas
+            and roe_notes == scope.roe_notes
+            and objectives == scope.objectives
+            and allowed_roots == scope.allowed_roots
+        ):
             return self.project_view(project_id)
-        self.product_store.ensure_project_config(
+        updated_scope = ProjectScopeSnapshot(
+            snapshot_id=f"scope_{uuid4().hex}",
+            project_id=project_id,
+            title=title,
+            allowed_roots=allowed_roots,
+            denied_patterns=scope.denied_patterns,
+            risk_mode=risk_mode,
+            quotas=quotas,
+            roe_notes=roe_notes,
+            objectives=objectives,
+        )
+        self.product_store.save_project_authorization(
             project_id,
-            updated.scope_snapshot,
-            default_policy_factory=lambda: default_project_resource_policy(
-                self.inventory()
-            ),
+            updated_scope,
             actor_id=actor_id,
             reason=request.reason or "project authorization updated",
         )
@@ -172,7 +203,7 @@ class RuntimeV3ProjectOperationsMixin:
         )
 
     def resource_options(self, project_id: str) -> ProjectResourceOptions:
-        _engagement, config = self.ensure_project(project_id)
+        _project, config = self.ensure_project(project_id)
         inventory = self.inventory()
         return ProjectResourceOptions(
             project_id=project_id,
@@ -193,11 +224,11 @@ class RuntimeV3ProjectOperationsMixin:
         project_id: str,
         request: ProjectResourcePolicyUpdateRequest,
     ) -> ProjectView:
-        engagement, _ = self.ensure_project(project_id)
+        project, _config = self.ensure_project(project_id)
         validate_project_resource_policy(request.policy, self.inventory())
         self.product_store.append_config_snapshot(
             project_id,
-            engagement.scope_snapshot,
+            project.scope_snapshot,
             request.policy,
             actor_id=request.actor_id,
             reason=request.reason,
@@ -214,22 +245,25 @@ class RuntimeV3ProjectOperationsMixin:
             raise ValueError(
                 "scope expansion requires at least one canonical target"
             )
-        engagement, _ = self.ensure_project(project_id)
-        existing = set(engagement.scope_snapshot.allowed_roots)
+        project, _config = self.ensure_project(project_id)
+        scope = project.scope_snapshot
+        existing = set(scope.allowed_roots)
         if set(roots) <= existing:
             return self.project_view(project_id)
-        updated, _event = self.active_store.append_scope_roots(
-            project_id,
-            roots,
-            actor_id=request.actor_id,
-            reason=request.reason,
+        updated_scope = ProjectScopeSnapshot(
+            snapshot_id=f"scope_{uuid4().hex}",
+            project_id=project_id,
+            title=scope.title,
+            allowed_roots=tuple(sorted({*existing, *roots})),
+            denied_patterns=scope.denied_patterns,
+            risk_mode=scope.risk_mode,
+            quotas=scope.quotas,
+            roe_notes=scope.roe_notes,
+            objectives=scope.objectives,
         )
-        self.product_store.ensure_project_config(
+        self.product_store.save_project_authorization(
             project_id,
-            updated.scope_snapshot,
-            default_policy_factory=lambda: default_project_resource_policy(
-                self.inventory()
-            ),
+            updated_scope,
             actor_id=request.actor_id,
             reason=request.reason or "project scope expanded",
         )
@@ -243,7 +277,7 @@ class RuntimeV3ProjectOperationsMixin:
         requested_environment_profile: str = "",
         direct_environment: ExecutionEnvironmentSpec | Mapping[str, Any] | None = None,
     ) -> tuple[Any, ProjectConfigSnapshot, ResolvedRunResources]:
-        engagement, config = self.ensure_project(project_id)
+        project, config = self.ensure_project(project_id)
         if direct_environment is not None and requested_environment_profile:
             raise ValueError(
                 "provide either environment or environment_profile, not both"
@@ -267,7 +301,7 @@ class RuntimeV3ProjectOperationsMixin:
             requested_capability_packs=requested_capability_packs,
             requested_environment_profile=environment_profile,
         )
-        return engagement, config, resolved
+        return project, config, resolved
 
     def _matching_profile_for_environment(
         self,

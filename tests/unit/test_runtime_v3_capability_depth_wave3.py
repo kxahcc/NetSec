@@ -23,8 +23,8 @@ from agent.runtime import (  # noqa: E402
     ScopeEnvelope,
     ToolRuntime,
     build_domain_pack_registry,
-    capability_pack_support,
 )
+from agent.tools import capability_pack_support  # noqa: E402
 from agent.kernel.arguments import (  # noqa: E402
     CapabilityArgumentError,
 )
@@ -641,7 +641,7 @@ def test_source_graph_aggregate_bytes_are_bounded(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from agent.runtime import source_graph_pack
+    from agent.tools import source_graph_pack
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()

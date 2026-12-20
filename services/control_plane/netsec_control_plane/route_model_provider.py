@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import replace
+import os
+from contextlib import contextmanager
 from typing import Any
+
 from fastapi import Query, Request
-from agent.core.models import LLMConfig
-from agent.llm.base import usage_from_result
-from agent.llm.factory import build_provider
-from agent.llm.fallback import llm_route_metadata
-from netsec_v2_contracts import (
-    ContractViolation,
-)
+from pydantic import BaseModel, ConfigDict, Field
+from agent.providers.llm.config import LLMConfig
+from agent.providers.llm.base import usage_from_result
+from agent.providers.llm.factory import build_provider
+from agent.providers.llm.fallback import llm_route_metadata
+from .control_plane_errors import ControlPlaneContractError as ContractViolation
 from .route_health import ROUTE_HEALTH_REGISTRY
 from .provider_capabilities import probe_provider_capabilities
 from .model_config import (
@@ -17,42 +18,75 @@ from .model_config import (
     ModelProviderCapabilityCatalog,
     ModelProviderCheckRequest,
     ModelProviderCheckResponse,
+    ModelProviderStatus,
     ModelProviderUpdate,
+    RoleModelProviderStatus,
     ModelRoleProfileUpdate,
     model_provider_capability,
     model_provider_capability_catalog,
 )
 from .runtime_v3_model_roles import runtime_v3_model_role_definitions
-from .app_helpers import (
-    _model_provider_probe_tools,
-    _temporary_model_provider_environment,
-)
-from .app_models import (
-    ModelProviderStatusResponse,
-    ModelProviderUpdateRequest,
-    ModelRoleProfileStatusResponse,
-    ModelRoleProfileUpdateRequest,
-)
 
 
-def apply_model_budgets_to_daemon(daemon: Any, status: Any) -> None:
-    """Keep the live worker's hard gates aligned with the saved model config.
+class ModelProviderStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    The daemon reads the authoritative model-budget document once at startup.
-    Without this sync, lowering the budget through the API changed the status
-    page but left the already-running daemon on the old caps.
-    """
-
-    if daemon is None:
-        return
-    daemon.config = replace(
-        daemon.config,
-        max_uncached_tokens_per_engagement=int(status.global_uncached_token_budget),
-        max_cost_per_engagement_usd=float(status.global_cost_budget_usd),
-        max_tool_calls_per_engagement=int(status.global_tool_call_budget),
-    )
+    model_provider: ModelProviderStatus
+    role_profiles: tuple[RoleModelProviderStatus, ...] = Field(default_factory=tuple)
 
 
+class ModelProviderUpdateRequest(ModelProviderUpdate):
+    pass
+
+
+class ModelRoleProfileUpdateRequest(ModelRoleProfileUpdate):
+    pass
+
+
+class ModelRoleProfileStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_provider: ModelProviderStatus
+    role_profile: RoleModelProviderStatus
+    role_profiles: tuple[RoleModelProviderStatus, ...] = Field(default_factory=tuple)
+
+
+@contextmanager
+def _temporary_model_provider_environment(env: dict[str, str]):
+    previous: dict[str, str | None] = {}
+    for key, value in env.items():
+        previous[key] = os.environ.get(key)
+        os.environ[key] = value
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _model_provider_probe_tools() -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "netsec_probe_noop",
+                "description": (
+                    "No-op capability probe. Do not call unless the model "
+                    "decides a tool call is needed."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "status": {"type": "string", "description": "Probe status."}
+                    },
+                    "required": ["status"],
+                },
+            },
+        }
+    ]
 
 
 def register_model_provider_routes(
@@ -95,7 +129,7 @@ def register_model_provider_routes(
     ) -> dict[str, Any]:
         owner = _resolve_model_owner(request, owner_user_id)
         try:
-            role_profiles = active_model_config_store.list_v3_role_statuses(owner=owner)
+            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         return {

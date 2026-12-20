@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "netsec-agent"
 version = "0.1.0"
-description = "LLM-first NetSec Agent for local lab testing"
+description = "NetSec Runtime V3 autonomous security agent platform"
 requires-python = ">=3.13"
 dependencies = [
   "pydantic>=2",
@@ -13,13 +13,27 @@ dependencies = [
 ]
 
 [project.scripts]
-netsec-agent = "agent.cli:main"
-netsec-v2-control-plane = "netsec_control_plane.cli:main"
 netsec = "netsec_runtime_v3_cli.cli:main"
+netsec-control-plane = "netsec_control_plane.cli:main"
 
 [tool.setuptools]
-packages = ["agent", "agent.core", "agent.integrations", "agent.llm", "agent.reports", "agent.storage", "agent.kernel", "agent.harness", "agent.runtime", "agent.providers", "agent.tools", "agent.verification", "netsec_v2_contracts", "netsec_runtime_v3_contracts", "netsec_runtime_v3_cli", "netsec_web_intel_agent", "netsec_control_plane", "netsec_skill_service", "netsec_knowledge_service", "netsec_agent_framework"]
-package-dir = { "netsec_v2_contracts" = "packages/contracts/netsec_v2_contracts", "netsec_runtime_v3_contracts" = "packages/contracts/netsec_runtime_v3_contracts", "netsec_runtime_v3_cli" = "services/cli/netsec_runtime_v3_cli", "netsec_web_intel_agent" = "services/web_intel/netsec_web_intel_agent", "netsec_control_plane" = "services/control_plane/netsec_control_plane", "netsec_skill_service" = "services/skills/netsec_skill_service", "netsec_knowledge_service" = "services/knowledge/netsec_knowledge_service", "netsec_agent_framework" = "services/control_plane/netsec_agent_framework", "agent.kernel" = "agent/kernel", "agent.harness" = "agent/harness", "agent.runtime" = "agent/runtime", "agent.providers" = "agent/providers", "agent.tools" = "agent/tools", "agent.verification" = "agent/verification" }
+packages = [
+  "agent",
+  "agent.kernel",
+  "agent.harness",
+  "agent.runtime",
+  "agent.providers",
+  "agent.providers.llm",
+  "agent.tools",
+  "agent.verification",
+  "netsec_runtime_v3_contracts",
+  "netsec_runtime_v3_cli",
+  "netsec_control_plane",
+  "netsec_execution_service",
+  "netsec_skill_service",
+  "netsec_knowledge_service",
+]
+package-dir = { "netsec_runtime_v3_contracts" = "packages/contracts/netsec_runtime_v3_contracts", "netsec_runtime_v3_cli" = "services/cli/netsec_runtime_v3_cli", "netsec_control_plane" = "services/control_plane/netsec_control_plane", "netsec_execution_service" = "services/execution/netsec_execution_service", "netsec_skill_service" = "services/skills/netsec_skill_service", "netsec_knowledge_service" = "services/knowledge/netsec_knowledge_service", "agent.kernel" = "agent/kernel", "agent.harness" = "agent/harness", "agent.runtime" = "agent/runtime", "agent.providers" = "agent/providers", "agent.providers.llm" = "agent/providers/llm", "agent.tools" = "agent/tools", "agent.verification" = "agent/verification" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -30,21 +44,3 @@ markers = [
     "integration: requires real services or network",
     "allow_model_provider: this test fakes its own model provider on purpose (see tests/conftest.py)",
 ]
-
-
-[tool.ruff.lint.per-file-ignores]
-# E402 here is caused by the intentional sys.path bootstrap for the
-# knowledge-service/agent-framework local packages (they are not installed as
-# distribution dependencies yet). This is structural debt tracked in
-# PhaseR-详细设计.md 1A-4/1A-7 and is resolved when packaging is normalized.
-"services/control_plane/netsec_control_plane/app.py" = ["E402", "F405"]
-# app_helpers.py carries the same intentional sys.path bootstrap as app.py
-# (it imports the local knowledge-service / agent-framework packages by module
-# name).  Without this exemption the file's lint output is 31 E402 lines of
-# bootstrap noise and a real finding could hide in it.
-"services/control_plane/netsec_control_plane/app_helpers.py" = ["E402"]
-"services/control_plane/netsec_control_plane/route_*.py" = ["F405"]
-"tests/fixtures/netsec_legacy_v2_runtime/agent_worker_runner.py" = ["F405"]
-"tests/fixtures/netsec_legacy_v2_runtime/runner_tool_mixins.py" = ["F405"]
-"services/control_plane/netsec_control_plane/cli.py" = ["E402"]
-"services/control_plane/netsec_control_plane/server.py" = ["E402"]

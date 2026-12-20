@@ -9,7 +9,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
-sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     CapabilityPackRegistry,
@@ -17,7 +16,7 @@ from agent.runtime import (  # noqa: E402
 )
 from agent.tools.capability_packs import CapabilityPack  # noqa: E402
 from netsec_control_plane.runtime_v3_bundle import default_capability_packs  # noqa: E402
-from netsec_control_plane.runtime_v3_environment import (  # noqa: E402
+from netsec_control_plane.runtime_v3_defaults import (  # noqa: E402
     load_runtime_capability_defaults,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

@@ -235,7 +235,7 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
   if (!runtimeConfig) return <Card loading className="settings-card" bordered={false} />;
   const algorithm = Form.useWatch("algorithm", vectorForm) || runtimeConfig.saved.vector_index.algorithm;
   const rerankerProvider = Form.useWatch("provider", rerankerForm) || runtimeConfig.saved.reranker.provider;
-  const vectorSchema = runtimeConfig.active.vector_index.schema || {};
+  const activeVector = runtimeConfig.active.vector_index;
 
   return (
     <div className="runtime-settings-grid">
@@ -274,8 +274,8 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
         </Space>
         <ResultAlert check={vectorCheck} L={L} />
         <Descriptions column={1} size="small">
-          <Descriptions.Item label={L("settings.knowledgeBackends.active")}>{runtimeBackendLabel(String(vectorSchema.ann_algorithm || "exact"), L)}</Descriptions.Item>
-          <Descriptions.Item label={L("settings.knowledgeBackends.retrievalImplementation")}>{runtimeBackendLabel(String(vectorSchema.retrieval_backend || "-"), L)}</Descriptions.Item>
+          <Descriptions.Item label={L("settings.knowledgeBackends.active")}>{runtimeBackendLabel(activeVector.algorithm, L)}</Descriptions.Item>
+          <Descriptions.Item label={L("settings.knowledgeBackends.distance")}>{activeVector.distance}</Descriptions.Item>
         </Descriptions>
       </Card>
 

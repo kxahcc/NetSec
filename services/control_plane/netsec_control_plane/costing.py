@@ -19,8 +19,8 @@ from typing import Any
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 
-from .external_policy import load_model_pricing  # noqa: E402
-from agent.llm.litellm_provider import litellm_model_name, provider_key  # noqa: E402
+from .model_pricing import load_model_pricing  # noqa: E402
+from agent.providers.llm.litellm_provider import litellm_model_name, provider_key  # noqa: E402
 
 
 def _rate(rates: dict[str, Any], key: str, default: float) -> float:

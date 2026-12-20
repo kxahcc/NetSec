@@ -7,20 +7,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent.core.models import LLMConfig
-from agent.llm.factory import build_provider
-from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
-from agent.llm.litellm_provider import (
+from agent.providers.llm.config import LLMConfig
+from agent.providers.llm.factory import build_provider
+from agent.providers.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
+from agent.providers.llm.litellm_provider import (
     LiteLLMProvider,
     litellm_api_base,
     litellm_custom_provider,
     litellm_model_name,
 )
-from agent.llm.model_names import bare_model_name
-from agent.llm.ollama import OllamaProvider
-from agent.llm.openai_compatible import OpenAICompatibleProvider
-from agent.llm.recorded import RecordedReplayProvider
-from agent.llm.base import LLMResult, extract_usage
+from agent.providers.llm.model_names import bare_model_name
+from agent.providers.llm.ollama import OllamaProvider
+from agent.providers.llm.openai_compatible import OpenAICompatibleProvider
+from agent.providers.llm.recorded import RecordedReplayProvider
+from agent.providers.llm.base import LLMResult, extract_usage
 
 
 def test_provider_factory_switches_by_name() -> None:
@@ -99,7 +99,7 @@ def test_provider_factory_auto_keeps_litellm_for_non_openai_compatible() -> None
 
 
 def test_openai_compatible_chat_retries_transient_connection_reset(monkeypatch) -> None:
-    import agent.llm.openai_compatible as compatible_module
+    import agent.providers.llm.openai_compatible as compatible_module
 
     calls: list[object] = []
 
@@ -131,7 +131,7 @@ def test_openai_compatible_chat_retries_transient_connection_reset(monkeypatch) 
 
 
 def test_openai_compatible_applies_zhipu_reasoning_effort(monkeypatch) -> None:
-    import agent.llm.openai_compatible as compatible_module
+    import agent.providers.llm.openai_compatible as compatible_module
 
     payloads: list[dict] = []
 
@@ -162,7 +162,7 @@ def test_openai_compatible_applies_zhipu_reasoning_effort(monkeypatch) -> None:
 
 
 def test_openai_compatible_sends_json_object_response_format(monkeypatch) -> None:
-    import agent.llm.openai_compatible as compatible_module
+    import agent.providers.llm.openai_compatible as compatible_module
 
     payloads: list[dict] = []
 
@@ -196,7 +196,7 @@ def test_openai_compatible_sends_json_object_response_format(monkeypatch) -> Non
 
 
 def test_openai_compatible_chat_does_not_retry_client_error(monkeypatch) -> None:
-    import agent.llm.openai_compatible as compatible_module
+    import agent.providers.llm.openai_compatible as compatible_module
 
     calls: list[object] = []
 
@@ -222,7 +222,7 @@ def test_openai_compatible_chat_does_not_retry_client_error(monkeypatch) -> None
 
 
 def test_openai_compatible_chat_honors_config_timeout_and_retry_count(monkeypatch) -> None:
-    import agent.llm.openai_compatible as compatible_module
+    import agent.providers.llm.openai_compatible as compatible_module
 
     calls: list[dict] = []
 
@@ -268,7 +268,7 @@ def test_openai_compatible_chat_honors_config_timeout_and_retry_count(monkeypatc
 
 
 def test_openai_compatible_stream_retries_pre_first_byte_reset(monkeypatch) -> None:
-    import agent.llm.openai_compatible as compatible_module
+    import agent.providers.llm.openai_compatible as compatible_module
 
     calls: list[object] = []
 
@@ -298,7 +298,7 @@ def test_openai_compatible_stream_retries_pre_first_byte_reset(monkeypatch) -> N
 
 
 def test_openai_compatible_stream_requests_final_usage(monkeypatch) -> None:
-    import agent.llm.openai_compatible as compatible_module
+    import agent.providers.llm.openai_compatible as compatible_module
 
     captured: dict[str, object] = {}
 
@@ -570,7 +570,7 @@ def test_the_direct_client_sends_the_bare_zhipu_model(monkeypatch) -> None:
         seen["payload"] = payload
         return {"choices": [{"message": {"role": "assistant", "content": "ok"}}], "usage": {}}
 
-    monkeypatch.setattr("agent.llm.openai_compatible.post_json", fake_post_json)
+    monkeypatch.setattr("agent.providers.llm.openai_compatible.post_json", fake_post_json)
     provider = OpenAICompatibleProvider(
         LLMConfig(
             provider="zhipu",

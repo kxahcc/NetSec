@@ -235,7 +235,8 @@ class MCPConnectorMutationResponse(MCPConnectorConfigResponse):
 class LocalMCPConnectorConfigStore:
     """Editable external MCP connectors backed by ignored runtime YAML.
 
-    Product defaults live under ``connectors.mcp`` in runtime.defaults.yaml.
+    Product defaults live under ``connectors.mcp`` in
+    ``configs/runtime-v3/control-plane.yaml``.
     Web mutations are written only to runtime/config/mcp-connectors.yaml; the
     committed defaults document is immutable.
     """
@@ -247,7 +248,10 @@ class LocalMCPConnectorConfigStore:
         defaults_path: Path | None = None,
     ) -> None:
         repo_root = Path(__file__).resolve().parents[3]
-        resolved_defaults_path = defaults_path or repo_root / "configs" / "shared" / "runtime.defaults.yaml"
+        resolved_defaults_path = (
+            defaults_path
+            or repo_root / "configs" / "runtime-v3" / "control-plane.yaml"
+        )
         self.defaults_path = (
             resolved_defaults_path
             if resolved_defaults_path.is_absolute()
@@ -440,7 +444,7 @@ class LocalMCPConnectorConfigStore:
                 document_raw = connectors_root["mcp"]
         raw_connectors = document_raw.get("servers", document_raw.get("connectors", ()))
         raw_tool_schemas = document_raw.get("tools", document_raw.get("tool_schemas", ()))
-        # Committed defaults (runtime.defaults.yaml) describe servers as a
+        # Committed defaults (runtime-v3/control-plane.yaml) describe servers as a
         # mapping {server_id: {...}}; the editable runtime config uses a list
         # of rows. Normalize the mapping form so both sources parse the same
         # way instead of silently yielding an empty connector list.

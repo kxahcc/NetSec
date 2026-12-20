@@ -1,4 +1,4 @@
-import { Button, Input, Space, Switch, Tag, Tooltip, Typography } from "antd";
+import { Button, Input, Space, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -12,11 +12,9 @@ type ProviderRow = {
   label: string;
   purpose: string;
   source_url: string;
-  state: "ready" | "degraded" | "blocked" | "disabled" | "unverified";
+  state: "ready" | "degraded" | "blocked" | "unverified";
   configured: boolean;
   keys: ProviderKey[];
-  local?: boolean;
-  enabled?: boolean;
 };
 type CheckResult = { status: string; detail: string; checked_at: string };
 
@@ -24,9 +22,6 @@ const STATE_TONE: Record<string, string> = {
   ready: "green",
   degraded: "orange",
   blocked: "red",
-  // A disabled local tool (Burp by default) is not a missing credential and
-  // must not be painted as one.
-  disabled: "default",
   unverified: "gold",
 };
 
@@ -34,7 +29,6 @@ const STATE_LABEL_KEY: Record<string, string> = {
   ready: "settings.mcp.providerReady",
   degraded: "settings.mcp.providerDegraded",
   blocked: "settings.mcp.providerBlocked",
-  disabled: "settings.mcp.providerDisabled",
   unverified: "settings.mcp.providerUnverified",
 };
 
@@ -101,7 +95,6 @@ export function CredentialProvidersPanel({
     (provider) => provider.state === "ready" || provider.state === "degraded",
   ).length;
   const missingKeyCount = providers.filter((provider) => provider.state === "blocked").length;
-  const disabledCount = providers.filter((provider) => provider.state === "disabled").length;
 
   return (
     <section className="credential-providers">
@@ -114,9 +107,6 @@ export function CredentialProvidersPanel({
           })}
         </span>
         <span>{L("settings.mcp.providersMissing", { count: missingKeyCount })}</span>
-        {disabledCount ? (
-          <span>{L("settings.mcp.providersDisabled", { count: disabledCount })}</span>
-        ) : null}
       </div>
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
         {t("settings.mcp.providersHint")}
@@ -129,39 +119,6 @@ export function CredentialProvidersPanel({
               <Tag color={STATE_TONE[provider.state] || "default"}>
                 {t(STATE_LABEL_KEY[provider.state] || "settings.mcp.providerUnverified")}
               </Tag>
-              {provider.local ? (
-                // A local service (ZAP / Metasploit / Burp) must be switched on
-                // as well as configured; the switch writes the operator's
-                // choice and pushes it into the adapter's environment straight
-                // away, so no file edit and no restart are needed.
-                <Tooltip
-                  title={
-                    provider.enabled
-                      ? t("settings.mcp.localIntegrationDisableHint")
-                      : t("settings.mcp.localIntegrationEnableHint")
-                  }
-                >
-                  <Switch
-                    size="small"
-                    aria-label={t("settings.mcp.localIntegrationToggle")}
-                    checked={Boolean(provider.enabled)}
-                    loading={busy === `${provider.provider_id}:enable`}
-                    onChange={(checked) =>
-                      runAction(async () => {
-                        setBusy(`${provider.provider_id}:enable`);
-                        try {
-                          await api.updateCredentialProviderSettings(provider.provider_id, {
-                            enabled: checked,
-                          });
-                          await providersQuery.refetch();
-                        } finally {
-                          setBusy("");
-                        }
-                      }, t("settings.mcp.providerCheckFailed"))
-                    }
-                  />
-                </Tooltip>
-              ) : null}
               {provider.source_url ? (
                 <Typography.Link href={provider.source_url} target="_blank" rel="noreferrer">
                   {t("settings.mcp.credentialSource")}

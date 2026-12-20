@@ -1,22 +1,48 @@
-import type { SkillBoardPanelProps } from "../../components/skill-board";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { api } from "../../api";
 import { SkillBoardPanel } from "../../components/skill-board";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import { useI18n } from "../../i18n";
+import { useActionFeedback } from "../../product/feedback";
+import { netsecQueryKeys } from "../../product/query-keys";
+import type { SkillSummary } from "../../types";
 
-export function SkillsPage({
-  L,
-  pluginCount,
-  experienceCount,
-  draftCount,
-  selectedCount,
-  skillBoardProps,
-}: {
-  L: (key: string, params?: Record<string, string | number | boolean>) => string;
-  pluginCount: number;
-  experienceCount: number;
-  draftCount: number;
-  selectedCount: number;
-  skillBoardProps: SkillBoardPanelProps;
-}) {
+type SkillListResponse = { skills: SkillSummary[]; total_skills: number };
+
+export function SkillsPage() {
+  const { L } = useI18n();
+  const feedback = useActionFeedback();
+  const queryClient = useQueryClient();
+  const skillsQuery = useQuery({
+    queryKey: netsecQueryKeys.global.skills,
+    queryFn: () => api.skills() as Promise<SkillListResponse>,
+    staleTime: 30_000,
+  });
+  const skills = skillsQuery.data?.skills || [];
+
+  const refresh = async () => {
+    await skillsQuery.refetch();
+  };
+
+  const runAction = (
+    action: () => Promise<unknown> | unknown,
+    label?: string,
+  ) => {
+    void (async () => {
+      const release = feedback.loading();
+      try {
+        await action();
+      } catch (error) {
+        feedback.error(
+          error instanceof Error ? error.message : label || L("generated.actionFailed"),
+        );
+      } finally {
+        release();
+      }
+    })();
+  };
+
   return (
     <>
       <WorkspaceOverview
@@ -24,17 +50,42 @@ export function SkillsPage({
         title={L("skills.page.title")}
         description={L("skills.page.description")}
         metrics={[
-          // The header counts the curated catalogue the panel opens with, not the whole
-          // library (the panel's own line says "全库共 7670 个技能；默认展示精选目录").  Two
-          // readings of "how many skills" 139 and 7670 apart need to say which set they
-          // count, or the reader has to reconcile them.
-          { label: L("skills.metric.curatedPlugins"), value: String(pluginCount) },
-          { label: L("skills.kind.experience"), value: String(experienceCount) },
-          { label: L("skills.tab.drafts"), value: String(draftCount) },
-          { label: L("skills.metric.currentMission"), value: String(selectedCount) },
+          {
+            label: L("skills.metric.curatedPlugins"),
+            value: String(skills.filter((skill) => skill.kind === "plugin").length),
+          },
+          {
+            label: L("skills.kind.experience"),
+            value: String(skills.filter((skill) => skill.kind === "experience").length),
+          },
+          { label: L("skills.tab.library"), value: String(skillsQuery.data?.total_skills || 0) },
         ]}
       />
-      <SkillBoardPanel {...skillBoardProps} />
+      <SkillBoardPanel
+        runAction={runAction}
+        skillNotice=""
+        skills={skills}
+        createSkillPlugin={async (input) => {
+          await api.createSkill(input);
+          await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.skills });
+          await refresh();
+        }}
+        setSkillEnabled={async (skillName, enabled) => {
+          await api.updateSkillAvailability(skillName, {
+            enabled,
+            actor_id: "operator",
+          });
+          await refresh();
+        }}
+        loadSkillDetail={(skillName) => api.skillDetail(skillName)}
+        loadSkillResource={(skillName, resourcePath) => api.skillResource(skillName, resourcePath)}
+        refresh={refresh}
+        searchSkills={async (query, limit = 50) => {
+          const payload = (await api.searchSkills(query, limit)) as { skills?: SkillSummary[] };
+          return payload.skills || [];
+        }}
+        skillLibraryTotal={skillsQuery.data?.total_skills || 0}
+      />
     </>
   );
 }

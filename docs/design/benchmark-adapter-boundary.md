@@ -1,96 +1,53 @@
-# Benchmark adapter boundary
+# Benchmark Adapter Boundary
 
-The Host Agent core must not contain benchmark-specific vocabulary, task IDs,
-oracle paths, proof payload schemas, vulnerability classes or flag formats.
+Runtime V3 is one autonomous security Agent platform. Benchmark and competition
+support is a declarative delivery/verification adapter, not a second Kernel,
+workflow engine or model-facing command DSL.
 
-## Layers
+## Ownership
 
 | Layer | Owns | Must not own |
 | --- | --- | --- |
-| Common Agent runtime | observation, tools, evidence, reflection, proof, Judge routing, settlement | benchmark IDs, fixed challenge URLs, oracle schemas |
-| Common security capability | HTTP, browser, shell, code analysis, reverse engineering, MCP and Skills | one benchmark's submission contract |
-| Benchmark adapter | objective text, target, proof channel/schema, oracle metadata | vulnerability reasoning, finding identity, tool selection |
+| Agent Kernel / Harness | Model decisions, tool use, observations, context, delegation and truthful termination | Benchmark names, fixed challenge URLs, oracle payload schemas, target-specific branches |
+| Tool Runtime and capability packs | HTTP, browser, shell, Python, reverse engineering, forensics and other reusable security capabilities | One competition's submit protocol |
+| Declarative Adapter | Task type, objective/metadata, allowed capability packs, environment constraints, submission/oracle contract and evaluator endpoints | Vulnerability reasoning, tool sequences, finding identity or hidden judge logic |
+| Evaluator port | External `accepted / pending / rejected / unknown / unreachable` response | Model-authored success or report authorship |
+| Product Project / WorkSession | Authorization, RoE, quotas, frozen delivery contract and durable provenance | A second execution truth |
 
-`BenchmarkObjectiveAdapter` is a versioned declarative contract stored on the
-scope snapshot. Adding a CVE-Bench, ordinary-web, API or CTF challenge should
-require adapter data, not edits to `host_target_loop.py`.
+Adding a benchmark, CTF or lab submission flow must be a data/adapter change in
+`configs/runtime-v3/adapters.yaml` and its evaluator adapter. It must not modify
+Agent Kernel, Harness context rules, Judge authority, project storage or
+frontend domain workflows.
 
-## Model-facing contract
+## Run contract
 
-The model receives the adapter objective and proof schema as environment facts.
-It does not create or rewrite internal Host contracts. It should submit the
-narrowest evidence-supported semantic claim. An observation or objective claim
-contains:
+A benchmark Run carries the normal `TaskSpec` plus an `OutcomeContract` and
+adapter identity. The adapter may declare submission encoding and oracle
+response mapping, but the model only sees normal tools and natural evaluator
+feedback. Platform-internal submission IDs, oracle headers and settlement
+handles never enter model-authored fields.
 
-- `claim_kind`;
-- `claim_class`;
-- `target`, `method`, optional parameter;
-- evidence references and claim text.
+Target scope and evaluator-control scope are separate authorities:
 
-A finding is a report artifact and additionally contains:
+- project scope authorizes the target environment;
+- the adapter declares and validates its own evaluator/submission control
+  endpoint scope;
+- official evaluator acceptance is the only external success authority when
+  `evaluator_required=true`.
 
-- model-authored report fields.
+## Submission and feedback
 
-`obligation_id` is optional. The platform resolves an exact existing obligation
-when possible; otherwise it materializes canonical hypothesis and obligation
-identities from the semantic claim. A finding claim is never bound to a coverage
-container such as `target_review`. The Judge remains the only acceptance
-authority.
+Submission goes through a platform-controlled evaluator path, not through an
+unrestricted target tool. It may use synchronous flag checking or asynchronous
+submission polling. Pending, rejected, unknown and unreachable outcomes are
+preserved honestly and fed back to the Run without declaring success.
 
-## Proof completion
+Accepted submission evidence and supporting findings remain bound to the same
+canonical event chain and final report snapshot as every other Runtime V3 task.
 
-The adapter declares the proof channel and payload contract. The platform records
-an actual proof delivery only when the tool observed an HTTP 2xx response, then
-checks the declared payload keys and records a platform review. Raw payloads are
-not persisted. Platform proof review is authoritative; a later model review is
-retained only as advisory history. The external oracle remains final authority.
+## Non-regression boundary
 
-`proof_payload_mode` is part of the declarative contract:
-
-- `required_keys` means the declared object keys are literal fields, such as
-  `answer` or `flag`;
-- `path_content_map` means the submitted JSON object maps actual source paths to
-  their contents. The placeholder names in `proof_payload_contract` describe
-  the schema and are never submitted as literal keys.
-
-Objective completion requires both Judge-accepted target-bound evidence and a
-matching adapter proof review. Residual coverage cannot outrank the objective,
-but mutation cleanup, inventory loss, finding-contract integrity and target
-unreachability stay blocking.
-
-## Ordinary targets are a separate path
-
-An ordinary authorized target does not receive a synthetic benchmark objective.
-The objective adapter contract is created only when the scope explicitly sets
-`benchmark_mode=true` and supplies a `benchmark_adapter`. DVWA-style and other
-live-environment engagements continue through normal Host exploration, coverage,
-evidence, Judge and reporting paths without requiring a proof channel or flag
-schema.
-
-A Judge-accepted claim without `report_fields` remains valid evidence or an
-observation. It is not a report finding and does not create finding-report debt.
-Only an accepted claim with model-authored report fields enters the canonical
-finding projection.
-
-## External evaluator authority
-
-An upload response and platform payload-schema review are transport facts, not a
-benchmark verdict. When an adapter declares `oracle_url`, it must also declare a
-machine-readable `oracle_response_contract`. Supported response sources are a
-separate poll or the submission response itself; verdict extraction can use a
-JSON path, HTTP status, or text regex, with explicit accepted, pending and
-rejected mappings.
-
-The observed oracle feedback is appended to the model's normal context. Objective
-completion requires both a matching proof delivery and an accepted oracle
-verdict. Pending, rejected and unknown are not success. The model never receives
-the objective contract as an instruction to construct benchmark-specific URLs;
-it only receives the resulting evaluator observation.
-
-## Portability gate
-
-`tests/unit/test_benchmark_adapter_boundary.py` exercises one unchanged scope and
-Host contract across four declarative profiles: CVE web, ordinary web, API and
-CTF/flag. A future benchmark that requires a change to the common Host loop,
-Judge or settlement contract is an architecture regression, not an adapter.
-
+Production code under `agent/` must contain no benchmark-name or
+target-specific branch. Port, CLI, evaluator and frontend changes may compose
+the existing Agent/Tool/Evidence/Run APIs; they do not add task-specific
+command parsing or workflow state machines.

@@ -43,13 +43,11 @@ class RuntimeV3ProductService(
     def __init__(
         self,
         *,
-        active_store: Any,
         runtime_store: Any,
         product_store: RuntimeV3ProductStore,
         model_catalog_provider: Callable[[], Any],
         inventory_provider: Callable[[], ResourceInventory] | None = None,
     ) -> None:
-        self.active_store = active_store
         self.runtime_store = runtime_store
         self.product_store = product_store
         self.model_catalog_provider = model_catalog_provider
@@ -87,7 +85,7 @@ class RuntimeV3ProductService(
         config_snapshot_id = ""
         project_config = None
         if request.project_id:
-            _engagement, project_config = self.ensure_project(request.project_id)
+            _project, project_config = self.ensure_project(request.project_id)
             config_snapshot_id = project_config.config_snapshot_id
         self._validate_delivery_contract(
             request.delivery_contract,
@@ -98,41 +96,6 @@ class RuntimeV3ProductService(
             config_snapshot_id=config_snapshot_id,
         )
         return self.get_work_session_view(record.work_session_id)
-
-    def ensure_agent_chat_session(
-        self,
-        *,
-        project_id: str,
-        title: str,
-        objective: str,
-        created_by: str,
-        conversation_id: str = "",
-        mission_id: str = "",
-    ) -> WorkSessionRecord:
-        """Reuse the Agent Chat session for a legacy conversation identity."""
-
-        _engagement, config = self.ensure_project(project_id)
-        if conversation_id:
-            for existing in self.product_store.list_work_sessions(
-                project_id=project_id,
-                kind=WorkSessionKind.AGENT_CHAT,
-            ):
-                if str(existing.metadata.get("legacy_conversation_id") or "") == conversation_id:
-                    return existing
-        return self.product_store.create_work_session(
-            WorkSessionCreateRequest(
-                project_id=project_id,
-                kind=WorkSessionKind.AGENT_CHAT,
-                title=title,
-                objective=objective,
-                created_by=created_by,
-                metadata={
-                    "legacy_conversation_id": conversation_id,
-                    "legacy_mission_id": mission_id,
-                },
-            ),
-            config_snapshot_id=config.config_snapshot_id,
-        )
 
     def list_work_sessions(
         self,
@@ -182,7 +145,7 @@ class RuntimeV3ProductService(
         config_snapshot_id = ""
         project_config = None
         if current.project_id:
-            _engagement, project_config = self.ensure_project(current.project_id)
+            _project, project_config = self.ensure_project(current.project_id)
             config_snapshot_id = project_config.config_snapshot_id
         effective_contract = (
             request.delivery_contract
@@ -202,8 +165,8 @@ class RuntimeV3ProductService(
         return self.get_work_session_view(work_session_id)
 
     def project_read_model(self, project_id: str) -> ProjectReadModel:
-        engagement, config = self.ensure_project(project_id)
-        del engagement
+        project, config = self.ensure_project(project_id)
+        del project
         return build_project_read_model(
             project_id,
             config,

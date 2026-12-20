@@ -34,11 +34,7 @@ def _as_datetime(value: Any) -> datetime | None:
 
 
 def _task_project_id(task: TaskSpec) -> str:
-    return str(
-        task.metadata.get("project_id")
-        or task.metadata.get("engagement_id")
-        or ""
-    )
+    return str(task.metadata.get("project_id") or "")
 
 
 def _project_runs(

@@ -116,19 +116,6 @@ assert AgentKernel is not None
     assert completed.returncode == 0, completed.stderr
 
 
-def test_lazy_framework_exports_preserve_the_historical_public_api() -> None:
-    import netsec_agent_framework as framework
-
-    unresolved = []
-    for name in framework.__all__:
-        try:
-            getattr(framework, name)
-        except Exception as exc:  # noqa: BLE001 - report every broken public export
-            unresolved.append((name, type(exc).__name__, str(exc)))
-
-    assert unresolved == []
-
-
 @pytest.mark.parametrize(
     ("task_type", "evaluator_required"),
     [

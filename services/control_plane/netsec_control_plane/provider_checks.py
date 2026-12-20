@@ -376,8 +376,6 @@ REACHABLE_TARGETS: dict[str, str] = {
 
 def check_reachability(provider_id: str) -> dict[str, Any]:
     target = REACHABLE_TARGETS.get(provider_id)
-    if provider_id.startswith("local:"):
-        return _local_reachability(provider_id)
     if not target:
         return _result(provider_id, "reachable", "unknown", "no reachability target configured")
     try:
@@ -391,8 +389,6 @@ def check_reachability(provider_id: str) -> dict[str, Any]:
 
 
 def check_usability(provider_id: str, keys: dict[str, str]) -> dict[str, Any]:
-    if provider_id.startswith("local:"):
-        return _local_usability(provider_id, keys)
     try:
         spec = probe_spec_for(provider_id)
     except Exception as exc:  # noqa: BLE001 - a broken override must not hide the check
@@ -425,153 +421,6 @@ def _result(provider_id: str, kind: str, status: str, detail: str) -> dict[str, 
         "detail": str(detail)[:300],
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
-
-
-def _local_endpoint(tool_id: str) -> tuple[str, str, dict[str, Any]]:
-    """Return (kind, address, config) for a local tool from the runtime defaults."""
-
-    from .credential_providers import _local_tool_defaults
-
-    config = (_local_tool_defaults() or {}).get(tool_id) or {}
-    if tool_id == "metasploit":
-        host = str(config.get("host") or "127.0.0.1")
-        port = int(config.get("port") or 55552)
-        return "tcp", f"{host}:{port}", config
-    return "http", str(config.get("base_url") or ""), config
-
-
-def _local_reachability(provider_id: str) -> dict[str, Any]:
-    import socket
-
-    tool_id = provider_id.split(":", 1)[1]
-    kind, address, config = _local_endpoint(tool_id)
-    if not bool(config.get("enabled", tool_id != "burp")):
-        # A disabled tool is not "unreachable": nothing is supposed to answer.
-        return _result(provider_id, "reachable", "disabled", f"{tool_id} is disabled in the runtime configuration")
-    if not address:
-        return _result(provider_id, "reachable", "unknown", "no local address configured")
-    if kind == "tcp":
-        host, _, port_text = address.partition(":")
-        try:
-            with socket.create_connection((host, int(port_text or 0)), timeout=_TIMEOUT):
-                return _result(provider_id, "reachable", "ok", f"tcp {address} accepted")
-        except Exception as exc:  # noqa: BLE001 - a refused connection is the answer
-            return _result(provider_id, "reachable", "failed", f"{type(exc).__name__}: {exc}")
-    try:
-        status, _ = _get(address, headers={"Accept": "application/json"})
-    except urllib.error.HTTPError as exc:
-        return _result(provider_id, "reachable", "ok", f"HTTP {exc.code}")
-    except Exception as exc:  # noqa: BLE001 - network failure is the answer
-        return _result(provider_id, "reachable", "failed", f"{type(exc).__name__}: {exc}")
-    return _result(provider_id, "reachable", "ok", f"HTTP {status}")
-
-
-def _local_usability(provider_id: str, keys: dict[str, str]) -> dict[str, Any]:
-    import urllib.parse
-
-    tool_id = provider_id.split(":", 1)[1]
-    kind, address, config = _local_endpoint(tool_id)
-    if not bool(config.get("enabled", tool_id != "burp")):
-        return _result(provider_id, "usable", "disabled", f"{tool_id} is disabled in the runtime configuration")
-    if tool_id == "zap" and address:
-        key = keys.get("NETSEC_ZAP_API_KEY") or str(config.get("api_key") or "")
-        url = address.rstrip("/") + "/JSON/core/view/version/"
-        if key:
-            url += "?apikey=" + urllib.parse.quote(key, safe="")
-        try:
-            status, body = _get(url)
-        except urllib.error.HTTPError as exc:
-            detail = f"HTTP {exc.code}"
-            if exc.code in {401, 403}:
-                detail += " (ZAP rejected the API key)"
-            return _result(provider_id, "usable", "failed", detail)
-        except Exception as exc:  # noqa: BLE001 - network failure is the answer
-            return _result(provider_id, "usable", "failed", f"{type(exc).__name__}: {exc}")
-        return _result(provider_id, "usable", "usable" if status == 200 else "failed", f"HTTP {status} {body[:120]}")
-    if tool_id == "metasploit":
-        password = keys.get("MSF_RPC_PASS") or str(config.get("password") or "")
-        username = str(config.get("username") or "msf")
-        if kind != "tcp":
-            return _result(provider_id, "usable", "unknown", "no RPC endpoint configured")
-        if not password:
-            return _result(provider_id, "usable", "no_key", "MSF_RPC_PASS is not configured")
-        # Probe through the *same client the adapters use*.  Metasploit's RPC is
-        # MessagePack (``Content-Type: binary/message-pack``, body
-        # ``["auth.login", user, password]``); an earlier hand-rolled JSON-RPC
-        # request made msfrpcd answer ``500 Invalid Content Type``, which the
-        # console then reported as a credential/verification failure.  A probe
-        # that does not speak the adapter's protocol is not evidence.
-        from concurrent.futures import ThreadPoolExecutor
-        from concurrent.futures import TimeoutError as FutureTimeoutError
-
-        from agent.integrations.metasploit import (
-            MetasploitRPCClient,
-            MetasploitRPCConfig,
-            MetasploitRPCError,
-            MetasploitRPCUnavailable,
-        )
-
-        rpc_config = MetasploitRPCConfig(
-            host=str(config.get("host") or "127.0.0.1"),
-            port=int(config.get("port") or 55552),
-            ssl=bool(config.get("ssl", False)),
-            uri=str(config.get("uri") or "/api/"),
-            username=username,
-            password=password,
-        )
-
-        def _rpc_auth() -> str:
-            client = MetasploitRPCClient(rpc_config)
-            return client.login()
-
-        # The RPC can be busy; the worker keeps the operator's button bounded.
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            try:
-                token = pool.submit(_rpc_auth).result(timeout=8)
-            except FutureTimeoutError:
-                return _result(
-                    provider_id, "usable", "failed", "RPC did not answer within 8s (service busy or not ready)"
-                )
-            except MetasploitRPCUnavailable as exc:
-                return _result(provider_id, "usable", "failed", f"RPC unreachable: {exc}")
-            except MetasploitRPCError as exc:
-                return _result(
-                    provider_id, "usable", "failed", f"credential rejected: {str(exc)[:160]}"
-                )
-            except Exception as exc:  # noqa: BLE001 - failure to authenticate is the answer
-                return _result(provider_id, "usable", "failed", f"{type(exc).__name__}: {exc}")
-        return _result(
-            provider_id,
-            "usable",
-            "usable" if token else "failed",
-            f"auth.login ok via {rpc_config.uri} (message-pack RPC)",
-        )
-    if tool_id == "burp" and address:
-        # The Burp REST API (the same client the adapters use) answers
-        # ``GET /burp/status``.  Probing it is what turns "已启用但不知道行不行"
-        # into a real verdict: reachable+usable when Burp is running, and a
-        # clear failure when it is not.
-        key = keys.get("NETSEC_BURP_API_KEY") or str(config.get("api_key") or "")
-        url = address.rstrip("/") + "/burp/status"
-        headers = {"Accept": "application/json"}
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
-        try:
-            status, body = _get(url, headers)
-        except urllib.error.HTTPError as exc:
-            detail = f"HTTP {exc.code}"
-            if exc.code in {401, 403}:
-                detail += " (Burp rejected the API key)"
-            return _result(provider_id, "usable", "failed", detail)
-        except Exception as exc:  # noqa: BLE001 - a refused connection is the answer
-            return _result(provider_id, "usable", "failed", f"{type(exc).__name__}: {exc}")
-        return _result(provider_id, "usable", "usable" if status == 200 else "failed", f"HTTP {status} {body[:120]}")
-    return _result(
-        provider_id,
-        "usable",
-        "unknown",
-        "no built-in usability probe for this local tool (its REST interface usually needs no key)",
-    )
 
 
 def keys_for(provider_id: str, *, configured: dict[str, str]) -> dict[str, str]:

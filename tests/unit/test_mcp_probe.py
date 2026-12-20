@@ -85,7 +85,7 @@ for line in sys.stdin:
 
 
 def test_runtime_defaults_register_server_approval_gated_mcp_connectors(tmp_path: Path) -> None:
-    defaults_path = Path(__file__).resolve().parents[2] / "configs" / "shared" / "runtime.defaults.yaml"
+    defaults_path = Path(__file__).resolve().parents[2] / "configs" / "runtime-v3" / "control-plane.yaml"
     store = LocalMCPConnectorConfigStore(
         config_path=tmp_path / "missing-runtime-mcp.yaml",
         defaults_path=defaults_path,

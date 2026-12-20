@@ -1,4 +1,4 @@
-﻿import { Button, Form, Input, Segmented, Select, Space, Tabs, message } from "antd";
+import { Button, Form, Input, Segmented, Select, Space, Tabs, message } from "antd";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -30,7 +30,6 @@ import {
   roleProfileTone,
   routeSelectionLabel,
   settingsActionLabel,
-  shortStatusLabel,
   storageBackendLabel,
   type ApiProviderPreset,
   type ProductProviderPreset,
@@ -204,11 +203,13 @@ export function ControlPlaneSettings({
               {
                 label: L("generated.agentExecutionTrunk"),
                 ok: Boolean(
+                  systemStatus?.runtime?.agent_execution?.primary_runtime ===
+                    "runtime_v3_agent_kernel" &&
                   systemStatus?.runtime?.agent_execution?.normal_task_owner ===
                     "runtime_v3_run_manager",
                 ),
                 detail: systemStatus?.runtime?.agent_execution
-                  ? `${shortStatusLabel(systemStatus.runtime.agent_execution.primary_runtime, L)} · ${shortStatusLabel(systemStatus.runtime.agent_execution.maintenance_dispatcher, L)}`
+                  ? L("settings.runtimeV3KernelDetail")
                   : L("generated.waitingForControlPlaneStatus"),
               },
               {
@@ -232,19 +233,23 @@ export function ControlPlaneSettings({
                 } · ${systemStatus?.knowledge?.source_count ?? knowledgeCatalog.length} ${L("generated.sources.07cc5865")}`,
               },
               {
-                label: L("generated.kaliTools"),
+                label: L("settings.tools.agentCapabilities"),
                 ok: Boolean(
-                  systemStatus?.tools?.builtin_callable &&
-                    systemStatus?.tools?.adapter_callable,
+                  (systemStatus?.tools?.builtin_callable ?? 0) +
+                    (systemStatus?.tools?.adapter_callable ?? 0) +
+                    (systemStatus?.tools?.external_mcp_callable ?? 0) >
+                    0,
                 ),
                 detail: L("settings.tools.controlPlaneSummary", {
                   callable:
-                    (systemStatus?.tools?.kali_callable ?? 0) +
-                    (systemStatus?.tools?.system_integration_callable ?? 0),
+                    (systemStatus?.tools?.builtin_callable ?? 0) +
+                    (systemStatus?.tools?.adapter_callable ?? 0) +
+                    (systemStatus?.tools?.external_mcp_callable ?? 0),
                   total:
-                    (systemStatus?.tools?.kali_known ?? 0) +
-                    (systemStatus?.tools?.system_integration_total ?? 0),
-                  adapters: systemStatus?.tools?.adapter_total ?? 0,
+                    (systemStatus?.tools?.builtin_total ?? 0) +
+                    (systemStatus?.tools?.adapter_total ?? 0) +
+                    (systemStatus?.tools?.external_mcp_total ?? 0),
+                  adapters: systemStatus?.tools?.adapter_callable ?? 0,
                 }),
               },
             ].map((item) => (
@@ -403,127 +408,6 @@ export function McpConnectorSettings({
           />
         </section>
       </div>
-    </Panel>
-  );
-}
-
-// Deprecated: Settings now uses RuntimeDataSettings for database, embedding,
-// pgvector migration and reindex. Keep this non-exported legacy view only until
-// the next mechanical dead-code cleanup removes the old JSX safely.
-function DeprecatedKnowledgeRuntimeSettings({
-  L,
-  locale,
-  knowledgeCatalog,
-  knowledgeHits,
-  knowledgeIndexRuns,
-  runAction,
-  reindexKnowledge,
-  onOpenWorkspace,
-}: Pick<
-  SettingsPageProps,
-  | "L"
-  | "locale"
-  | "knowledgeCatalog"
-  | "knowledgeHits"
-  | "knowledgeIndexRuns"
-  | "runAction"
-  | "reindexKnowledge"
-  | "onOpenWorkspace"
->) {
-  const latestKnowledgeIndex = knowledgeIndexRuns[0] || null;
-  return (
-    <Panel
-      id="settings-knowledge"
-      title={L("generated.knowledgeEmbedding")}
-      eyebrow="RAG"
-      span="span-12"
-    >
-      <div className="settings-card compact">
-        <div className="settings-mini-metrics">
-          <span>
-            {knowledgeCatalog.length} {L("generated.sources.5cd74ca0")}
-          </span>
-          <span>
-            {
-              knowledgeCatalog.filter(
-                (entry) => entry.source.status === "active",
-              ).length
-            }{" "}
-            {L("generated.active.7ba7a22d")}
-          </span>
-          <span>
-            {knowledgeHits.length} {L("generated.hits.e5ab87d8")}
-          </span>
-        </div>
-        <div className="soft-result-card">
-          <strong>{L("generated.indexStatus")}</strong>
-          <span>
-            {latestKnowledgeIndex
-              ? `${storageBackendLabel(latestKnowledgeIndex.backend, L)} · ${latestKnowledgeIndex.chunk_count} ${L("generated.chunks")} · ${
-                  latestKnowledgeIndex.embedding_provider ||
-                  L("generated.noEmbedding")
-                }/${latestKnowledgeIndex.embedding_model || "-"}`
-              : L("generated.noIndexRunYet")}
-          </span>
-        </div>
-        <p className="muted">
-          {L(
-            "generated.knowledgeIsLoadedByDefaultIntoAgentContextSourcesWebpageCitationsVersions",
-          )}
-        </p>
-        <Space className="settings-form-actions" wrap>
-          <Button type="primary" onClick={() => onOpenWorkspace("knowledge")}>
-            {L("generated.openKnowledge")}
-          </Button>
-          <Button
-            onClick={() =>
-              runAction(reindexKnowledge, L("generated.reindexKnowledgeFailed"))
-            }
-          >
-            {L("generated.reindex.bdb9d9ec")}
-          </Button>
-        </Space>
-      </div>
-    </Panel>
-  );
-}
-
-export function ReportSettings({ L, t }: { L: L10n; t: (key: string) => string }) {
-  const queryClient = useQueryClient();
-  const [saving, setSaving] = useState(false);
-  const config = useQuery({
-    queryKey: ["settings", "report-config"],
-    queryFn: () => api.reportConfig(),
-  });
-  const change = async (language: "zh-CN" | "en-US") => {
-    setSaving(true);
-    try {
-      await api.updateReportConfig({ language });
-      await queryClient.invalidateQueries({ queryKey: ["settings", "report-config"] });
-      message.success(L("settings.report.saved"));
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <Panel id="settings-report" title={L("settings.report.navTitle")} eyebrow={L("settings.report.eyebrow")} span="span-12">
-      <Space wrap>
-        <span>{L("settings.report.languageLabel")}</span>
-        <Select
-          value={config.data?.language || "zh-CN"}
-          loading={config.isLoading}
-          disabled={saving}
-          onChange={(value) => void change(value as "zh-CN" | "en-US")}
-          style={{ width: 180 }}
-          options={[
-            { value: "zh-CN", label: "中文" },
-            { value: "en-US", label: "English" },
-          ]}
-        />
-        <span className="muted">{L("settings.report.languageHint")}</span>
-      </Space>
     </Panel>
   );
 }

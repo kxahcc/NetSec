@@ -1,114 +1,134 @@
 # Repository Architecture
 
-This is the canonical repository map for NetSec Agent Runtime V3. It exists so
-that every feature, harness change, capability, platform service and test has
-one obvious home.
+This is the canonical repository map for NetSec Agent Runtime V3. Every
+feature, Harness change, capability, platform service and test has one obvious
+home. The repository contains V3 production code only; V2 workflows, configs
+and historical evidence remain in Git history on their retired branch.
 
 ## Top-level layout
 
 ```text
-agent/                       # Agent Runtime V3 core and harness
-  kernel/                    # model loop, action contract, lifecycle, settlement, outcomes
-  harness/                   # context, compaction, memory, prompts, delegation, disclosure, metrics
-  runtime/                   # event store, state, operations, approvals, scope, adapters, web sessions
-  providers/                 # LLM/provider abstraction and execution runner contracts
-  tools/                     # tool runtime, capability registry and capability packs
-  verification/              # evidence, viewmodel and reporting projections
-services/                    # platform business and peripheral services
-  control_plane/             # FastAPI product API, projects, WorkSessions, settings, auth, stores
-  knowledge/                 # knowledge registry, ingestion and retrieval
-  skills/                    # skill index, drafts, lifecycle and learning
-  web_intel/                 # web/asset intelligence helpers and domain services
+agent/                       # the only Agent Runtime V3 core and Harness
+  kernel/                    # model loop, action contract, lifecycle, termination, settlement
+  harness/                   # context, prompts, memory, compaction, delegation, disclosure, metrics
+  runtime/                   # events, checkpoints, recovery, approvals, scope, operation coordination
+  providers/                 # model/tool provider abstractions and low-level adapter implementations
+  tools/                     # tool runtime, capability registry and domain capability packs
+  verification/              # evidence, Judge/verifier ports, ViewModel and report projections
+
+services/                    # platform business logic and peripheral services
+  control_plane/             # FastAPI product API, Projects, WorkSessions, auth, settings, storage, read models
+  execution/                 # environment profiles and local/container/SSH/browser adapter selection
+  knowledge/                 # knowledge registry, ingestion, retrieval and graph/search backends
+  skills/                    # external Skill catalog indexing, loading and availability
   cli/                       # headless, competition and portable Runtime V3 CLI
-packages/contracts/          # cross-process typed contracts
-apps/web/                    # React product UI
-skills/                      # external skill corpus (capability data, not core code)
-knowledge/                   # knowledge import manifests and source data
-configs/runtime-v3/          # Runtime V3 production configuration
-configs/shared/              # genuinely shared operational configuration
+
+packages/contracts/          # cross-process typed contracts (Runtime V3 only)
+apps/web/                    # React operator console over product APIs and Run ViewModels
+skills/                      # external V3 Skill corpus and vendor integrations
+knowledge/                   # V3 knowledge source manifests and data
+configs/runtime-v3/          # Runtime V3 product defaults, presets, roles, profiles and adapters
+configs/shared/              # reviewed operational data with a live V3 consumer
+docs/                        # V3 design, contracts, deployment and active audit documents
 tests/unit/                  # unit and contract tests
 tests/guard/                 # structural and anti-regression guards
-tests/gates/                 # fast/R1/metrics/release/holdout gate tools
+tests/gates/                 # fast, R1, metrics and regression gate tools
 tests/fixtures/runtime-v3/   # gate manifests and acceptance baselines
 deploy/                      # deployment, packaging and portable bundle assets
-docs/                        # V3 design, contracts, deployment and active audit ledger
-scripts/                     # product/operator entrypoints and tooling (no gate tools)
+scripts/                     # product/operator entrypoints; not a test-gate dumping ground
 ```
 
 ## `agent/` ownership
 
-`agent/runtime/__init__.py` is the stable public facade for V3 callers. The
-implementation is split by responsibility so “where do I change the harness?”
-has a direct answer:
+`agent/runtime/__init__.py` is the stable public facade for Runtime V3 callers.
+The implementation is split so "where do I change the Harness?" has one answer:
 
-- **Kernel**: `agent/kernel/` — `kernel.py`, `action_contract.py`,
+- **Kernel**: `agent/kernel/` - `kernel.py`, `action_contract.py`,
   `termination.py`, `outcomes.py`, `execution_limits.py`, `live_context.py`.
-- **Harness**: `agent/harness/` — `context.py`, `context_compaction.py`,
-  `memory*.py`, `harness_registry.py`, `harness_*_metrics.py`,
-  `prompt_composer.py`, `delegation.py`, `agent_instances.py`, `domain_agents.py`.
-- **Runtime state and coordination**: `agent/runtime/` — `event_store.py`,
-  `artifacts.py`, `approvals.py`, `scope.py`, `session_scope.py`,
-  `operation_*.py`, `sustained_operation.py`, `adapters.py`, `web_session.py`.
-- **Providers**: `agent/providers/` — LLM `provider.py`, `providers.py`,
-  `model_runtime.py`, `ports.py`.
-- **Tools and capabilities**: `agent/tools/` — `tool_runtime.py`,
-  `capabilities.py`, `capability_packs.py`, `capability_pack_support.py`,
-  `domain_packs.py`, `base_tools.py`, `model_tools.py` and all `*_pack.py`
-  security capability packs.
-- **Verification projections**: `agent/verification/` — `evidence.py`,
-  `evidence_*.py`, `viewmodel.py`, `reporting.py`.
+- **Harness**: `agent/harness/` - context and compaction, prompts, memory,
+  delegation, agent instances, domain roles, harness registry and metrics.
+- **Runtime state and coordination**: `agent/runtime/` - event store, artifacts,
+  approvals, scope, session scope, operations, recovery, adapters and web sessions.
+- **Providers**: `agent/providers/` - model provider ports/implementations and
+  low-level process, HTTP, browser and MCP provider adapters.
+- **Tools and capabilities**: `agent/tools/` - tool runtime, capability registry,
+  capability packs and security-domain handlers.
+- **Verification**: `agent/verification/` - evidence bindings, verifier/Judge
+  projections, canonical ViewModel and reporting projection.
 
-`agent/llm/` remains the shared provider adapter layer used by model
-configuration. Legacy V2 modules under `agent/core/`, `agent/integrations/`,
-`agent/storage/` and `agent/reports/` are compatibility-only inputs for the
-remaining legacy control-plane bridges; new Runtime V3 behavior must never be
-added there.
+The Agent core owns exploration strategy, mechanism selection, tool choice and
+natural-language claims. It does not own platform scope, approvals, evidence
+identity, terminal authority, Judge authority or report provenance.
 
 ## `services/` ownership
 
-`services/` contains platform business logic and peripheral services. It may
-import `agent.runtime` public contracts, but it must not implement its own
-agent loop, context assembly, delegation, settlement or model-action parser.
+`services/` contains platform business logic and environment integration. It may
+consume `agent.runtime` public APIs and `packages/contracts`, but it must not
+implement its own agent loop, context assembly, delegation, settlement or model
+command parser.
 
-- `services/control_plane/netsec_control_plane` owns FastAPI product routes,
-  project and WorkSession state, authorization, quotas, storage, settings and
-  product read models.
-- `services/control_plane/netsec_agent_framework` is legacy V2 compatibility
-  code retained only while remaining control-plane bridges are retired.
-- `services/cli` owns headless/competition/portable Runtime V3 execution.
-- `services/knowledge`, `services/skills` and `services/web_intel` own their
-  domain services and data adapters.
+- `services/control_plane/netsec_control_plane/` owns FastAPI product routes,
+  Project and WorkSession persistence, authorization, quotas, global settings,
+  resource-catalog policy and rebuildable product read models.
+- `services/execution/netsec_execution_service/` owns declarative environment
+  profile resolution and selection of local, container, SSH and browser adapters
+  for one Run. A requested isolated adapter never falls back to an unrequested
+  Host runner.
+- `services/knowledge/netsec_knowledge_service/` owns Knowledge ingestion,
+  retrieval, citations and graph/search projections.
+- `services/skills/netsec_skill_service/` owns indexing and loading the external
+  corpus under `skills/`; the corpus itself remains independent and extensible.
+- `services/cli/netsec_runtime_v3_cli/` owns headless/competition/portable CLI
+  composition over the same Agent core.
+
+External MCP connectors are global installed resources managed by the control
+plane; the execution service owns the `remote_mcp` environment-profile boundary
+and provider availability. Tool schemas are consumed by the Agent capability
+runtime without introducing a second workflow engine.
 
 ## Change placement rules
 
-1. **Change the loop, action contract, termination or settlement** ->
-   `agent/kernel/`.
-2. **Change context, memory, compaction, prompts, delegation or metrics** ->
-   `agent/harness/`.
-3. **Change event/state, recovery, approvals, scope or operation coordination**
-   -> `agent/runtime/`.
-4. **Add an LLM/environment provider** -> `agent/providers/`.
-5. **Add a tool capability or security pack** -> `agent/tools/`, with its
-   contract test and fixture.
-6. **Change evidence, verdict, report or ViewModel projection** ->
-   `agent/verification/`.
-7. **Change projects, WorkSessions, authorization, settings or product APIs**
-   -> `services/control_plane/netsec_control_plane/` and `apps/web/`; do not
-   change Kernel/Judge settlement to fit a page.
-8. **Add external skills or knowledge** -> `skills/` or `knowledge/` and the
-   corresponding service adapter; never vendor them into Agent core code.
-9. **Add tests or gates** -> `tests/unit`, `tests/guard`, `tests/gates` and
-   `tests/fixtures/runtime-v3/`; test baselines never live in `configs/` or
-   product docs.
+1. **Loop, action contract, termination or settlement** -> `agent/kernel/`.
+2. **Context, memory, compaction, prompts, delegation or disclosure** -> `agent/harness/`.
+3. **Events, recovery, approvals, scope or operation coordination** -> `agent/runtime/`.
+4. **Model provider or low-level execution provider** -> `agent/providers/`.
+5. **Tool capability or security-domain pack** -> `agent/tools/` with its contract test.
+6. **Evidence, verdict, report or ViewModel projection** -> `agent/verification/`.
+7. **Project, WorkSession, authorization, settings or product API** ->
+   `services/control_plane/netsec_control_plane/` and `apps/web/`; never special-case
+   Kernel or settlement for a page.
+8. **Execution environment profile or runner selection** ->
+   `configs/runtime-v3/environment-profiles.yaml` and
+   `services/execution/netsec_execution_service/`; never add an environment branch
+   to Kernel.
+9. **External Skill or knowledge source** -> `skills/` or `knowledge/` and the
+   corresponding service adapter; never vendor corpus files into Agent core code.
+10. **Tests or gates** -> `tests/unit`, `tests/guard`, `tests/gates` and
+    `tests/fixtures/runtime-v3/`; gate baselines never live in `configs/` or docs.
 
-## Dependency direction
+## Dependency direction and ownership boundaries
 
 ```text
 apps/web -> services/control_plane -> packages/contracts
-services/* -> packages/contracts + agent.runtime public API
+services/control_plane -> services/execution -> agent public contracts
+services/control_plane -> services/{knowledge,skills}
+services/cli -> agent public contracts + packages/contracts
 agent/runtime facade -> agent/{kernel,harness,runtime,providers,tools,verification}
 ```
 
-`agent/` must not import FastAPI, control-plane stores, web routes or frontend
-code. Contracts are shared downward; business services depend on the Agent
-public API, never the reverse.
+`agent/` must not import FastAPI, control-plane stores, service modules, web
+routes or frontend code. Contracts flow downward. Platform services depend on
+the Agent public API, never the reverse.
+
+## Repository hygiene rules
+
+- There is one V3 implementation of each runtime responsibility. Do not keep a
+  "frozen" or compatibility copy in the V3 branch.
+- New capability packs, adapters, roles, presets or Skills do not modify Kernel,
+  Judge, settlement, model-action parsing or frontend domain workflows.
+- Product directories contain production code only. Test gates, fixtures and
+  baseline manifests remain under `tests/`.
+- Avoid monolithic aggregate files. Split by ownership boundary when a module
+  mixes unrelated responsibilities instead of growing a facade indefinitely.
+- `skills/` and `knowledge/` are external capability sources, not repository
+  cleanup targets.

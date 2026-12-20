@@ -24,11 +24,12 @@ Runtime V3 的唯一设计与验收权威是根目录 [最终改进方案.md](..
 | 路径 | 职责 | 是否可提交 |
 | --- | --- | --- |
 | `configs/runtime-v3/defaults.yaml` | 环境默认、数据库、工作区、artifact、上下文与默认 capability packs | 只读产品定义，可提交 |
+| `configs/runtime-v3/control-plane.yaml` | 控制面基础设施默认值、Knowledge 后端初始值与外部 MCP 连接器目录 | 只读产品定义，可提交 |
 | `configs/runtime-v3/environment-profiles.yaml` | Local Full / Container Portable / Platform Sandbox 等执行环境档位 | 只读产品定义，可提交 |
 | `configs/runtime-v3/presets.yaml` | main / general / assessment / ctf / benchmark 等起始工作姿态 | 只读产品定义，可提交 |
 | `configs/runtime-v3/domain-agents.yaml` | 领域 Role、兼容别名、能力映射与委派边界 | 只读产品定义，可提交 |
 | `configs/runtime-v3/adapters.yaml` | 比赛/benchmark Adapter 与官方 Evaluator 声明 | 只读产品定义，可提交 |
-| `configs/shared/` | 控制面与 V3 共用的模型定价、工具契约、工具策略、Provider 探针和情报基线 | 只读产品定义，可提交 |
+| `configs/shared/` | V3 模型定价与 Provider 探测等共享运营数据 | 只读产品定义，可提交 |
 | `runtime/config/` | Web 保存的系统、模型、MCP 当前配置 | 不提交 |
 | `runtime/secrets/` | 数据库、模型、MCP 和集成密钥 | 不提交 |
 | `runtime/state/` | SQLite 与运行时状态 | 不提交 |
@@ -113,7 +114,7 @@ bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe
 ### 5.3 项目、授权与任务
 
 1. 在“项目管理”创建授权项目：目标、Scope、RoE、风险模式、配额与资源策略。
-2. 在项目中创建 WorkSession（普通任务、专业任务或持续任务），确定目标、交付方式与运行配置快照。
+2. 在项目中创建 `agent_chat` 或 `professional_task` WorkSession，并在需要时选择 `single_run` / `sustained` 连续性模式、目标与交付合同。
 3. 从 WorkSession 启动 Runtime V3 Run：选择 Preset、Role、执行环境档位、能力包与 Adapter；如需比赛/靶场，再声明 Evaluator 与提交通道。
 4. 在 Run 页面观察时间线、Agent Tree、上下文与记忆、工具调用、证据、审批、artifact 和最终报告。
 
@@ -129,7 +130,7 @@ bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe
 4. 创建 WorkSession 并启动一个 bounded Run；时间线、Agent Tree、工具调用和状态实时更新。
 5. 需要审批的动作进入审批队列，批准/拒绝后状态与证据一致。
 6. 产生 artifact 和 evidence，并可从 Run 页面读取原文与摘要。
-7. 比赛/benchmark 模式下提交通道调用官方 Evaluator，并消费 pending/rejected/success 反馈。
+7. 需要外部判定的任务通过交付合同选择 Evaluator Adapter 与提交通道，并消费 pending/rejected/accepted 反馈；不再使用项目级 Benchmark 开关。
 8. 正常终止或取消时无活跃 lease、未清理 mutation 和悬挂审批；最终报告与证据绑定一致。
 
 浏览器验收结果应记录在 `output/playwright/`，机器可读验收由以下命令生成：

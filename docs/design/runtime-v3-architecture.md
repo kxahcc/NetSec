@@ -15,10 +15,9 @@ add configuration, capability packs and adapters. It must not require changes to
 the Agent kernel, evidence conversion, Judge, terminal-state semantics or frontend
 business logic.
 
-Historical V2 regression scenarios are retained only as an explicit, non-product
-test fixture under `tests/fixtures/netsec_legacy_v2_runtime`. Tests are excluded
-from release archives, product code cannot import the fixture, and no live or
-operator path can select V2 execution.
+Historical V2 scenarios remain in Git history on their retired branch and in the
+ignored local archive. The V3 product tree, tests and release package contain no
+V2 execution fixture, compatibility module or runtime switch.
 
 ## Ownership
 
@@ -104,10 +103,11 @@ profiles use SQLite, filesystem artifacts and only their declared capability pac
 1. The product tree, package manifest and release archive contain no V2
    execution module, scheduler, worker, compatibility route or runtime switch.
 2. V3 uses independent run/event tables and is the only writer of execution truth.
-3. Cockpit, Task Center and Reports render the canonical V3 run/evidence/report
-   surfaces; old execution conversations are not an operator entry point.
-4. Historical V2 traces remain immutable replay fixtures only (`tests/fixtures`),
-   excluded from packaged artifacts and unreachable from product imports.
+3. Agent Chat, Professional Mode, Project Tasks, Assets, Analytics and Reports
+   render the canonical V3 run/evidence/report surfaces; old execution
+   conversations are not operator entry points.
+4. V2 modules, configs and history artifacts are absent from the V3 branch;
+   rollback uses a previously verified clean V3 release in Git history.
 5. Rollback selects the last approved clean V3 release. It never restores V2
    execution or rewrites already-persisted V3 events.
 

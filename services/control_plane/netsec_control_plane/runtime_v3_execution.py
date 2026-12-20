@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import logging
 import os
 import re
@@ -17,24 +16,20 @@ from agent.runtime import (
     AdapterRegistry,
     AgentKernel,
     ArtifactStore,
-    ContainerProcessRunner,
     EvidenceLedger,
     EventStoreError,
     InMemoryApprovalGate,
     InProcessDelegationPort,
     LeaseConflict,
-    LocalProcessRunner,
     McpToolAdapter,
     ModelProviderAdapter,
     PolicyEngine,
-    PlaywrightBrowserDriver,
     RunIdentityConflict,
     RuntimeV3HarnessRegistry,
     RuntimeV3SQLiteStore,
     RuntimeV3ContextBuilder,
     RuntimeV3ViewModelProjector,
     ScopeEnvelope,
-    SshProcessRunner,
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
@@ -57,7 +52,6 @@ from agent.kernel.execution_limits import (
     remaining_timeout_seconds,
 )
 from netsec_runtime_v3_contracts import (
-    CapabilityProviderKind,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     OutcomeContract,
@@ -66,6 +60,14 @@ from netsec_runtime_v3_contracts import (
     RunStatus,
     TaskSpec,
     TerminationReason,
+)
+from netsec_execution_service import (
+    create_browser_driver,
+    create_process_runner,
+    load_execution_environment,
+    load_runtime_v3_environment_profiles,
+    process_provider_kind,
+    resolve_execution_environment,
 )
 
 from .runtime_v3_api_models import (
@@ -81,7 +83,6 @@ from .runtime_v3_api_models import (
 from .runtime_v3_bundle import (
     RuntimeV3ExecutionBundle,
     authorize_adapter_scope as _authorize_adapter_scope,
-    fallback_execution_environment as _fallback_execution_environment,
     mcp_capability_id as _mcp_capability_id,
     mcp_effect_class as _mcp_effect_class,
     mcp_scope_type as _mcp_scope_type,
@@ -182,17 +183,22 @@ def _freeze_role_bindings(
     *,
     primary_role: str = "main_agent",
 ) -> dict[str, dict[str, Any]]:
-    primary = _role_status(status_provider, primary_role, "main_agent", "host_pentest")
+    primary = _role_status(status_provider, primary_role, "main_agent")
     planner = _freeze_model_binding(
         primary,
         role="planner",
     )
     judge = _freeze_model_binding(
-        _role_status(status_provider, "evidence_judge", "host_pentest"),
+        _role_status(status_provider, "evidence_judge", "main_agent"),
         role="judge",
     )
     verifier = _freeze_model_binding(
-        _role_status(status_provider, "objective_verifier", "evidence_judge", "host_pentest"),
+        _role_status(
+            status_provider,
+            "objective_verifier",
+            "evidence_judge",
+            "main_agent",
+        ),
         role="objective_verifier",
     )
     return {
@@ -448,11 +454,6 @@ class RuntimeV3RunManager:
         return f"v3-{uuid.uuid4().hex}"
 
     def catalog(self) -> RuntimeV3CatalogResponse:
-        from .runtime_v3_environment import (
-            load_execution_environment,
-            load_runtime_v3_environment_profiles,
-        )
-
         environment = self.default_environment or load_execution_environment()
         registry = build_domain_pack_registry(
             workspace=(self.workspace_directory / "_catalog").resolve(),
@@ -617,7 +618,7 @@ class RuntimeV3RunManager:
                 "sustained operation requires continuity_mode=sustained"
             )
         effective_id = operation_id or f"operation-{uuid.uuid4().hex}"
-        project = project_id or request.engagement_id or effective_id
+        project = project_id or request.project_id or effective_id
         work_session = (
             work_session_id
             or str(request.metadata.get("work_session_id") or "")
@@ -1244,6 +1245,9 @@ class RuntimeV3RunManager:
         return outcome
 
     def _task_for(self, run_id: str, request: RuntimeV3RunRequest) -> TaskSpec:
+        project_id = request.project_id or str(
+            request.metadata.get("project_id") or ""
+        )
         try:
             stored_task = self.store.task(run_id)
         except EventStoreError:
@@ -1338,9 +1342,9 @@ class RuntimeV3RunManager:
                 adapter_id=request.adapter_id,
             )
         except ValueError as exc:
-            from netsec_v2_contracts import ContractViolation
+            from .control_plane_errors import ControlPlaneContractError
 
-            raise ContractViolation(str(exc)) from exc
+            raise ControlPlaneContractError(str(exc)) from exc
         live_policy = resolve_task_live_context_policy(
             task,
             requested=request.live_context_policy,
@@ -1470,7 +1474,7 @@ class RuntimeV3RunManager:
                 "environment_id": environment.environment_id,
                 "metadata": {
                     **_merged_task_metadata(request.metadata, task.metadata),
-                    "engagement_id": request.engagement_id,
+                    "project_id": project_id,
                     "scope_targets": list(request.scope_targets),
                     "resource_scope_targets": list(
                         request.resource_scope_targets
@@ -1543,6 +1547,7 @@ class RuntimeV3RunManager:
         )
         return template.model_copy(
             update={
+                "project_id": operation.spec.project_id,
                 "metadata": {
                     **template.metadata,
                     "project_id": operation.spec.project_id,
@@ -1560,7 +1565,7 @@ class RuntimeV3RunManager:
         environment_raw = metadata.get("environment")
         profile = task.agent_profile
         return RuntimeV3RunRequest(
-            engagement_id=str(metadata.get("engagement_id") or ""),
+            project_id=str(metadata.get("project_id") or ""),
             objective=task.objective,
             target=task.target,
             task_type=task.task_type,
@@ -1633,7 +1638,7 @@ class RuntimeV3RunManager:
         workspace.mkdir(parents=True, exist_ok=True)
         self._seed_task_package(workspace, task)
         environment = self._environment_for_task(task=task, request=request)
-        process_runner = self._process_runner_for(
+        process_runner = create_process_runner(
             environment,
             workspace=workspace,
         )
@@ -1661,10 +1666,21 @@ class RuntimeV3RunManager:
         task_skill_adapter = self._skill_adapter_for(task)
         registry = build_domain_pack_registry(
             workspace=workspace,
-            mcp_tools=self._mcp_tools(allowed_server_ids=allowed_mcp_servers),
+            mcp_tools=self._mcp_tools(
+                allowed_server_ids=allowed_mcp_servers,
+                project_id=str(task.metadata.get("project_id") or ""),
+                agent_role=(
+                    task.agent_profile.role
+                    if task.agent_profile is not None
+                    else "main_agent"
+                ),
+            ),
             process_runner=process_runner,
-            process_provider=self._process_provider_for(environment),
-            browser_driver=self._browser_driver_for(environment, policy),
+            process_provider=process_provider_kind(environment),
+            browser_driver=create_browser_driver(
+                environment,
+                policy=policy,
+            ),
             allowed_pack_ids=effective_allowed_packs,
             skill_search_handler=(
                 task_skill_adapter.agent_handler()
@@ -1742,7 +1758,6 @@ class RuntimeV3RunManager:
             self.model_status_provider,
             role,
             "main_agent",
-            "host_pentest",
         )
         binding = _freeze_model_binding(status, role=role)
         if str(reasoning_effort or "").strip():
@@ -1826,8 +1841,8 @@ class RuntimeV3RunManager:
         if self.provider_factory is not None:
             provider = self.provider_factory(status)
         else:
-            from agent.core.models import LLMConfig
-            from agent.llm.factory import build_provider
+            from agent.providers.llm.config import LLMConfig
+            from agent.providers.llm.factory import build_provider
 
             provider = build_provider(
                 LLMConfig(
@@ -1852,28 +1867,18 @@ class RuntimeV3RunManager:
         task: TaskSpec | None = None,
         request: RuntimeV3RunRequest | None = None,
     ) -> ExecutionEnvironmentSpec:
-        raw = task.metadata.get("environment") if task is not None else None
-        if isinstance(raw, Mapping):
-            environment = ExecutionEnvironmentSpec.model_validate(raw)
-        elif request is not None and request.environment_profile:
-            if request.environment is not None:
-                raise ValueError(
-                    "request must declare either environment or "
-                    "environment_profile, not both"
-                )
-            from .runtime_v3_environment import (
-                load_runtime_v3_environment_profile,
-            )
-
-            environment = load_runtime_v3_environment_profile(
-                request.environment_profile
-            )
-        elif request is not None and request.environment is not None:
-            environment = request.environment
-        elif self.default_environment is not None:
-            environment = self.default_environment
-        else:
-            environment = _fallback_execution_environment()
+        environment = resolve_execution_environment(
+            task_environment=(
+                task.metadata.get("environment") if task is not None else None
+            ),
+            requested_profile=(
+                request.environment_profile if request is not None else ""
+            ),
+            requested_environment=(
+                request.environment if request is not None else None
+            ),
+            default_environment=self.default_environment,
+        )
         if environment.workspace:
             return environment
         return environment.model_copy(
@@ -1898,96 +1903,6 @@ class RuntimeV3RunManager:
             raise ValueError("artifact content failed integrity verification")
         return content, artifact.media_type or "application/octet-stream"
 
-    @staticmethod
-    def _process_runner_for(
-        environment: ExecutionEnvironmentSpec,
-        *,
-        workspace: str | Path | None = None,
-    ) -> SshProcessRunner | ContainerProcessRunner | LocalProcessRunner | None:
-        raw = environment.limits.get("remote_shell")
-        if raw is not None:
-            if not isinstance(raw, Mapping):
-                raise ValueError("remote_shell environment limit must be an object")
-            return SshProcessRunner(
-                host=str(raw.get("host") or ""),
-                user=str(raw.get("user") or ""),
-                port=int(raw.get("port") or 22),
-                known_hosts_file=str(raw.get("known_hosts_file") or ""),
-                identity_file=str(raw.get("identity_file") or ""),
-                workspace=workspace,
-                remote_workspace=str(raw.get("remote_workspace") or "/workspace"),
-                timeout_seconds=float(raw.get("timeout_seconds") or 120),
-            )
-        if environment.kind != ExecutionEnvironmentKind.CONTAINER:
-            return None
-        raw = environment.limits.get("container")
-        if not isinstance(raw, Mapping):
-            return None
-        mode = str(raw.get("mode") or "current").strip().lower()
-        if mode == "current":
-            return LocalProcessRunner(
-                timeout_seconds=float(raw.get("timeout_seconds") or 120),
-                output_limit=int(raw.get("output_limit") or 1_000_000),
-            )
-        if mode != "docker":
-            raise ValueError("container mode must be current or docker")
-        engine = str(raw.get("engine") or "docker").strip()
-        image = str(raw.get("image") or "").strip()
-        if not engine or not image or shutil.which(engine) is None:
-            return None
-        mount_workspace = Path(workspace).resolve() if workspace else Path(
-            environment.workspace or "."
-        ).resolve()
-        return ContainerProcessRunner(
-            engine=engine,
-            image=image,
-            workspace=mount_workspace,
-            workspace_mount=str(raw.get("workspace_mount") or "/workspace"),
-            network_mode=str(raw.get("network_mode") or "none"),
-            user=str(raw.get("user") or "65532:65532"),
-            memory=str(raw.get("memory") or "1g"),
-            cpus=str(raw.get("cpus") or "2"),
-            pids_limit=int(raw.get("pids_limit") or 512),
-            tmpfs_size=str(raw.get("tmpfs_size") or "128m"),
-            timeout_seconds=float(raw.get("timeout_seconds") or 120),
-            output_limit=int(raw.get("output_limit") or 1_000_000),
-            env_allowlist=tuple(
-                str(item)
-                for item in raw.get("env_allowlist", ())
-                if str(item)
-            ),
-        )
-
-    @staticmethod
-    def _process_provider_for(
-        environment: ExecutionEnvironmentSpec,
-    ) -> CapabilityProviderKind:
-        if environment.kind == ExecutionEnvironmentKind.CONTAINER:
-            return CapabilityProviderKind.CONTAINER_PROCESS
-        return CapabilityProviderKind.NATIVE_PROCESS
-
-    @staticmethod
-    def _browser_driver_for(
-        environment: ExecutionEnvironmentSpec,
-        policy: PolicyEngine | None = None,
-    ) -> PlaywrightBrowserDriver | None:
-        if not environment.supports_browser:
-            return None
-        if importlib.util.find_spec("playwright") is None:
-            return None
-        return PlaywrightBrowserDriver(
-            headless=bool(environment.limits.get("headless_browser", True)),
-            timeout_ms=int(environment.limits.get("browser_timeout_ms") or 30_000),
-            request_guard=(
-                None
-                if policy is None
-                else lambda url: (
-                    url.casefold().startswith(("about:", "data:", "blob:"))
-                    or policy.scope.authorize(url).allowed
-                )
-            ),
-        )
-
     def _skill_adapter_for_metadata(self, metadata: Mapping[str, Any]):
         allowed_skill_ids = _metadata_str_tuple(
             metadata, "project_allowed_skill_ids"
@@ -2008,10 +1923,11 @@ class RuntimeV3RunManager:
         self,
         *,
         allowed_server_ids: frozenset[str] | None = None,
+        project_id: str = "",
+        agent_role: str = "main_agent",
     ) -> tuple[McpToolAdapter, ...]:
         if self.mcp_config_store is None:
             return ()
-        from netsec_v2_contracts import RiskMode
 
         from .mcp_tool_call import (
             DefaultMCPExternalToolCaller,
@@ -2055,17 +1971,16 @@ class RuntimeV3RunManager:
                 _caller=caller,
                 _connector=connector,
                 _tool=tool,
+                _project_id=project_id,
+                _agent_role=agent_role,
             ) -> Mapping[str, Any]:
                 transport = _caller.call(
                     _connector,
                     _tool,
                     MCPExternalToolCallRequest(
-                        agent_role="host_pentest",
-                        current_phase="runtime_v3",
+                        agent_role=_agent_role,
+                        project_id=_project_id,
                         arguments=dict(arguments),
-                        dry_run=False,
-                        confirmed=True,
-                        risk_mode=RiskMode.OPEN_MODE,
                         timeout_seconds=remaining_timeout_seconds(30.0),
                     ),
                 )

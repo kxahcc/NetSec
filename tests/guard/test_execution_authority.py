@@ -42,7 +42,7 @@ def test_legacy_execution_route_modules_are_physically_deleted() -> None:
     control = ROOT / "services" / "control_plane" / "netsec_control_plane"
     assert [name for name in DELETED_ROUTES if (control / name).exists()] == []
     assert not (ROOT / "services" / "control_plane" / "netsec_legacy_v2_runtime").exists()
-    assert (ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime").is_dir()
+    assert not (ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime").exists()
 
 
 def test_release_archive_excludes_test_only_legacy_replay_fixture() -> None:
@@ -127,13 +127,17 @@ def test_product_app_has_one_execution_authority() -> None:
 
 def test_legacy_attack_chain_and_action_governance_writes_cannot_return() -> None:
     control = ROOT / "services" / "control_plane" / "netsec_control_plane"
-    chains = (control / "attack_chains.py").read_text(encoding="utf-8")
-    for forbidden in (
-        "AgentRuntimeTaskCreateRequest",
-        "materialize_attack_chain_step_task",
-        "orchestrate_attack_chains",
-    ):
-        assert forbidden not in chains
+    offenders: list[str] = []
+    for path in control.glob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        for forbidden in (
+            "AgentRuntimeTaskCreateRequest",
+            "materialize_attack_chain_step_task",
+            "orchestrate_attack_chains",
+        ):
+            if forbidden in source:
+                offenders.append(f"{path.name}: {forbidden}")
+    assert offenders == []
 
 
 def test_app_imports_do_not_reintroduce_deleted_route_modules() -> None:

@@ -22,7 +22,7 @@ import { LanguageSelector } from "../components/ui";
 import { useI18n } from "../i18n";
 import type { HealthStatus } from "../types";
 import { compact } from "../ui-format";
-import type { WorkspaceId } from "./workspaces";
+import { PRODUCT_WORKSPACES, type WorkspaceId } from "./workspaces";
 
 type ShellWorkspace = {
   id: WorkspaceId;
@@ -54,11 +54,10 @@ export function ProductAppShell({
   health,
   modelLabel,
   modelReady,
-  currentEngagementId,
+  currentProjectId,
   loading,
   activeWorkspace,
   activeWorkspaceItem,
-  workspaces,
   children,
   onWorkspaceChange,
 }: {
@@ -66,20 +65,20 @@ export function ProductAppShell({
   health: HealthStatus | null;
   modelLabel: string;
   modelReady: boolean;
-  currentEngagementId: string;
+  currentProjectId: string;
   loading: boolean;
   activeWorkspace: WorkspaceId;
   activeWorkspaceItem: ShellWorkspace;
-  workspaces: ShellWorkspace[];
   children: ReactNode;
   onWorkspaceChange: (workspace: WorkspaceId) => void;
 }) {
   const { L } = useI18n();
   const screens = useBreakpoint();
   const compactNavigation = screens.lg === false;
+  const workspaces = PRODUCT_WORKSPACES.filter((workspace) => workspace.id !== "settings");
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const apiOk = health?.status === "ok";
-  const engagementLabel = currentEngagementId ? L("generated.activeEngagement") : "";
+  const projectLabel = currentProjectId ? t("r3.context.currentProject") : "";
   const workspaceLabel = t(activeWorkspaceItem.labelKey);
   const selectedWorkspaceKeys = useMemo(() => [activeWorkspace], [activeWorkspace]);
   const menuItems = useMemo<NonNullable<MenuProps["items"]>>(() => {
@@ -104,7 +103,7 @@ export function ProductAppShell({
           ),
         })),
     }));
-  }, [t, workspaces]);
+  }, [t]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
@@ -122,7 +121,7 @@ export function ProductAppShell({
         <span className="brand-mark">V3</span>
         <span>
           <strong>{t("nav.product")}</strong>
-          <small>{engagementLabel || t("nav.agentChat")}</small>
+          <small>{projectLabel || t("nav.agentChat")}</small>
         </span>
       </Button>
 

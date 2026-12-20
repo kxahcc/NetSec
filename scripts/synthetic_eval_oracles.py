@@ -414,7 +414,7 @@ def main() -> int:
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "--serve":
         # Serve one oracle in the foreground so an operator can point a real
-        # engagement's proof_channels at it and watch the closure protocol.
+        # adapter evaluator endpoint at it and observe accepted/pending feedback.
         #   python scripts/synthetic_eval_oracles.py --serve header [--port 9001]
         by_name = {
             "json": JsonBodyOracle,

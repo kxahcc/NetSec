@@ -29,7 +29,6 @@ import { api, streamRuntimeV3Events } from "../api";
 import { useI18n } from "../i18n";
 import { formatTimestamp } from "../product/time-format";
 import type {
-  AgentRuntimeTask,
   RuntimeV3Finding,
   RuntimeV3RunViewModel,
 } from "../types";
@@ -56,15 +55,6 @@ import {
 } from "./runtime-v3-format";
 
 const { Paragraph, Text } = Typography;
-
-export function runtimeV3RunIdForTask(task: AgentRuntimeTask | null | undefined): string {
-  if (task?.runtime_v3_run_id) return task.runtime_v3_run_id;
-  const metadata = task?.metadata;
-  const value = metadata && typeof metadata === "object"
-    ? (metadata as Record<string, unknown>).runtime_v3_run_id
-    : "";
-  return typeof value === "string" ? value : "";
-}
 
 function downloadRunReportMarkdown(runId: string, markdown: string): void {
   const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });

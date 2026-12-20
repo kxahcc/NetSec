@@ -18,11 +18,11 @@ import { RuntimeV3RunPanel } from "./runtime-v3-run-panel";
 const { Paragraph, Text } = Typography;
 
 export function RuntimeV3RunsPanel({
-  engagementId,
+  projectId,
   selectedRunId: controlledRunId,
   onSelectRun,
 }: {
-  engagementId?: string;
+  projectId?: string;
   selectedRunId?: string;
   onSelectRun?: (runId: string) => void;
 }) {
@@ -34,9 +34,9 @@ export function RuntimeV3RunsPanel({
     onSelectRun?.(runId);
   };
   const query = useQuery({
-    queryKey: ["runtime-v3-runs", engagementId || "all"],
+    queryKey: ["runtime-v3-runs", projectId || "all"],
     queryFn: () =>
-      api.runtimeV3Runs(100, engagementId) as Promise<RuntimeV3RunSummary[]>,
+      api.runtimeV3Runs(100, projectId) as Promise<RuntimeV3RunSummary[]>,
     refetchInterval: 4000,
   });
   const runs = useMemo(() => query.data || [], [query.data]);

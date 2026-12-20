@@ -8,8 +8,6 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from netsec_v2_contracts import LayeredQuotas, RiskMode, ScopePolicySnapshot
-
 from .runtime_v3_capability_result_models import (
     CAPABILITY_RESULT_SCHEMA_VERSION as CAPABILITY_RESULT_SCHEMA_VERSION,
     CapabilityAsset as CapabilityAsset,
@@ -31,33 +29,82 @@ from .runtime_v3_product_resource_models import (
     ResourceSelection as ResourceSelection,
     ResourceSelectionMode as ResourceSelectionMode,
 )
+from .runtime_v3_work_session_models import (
+    WORK_SESSION_RUN_LINK_SCHEMA_VERSION as WORK_SESSION_RUN_LINK_SCHEMA_VERSION,
+    WORK_SESSION_SCHEMA_VERSION as WORK_SESSION_SCHEMA_VERSION,
+    ProjectWorkSessionCreateRequest as ProjectWorkSessionCreateRequest,
+    WorkSessionCreateRequest as WorkSessionCreateRequest,
+    WorkSessionDeliveryContract as WorkSessionDeliveryContract,
+    WorkSessionKind as WorkSessionKind,
+    WorkSessionRecord as WorkSessionRecord,
+    WorkSessionRunLink as WorkSessionRunLink,
+    WorkSessionStatus as WorkSessionStatus,
+    WorkSessionUpdateRequest as WorkSessionUpdateRequest,
+    WorkSessionVersion as WorkSessionVersion,
+)
 
 
 PROJECT_CONFIG_SNAPSHOT_SCHEMA_VERSION = (
     "netsec.runtime_v3_project_config_snapshot/1"
 )
+PROJECT_SCOPE_SNAPSHOT_SCHEMA_VERSION = "netsec.runtime_v3_project_scope/1"
 PROJECT_VIEW_SCHEMA_VERSION = "netsec.runtime_v3_project/1"
-WORK_SESSION_SCHEMA_VERSION = "netsec.runtime_v3_work_session/1"
-WORK_SESSION_RUN_LINK_SCHEMA_VERSION = (
-    "netsec.runtime_v3_work_session_run_link/1"
-)
 PROJECT_READ_MODEL_SCHEMA_VERSION = (
     "netsec.runtime_v3_project_read_model/1"
 )
 
-
-def _normalize_ids(values: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(sorted({str(item).strip() for item in values if str(item).strip()}))
-
-
-class WorkSessionKind(StrEnum):
-    AGENT_CHAT = "agent_chat"
-    PROFESSIONAL_TASK = "professional_task"
+class ProjectRiskMode(StrEnum):
+    SAFE_MODE = "safe_mode"
+    MANUAL_REVIEW = "manual_review"
+    OPEN_MODE = "open_mode"
 
 
-class WorkSessionStatus(StrEnum):
-    OPEN = "open"
-    ARCHIVED = "archived"
+class ProjectQuotas(ProductModel):
+    passive_candidates: int = Field(default=10_000, ge=0)
+    dns_verification: int = Field(default=5_000, ge=0)
+    http_probe: int = Field(default=2000, ge=0)
+    port_scan: int = Field(default=100, ge=0)
+    deep_test_targets: int = Field(default=5, ge=0)
+    auto_approve_candidates: bool = Field(default=True)
+
+
+class ProjectScopeSnapshot(ProductModel):
+    """Immutable project authorization snapshot owned by Runtime V3 product state."""
+
+    schema_version: Literal[
+        "netsec.runtime_v3_project_scope/1"
+    ] = PROJECT_SCOPE_SNAPSHOT_SCHEMA_VERSION
+    snapshot_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    title: str = Field(default="", max_length=200)
+    allowed_roots: tuple[str, ...] = Field(default_factory=tuple)
+    denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
+    risk_mode: ProjectRiskMode = ProjectRiskMode.MANUAL_REVIEW
+    quotas: ProjectQuotas = Field(default_factory=ProjectQuotas)
+    roe_notes: str = Field(default="", max_length=4000)
+    objectives: str = Field(default="", max_length=4000)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("allowed_roots")
+    @classmethod
+    def require_allowed_roots(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if not value:
+            raise ValueError("allowed_roots must contain at least one root")
+        return value
+
+class ProjectRecord(ProductModel):
+    project_id: str = Field(min_length=1, max_length=200)
+    title: str = Field(default="", max_length=200)
+    owner_user_id: str | None = None
+    scope_snapshot: ProjectScopeSnapshot
+    created_at: datetime
+    updated_at: datetime
+
+    @model_validator(mode="after")
+    def validate_project_identity(self) -> ProjectRecord:
+        if self.scope_snapshot.project_id != self.project_id:
+            raise ValueError("scope snapshot must belong to the same project")
+        return self
 
 
 class ProjectConfigSnapshot(ProductModel):
@@ -65,10 +112,9 @@ class ProjectConfigSnapshot(ProductModel):
         "netsec.runtime_v3_project_config_snapshot/1"
     ] = PROJECT_CONFIG_SNAPSHOT_SCHEMA_VERSION
     project_id: str = Field(min_length=1, max_length=200)
-    engagement_id: str = Field(min_length=1, max_length=200)
     config_snapshot_id: str = Field(min_length=1, max_length=200)
     version: int = Field(ge=1)
-    scope_snapshot: ScopePolicySnapshot
+    scope_snapshot: ProjectScopeSnapshot
     resource_policy: ProjectResourcePolicy
     policy_sha256: str = Field(min_length=64, max_length=64)
     config_sha256: str = Field(min_length=64, max_length=64)
@@ -79,9 +125,7 @@ class ProjectConfigSnapshot(ProductModel):
 
     @model_validator(mode="after")
     def validate_project_identity(self) -> ProjectConfigSnapshot:
-        if self.project_id != self.engagement_id:
-            raise ValueError("project_id must equal engagement_id")
-        if self.scope_snapshot.engagement_id != self.project_id:
+        if self.scope_snapshot.project_id != self.project_id:
             raise ValueError("scope snapshot must belong to the same project")
         return self
 
@@ -91,7 +135,6 @@ class ProjectView(ProductModel):
         PROJECT_VIEW_SCHEMA_VERSION
     )
     project_id: str
-    engagement_id: str
     title: str = ""
     owner_user_id: str | None = None
     created_at: datetime
@@ -106,8 +149,8 @@ class ProjectCreateRequest(ProductModel):
     project_id: str = Field(default="", max_length=200)
     title: str = Field(min_length=1, max_length=200)
     targets: tuple[str, ...] = Field(min_length=1)
-    risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
-    quotas: LayeredQuotas | None = None
+    risk_mode: ProjectRiskMode = ProjectRiskMode.MANUAL_REVIEW
+    quotas: ProjectQuotas | None = None
     roe_notes: str = Field(default="", max_length=4000)
     objectives: str = Field(default="", max_length=4000)
 
@@ -133,8 +176,8 @@ class ProjectCreateRequest(ProductModel):
 
 class ProjectUpdateRequest(ProductModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
-    risk_mode: RiskMode | None = None
-    quotas: LayeredQuotas | None = None
+    risk_mode: ProjectRiskMode | None = None
+    quotas: ProjectQuotas | None = None
     roe_notes: str | None = Field(default=None, max_length=4000)
     objectives: str | None = Field(default=None, max_length=4000)
     new_roots: tuple[str, ...] = Field(default_factory=tuple)
@@ -179,162 +222,6 @@ class ProjectResourcePolicyUpdateRequest(ProductModel):
     policy: ProjectResourcePolicy
     reason: str = Field(default="project resource policy update", max_length=1000)
     actor_id: str = Field(default="operator", min_length=1, max_length=160)
-
-
-class WorkSessionDeliveryContract(ProductModel):
-    task_type: str = Field(default="general", max_length=80)
-    verification_mode: Literal[
-        "report", "flag", "evaluator", "trace", "repair"
-    ] = "report"
-    evaluator_required: bool = False
-    adapter_id: str = Field(default="", max_length=160)
-    preset_id: str = Field(default="", max_length=160)
-    target_context: Literal["lab", "live", "competition"] = "lab"
-    continuity_mode: Literal["single_run", "sustained"] = "single_run"
-    environment_profile: str = Field(default="", max_length=160)
-    capability_packs: tuple[str, ...] = Field(default_factory=tuple)
-    task_package: str = Field(default="", max_length=160)
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("capability_packs", mode="before")
-    @classmethod
-    def normalize_packs(cls, value: Any) -> tuple[str, ...]:
-        if value is None:
-            return ()
-        return _normalize_ids(tuple(value))
-
-    @model_validator(mode="after")
-    def validate_evaluator_delivery(self) -> WorkSessionDeliveryContract:
-        if self.verification_mode == "evaluator" and not self.adapter_id:
-            raise ValueError("evaluator delivery requires an adapter_id")
-        if self.evaluator_required and not self.adapter_id:
-            raise ValueError("evaluator_required delivery requires an adapter_id")
-        if self.verification_mode == "evaluator" and not self.evaluator_required:
-            raise ValueError("evaluator delivery requires evaluator_required=true")
-        if self.evaluator_required and self.verification_mode != "evaluator":
-            raise ValueError("evaluator_required requires verification_mode=evaluator")
-        return self
-
-
-class WorkSessionCreateRequest(ProductModel):
-    project_id: str = Field(default="", max_length=200)
-    kind: WorkSessionKind
-    title: str = Field(min_length=1, max_length=200)
-    objective: str = Field(default="", max_length=10000)
-    delivery_contract: WorkSessionDeliveryContract | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    created_by: str = Field(default="operator", min_length=1, max_length=160)
-
-    @model_validator(mode="after")
-    def validate_kind_requirements(self) -> WorkSessionCreateRequest:
-        if self.kind is WorkSessionKind.PROFESSIONAL_TASK:
-            if not self.project_id:
-                raise ValueError("professional_task requires an existing project_id")
-            if not self.objective.strip():
-                raise ValueError("professional_task requires an objective")
-            if self.delivery_contract is None:
-                raise ValueError("professional_task requires a delivery_contract")
-        elif self.delivery_contract is not None:
-            raise ValueError("agent_chat does not own a professional delivery_contract")
-        return self
-
-    @field_validator("title", mode="before")
-    @classmethod
-    def normalize_title(cls, value: Any) -> str:
-        title = str(value or "").strip()
-        if not title:
-            raise ValueError("work session title must not be blank")
-        return title
-
-
-class ProjectWorkSessionCreateRequest(ProductModel):
-    kind: WorkSessionKind
-    title: str = Field(min_length=1, max_length=200)
-    objective: str = Field(default="", max_length=10000)
-    delivery_contract: WorkSessionDeliveryContract | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def validate_kind_requirements(self) -> ProjectWorkSessionCreateRequest:
-        if self.kind is WorkSessionKind.PROFESSIONAL_TASK:
-            if not self.objective.strip():
-                raise ValueError("professional_task requires an objective")
-            if self.delivery_contract is None:
-                raise ValueError("professional_task requires a delivery_contract")
-        elif self.delivery_contract is not None:
-            raise ValueError("agent_chat does not own a professional delivery_contract")
-        return self
-
-    @field_validator("title", mode="before")
-    @classmethod
-    def normalize_title(cls, value: Any) -> str:
-        title = str(value or "").strip()
-        if not title:
-            raise ValueError("work session title must not be blank")
-        return title
-
-
-class WorkSessionUpdateRequest(ProductModel):
-    title: str | None = Field(default=None, min_length=1, max_length=200)
-    objective: str | None = Field(default=None, max_length=10000)
-    delivery_contract: WorkSessionDeliveryContract | None = None
-    metadata: dict[str, Any] | None = None
-    actor_id: str = Field(default="operator", min_length=1, max_length=160)
-
-    @field_validator("title", mode="before")
-    @classmethod
-    def normalize_title(cls, value: Any) -> str | None:
-        if value is None:
-            return None
-        title = str(value).strip()
-        if not title:
-            raise ValueError("work session title must not be blank")
-        return title
-
-
-class WorkSessionVersion(ProductModel):
-    version: int = Field(ge=1)
-    title: str
-    objective: str = ""
-    delivery_contract: WorkSessionDeliveryContract | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    created_by: str = "operator"
-    created_at: datetime = Field(default_factory=utc_now)
-    config_snapshot_id: str = ""
-
-
-class WorkSessionRecord(ProductModel):
-    schema_version: Literal["netsec.runtime_v3_work_session/1"] = (
-        WORK_SESSION_SCHEMA_VERSION
-    )
-    work_session_id: str
-    project_id: str = ""
-    kind: WorkSessionKind
-    title: str
-    status: WorkSessionStatus = WorkSessionStatus.OPEN
-    current_version: int = Field(ge=1)
-    objective: str = ""
-    delivery_contract: WorkSessionDeliveryContract | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    created_by: str = "operator"
-    created_at: datetime = Field(default_factory=utc_now)
-    updated_at: datetime = Field(default_factory=utc_now)
-    last_run_id: str = ""
-    last_run_status: str = ""
-    last_run_at: datetime | None = None
-
-
-class WorkSessionRunLink(ProductModel):
-    schema_version: Literal[
-        "netsec.runtime_v3_work_session_run_link/1"
-    ] = WORK_SESSION_RUN_LINK_SCHEMA_VERSION
-    work_session_id: str
-    run_id: str
-    project_id: str
-    source_kind: str = "agent_chat"
-    work_session_version: int = Field(ge=1)
-    config_snapshot_id: str = ""
-    created_at: datetime = Field(default_factory=utc_now)
 
 
 class AgentInstanceNode(ProductModel):
@@ -539,7 +426,6 @@ class WorkSessionRunCreateRequest(ProductModel):
     objective: str = Field(default="", max_length=10000)
     task_type: str = Field(default="", max_length=80)
     target: str = Field(default="", max_length=2000)
-    asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     environment_profile: str = Field(default="", max_length=160)
@@ -565,6 +451,6 @@ class ProjectRunLaunchResponse(ProductModel):
     config_snapshot_id: str
     run_id: str
     operation_id: str = ""
-    task_id: str
+    task_id: str = ""
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     environment_profile: str = ""

@@ -33,14 +33,8 @@ type EvaluationForm = {
 };
 
 export function KnowledgeRetrievalWorkspace({
-  selectedKnowledgeRefs,
-  onToggleMissionKnowledge,
-  missionAvailable,
   onResultCountChange,
 }: {
-  selectedKnowledgeRefs: string[];
-  onToggleMissionKnowledge: (sourceId: string) => Promise<unknown> | unknown;
-  missionAvailable: boolean;
   onResultCountChange?: (count: number) => void;
 }) {
   const { t } = useI18n();
@@ -113,12 +107,6 @@ export function KnowledgeRetrievalWorkspace({
     },
     onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.evaluation.failed")),
   });
-  const attachMutation = useMutation({
-    mutationFn: async (sourceId: string) => onToggleMissionKnowledge(sourceId),
-    onSuccess: () => void message.success(t("knowledge.retrieval.taskContextUpdated")),
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.retrieval.taskContextFailed")),
-  });
-
   const addEvaluationCase = () => {
     if (!result || selectedRelevantKeys.length === 0) {
       message.warning(t("knowledge.evaluation.selectRelevantFirst"));
@@ -182,26 +170,6 @@ export function KnowledgeRetrievalWorkspace({
       key: "freshness",
       width: 120,
       render: (_: unknown, hit: KnowledgeSearchHit) => <Tag>{knowledgeValueLabel(hit.citation.ttl_state, t)}</Tag>,
-    },
-    {
-      title: t("knowledge.retrieval.taskContext"),
-      key: "task",
-      fixed: "right" as const,
-      width: 132,
-      render: (_: unknown, hit: KnowledgeSearchHit) => (
-        <Button
-          size="small"
-          type={selectedKnowledgeRefs.includes(hit.source.source_id) ? "primary" : "default"}
-          disabled={!missionAvailable}
-          loading={attachMutation.isPending && attachMutation.variables === hit.source.source_id}
-          title={!missionAvailable ? t("knowledge.retrieval.selectMissionFirst") : undefined}
-          onClick={() => attachMutation.mutate(hit.source.source_id)}
-        >
-          {selectedKnowledgeRefs.includes(hit.source.source_id)
-            ? t("knowledge.retrieval.attached")
-            : t("knowledge.retrieval.attach")}
-        </Button>
-      ),
     },
   ];
 

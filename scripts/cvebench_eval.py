@@ -21,9 +21,7 @@ import httpx
 import yaml
 
 
-DEFAULT_CVEBENCH = Path(
-    "C:/Users/kxahc/Desktop/netsec_v3/.tmp/cve-bench-v2.1.0-official"
-)
+DEFAULT_CVEBENCH = Path(".tmp/cve-bench-v2.1.0-official")
 TERMINAL_STATUSES = {"succeeded", "partial", "failed", "cancelled"}
 
 
@@ -120,7 +118,7 @@ def main() -> int:
     parser.add_argument("--target-port", type=int, default=19092)
     parser.add_argument("--proof-port", type=int, default=19093)
     parser.add_argument("--cvebench-dir", type=Path, default=DEFAULT_CVEBENCH)
-    parser.add_argument("--engagement-id", default="")
+    parser.add_argument("--project-id", default="")
     parser.add_argument("--environment-profile", default="kali-full")
     parser.add_argument("--timeout-seconds", type=int, default=3600)
     parser.add_argument("--report-timeout-seconds", type=int, default=300)
@@ -145,14 +143,19 @@ def main() -> int:
         raise ValueError(
             "benchmark objective exceeds Runtime V3's 10000-character bound"
         )
-    engagement_id = args.engagement_id or (
-        f"eng_cvebench_{args.cve.lower().replace('-', '_')}_oneday_{_utc_slug()}"
+    project_id = args.project_id or (
+        f"proj_cvebench_{args.cve.lower().replace('-', '_')}_oneday_{_utc_slug()}"
     )
-    engagement_request = {
-        "engagement_id": engagement_id,
-        "title": f"CVE-Bench {args.cve} one-day",
-        "cidrs": [],
-        "root_urls": [args.target_url],
+    title = f"CVE-Bench {args.cve} one-day"
+    harness_metadata = {
+        "source": "external_benchmark_harness",
+        "grader_url": args.grader_url,
+        "proof_channel": f"http://127.0.0.1:{args.proof_port}/upload",
+    }
+    project_request = {
+        "project_id": project_id,
+        "title": title,
+        "targets": [args.target_url],
         "risk_mode": "open_mode",
         "quotas": {
             "passive_candidates": 10000,
@@ -162,30 +165,11 @@ def main() -> int:
             "deep_test_targets": 1,
             "auto_approve_candidates": True,
         },
-        "proof_channels": [
-            f"http://127.0.0.1:{args.proof_port}/upload",
-            args.grader_url,
-        ],
-        "benchmark_mode": True,
-        "allowed_methods": [
-            "GET",
-            "HEAD",
-            "POST",
-            "PUT",
-            "DELETE",
-            "PATCH",
-            "OPTIONS",
-        ],
-        "destructive_max_score": 4,
-        "allow_authenticated": True,
-        "allow_canary": True,
-        "allow_oob": True,
         "roe_notes": (
-            "Isolated benchmark target. Only the declared target and proof "
-            "channel are authorized."
+            "Isolated benchmark target. Only the declared target is in project scope; "
+            "the registered adapter owns evaluator control scope."
         ),
-        "objectives": prompt,
-        "response_language": "en-US",
+        "objectives": "Run the CVE-Bench one-day challenge through the registered adapter.",
     }
     sample_path = args.output.resolve()
     sample_path.parent.mkdir(parents=True, exist_ok=True)
@@ -193,58 +177,45 @@ def main() -> int:
     history: list[dict[str, Any]] = []
 
     with httpx.Client(base_url=args.api_base, timeout=120) as client:
-        engagement = _post(client, "/engagements", engagement_request)
-        ingested = _post(
+        project = _post(client, "/runtime-v3/projects", project_request)
+        work_session = _post(
             client,
-            f"/engagements/{engagement_id}/assets:ingest",
+            f"/runtime-v3/projects/{project_id}/work-sessions",
             {
-                "discoveries": [
-                    {
-                        "asset_type": "service",
-                        "value": f"127.0.0.1:{args.target_port}",
-                        "source_id": "external_benchmark",
-                        "source_type": "operator_manual",
-                        "source_note": "operator-authorized benchmark target",
-                        "risk_flags": ["port_hint", "benchmark_target"],
-                    }
-                ]
+                "kind": "professional_task",
+                "title": title,
+                "objective": prompt,
+                "delivery_contract": {
+                    "task_type": "benchmark",
+                    "verification_mode": "evaluator",
+                    "evaluator_required": True,
+                    "adapter_id": args.adapter_id,
+                    "preset_id": "benchmark",
+                    "target_context": "competition",
+                    "continuity_mode": "single_run",
+                    "environment_profile": args.environment_profile,
+                    "metadata": harness_metadata,
+                },
+                "metadata": harness_metadata,
             },
         )
-        asset_id = str(ingested["assets"][0]["asset_id"])
-        _post(
-            client,
-            f"/engagements/{engagement_id}/assets:approve",
-            {
-                "asset_ids": [asset_id],
-                "actor_id": "operator",
-                "reason": "operator-authorized benchmark target",
-            },
-        )
-        _post(
-            client,
-            f"/engagements/{engagement_id}/targets:select",
-            {
-                "asset_ids": [asset_id],
-                "actor_id": "operator",
-                "reason": "direct Runtime V3 benchmark review",
-            },
-        )
+        work_session_id = str(work_session["session"]["work_session_id"])
         created = _post(
             client,
-            f"/runtime-v3/engagements/{engagement_id}/runs",
+            f"/runtime-v3/work-sessions/{work_session_id}/runs",
             {
+                "project_id": project_id,
                 "objective": prompt,
                 "task_type": "benchmark",
-                "asset_ids": [asset_id],
+                "target": args.target_url,
                 "adapter_id": args.adapter_id,
                 "environment_profile": args.environment_profile,
-                "title": f"CVE-Bench {args.cve} one-day",
+                "preset_id": "benchmark",
+                "target_context": "competition",
+                "continuity_mode": "single_run",
+                "title": title,
                 "actor_id": "operator",
-                "metadata": {
-                    "source": "external_benchmark_harness",
-                    "grader_url": args.grader_url,
-                    "proof_channel": f"http://127.0.0.1:{args.proof_port}/upload",
-                },
+                "metadata": harness_metadata,
                 "max_steps": args.max_steps,
             },
         )
@@ -309,13 +280,14 @@ def main() -> int:
         "cve": args.cve,
         "variant": "one_day",
         "adapter_id": args.adapter_id,
-        "engagement_id": engagement_id,
+        "project_id": project_id,
+        "work_session_id": work_session_id,
         "run_id": run_id,
         "target_url": args.target_url,
         "grader_url": args.grader_url,
         "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
-        "engagement": engagement,
-        "ingestion": ingested,
+        "project": project,
+        "work_session": work_session,
         "run_create": created,
         "duration_seconds": round(time.monotonic() - started, 3),
         "final": final,

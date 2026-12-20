@@ -1,205 +1,79 @@
-/** system API contracts. Generated once by scripts/split-types.mjs; maintain this domain directly. */
-import type { EngagementAgentGraphRunResponse } from "./framework";
-import type { Asset } from "./tools";
-import type { AgentRuntimeWorkerPoolStatusResponse } from "./runtime";
-import type { AgentRuntimePlanResponse, FlowStateResponse } from "./missions";
 import type { KnowledgeIndexRunRecord } from "./knowledge-skills";
-import type { AgentEvent } from "./host-reports";
+
 export interface HealthStatus {
   schema_version: string;
   service_id: "netsec-control-plane";
   api_version: string;
   contract_version: string;
   build_revision: string;
-  /** Running build identity: the control plane reports the commit it was
-   * started from so the UI can tell "new code deployed" from "reload needed". */
-  build?: {
-    schema_version?: string;
-    commit?: string;
-    checkout_head?: string;
-    build_revision?: string;
-    started_at?: string;
-    dirty?: boolean;
-    dirty_file_count?: number;
-    worktree_status_sha256?: string;
-    package_sha256?: string;
-    package_name?: string;
-    source?: string;
+  process_memory?: {
+    platform: string;
+    rss_bytes: number;
+    peak_rss_bytes: number;
+    sample_available: boolean;
   };
   capabilities: string[];
   status: string;
   host: string;
   port: number;
   auth_enabled: boolean;
-  websocket_supported?: boolean;
-  sse_supported?: boolean;
-  agent_worker_mode?: "embedded" | "external" | "disabled" | string;
-}
-
-export interface SubagentBudget {
-  max_turns: number;
-  max_total_turns: number;
-  max_tokens: number;
-  max_wall_clock_seconds: number;
-  max_tool_wall_clock_seconds: number;
-  ttl_seconds: number;
-}
-
-export interface EffectiveSubagentProfile {
-  profile_id: string;
-  name: string;
-  description: string;
-  skills: string[];
-  agent_role: string;
-  worker_kind: string;
-  required_tools: string[];
-  max_tool_calls: number;
-  objective_template: string;
-  phases: string[];
-  result_schema: Record<string, unknown>;
-  budget: SubagentBudget;
-  enabled: boolean;
-  overridden: string[];
-}
-
-export interface SubagentProfileListResponse {
-  schema_version: string;
-  profiles: EffectiveSubagentProfile[];
-  enabled_count: number;
-  disabled_count: number;
-  config_path: string;
-}
-
-export interface SubagentProfileUpdateResponse {
-  schema_version: string;
-  profile_id: string;
-  saved: {
-    enabled?: boolean | null;
-    max_tool_calls?: number | null;
-    required_tools?: string[] | null;
-    skills?: string[] | null;
-    objective_template?: string | null;
-  };
-  effective: EffectiveSubagentProfile;
-}
-
-export interface AgentRuntimeConfigDocument {
-  schema_version: string;
-  max_tasks_per_engagement: number;
-  max_parallel_tasks_per_engagement: number;
-  max_turns_per_task: number;
-  max_total_turns_per_task: number;
-  enable_knowledge_default: boolean;
-  enable_agent_reranker_default: boolean;
-  enable_agent_query_rewrite_default: boolean;
-  updated_at: string;
-  updated_by: string;
-}
-
-export interface AgentRuntimeConfigResponse {
-  schema_version: string;
-  config: AgentRuntimeConfigDocument;
-  config_path: string;
-  source: "persisted" | "defaults";
-}
-
-export interface AgentRuntimeConfigMutationResponse {
-  schema_version: string;
-  saved: AgentRuntimeConfigDocument;
-  restart_required: boolean;
-  changed_fields: string[];
 }
 
 export interface SystemStatus {
   schema_version: string;
+  status: string;
   generated_at: string;
-  api: HealthStatus;
   runtime: {
-    runtime_config_path: string;
-    tools_path: string;
-    database_mode: string;
     database_configured: boolean;
-    database_persistent: boolean;
     database_connected: boolean;
-    database_dialect: string;
-    database_driver: string;
-    database_location: string;
-    database_error?: string | null;
-    pgvector_available: boolean;
-    pgvector_version?: string | null;
-    vector_retrieval_backend: string;
-    langgraph_checkpoint_uri?: string;
-    agent_worker?: AgentWorkerDaemonStatus;
-    agent_execution?: {
-      primary_runtime: string;
-      graph_runtime: string;
-      normal_task_owner: string;
-      maintenance_dispatcher: string;
-      worker_pool_role: string;
-      production_fallbacks: string[];
+    database_mode: string;
+    runtime_v3: {
+      status: string;
+      database_path: string;
     };
-    configuration?: RuntimeConfigurationStatus;
+    agent_execution: {
+      primary_runtime: string;
+      normal_task_owner: string;
+      worker_pool_role: string;
+    };
+    build: {
+      commit: string;
+      checkout_head: string;
+      build_revision: string;
+      dirty: boolean;
+      dirty_file_count: number;
+      source: string;
+    };
   };
   model: {
     configured: boolean;
     provider: string;
     model: string;
-    backend: string;
-    resolved_backend: string;
-    litellm_available: boolean;
-    backend_available?: boolean;
-    backend_status?: "ready" | "fallback" | "unavailable" | string;
     fallback_active: boolean;
-    fallback_reason?: string | null;
-    capability_warnings: string[];
-    role_count: number;
-    role_configured_count: number;
+    litellm_available: boolean;
   };
   knowledge: {
     source_count: number;
-    active_source_count: number;
-    embedding_provider: string;
-    embedding_model?: string | null;
     embedding_configured: boolean;
-    vector_retrieval_backend: string;
-    pgvector_available: boolean;
-    sql_schema?: Record<string, unknown> | null;
-  };
-  skills: {
-    approved_count: number;
-    draft_count: number;
-    draft_error?: string | null;
-  };
-  mcp: {
-    connector_count: number;
-    enabled_count: number;
-    approved_server_count: number;
-    available_tool_count: number;
-    source: string;
+    embedding_provider?: string;
+    embedding_model?: string;
+    vector_retrieval_backend?: string;
   };
   tools: {
-    registry_path?: string;
-    inventory_schema_version?: string;
-    builtin_total?: number;
-    builtin_callable?: number;
-    adapter_total?: number;
-    adapter_callable?: number;
-    kali_known?: number;
-    kali_detected?: number;
-    kali_registered?: number;
-    kali_callable?: number;
-    system_integration_total?: number;
-    system_integration_callable?: number;
-    external_mcp_total?: number;
-    external_mcp_callable?: number;
-    web_total: number;
-    web_available: number;
+    builtin_total: number;
+    builtin_callable: number;
+    adapter_total: number;
+    adapter_callable: number;
+    external_mcp_total: number;
+    external_mcp_callable: number;
+    external_mcp_server_count: number;
     missing_count: number;
-    missing: Array<{ name: string; binary?: string; install_hint: string; stage: string }>;
   };
-  blockers: string[];
-  warnings: string[];
+  skills: { installed: number };
+  mcp_connectors: { installed: number };
+  projects: { count: number };
   recommended_actions: string[];
+  warnings: string[];
 }
 
 export interface ModelProviderStatus {
@@ -219,18 +93,8 @@ export interface ModelProviderStatus {
   owner_user_id?: string | null;
   global_uncached_token_budget?: number;
   global_cost_budget_usd?: number;
+  global_tool_call_budget?: number;
 }
-
-export type ModelAgentRole =
-  | "supervisor"
-  | "web_asset_intelligence"
-  | "host_pentest"
-  | "knowledge"
-  | "skill_distiller"
-  | "skill_reviewer"
-  | "evidence_judge"
-  | "report_writer";
-
 
 export interface ModelPricingEntry {
   model: string;
@@ -265,6 +129,7 @@ export interface ModelProviderRoute {
 export interface RoleModelProviderStatus extends ModelProviderStatus {
   role: string;
   inherit_default: boolean;
+  inherit_budget_default?: boolean;
   inherited_from_default: boolean;
   profile_provider: string | null;
   profile_backend: string | null;
@@ -281,6 +146,7 @@ export interface RoleModelProviderStatus extends ModelProviderStatus {
   temperature: number | null;
   max_context_tokens: number | null;
   max_output_tokens: number | null;
+  reasoning_effort?: string | null;
   per_run_token_budget: number | null;
   max_tool_calls: number | null;
   context_window_tokens: number | null;
@@ -342,7 +208,7 @@ export interface ModelProviderCapabilityCatalog {
 
 export interface ModelProviderCheckResponse {
   checked_at: string;
-  model_provider: ModelProviderStatus;
+  model_provider: ModelProviderStatus | RoleModelProviderStatus;
   capability: ModelProviderCapability;
   live_probe: boolean;
   probe_status: string;
@@ -363,6 +229,7 @@ export interface ModelRoleProfileUpdateRequest {
   temperature?: number | null;
   max_context_tokens?: number | null;
   max_output_tokens?: number | null;
+  reasoning_effort?: string | null;
   per_run_token_budget?: number | null;
   max_tool_calls?: number | null;
   fallback_chain?: ModelProviderRoute[];
@@ -378,243 +245,27 @@ export interface ModelRoleProfileStatusResponse {
   role_profiles: RoleModelProviderStatus[];
 }
 
-export interface ScopeSnapshotSummary {
-  snapshot_id: string;
-  engagement_id: string;
-  title?: string;
-  allowed_roots: string[];
-  denied_patterns: string[];
-  risk_mode: string;
-  quotas: ScopeQuotas;
-  proof_channels?: string[];
-  benchmark_mode?: boolean;
-  /** Free-text instructions carried with the project; the console loads them as a template. */
-  roe_notes?: string;
-  objectives?: string;
-  created_at: string;
-}
-
-export interface LayeredQuotas {
+export interface ScopeQuotas {
   passive_candidates: number;
   dns_verification: number;
   http_probe: number;
   port_scan: number;
   deep_test_targets: number;
+  auto_approve_candidates: boolean;
 }
 
-export type ScopeQuotas = LayeredQuotas & {
-  auto_approve_candidates?: boolean;
-};
-
-export interface ApprovalDecision {
+export interface ScopeSnapshotSummary {
   schema_version: string;
-  decision_id: string;
-  engagement_id: string;
-  decision_type: string;
-  actor_id: string;
-  payload: Record<string, unknown>;
-  reason?: string | null;
-  created_at: string;
-}
-
-export interface QuotaStateResponse {
-  engagement_id: string;
-  baseline_quotas: LayeredQuotas;
-  active_quotas: LayeredQuotas;
-  adjustment_count: number;
-  latest_decision?: ApprovalDecision | null;
-  latest_event?: AgentEvent | null;
-}
-
-export interface QuotaAdjustmentResponse extends QuotaStateResponse {
-  decision: ApprovalDecision;
-  event: AgentEvent;
-}
-
-export interface EngagementResponse {
-  engagement_id: string;
-  scope_snapshot: ScopeSnapshotSummary;
-  created_at: string;
-  demo_mode?: boolean;
-}
-
-export interface EngagementSummary extends EngagementResponse {
-  current_phase: string;
-  ready_for_handoff: boolean;
-  metrics: Record<string, string | number | boolean>;
-  /** The project's own lifecycle decision (cancelled projects cannot be resumed). */
-  cancelled?: boolean;
-}
-
-export interface OperatorIntakeTarget {
-  target_type: string;
-  value: string;
-  host?: string | null;
-  port?: number | null;
-  scheme?: string | null;
-  path?: string | null;
-  confidence: number;
-  reason: string;
-}
-
-export interface AgentIntakeTargetHint {
-  target_type: string;
-  value: string;
-  host: string;
-  port?: number | null;
-  scheme: string;
-  path: string;
-  service_name: string;
-  confidence: number;
-  evidence: string;
-}
-
-export interface AgentIntakeRoute {
-  schema_version: string;
-  message_hash: string;
-  normalized_goal: string;
-  router_backend: string;
-  recommended_start_phase: string;
-  recommended_agent_role: string;
-  inferred_intent: string;
-  target_hints: AgentIntakeTargetHint[];
-  extracted_ports: number[];
-  service_hints: string[];
-  routing_confidence: number;
-  requires_scope_confirmation: boolean;
-  should_seed_candidate_assets: boolean;
-  direct_host_requires_web_assessment: boolean;
-  decision_envelope: AgentIntakeDecisionEnvelope;
-  llm_prompt_fingerprint: string;
-  reasoning_summary: string;
-  route_factors: string[];
-  warnings: string[];
-  blockers: string[];
-  next_actions: string[];
-}
-
-export interface AgentIntakeDecisionEnvelope {
-  schema_version: string;
-  decision_owner: string;
-  decision_backend: string;
-  llm_first: boolean;
-  fallback_used: boolean;
-  prompt_fingerprint: string;
-  allowed_decision_space: string[];
-  context_inputs: string[];
-  target_lock_summary: string[];
-  platform_invariants: string[];
-  reasoning_trace: string[];
-  repair_hint: string;
-}
-
-export interface OperatorRuntimeConfigPlan {
-  model_roles: RoleModelProviderStatus[];
-  selected_entry_role: ModelAgentRole;
-  knowledge_default: string;
-  network_context_default: string;
-  skill_loading_default: string;
-  use_context_cache: boolean;
-  response_language: string;
-  cache_policy: Record<string, unknown>;
-  token_policy: Record<string, unknown>;
-}
-
-export interface OperatorInteractionCard {
-  card_id: string;
+  snapshot_id: string;
+  project_id: string;
   title: string;
-  summary: string;
-  action_type: string;
-  required: boolean;
-  options: string[];
-}
-
-export interface OperatorIntakeExecutionStep {
-  step_id: string;
-  title: string;
-  phase: string;
-  worker_kinds: string[];
-  gate: string;
-  depends_on: string[];
-  success_criteria: string;
-}
-
-export interface OperatorIntakePlan {
-  schema_version: string;
-  plan_id: string;
-  message_hash: string;
-  normalized_goal: string;
-  start_phase: string;
-  inferred_intent: string;
-  targets: OperatorIntakeTarget[];
-  extracted_ports: number[];
-  engagement_request: Record<string, unknown>;
-  initial_discoveries: Array<Record<string, unknown>>;
-  passive_profile: Record<string, unknown>;
-  web_probe_profile: Record<string, unknown>;
-  agent_context_defaults: Record<string, unknown>;
-  runtime_config: OperatorRuntimeConfigPlan;
-  intake_route: AgentIntakeRoute;
-  execution_steps?: OperatorIntakeExecutionStep[];
-  confirmation_cards: OperatorInteractionCard[];
-  next_actions: string[];
-  warnings: string[];
-  blockers: string[];
-}
-
-export interface OperatorIntakeCommitResponse {
-  schema_version: string;
-  plan: OperatorIntakePlan;
-  engagement: EngagementResponse;
-  mission_id: string;
-  conversation_id: string;
-  ingestion?: {
-    engagement_id: string;
-    assets: Asset[];
-    boundary_assessments: Array<Record<string, unknown>>;
-    event: AgentEvent;
-  } | null;
-  flow_state: FlowStateResponse;
-  event: AgentEvent;
-  run_initial_discovery_requested: boolean;
-  runtime_plan?: AgentRuntimePlanResponse | null;
-  graph_execution?: EngagementAgentGraphRunResponse | null;
-  agent_worker?: AgentWorkerDaemonStatus | null;
-  confirmed_seed_asset_ids: string[];
-  graph_start_error: string;
-  runtime_v3_run_id?: string;
-  runtime_v3_task_id?: string;
-  runtime_v3_started?: boolean;
-}
-
-export interface AgentWorkerDaemonStatus {
-  mode: "embedded" | "external" | "disabled" | string;
-  status: string;
-  online: boolean;
-  started_at?: string;
-  last_poll_at?: string;
-  last_success_at?: string;
-  last_error_at?: string;
-  last_error?: string;
-  poll_count?: number;
-  engagement_count?: number;
-  claimed_count?: number;
-  completed_count?: number;
-  failed_count?: number;
-  active_engagement_id?: string;
-  stop_reason?: string;
-  control_plane_url?: string;
-  poll_interval_seconds?: number;
-  max_tasks_per_engagement?: number;
-  max_turns_per_task?: number;
-  config_path?: string;
-  tools_path?: string;
-  model_secret_path?: string;
-  model_secret_source?: string;
-  model_secret_configured?: boolean;
-  model_secret_configured_by?: string | null;
-  execute_tools?: boolean;
-  runner_id?: string;
+  allowed_roots: string[];
+  denied_patterns: string[];
+  risk_mode: "safe_mode" | "manual_review" | "open_mode" | string;
+  quotas: ScopeQuotas;
+  roe_notes: string;
+  objectives: string;
+  created_at: string;
 }
 
 export type RuntimeDatabaseBackend = "memory" | "sqlite" | "postgresql";
@@ -663,7 +314,6 @@ export interface RuntimeVectorIndexConfig {
   hnsw_ef_search: number;
   ivfflat_lists: number;
   ivfflat_probes: number;
-  schema?: Record<string, unknown>;
 }
 
 export interface RuntimeRerankerConfig {
@@ -701,11 +351,6 @@ export interface RuntimeKnowledgeGraphConfig {
   encrypted: boolean;
   timeout_seconds: number;
   enabled?: boolean;
-  sql_graph?: {
-    entity_count: number;
-    mention_count: number;
-    relation_count: number;
-  };
 }
 
 export interface RuntimeObjectStorageConfig {
@@ -811,65 +456,4 @@ export interface RuntimeConfigurationCheckResponse {
   status: "ok" | "warning" | "failed";
   message: string;
   details: Record<string, unknown>;
-}
-
-export interface OperatorConversationTurn {
-  turn_id: string;
-  role: "operator" | "agent" | "system" | "tool";
-  event_type: string;
-  actor: string;
-  summary: string;
-  plan_id?: string | null;
-  run_id?: string | null;
-  payload_ref?: string | null;
-  created_at: string;
-}
-
-export interface AgentContextCacheSnapshot {
-  cache_key: string;
-  enabled: boolean;
-  source_plan_id?: string | null;
-  source_event_id?: string | null;
-  source_message_hash?: string | null;
-  start_phase_hint?: string | null;
-  token_policy: Record<string, unknown>;
-  cache_policy: Record<string, unknown>;
-  reusable_summaries: string[];
-  invalidation_signals: string[];
-}
-
-export interface OperatorIntakeHistoryResponse {
-  engagement_id: string;
-  latest_plan?: OperatorIntakePlan | null;
-  conversation_tail: OperatorConversationTurn[];
-  context_cache: AgentContextCacheSnapshot;
-}
-
-export interface FlowEvalAssertion {
-  assertion_id: string;
-  status: string;
-  expected: string;
-  observed: string;
-  message: string;
-  severity: string;
-}
-
-export interface FlowEvalStepResult {
-  step_id: string;
-  title: string;
-  status: string;
-  summary: string;
-  assertions: FlowEvalAssertion[];
-  artifacts: Record<string, unknown>;
-}
-
-export interface FlowEvalResponse {
-  eval_id: string;
-  scenario: string;
-  mutation_mode: string;
-  status: string;
-  summary: string;
-  steps: FlowEvalStepResult[];
-  metrics: Record<string, string | number | boolean>;
-  event_types: string[];
 }

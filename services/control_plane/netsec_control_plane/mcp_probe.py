@@ -445,8 +445,8 @@ def _initialize_params(request: MCPConnectorProbeRequest) -> dict[str, Any]:
             "sampling": {},
         },
         "clientInfo": {
-            "name": "netsec-agent-v2-control-plane",
-            "version": "2.0.0-alpha",
+            "name": "netsec-agent-v3-control-plane",
+            "version": "3.0.0",
         },
     }
 

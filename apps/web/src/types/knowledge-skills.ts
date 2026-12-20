@@ -1,5 +1,4 @@
 /** knowledge-skills API contracts. Generated once by scripts/split-types.mjs; maintain this domain directly. */
-import type { AgentEvent } from "./host-reports";
 export interface KnowledgeSource {
   schema_version: string;
   source_id: string;
@@ -185,22 +184,6 @@ export interface KnowledgeOnlineSearchResult {
   source_id: string;
   body_markdown: string;
   metadata: Record<string, string | number | boolean>;
-}
-
-export interface EngagementKnowledgeOnlineSearchResponse {
-  engagement_id: string;
-  search: {
-    schema_version: string;
-    provider: string;
-    query: string;
-    fetched_at: string;
-    results: KnowledgeOnlineSearchResult[];
-    warnings: string[];
-    metrics: Record<string, string | number | boolean>;
-  };
-  imported_entries: KnowledgeCatalogEntry[];
-  event?: AgentEvent | null;
-  metrics: Record<string, string | number | boolean>;
 }
 
 export interface KnowledgeIndexRunRecord {
@@ -485,31 +468,4 @@ export interface SkillResourceContentResponse {
   resource: SkillResourceSummary;
   content: string;
   truncated: boolean;
-}
-
-export interface SkillRecommendationEntry {
-  name: string;
-  description: string;
-  reason: string;
-}
-
-export interface SkillDraftSummary extends SkillSummary {
-  ready_for_review: boolean;
-  checks: Array<{
-    check_id: string;
-    passed: boolean;
-    severity: string;
-    detail: string;
-  }>;
-  duplicate_candidates: string[];
-  redacted_targets: string[];
-  manifest_path?: string | null;
-  qualification_kind: "stage_candidate" | "complete_target_experience";
-  qualification_status: "blocked" | "eligible";
-  qualification_reasons: string[];
-  covered_asset_count: number;
-  target_asset_count: number;
-  evidence_lineage_count: number;
-  report_lineage_count: number;
-  terminal_run_ids: string[];
 }
