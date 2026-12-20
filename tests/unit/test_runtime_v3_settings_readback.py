@@ -26,7 +26,9 @@ def test_runtime_config_reports_live_sqlite_connection(tmp_path: Path) -> None:
     assert runtime_config["active"]["database"]["mode"] == "sqlite"
     assert runtime_config["active"]["database"]["connected"] is True
     assert runtime_config["active"]["database"]["persistent"] is True
+    assert system_status["runtime"]["database_configured"] is True
     assert system_status["runtime"]["database_connected"] is True
+    assert system_status["runtime"]["database_mode"] == "sqlite"
     assert "worker_pool_role" not in system_status["runtime"]["agent_execution"]
 
 

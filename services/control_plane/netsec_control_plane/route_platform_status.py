@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .model_pricing import load_model_pricing
-from .runtime_status import build_runtime_metadata
+from .runtime_status import build_runtime_metadata, database_runtime_status
 from .runtime_v3_tool_inventory import build_platform_tool_inventory
 
 
@@ -20,6 +20,7 @@ def register_platform_status_routes(
     active_skill_registry: Any,
     product_store: Any,
     catalog_provider: Any,
+    database_engine: Any = None,
 ) -> None:
     def _inventory() -> dict[str, Any]:
         return build_platform_tool_inventory(
@@ -57,15 +58,18 @@ def register_platform_status_routes(
                 "warnings": [f"capability inventory unavailable: {type(exc).__name__}"],
             }
         metrics = inventory.get("metrics") or {}
-        database_mode = "postgresql" if active_settings.database_url else "sqlite"
+        database_status = database_runtime_status(
+            active_settings.database_url,
+            engine=database_engine,
+        )
         return {
             "schema_version": "netsec.system_status/3",
             "status": "ok",
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "runtime": {
-                "database_configured": True,
-                "database_connected": True,
-                "database_mode": database_mode,
+                "database_configured": database_status.configured,
+                "database_connected": database_status.connected,
+                "database_mode": database_status.mode,
                 "runtime_v3": {
                     "status": "active",
                     "database_path": active_settings.runtime_v3_database_path,

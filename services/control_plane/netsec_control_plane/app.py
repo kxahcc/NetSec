@@ -336,6 +336,7 @@ def create_app(
         active_skill_registry=active_skill_registry,
         product_store=product_store,
         catalog_provider=runtime_surface.manager.catalog,
+        database_engine=getattr(knowledge.sql_store, "engine", None),
     )
     register_runtime_config_routes(
         app,
