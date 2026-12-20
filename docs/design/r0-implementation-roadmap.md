@@ -298,6 +298,8 @@ V4.1–V4.7：
 R4 主体必须按 `Capability Ready → Presentation Ready` 双就绪门推进：领域/perspective 先有真实
 handler/provider、结构化结果、normalizer、证据/覆盖与 T0–T3，再基于真实样本完成 T4 高工艺展示；
 能力未就绪时只显示缺口/unavailable，不先造空壳页面。V4.0 设计门是这一顺序与展示合同的共同基线。
+项目便捷使用与自动化由 control_plane 的 AssessmentPlan/WorkItem/AssessmentTemplate/TriggerRule 承担；
+Kernel 不感知计划与定时器，触发器只通过标准 Run/WorkSession API 创建有界任务，不直接调用工具。
 
 #### R4.0–R4.2 — R4 前置基础（已收口）
 
@@ -320,11 +322,11 @@ R4 的能力域、页面与操作逻辑、项目级 read model/API/producer、�
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| V4.1 | Assets & Assessment Surface：资产与测绘工作区、typed perspective registry、attack_surface 首个视角、累计资产/覆盖/来源/provenance、真实关系图与默认表格；云/供应链等视角在真实 producer 存在后启用 | D2.4/D2.5/U3.1/V4.0 | 规范化结果投影与 perspective 合同测试 + 浏览器空/错误/未知/无 producer 覆盖状态 | PARTIAL |
-| V4.2 | Run Analytics & Process：真实 KPI/cache/cost/contract failure、异常卡、Timeline/AgentTree/ContextInspector/DecisionPanel、实时与恢复下钻 | R1/D2.4/U3.5 | 真实 metrics/event fixture + 浏览器；无 producer 显示未采集，不伪造思考 | PARTIAL |
+| V4.1 | Assets & Assessment Surface：资产与测绘工作区、typed perspective registry、attack_surface 首个视角；AssessmentPlan/WorkItem/AssessmentTemplate 与项目总览 quick-start（手动/保存计划/建议式触发，不自动运行）；累计资产/覆盖/来源/provenance、真实关系图与默认表格 | D2.4/D2.5/U3.1/V4.0 | 规范化结果投影、perspective 与 plan/template 合同测试 + 浏览器空/错误/未知/无 producer 与一键启动/保存计划状态 | PARTIAL |
+| V4.2 | Run Analytics & Process：真实 KPI/cache/cost/contract failure、异常卡、Timeline/AgentTree/ContextInspector/DecisionPanel、实时与恢复下钻；WorkItem 状态从 Run/Operation 派生、coverage 缺口下一步建议与有界只读触发/排队基础 | R1/D2.4/U3.5/V4.1 | 真实 metrics/event/plan 派生 fixture + 浏览器；无 producer 显示未采集；触发去重/冷却/预算/审计；不伪造思考 | PARTIAL |
 | V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、canonical ReportBlock 阅读器、ProofChain/EvidenceViewer/ResultPanel、交付/Evaluator、导出/来源 | D2.4 + runtime reports | report block/proof chain 来源测试 + 浏览器阅读/证据下钻/导出 | PARTIAL |
-| V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵 | H1.2/D2.3/U3.4 | 健康/schema/版本/使用/project binding 测试 + 浏览器 | PARTIAL |
-| V4.5 | System Settings 清理与真实 readback 验收 | R2/U3.1 | 全局设置/健康/凭据脱敏测试；无旧 V2 空壳 | PARTIAL |
+| V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵；Provider/资源健康和项目启用状态作为 AssessmentPlan/WorkItem 可运行前提 | H1.2/D2.3/U3.4/V4.1 | 健康/schema/版本/使用/project binding/plan prerequisite 测试 + 浏览器 | PARTIAL |
+| V4.5 | System Settings 清理与真实 readback 验收；触发器/通知/配额的全局限额与审计 | R2/U3.1/V4.2 | 全局设置/健康/凭据脱敏/触发限额消费者测试；无旧 V2 空壳 | PARTIAL |
 | V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 每域 T0–T3；真实 fixture/离线 evaluator；更新矩阵 | PARTIAL |
 | V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Supply Chain、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 每域 T0–T3/T4；云/供应链等视角的 producer 与 result schema 优先，缺口明确列项，不允许“有 shell 就算支持” | PARTIAL |
 
