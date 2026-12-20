@@ -537,6 +537,8 @@ export function RuntimeDataSettings({
       ) : null}
       <Tabs
         destroyOnHidden
+        size="small"
+        tabBarGutter={12}
         items={[
           { key: "database", label: <span><DatabaseOutlined /> {L("generated.database")}</span>, children: databaseTab },
           { key: "retrieval", label: <span><SearchOutlined /> {L("settings.knowledgeRetrieval.tab")}</span>, children: retrievalTab },
