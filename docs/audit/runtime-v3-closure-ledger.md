@@ -13,6 +13,12 @@ workflow、历史 oracle、旧台账与旧门禁已经退出当前 V3 分支，�
 R3.6 的历史收口提交为 `a60e7f6f8768c256b4533c574154376f1c881c8b`；R3.5 的仓库蓝图、
 依赖边界与 V2 退场结果继续有效。
 
+## 阶段路线归属
+
+R3.5、R3.6、R4.0–R4.2 已正式纳入 `docs/design/r0-implementation-roadmap.md` §2.1 的
+插入收口阶段；本台账记录其设计、实现提交与验收证据，不替代路线图的阶段/任务编号。
+R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编号。
+
 ## 阶段状态
 
 | 阶段 | 范围 | 权威设计 | 验收状态 |
@@ -222,8 +228,8 @@ Kali：`kali@10.134.86.80`，仓库 `/home/kali/netsec`。代码树已同步到�
 ### 当前环境边界
 
 本轮没有执行真实外部模型端到端 live acceptance run；以上结果是离线门禁、Kali 实际 API/
-数据库核对与隔离实例浏览器验收，不应被表述为真实 provider live run 已通过。后续 R4.3+
-能力扩展与真实模型验收需按计划另行采集运行证据。
+数据库核对与隔离实例浏览器验收，不应被表述为真实 provider live run 已通过。后续
+V4.1–V4.7 能力扩展与真实模型验收需按计划另行采集运行证据。
 
 默认 BM25 路径不依赖 Docker Knowledge 栈，已在当前 SQLite + SQL graph 配置上完成 API
 与浏览器验收。可选的完整 Docker Knowledge 栈（PostgreSQL/pgvector、OpenSearch、Neo4j、

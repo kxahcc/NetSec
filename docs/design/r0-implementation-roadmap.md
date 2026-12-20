@@ -4,6 +4,9 @@
 通过 R1 gate 与 T3 全量门）；R2 已完成并经重审收口（D2.1–D2.6 均已实现并验证，实现提交
 `f108d69ab022d5e83e03132ee91ab74b5caf5bbf` 通过 R1 gate 与 T3 全量门；纠正记录见 R292）；
 R3 已完成并经 R293 收口（实现提交 `fdab6d765`，clean gate 提交 `356f04948`）。
+R3.5、R3.6、R4.0–R4.2 已作为正式插入收口阶段纳入本路线并标记 VERIFIED（见 §2.1 与
+`docs/audit/runtime-v3-closure-ledger.md`）；R4 主体任务仍保留原编号 V4.1–V4.7，待完成
+基线对账审计后逐个更新状态。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -45,6 +48,30 @@ R0 整体设计已经形成闭环：
 `competition` 不单列 Preset，由 `target_context=competition` + Preset + Adapter 组合。
 
 ## 2. 分阶段路线与任务划分
+
+### 2.1 阶段编号、插入收口与退出规则
+
+规范顺序为：
+`R0 → R1 → R2 → R3 → R3.5 → R3.6 → R4.0 → R4.1 → R4.2 → R4 主体（V4.1–V4.7）→ R5（G5.1–G5.5）`。
+
+- R3.5、R3.6、R4.0–R4.2 是宿主阶段的正式插入收口阶段，不是平行路线，也不替代原 R4
+  主体任务 V4.1–V4.7；它们共享同一套 Kernel、Harness、工具运行时、证据链和验收体系。
+- 任何插入阶段都必须具备权威设计、实现提交、受影响测试、clean 完整 release gate、Kali
+  远端验证、涉及 UI 时的真实浏览器验收，以及 `runtime-v3-closure-ledger.md` 闭口记录，
+  才允许从 `TODO` 改为 `VERIFIED`；设计文档或接口存在不算完成。
+- R4.0–R4.2 已作为 R4 前置基础收口；R4 剩余正式任务直接回到 V4.1–V4.7 原编号，不再使用
+  没有映射关系的 `R4.3+` 临时叫法。若后续确实出现跨任务阻塞需要单独立门，应先在本路线图
+  登记一个具名 R4.x 插入阶段，写清范围、依赖、受影响的 V4.x 任务和退出证据，再开始实现。
+- 插入阶段的收口证据同时登记在本路线图与 `docs/audit/runtime-v3-closure-ledger.md`；插入
+  阶段不得绕过 R1–R4 原有退出条件、live acceptance 规则或防跑偏门禁。
+
+| 阶段 | 定位 | 权威设计 | 闭口证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| R3.5 | R3 后的仓库边界、依赖方向与 V2 物理退场 | `repository-architecture.md` | `runtime-v3-closure-ledger.md` R3.5 节；clean 代码形态验收 | VERIFIED |
+| R3.6 | 领域解析服务化与 Knowledge 默认本地 BM25/SQL graph | `r3.6-web-intel-and-knowledge-retrieval.md` | `runtime-v3-closure-ledger.md` R3.6 节；最终代码提交 `a60e7f6f8` | VERIFIED |
+| R4.0 | R4 前置：统一模型网关、目录、思考强度与上下文/cache 基础 | `r4.0-model-and-project-input-foundation.md` §2 | `runtime-v3-closure-ledger.md` R4.0 节；干净提交 `69dc87a76` | VERIFIED |
+| R4.1 | R4 前置：项目材料、Run 冻结、工作区物化与 Git 能力包 | `r4.0-model-and-project-input-foundation.md` §3 | `runtime-v3-closure-ledger.md` R4.1 节；干净提交 `69dc87a76` | VERIFIED |
+| R4.2 | R4 前置：模型设置、项目材料面板、角色搜索与 Run provenance | `r4.0-model-and-project-input-foundation.md` §4 | `runtime-v3-closure-ledger.md` R4.2 节；干净提交 `404d7544c` | VERIFIED |
 
 ### R0 — 设计冻结（已完成）
 
@@ -238,7 +265,40 @@ resolver/operations/capability projection/normalizer/read-model/API 拆分并通
 R3 退出条件：页面只通过真实 API 读数据；所有空/加载/失败/权限/只读/部分状态可操作；所有主操作有
 明确结果；Agent 对话与专业任务历史分离；项目创建不隐式启动 Run。
 
+### R3.5 — 仓库架构、依赖边界与 V2 退场（插入收口阶段）
+
+范围：按 `docs/design/repository-architecture.md` 收敛 V3 仓库分层与依赖方向，使 `agent/`
+只承载 Runtime V3 Kernel/Harness，`services/` 只承载平台业务/外围服务；将 V2 runtime、
+worker、workflow、旧路由、旧配置、历史 oracle 与旧门禁从当前 V3 分支物理退场；测试资产、
+门禁工具和 fixture 归位到 `tests/`；保留 `skills/` 等外部能力语料。
+
+退出条件：V3 生产路径不再依赖已退场 V2 模块；依赖边界与仓库结构有机械门禁；不存在
+“冻结但仍在仓库里”的兼容副本；clean 门禁与收口台账证据齐全。状态：**VERIFIED**。
+
+### R3.6 — Web Intelligence 边界与 Knowledge 默认检索（插入收口阶段）
+
+范围：恢复 `services/web_intel/netsec_web_intel_service/` 的 V3 领域解析与结果归一化
+服务边界；跨服务能力结果合同归入 `packages/contracts/`；Knowledge 默认使用本地 SQLite/
+SQL BM25 + SQL metadata，并可启用 SQL graph 扩展；Hybrid 仅显式启用；设置页与部署
+入口暴露真实检索策略和生效通道。
+
+退出条件：默认 BM25 路径不依赖向量、重排或外部检索服务；失败通道可观察；设置页与
+Kali 实际 API/浏览器验收通过；设计、测试与闭口台账齐全。状态：**VERIFIED**。
+
 ### R4 — 结果页面与能力域扩展
+
+R4.0–R4.2 是 R4 的前置基础收口，已登记在 §2.1；R4 主体任务的正式编号仍为原路线中的
+V4.1–V4.7：
+
+#### R4.0–R4.2 — R4 前置基础（已收口）
+
+| Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| R4.0 | 统一模型网关/目录、思考强度、配置职责拆分、token/上下文/cache 基础 | R1/R3.6 | 模型目录/配置/factory/角色/压缩定向测试 + 完整 clean gate | VERIFIED |
+| R4.1 | 项目文件/源码包/Git 材料、Run manifest 冻结、工作区物化、SSH SHA-256 staging、`workspace.git.*` | R2/R4.0 | 材料存储/归档/API、Run 冻结、provider/SSH、Git 能力测试 + Kali API/DB | VERIFIED |
+| R4.2 | 模型设置、角色搜索/思考强度、项目材料面板、Run provenance、双语与布局 | R3/R4.0/R4.1 | 前端合同、typecheck/build/bundle-budget、隔离实例 Playwright/Edge 验收 | VERIFIED |
+
+#### V4.1–V4.7 — R4 主体任务
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
