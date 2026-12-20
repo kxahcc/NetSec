@@ -11,6 +11,7 @@ import { ProofChainViewer } from "./proof-chain-viewer";
 import {
   runtimeV3DeliveryModeLabel,
   runtimeV3EnvironmentProfileLabel,
+  runtimeV3EvaluatorStatusLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
   runtimeV3TaskTypeLabel,
@@ -66,6 +67,41 @@ export function ReportBlockReader({
     const label = L(key);
     return label === key ? (value || L("v43.reports.scope.none")) : label;
   };
+  const surfaceLabel = (surface: string) => {
+    const key = `v43.reports.surface.${surface}`;
+    const label = L(key);
+    return label === key ? (surface || L("v43.reports.scope.none")) : label;
+  };
+  const blockSummary = (block: ReportBlock) => {
+    if (block.block_kind === "coverage") {
+      return block.record_count > 0
+        ? L("v43.reports.summary.coverage", { count: block.record_count })
+        : reasonLabel(block.reason);
+    }
+    if (block.block_kind === "confirmed_findings") {
+      return L("v43.reports.summary.findings", { count: block.findings.length });
+    }
+    if (block.block_kind === "proof") {
+      return block.proof_chains.length > 0
+        ? L("v43.reports.summary.proof", { count: block.proof_chains.length })
+        : reasonLabel(block.reason);
+    }
+    if (block.block_kind === "limitations") {
+      return block.items.length > 0
+        ? L("v43.reports.summary.limitations", { count: block.items.length })
+        : reasonLabel("none");
+    }
+    if (block.block_kind === "delivery") {
+      if (!block.outcome) return reasonLabel(block.reason);
+      const status = block.outcome.status;
+      return block.authority === "official_evaluator"
+        ? L(`v43.reports.delivery.status.${status}`)
+        : ["accepted", "rejected", "pending", "unknown", "unreachable"].includes(status)
+          ? runtimeV3EvaluatorStatusLabel(L, status)
+          : L(`v43.reports.delivery.status.${status}`);
+    }
+    return block.summary;
+  };
 
   const renderBlockBody = (block: ReportBlock): ReactNode => {
     switch (block.block_kind) {
@@ -108,7 +144,7 @@ export function ReportBlockReader({
             </div>
             {block.surfaces.length ? (
               <div className="v43-tag-row">
-                {block.surfaces.map((surface) => <Tag key={surface}>{surface}</Tag>)}
+                {block.surfaces.map((surface) => <Tag key={surface}>{surfaceLabel(surface)}</Tag>)}
               </div>
             ) : null}
           </>
@@ -243,7 +279,7 @@ export function ReportBlockReader({
           <div className="v43-report-block-head">
             <div>
               <h3>{blockTitle(block)}</h3>
-              {block.summary ? <Text type="secondary">{block.summary}</Text> : null}
+              {blockSummary(block) ? <Text type="secondary">{blockSummary(block)}</Text> : null}
             </div>
             <div className="v43-tag-row">
               <Tag color={existenceTagTone(block.availability)}>
