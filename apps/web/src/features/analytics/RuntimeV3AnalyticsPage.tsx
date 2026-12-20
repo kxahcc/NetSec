@@ -236,7 +236,7 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.run"),
       key: "run",
-      width: 190,
+      width: 180,
       render: (_, run) => (
         <div className="runtime-v3-analytics-run-cell">
           <Text strong title={run.objective}>{run.objective || run.run_id}</Text>
@@ -253,7 +253,7 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.type"),
       key: "type",
-      width: 96,
+      width: 90,
       render: (_, run) => {
         const label = runtimeV3TaskTypeLabel(L, run.task_type);
         return (
@@ -288,7 +288,7 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.cache"),
       key: "cache",
-      width: 62,
+      width: 70,
       render: (_, run) => {
         const measured = analyticsRunById.get(run.run_id);
         if (!measured || measured.cache_measured_samples <= 0 || measured.cache_hit_rate === null) {
@@ -300,7 +300,7 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.cost"),
       key: "cost",
-      width: 64,
+      width: 68,
       align: "right",
       render: (_, run) => {
         const measured = analyticsRunById.get(run.run_id);
@@ -467,7 +467,7 @@ export function RuntimeV3AnalyticsPage({
               columns={columns}
               dataSource={filteredRuns}
               pagination={paging.pagination}
-              scroll={{ x: 652 }}
+              scroll={{ x: 648 }}
               rowClassName={(run) => run.run_id === selectedRunId ? "runtime-v3-analytics-row selected" : "runtime-v3-analytics-row"}
               onRow={(run) => ({ onClick: () => setSelectedRunId(run.run_id) })}
             />

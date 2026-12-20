@@ -3379,7 +3379,7 @@ h3 {
 .runtime-v3-analytics-layout {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(0, 1.78fr) minmax(300px, 0.72fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
   min-width: 0;
@@ -3394,6 +3394,18 @@ h3 {
   min-width: 0;
   padding: 0.95rem;
   overflow: hidden;
+}
+
+.runtime-v3-analytics-detail {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 0.9rem 1rem;
+}
+
+.runtime-v3-analytics-detail > .runtime-v3-section-head-row,
+.runtime-v3-analytics-detail > .runtime-v3-analytics-empty,
+.runtime-v3-analytics-detail > .ant-alert,
+.runtime-v3-analytics-detail > .ant-skeleton {
+  grid-column: 1 / -1;
 }
 
 .runtime-v3-analytics-filters {
@@ -3898,6 +3910,10 @@ h3 {
 @media (max-width: 1120px) {
   .runtime-v3-analytics-layout,
   .runtime-v3-assets-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .runtime-v3-analytics-detail {
     grid-template-columns: 1fr;
   }
 
