@@ -3225,7 +3225,7 @@ h3 {
 }
 
 /* Runtime V3 project analytics and observed assets.  Both views are derived
-   from the same engagement-scoped run projection as Cockpit/Reports. */
+   from the same project-scoped run projection as Reports. */
 .runtime-v3-project-picker {
   display: flex;
   flex-wrap: wrap;

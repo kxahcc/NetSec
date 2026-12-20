@@ -43,6 +43,7 @@ import {
   runtimeV3EvaluatorStatusLabel,
   runtimeV3EvaluatorTone,
   runtimeV3EventLabel,
+  runtimeV3MediaTypeLabel,
   runtimeV3ObservationKindLabel,
   runtimeV3ObservationSummary,
   runtimeV3ObservationTrustLabel,
@@ -498,7 +499,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               <div className="runtime-v3-record-head">
                 <div>
                   <Text strong>{item.artifact_id}</Text>
-                  <Text type="secondary" className="runtime-v3-record-id">{item.media_type || "application/octet-stream"}</Text>
+                  <Text type="secondary" className="runtime-v3-record-id">{runtimeV3MediaTypeLabel(L, item.media_type)}</Text>
                 </div>
                 <Button
                   size="small"

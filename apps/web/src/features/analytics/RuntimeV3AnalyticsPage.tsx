@@ -21,6 +21,7 @@ import { WorkspaceOverview } from "../../components/product-workspace";
 import {
   formatRuntimeV3Cost,
   runtimeV3CachePercent,
+  runtimeV3MediaTypeLabel,
   runtimeV3ObservationKindLabel,
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
@@ -190,9 +191,9 @@ export function RuntimeV3AnalyticsPage({
   const artifactTypes = useMemo<BreakdownRow[]>(
     () => breakdownRows(
       countBy<RuntimeV3Artifact>(view?.artifacts || [], (item) => item.media_type || "application/octet-stream"),
-      (kind) => kind,
+      (mediaType) => runtimeV3MediaTypeLabel(L, mediaType),
     ),
-    [view?.artifacts],
+    [L, view?.artifacts],
   );
 
   const columns: ColumnsType<RuntimeV3RunSummary> = [

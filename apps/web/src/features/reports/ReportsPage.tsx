@@ -94,10 +94,10 @@ export function ReportsPage({
       {currentProjectId ? (
         <RuntimeV3RunsPanel projectId={currentProjectId} />
       ) : (
-        <Panel span="span-12" eyebrow={L("runtimeV3.reports.eyebrow")} title={L("runtimeV3.reports.noEngagement")}>
+        <Panel span="span-12" eyebrow={L("runtimeV3.reports.eyebrow")} title={L("r3.common.noProject")}>
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={L("runtimeV3.reports.noEngagementHint")}
+            description={L("r3.common.noProjectHint")}
           />
         </Panel>
       )}

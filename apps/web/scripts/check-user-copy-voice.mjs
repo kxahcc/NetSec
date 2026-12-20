@@ -15,8 +15,6 @@ import path from "node:path";
 const webRoot = process.cwd();
 const labelsPath = path.join(webRoot, "src", "locales", "generated.ts");
 const extraPaths = [
-  "src/locales/asmDepth.ts",
-  "src/locales/reviewLabels.ts",
   "src/locales/runtimeKnowledge.ts",
 ];
 

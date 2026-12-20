@@ -24,12 +24,6 @@ CONSOLE_ENTRY_PATHS: frozenset[str] = frozenset(
         "knowledge",
         "skills",
         "settings",
-        "scope",
-        "tasks",
-        "runtime",
-        "task-center",
-        "host",
-        "deeptest",
     }
 )
 

@@ -2,7 +2,7 @@
  * Provider and model-route names an operator reads.
  *
  * A route is stored as `provider/model[:role]` (`deepseek_official/deepseek-flash:primary`) and
- * the cockpit used to print that string as-is. The provider half is machine vocabulary; this is
+ * the console used to print that string as-is. The provider half is machine vocabulary; this is
  * the one place that turns it into the name the settings page uses, so a route reads the same
  * everywhere.
  */

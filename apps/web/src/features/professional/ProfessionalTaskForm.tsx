@@ -290,7 +290,13 @@ export function ProfessionalTaskForm({
         </Col>
       </Row>
       {evaluatorBlocked ? (
-        <Alert type="warning" showIcon message={evaluatorAvailable ? L("r3.professional.evaluatorAdapterRequired") : L("r3.professional.noEvaluationAdapter")} className="r3-form-alert" />
+        <Alert
+          type="warning"
+          showIcon
+          message={evaluatorAvailable ? L("r3.professional.evaluatorAdapterRequired") : L("r3.professional.noEvaluationAdapter")}
+          description={evaluatorAvailable ? undefined : L("r3.professional.noEvaluationAdapterHint")}
+          className="r3-form-alert"
+        />
       ) : null}
       <Collapse
         ghost

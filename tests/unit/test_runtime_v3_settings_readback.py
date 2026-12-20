@@ -108,18 +108,24 @@ def test_settings_locale_sources_have_no_retired_v2_action_copy() -> None:
     assert not (
         ROOT / "apps" / "web" / "src" / "features" / "settings" / "settings-action-codes.ts"
     ).exists()
-    for relative in (
-        "apps/web/src/i18n.tsx",
-        "apps/web/src/locales/reviewLabels.ts",
-        "apps/web/src/locales/generated.ts",
-    ):
-        source = (ROOT / relative).read_text(encoding="utf-8")
+    assert not (ROOT / "apps" / "web" / "src" / "locales" / "reviewLabels.ts").exists()
+    assert not (ROOT / "apps" / "web" / "src" / "locales" / "asmDepth.ts").exists()
+    web_src = ROOT / "apps" / "web" / "src"
+    locale_sources = [web_src / "i18n.tsx", *sorted((web_src / "locales").glob("*.ts"))]
+    for source_path in locale_sources:
+        source = source_path.read_text(encoding="utf-8")
         for retired in (
-            '"cockpit.',
+            "runtimeV3.cockpit.",
+            "backToAgentCockpit",
+            "noEngagement",
+            "engagementIdOptional",
+            "Agent Worker",
+            "Worker 池",
+            "worker_pool_role",
             '"governance.',
             '"settings.preflight.',
             '"settings.remediation.',
             '"settings.readiness.',
             '"session.cockpit.',
         ):
-            assert retired not in source, (relative, retired)
+            assert retired not in source, (source_path.relative_to(ROOT), retired)

@@ -1788,7 +1788,7 @@ tr.row-selected td {
   background: #f3f8ff;
 }
 
-/* Product-level task semantics: one card is one Engagement. */
+/* Product-level task semantics: one card is one project-scoped work item. */
 .task-center-primary-list {
   gap: 0.65rem;
 }
@@ -1863,7 +1863,7 @@ tr.row-selected td {
   background: #f5f9ff;
 }
 
-/* The Cockpit inspector is intentionally a status rail, not another dashboard. */
+/* The Agent workspace inspector is intentionally a status rail, not another dashboard. */
 .simplified-inspector {
   gap: 0.65rem;
 }

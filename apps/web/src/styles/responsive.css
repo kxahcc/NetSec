@@ -97,7 +97,6 @@
   .agent-journey-rail,
   .operator-decision-panel,
   .agent-product-console,
-  .cockpit-layout,
   .intake-grid,
   .two-col,
   .three-col,
@@ -135,7 +134,7 @@
 /* Keep the desktop information architecture at compact laptop widths.  The
    previous tablet breakpoint expanded the complete conversation sidebar above
    the workspace, which pushed the Agent composer and confirmation rail below
-   the fold.  Cockpit content may stack, but primary navigation remains a
+   the fold.  Workspace content may stack, but primary navigation remains a
    stable left rail until the layout is genuinely narrow. */
 @media (min-width: 961px) and (max-width: 1180px) {
   .product-header {

@@ -36,10 +36,23 @@ def test_product_navigation_is_project_and_v3_workspace_scoped() -> None:
     assert "task-center" not in ids
 
     router = _read("product/workspace-router.tsx")
-    assert '<Route path="/host" element={<Navigate to="/project-tasks" replace />} />' in router
-    assert '<Route path="/deeptest" element={<Navigate to="/analytics" replace />} />' in router
-    assert '<Route path="/tasks" element={<Navigate to="/project-tasks" replace />} />' in router
-    assert '<Route path="/scope" element={<Navigate to="/professional" replace />} />' in router
+    navigation = _read("product/workspace-navigation.ts")
+    assert "LEGACY_WORKSPACE_IDS" not in navigation
+    assert "pathAliases" not in navigation
+    for retired in (
+        "/host",
+        "/deeptest",
+        "/tasks",
+        "/task-center",
+        "/scope",
+        "/runtime",
+        "/asset",
+        "/report",
+        "/validation",
+        "/settings/model",
+        "/settings/validation",
+    ):
+        assert f'<Route path="{retired}"' not in router, retired
 
 
 def test_frontend_contract_barrel_exports_only_v3_types() -> None:
@@ -179,10 +192,20 @@ def test_react_spa_static_files_class_is_callable_and_owns_client_routes() -> No
     )
 
     assert issubclass(_ReactSpaStaticFiles, StaticFiles)
-    assert {"agent", "professional", "projects", "project-tasks", "assets", "analytics", "reports", "settings"} <= set(
-        CONSOLE_ENTRY_PATHS
-    )
-    assert {"host", "deeptest", "tasks", "task-center"} <= set(CONSOLE_ENTRY_PATHS)
+    assert set(CONSOLE_ENTRY_PATHS) == {
+        "agent",
+        "professional",
+        "projects",
+        "project-tasks",
+        "assets",
+        "analytics",
+        "reports",
+        "knowledge",
+        "skills",
+        "settings",
+    }
+    for retired in ("host", "deeptest", "tasks", "task-center", "scope", "runtime"):
+        assert retired not in CONSOLE_ENTRY_PATHS, retired
 
 
 def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
@@ -356,6 +379,29 @@ def test_model_catalog_and_project_materials_are_product_driven() -> None:
     assert "api.importProjectGitMaterial(" in materials
     assert "formatRuntimeV3Bytes" in materials
     assert "summary.project_materials" in run_panel
+
+
+def test_runtime_v3_machine_values_use_shared_bilingual_labels() -> None:
+    locale = _read("locales/runtimeV3Kinds.ts")
+    zh, en = locale.split("export const RUNTIME_V3_KINDS_EN", 1)
+    for key in (
+        "runtimeV3.observationKind.dns_records",
+        "runtimeV3.observationKind.evaluator",
+        "runtimeV3.observationKind.iam_policy",
+        "runtimeV3.observationKind.api_openapi_diff",
+        "runtimeV3.observationStatus.unknown",
+        "runtimeV3.mediaType.json",
+        "runtimeV3.mediaType.binary",
+    ):
+        assert f'"{key}"' in zh
+        assert f'"{key}"' in en
+
+    formatter = _read("components/runtime-v3-format.ts")
+    assert "runtimeV3.observationKind.unknown" in formatter
+    assert "runtimeV3.observationStatus.unknown" in formatter
+    assert "export function runtimeV3MediaTypeLabel(" in formatter
+    assert "runtimeV3MediaTypeLabel(L" in _read("components/runtime-v3-run-panel.tsx")
+    assert "runtimeV3MediaTypeLabel(L" in _read("features/analytics/RuntimeV3AnalyticsPage.tsx")
 
 
 def test_project_tasks_are_project_scoped_backend_paginated_and_not_global_search() -> None:

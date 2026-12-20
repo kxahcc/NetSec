@@ -46,7 +46,7 @@ export function SkillsPage() {
   return (
     <>
       <WorkspaceOverview
-        eyebrow={L("skills.eyebrow")}
+        eyebrow={L("r3.skills.eyebrow")}
         title={L("skills.page.title")}
         description={L("skills.page.description")}
         metrics={[

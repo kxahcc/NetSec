@@ -163,7 +163,7 @@ export function ControlPlaneSettings({
               {L("generated.refreshStatus")}
             </Button>
             <Button onClick={() => onOpenWorkspace("agent_chat")}>
-              {L("generated.backToAgentCockpit")}
+              {L("generated.backToAgent")}
             </Button>
           </Space>
           {!health ? (

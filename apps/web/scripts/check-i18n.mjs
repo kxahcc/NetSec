@@ -53,6 +53,56 @@ for (const [file, source] of localeSources) {
 }
 
 /**
+ * Retired V2 product vocabulary must not survive in shipped locale sources.
+ * These are exact historical terms from removed cockpit/worker/engagement
+ * surfaces; technical identifiers such as model or provider names are outside
+ * this list and are not matched by broad "v2" substrings.
+ */
+const RETIRED_PRODUCT_COPY = [
+  "runtimeV3.cockpit.",
+  "backToAgentCockpit",
+  "noEngagement",
+  "engagementIdOptional",
+  "Agent Worker",
+  "Worker 池",
+  "worker_pool_role",
+];
+for (const [label, source] of [
+  ["i18n.tsx", i18nSource],
+  ...[...localeSources.entries()].map(([file, source]) => [path.relative(srcRoot, file), source]),
+]) {
+  for (const retired of RETIRED_PRODUCT_COPY) {
+    if (source.includes(retired)) {
+      failures.push(`${label}: retired V2 product copy remains ("${retired}")`);
+    }
+  }
+}
+
+/**
+ * The generated catalogue is a migration archive, not a place to keep every
+ * string ever shipped.  Only keys still referenced by application code, shared
+ * inline overrides, or the two explicitly dynamic skill-kind prefixes may stay.
+ */
+const generatedPath = path.join(localesRoot, "generated.ts");
+const generatedSource = localeSources.get(generatedPath) || "";
+const generatedZh = dictionaryBlock(generatedSource, "GENERATED_ZH");
+const inlineKeys = new Set(dictionaryKeys(i18nSource));
+const applicationSources = [];
+for (const file of walk(srcRoot)) {
+  if (!/\.(ts|tsx)$/.test(file) || file === i18nPath || localeSources.has(file)) continue;
+  applicationSources.push(fs.readFileSync(file, "utf8"));
+}
+const dynamicGeneratedPrefixes = ["skills.kind.", "skills.resource.kind."];
+for (const key of generatedZh) {
+  const referenced = inlineKeys.has(key)
+    || dynamicGeneratedPrefixes.some((prefix) => key.startsWith(prefix))
+    || applicationSources.some((source) => source.includes(`"${key}"`) || source.includes(`'${key}'`));
+  if (!referenced) {
+    failures.push(`generated.ts: unused key ${key} (remove it or add an explicit dynamic-prefix rule)`);
+  }
+}
+
+/**
  * One key, one text.
  *
  * The console holds the copy in two places: the generated catalogue and the inline

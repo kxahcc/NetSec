@@ -61,15 +61,58 @@ export function runtimeV3PackLabel(L: Localizer, packId: string): string {
 }
 
 export function runtimeV3ObservationKindLabel(L: Localizer, kind: string): string {
-  const key = `runtimeV3.observationKind.${kind}`;
+  const normalized = String(kind || "").trim();
+  if (!normalized) return L("runtimeV3.run.notAvailable");
+  const key = `runtimeV3.observationKind.${normalized}`;
   const label = L(key);
-  return label === key ? kind.replace(/[._-]+/g, " ") : label;
+  return label === key ? L("runtimeV3.observationKind.unknown", { kind: normalized }) : label;
 }
 
 export function runtimeV3ObservationStatusLabel(L: Localizer, status: string): string {
-  const key = `runtimeV3.observationStatus.${status}`;
+  const normalized = String(status || "").trim();
+  if (!normalized) return L("runtimeV3.observationStatus.unknown", { status: L("runtimeV3.run.notAvailable") });
+  const key = `runtimeV3.observationStatus.${normalized}`;
   const label = L(key);
-  return label === key ? status.replace(/[._-]+/g, " ") : label;
+  return label === key ? L("runtimeV3.observationStatus.unknown", { status: normalized }) : label;
+}
+
+const MEDIA_TYPE_LABEL_KEYS: Record<string, string> = {
+  json: "runtimeV3.mediaType.json",
+  "application/json": "runtimeV3.mediaType.json",
+  "application/problem+json": "runtimeV3.mediaType.json",
+  "application/ld+json": "runtimeV3.mediaType.json",
+  text: "runtimeV3.mediaType.plain",
+  "text/plain": "runtimeV3.mediaType.plain",
+  markdown: "runtimeV3.mediaType.markdown",
+  "text/markdown": "runtimeV3.mediaType.markdown",
+  "text/x-markdown": "runtimeV3.mediaType.markdown",
+  csv: "runtimeV3.mediaType.csv",
+  "text/csv": "runtimeV3.mediaType.csv",
+  html: "runtimeV3.mediaType.html",
+  "text/html": "runtimeV3.mediaType.html",
+  "application/xhtml+xml": "runtimeV3.mediaType.html",
+  xml: "runtimeV3.mediaType.xml",
+  "application/xml": "runtimeV3.mediaType.xml",
+  "text/xml": "runtimeV3.mediaType.xml",
+  binary: "runtimeV3.mediaType.binary",
+  "application/octet-stream": "runtimeV3.mediaType.binary",
+  "application/pdf": "runtimeV3.mediaType.pdf",
+  "image/png": "runtimeV3.mediaType.png",
+  "image/jpeg": "runtimeV3.mediaType.jpeg",
+  "application/zip": "runtimeV3.mediaType.archive",
+  "application/gzip": "runtimeV3.mediaType.archive",
+  "application/x-gzip": "runtimeV3.mediaType.archive",
+  "application/x-tar": "runtimeV3.mediaType.archive",
+  "application/x-7z-compressed": "runtimeV3.mediaType.archive",
+  "application/vnd.rar": "runtimeV3.mediaType.archive",
+};
+
+export function runtimeV3MediaTypeLabel(L: Localizer, mediaType: string | null | undefined): string {
+  const raw = String(mediaType || "").trim().toLowerCase();
+  if (!raw) return L("runtimeV3.mediaType.unknown");
+  const base = raw.split(";", 1)[0].trim();
+  const key = MEDIA_TYPE_LABEL_KEYS[base];
+  return key ? L(key) : L("runtimeV3.mediaType.other", { media: base });
 }
 
 export function runtimeV3ObservationTrustLabel(L: Localizer, trust: string): string {
