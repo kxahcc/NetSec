@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
+import { providerLabel } from "../../product/model-route";
 
 import { Badge, Panel } from "../../components/ui";
 import {
@@ -197,7 +198,7 @@ export function ControlPlaneSettings({
                   systemStatus?.model?.configured || modelProvider?.configured,
                 ),
                 detail: modelProvider
-                  ? `${modelProvider.provider}/${modelProvider.model}`
+                  ? `${providerLabel(modelProvider.provider)} · ${modelProvider.model}`
                   : L("generated.notConfigured.a614210e"),
               },
               {

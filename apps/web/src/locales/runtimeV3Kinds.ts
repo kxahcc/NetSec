@@ -130,6 +130,7 @@ export const RUNTIME_V3_KINDS_ZH: Record<string, string> = {
   "runtimeV3.capability.source.relation.dataFlow": "数据流分析",
 
   "runtimeV3.provider.unknown": "未登记提供方",
+  "runtimeV3.provider.python_runtime": "Python 运行时",
   "runtimeV3.provider.aws_readonly": "AWS 只读适配器",
   "runtimeV3.provider.azure_readonly": "Azure 只读适配器",
   "runtimeV3.provider.gcp_readonly": "GCP 只读适配器",
@@ -273,6 +274,7 @@ export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
   "runtimeV3.capability.source.relation.dataFlow": "Data-flow analysis",
 
   "runtimeV3.provider.unknown": "Unregistered provider",
+  "runtimeV3.provider.python_runtime": "Python runtime",
   "runtimeV3.provider.aws_readonly": "AWS read-only adapter",
   "runtimeV3.provider.azure_readonly": "Azure read-only adapter",
   "runtimeV3.provider.gcp_readonly": "GCP read-only adapter",

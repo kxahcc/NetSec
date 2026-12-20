@@ -8,6 +8,7 @@ import {
   runtimeV3ReasoningEffortLabel,
   runtimeV3TaskTypeLabel,
 } from "../../components/runtime-v3-format";
+import { providerLabel } from "../../product/model-route";
 import { ModelRouteFields, applyProviderSelection, productProviderOptions } from "./model-route-fields";
 import { PRODUCT_PROVIDER_PRESETS, providerFamilyLabel, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
 import { ModelProviderCheckSummary, RoleProfileSummary, getBackendOptions, getProviderPresetMap } from "./settings-detail-panels";
@@ -128,7 +129,7 @@ export function ModelProviderSettings({
               <p className="eyebrow">{t("settings.model.defaultRoute")}</p>
               <h3>
                 {modelProvider?.model
-                  ? `${modelProvider.provider} / ${modelProvider.model}`
+                  ? `${providerLabel(modelProvider.provider)} · ${modelProvider.model}`
                   : currentProviderProduct?.label || modelForm.provider}
               </h3>
             </div>

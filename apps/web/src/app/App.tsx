@@ -19,6 +19,7 @@ import { AppLayout } from "./layout";
 import { AppWorkspaceRouter } from "./routes";
 import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
+import { providerLabel } from "../product/model-route";
 import { useProductProjects } from "../product/use-product-projects";
 import { useWorkspaceNavigation } from "../product/workspace-navigation";
 import type { HealthStatus, ModelProviderStatusResponse } from "../types";
@@ -74,7 +75,7 @@ export default function App() {
   };
   const model = modelProviderQuery.data?.model_provider || null;
   const modelReady = Boolean(model?.configured);
-  const modelLabel = model ? `${model.provider} · ${model.model}` : "";
+  const modelLabel = model ? `${providerLabel(model.provider)} · ${model.model}` : "";
   const loading = projectsQuery.isFetching || healthQuery.isFetching;
 
   const sharedProps = {

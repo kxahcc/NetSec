@@ -17,6 +17,19 @@ import { SettingsFormGrid } from "./SettingsFormGrid";
 
 type ModelRouteDraft = ModelForm | RoleModelForm;
 
+const MODEL_CATALOG_SOURCE_KEYS: Record<string, string> = {
+  operator_model_pricing: "settings.model.source.operatorModelPricing",
+  netsec_operator_override: "settings.model.source.operatorOverride",
+  litellm_model_cost: "settings.model.source.litellmModelCost",
+  static: "settings.model.source.static",
+};
+
+function modelCatalogSourceLabel(t: Translator, source: string): string {
+  const raw = String(source || "").trim();
+  const key = MODEL_CATALOG_SOURCE_KEYS[raw];
+  return key ? t(key) : t("settings.model.source.unknown");
+}
+
 export type ModelRouteProviderOption = {
   value: string;
   label: string;
@@ -231,7 +244,10 @@ export function ModelRouteFields<T extends ModelRouteDraft>({
             {selectedCatalog.supports_prompt_cache ? <span>{t("settings.model.promptCacheSupported")}</span> : null}
             {selectedCatalog.supports_reasoning ? <span>{t("settings.model.reasoningSupported")}</span> : null}
           </div>
-          <small>{selectedCatalog.pricing_source || selectedCatalog.metadata_source}</small>
+          {(() => {
+            const source = selectedCatalog.pricing_source || selectedCatalog.metadata_source;
+            return <small title={source}>{modelCatalogSourceLabel(t, source)}</small>;
+          })()}
         </div>
       ) : value.model && value.provider !== "recorded_replay" ? (
         <p className="settings-field-hint">{t("settings.model.catalogUnlisted")}</p>

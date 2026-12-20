@@ -4,6 +4,7 @@ import type { TableColumnsType } from "antd";
 import { AdvancedSection } from "../../components/product-workspace";
 import { Empty } from "../../components/ui";
 import { mcpCheckLabel } from "../../product/mcp-check-messages";
+import { providerLabel } from "../../product/model-route";
 import type { Locale } from "../../i18n";
 import type { ModelProviderCapabilityCatalog, ModelProviderCheckResponse, RoleModelProviderStatus } from "../../types";
 import { providerFamilyLabel, shortStatusLabel, type ApiProviderPreset } from "./settings-support";
@@ -26,7 +27,9 @@ export function ModelProviderCheckSummary({
     <div className="soft-result-card">
       <strong>{t("settings.model.lastCheck")}</strong>
       <Space wrap size={[8, 4]}>
-        <Typography.Text code>{modelProviderCheck.capability.provider}/{modelProviderCheck.capability.model}</Typography.Text>
+        <Typography.Text code>
+          {providerLabel(modelProviderCheck.capability.provider)} · {modelProviderCheck.capability.model}
+        </Typography.Text>
         <Tag color={modelProviderCheck.live_probe ? "processing" : "default"}>
           {modelProviderCheck.live_probe ? t("settings.model.live") : t("settings.model.static")}
         </Tag>
@@ -55,7 +58,8 @@ export function RoleProfileSummary({
   return (
     <div className="soft-result-card">
       <span>
-        {selectedRoleProfile.provider}/{selectedRoleProfile.model} · {providerFamilyLabel(selectedRoleProfile.resolved_backend, t)}
+        {providerLabel(selectedRoleProfile.provider)} · {selectedRoleProfile.model} ·{" "}
+        {providerFamilyLabel(selectedRoleProfile.resolved_backend, t)}
       </span>
       <small>
         {t("settings.roles.summaryBudget")} {selectedRoleProfile.per_run_token_budget || "-"} tokens · {t("settings.roles.toolCalls")} {selectedRoleProfile.max_tool_calls ?? "-"} ·{" "}
