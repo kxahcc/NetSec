@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
+import { ProjectResourceBindingPanel } from "../../components/project-resource-binding-panel";
 import { SkillBoardPanel } from "../../components/skill-board";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { useI18n } from "../../i18n";
@@ -85,6 +86,10 @@ export function SkillsPage() {
           return payload.skills || [];
         }}
         skillLibraryTotal={skillsQuery.data?.total_skills || 0}
+      />
+      <ProjectResourceBindingPanel
+        category="skills"
+        resourceIds={skills.map((skill) => skill.name)}
       />
     </>
   );

@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 
 import { api } from "../../api";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
+import { ProjectResourceBindingPanel } from "../../components/project-resource-binding-panel";
 import { useI18n } from "../../i18n";
 import { netsecQueryKeys } from "../../product/query-keys";
 import { formatTimestamp } from "../../product/time-format";
@@ -123,6 +124,7 @@ export function KnowledgePage() {
           },
         ]}
       />
+      <ProjectResourceBindingPanel category="knowledge_collections" />
     </>
   );
 }

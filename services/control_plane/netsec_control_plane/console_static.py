@@ -21,6 +21,7 @@ CONSOLE_ENTRY_PATHS: frozenset[str] = frozenset(
         "assets",
         "analytics",
         "reports",
+        "mcp",
         "knowledge",
         "skills",
         "settings",

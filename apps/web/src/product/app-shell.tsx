@@ -2,6 +2,7 @@ import { useAuth } from "../features/auth/auth-context";
 import {
   ApartmentOutlined,
   AppstoreOutlined,
+  ApiOutlined,
   DatabaseOutlined,
   DashboardOutlined,
   DeploymentUnitOutlined,
@@ -44,6 +45,7 @@ const WORKSPACE_ICON: Record<string, ReactNode> = {
   DeploymentUnitOutlined: <DeploymentUnitOutlined />,
   FileTextOutlined: <FileTextOutlined />,
   DatabaseOutlined: <DatabaseOutlined />,
+  ApiOutlined: <ApiOutlined />,
   ThunderboltOutlined: <ThunderboltOutlined />,
   SettingOutlined: <SettingOutlined />,
   RadarChartOutlined: <RadarChartOutlined />,

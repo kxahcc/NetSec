@@ -924,3 +924,356 @@
     margin-left: 0 !important;
   }
 }
+
+/* R4 product surfaces: project read models, harness analytics, dossier proof chains and resource bindings. */
+
+.r4-breakable {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.r4-assets-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-color: rgba(37, 99, 235, 0.14);
+  background: rgba(248, 250, 252, 0.9);
+}
+
+.r4-tab-body {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.r4-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.r4-toolbar .ant-input-search {
+  flex: 1 1 260px;
+  max-width: 480px;
+}
+
+.r4-toolbar .ant-select {
+  min-width: 190px;
+}
+
+.r4-section-note {
+  display: block;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.r4-asset-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.r4-stacked-meta {
+  display: grid;
+  gap: 0.15rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.r4-table-summary {
+  margin-bottom: 0 !important;
+}
+
+.r4-json-block {
+  max-height: 280px;
+  margin: 0.4rem 0 0;
+  padding: 0.75rem;
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.r4-coverage-matrix {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.75rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #f8fafc;
+}
+
+.r4-coverage-matrix-grid,
+.r4-binding-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.65rem;
+}
+
+.r4-coverage-matrix-card,
+.r4-binding-card,
+.r4-harness-card,
+.r4-proof-card {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.7rem 0.78rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.r4-binding-card-head,
+.r4-finding-card-head,
+.r4-proof-finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.r4-finding-list,
+.r4-delivery-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.r4-finding-card,
+.r4-delivery-card {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+  padding: 0.8rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.r4-analytics-harness,
+.r4-resource-binding-panel,
+.r4-mcp-usage-panel {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.r4-harness-status {
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.r4-harness-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.7rem;
+}
+
+.r4-harness-card {
+  background: #f8fafc;
+}
+
+.r4-harness-card-body {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.r4-anomaly-panel {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.8rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.r4-anomaly-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.5rem;
+}
+
+.r4-anomaly-card {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  font-size: 0.82rem;
+}
+
+.r4-anomaly-card.warning {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.r4-anomaly-card.danger {
+  border-color: #ef4444;
+  background: #fef2f2;
+}
+
+.r4-anomaly-card.info {
+  border-color: #60a5fa;
+  background: #eff6ff;
+}
+
+.r4-anomaly-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.r4-anomaly-card.warning .r4-anomaly-dot { color: #d97706; }
+.r4-anomaly-card.danger .r4-anomaly-dot { color: #dc2626; }
+.r4-anomaly-card.info .r4-anomaly-dot { color: #2563eb; }
+
+.r4-agent-evidence-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 0.85rem;
+  align-items: start;
+}
+
+.r4-agent-tree-panel,
+.r4-evidence-panel {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+  padding: 0.8rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.r4-panel-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.r4-agent-node-list,
+.r4-evidence-list {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.r4-agent-node,
+.r4-evidence-row {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.r4-agent-node .ant-typography-ellipsis,
+.r4-evidence-row p {
+  margin-bottom: 0 !important;
+}
+
+.r4-run-report-selector {
+  padding: 0.85rem 1rem;
+}
+
+.r4-dossier-summary,
+.r4-dossier-findings,
+.r4-proof-panel,
+.r4-delivery-panel {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.r4-finding-row {
+  cursor: pointer;
+}
+
+.r4-finding-row.selected > td {
+  background: #eff6ff !important;
+}
+
+.r4-finding-table-cell {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.r4-proof-finding-head {
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.r4-proof-chain {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.7rem;
+  align-items: start;
+}
+
+.r4-proof-column {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.r4-proof-card {
+  background: #f8fafc;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.r4-proof-card p {
+  margin-bottom: 0 !important;
+}
+
+@media (max-width: 1180px) {
+  .r4-proof-chain {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 980px) {
+  .r4-agent-evidence-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .r4-toolbar {
+    align-items: stretch;
+  }
+
+  .r4-toolbar .ant-input-search,
+  .r4-toolbar .ant-select {
+    width: 100%;
+    max-width: none;
+  }
+
+  .r4-proof-chain,
+  .r4-harness-grid,
+  .r4-binding-grid,
+  .r4-coverage-matrix-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
