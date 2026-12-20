@@ -145,6 +145,14 @@ export function runtimeV3AssessmentTemplateLabel(L: Localizer, templateId: strin
   return label === key ? L("runtimeV3.assessmentTemplate.unknown") : label;
 }
 
+export function runtimeV3StructuredFieldLabel(L: Localizer, field: string): string {
+  const normalized = String(field || "").trim();
+  if (!normalized) return L("runtimeV3.field.unknown");
+  const key = `runtimeV3.field.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.field.unknown") : label;
+}
+
 export function runtimeV3ObservationKindLabel(L: Localizer, kind: string): string {
   const normalized = String(kind || "").trim();
   if (!normalized) return L("runtimeV3.run.notAvailable");

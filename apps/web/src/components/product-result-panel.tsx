@@ -1,6 +1,9 @@
 import { Collapse, Descriptions, Space, Tag, Typography } from "antd";
 
-import { runtimeV3CapabilityLabel } from "./runtime-v3-format";
+import {
+  runtimeV3CapabilityLabel,
+  runtimeV3StructuredFieldLabel,
+} from "./runtime-v3-format";
 import { useI18n } from "../i18n";
 
 const { Text } = Typography;
@@ -26,11 +29,14 @@ const RESULT_KIND_KEYS: Record<string, string> = {
   source_graph: "r4.result.kind.sourceGraph",
 };
 
-function boundedValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "-";
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return String(value).slice(0, 400);
+function boundedValue(value: unknown, L: (key: string) => string): string {
+  if (value === null || value === undefined || value === "") return L("r3.common.notAvailable");
+  if (typeof value === "boolean") return value ? L("r3.common.yes") : L("r3.common.no");
+  if (Array.isArray(value)) {
+    if (!value.length) return L("r3.common.notAvailable");
+    return value.map((item) => boundedValue(item, L)).join("、").slice(0, 400);
   }
+  if (typeof value === "string" || typeof value === "number") return String(value).slice(0, 400);
   try {
     return JSON.stringify(value).slice(0, 400);
   } catch {
@@ -59,7 +65,11 @@ export function ProductResultPanel({ view, label: explicitLabel }: { view: Produ
         <Descriptions
           size="small"
           column={1}
-          items={entries.map(([key, value]) => ({ key, label: key, children: boundedValue(value) }))}
+          items={entries.map(([key, value]) => ({
+            key,
+            label: <span title={key}>{runtimeV3StructuredFieldLabel(L, key)}</span>,
+            children: boundedValue(value, L),
+          }))}
         />
       ) : <Text type="secondary">{L("r4.result.noStructured")}</Text>}
       {entries.length ? (
