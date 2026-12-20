@@ -11,6 +11,10 @@ import { ProductRelationPanel, RelationProvenance } from "../../components/produ
 import { ProductResultPanel } from "../../components/product-result-panel";
 import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import {
+  runtimeV3AssetTypeLabel,
+  runtimeV3CapabilityLabel,
+} from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { formatCount, formatPercent } from "../../product/number-format";
 import { observedText } from "../../product/observed-value";
@@ -28,11 +32,20 @@ import type {
 
 const { Text, Paragraph } = Typography;
 
-function localizedAssetType(L: (key: string, params?: Record<string, string | number | boolean>) => string, value: string): string {
-  const key = `r4.asset.type.${value}`;
-  const translated = L(key);
-  return translated === key ? value : translated;
-}
+const ASSET_TYPE_TONES: Record<string, string> = {
+  domain: "cyan",
+  ip: "purple",
+  cidr: "geekblue",
+  network_address: "geekblue",
+  service: "green",
+  url: "blue",
+  api_endpoint: "magenta",
+  api_channel: "magenta",
+  certificate: "gold",
+  email: "orange",
+  cve: "red",
+  hash: "default",
+};
 
 export function AssetsPage({
   currentProjectId = "",
@@ -85,6 +98,12 @@ export function AssetsPage({
   const assetRuns = useMemo(
     () => [...new Set(assets.flatMap((item) => item.run_ids))].sort(),
     [assets],
+  );
+  const runLabels = useMemo(
+    () => new Map(
+      (readModel?.runs || []).map((run) => [run.run_id, run.title || run.objective || run.run_id]),
+    ),
+    [readModel?.runs],
   );
   const filteredAssets = useMemo(
     () => assets.filter((item) => (!assetType || item.asset_type === assetType) && (!runId || item.run_ids.includes(runId))),
@@ -205,41 +224,52 @@ export function AssetsPage({
                         allowClear
                         value={assetType || undefined}
                         placeholder={L("r4.assets.filterType")}
-                        options={assetTypes.map((value) => ({ value, label: localizedAssetType(L, value) }))}
+                        options={assetTypes.map((value) => ({ value, label: runtimeV3AssetTypeLabel(L, value) }))}
                         onChange={(value) => { setAssetType(value || ""); assetPaging.reset(); }}
                       />
                       <Select
                         allowClear
                         value={runId || undefined}
                         placeholder={L("r4.assets.filterRun")}
-                        options={assetRuns.map((value) => ({ value, label: value }))}
+                        showSearch
+                        optionFilterProp="label"
+                        options={assetRuns.map((value) => ({ value, label: runLabels.get(value) || value }))}
                         onChange={(value) => { setRunId(value || ""); assetPaging.reset(); }}
                       />
                     </div>
+                    <Text type="secondary" className="r4-surface-hint">
+                      {L("r4.assets.assetCatalogHint")}
+                    </Text>
                     {filteredAssets.length ? (
                       <Table<ProductAsset>
                         rowKey="asset_key"
                         size="middle"
                         dataSource={filteredAssets}
                         pagination={assetPaging.pagination}
-                        scroll={{ x: 920 }}
+                        scroll={{ x: 1080 }}
                         columns={[
                           {
                             title: L("r4.assets.columnType"),
                             dataIndex: "asset_type",
                             width: 130,
-                            render: (value: string) => <Tag color="blue">{localizedAssetType(L, value)}</Tag>,
+                            render: (value: string) => (
+                              <Tag color={ASSET_TYPE_TONES[value] || "blue"}>{runtimeV3AssetTypeLabel(L, value)}</Tag>
+                            ),
                           },
                           {
                             title: L("r4.assets.columnValue"),
                             dataIndex: "value",
-                            render: (value: string) => <Text copyable={{ text: value }}>{observedText(value)}</Text>,
+                            render: (value: string) => (
+                              <Text strong copyable={{ text: value }}>{observedText(value)}</Text>
+                            ),
                           },
                           {
                             title: L("r4.assets.columnConfidence"),
                             dataIndex: "confidence",
                             width: 110,
-                            render: (value: number | null) => value == null ? L("r3.common.unknown") : formatPercent(value),
+                            render: (value: number | null) => value == null
+                              ? <Tag>{L("r3.common.unknown")}</Tag>
+                              : <Tag color={value >= 0.8 ? "green" : value >= 0.5 ? "blue" : "gold"}>{formatPercent(value)}</Tag>,
                           },
                           {
                             title: L("r4.assets.columnSources"),
@@ -248,8 +278,14 @@ export function AssetsPage({
                             render: (_value, record) => (
                               <Space size={[4, 4]} wrap>
                                 <Tag>{L("r4.assets.runCount", { count: formatCount(record.run_ids.length) })}</Tag>
-                                {record.capabilities.slice(0, 2).map((item) => <Tag key={item}>{item}</Tag>)}
-                                {record.capabilities.length > 2 ? <Tag>+{record.capabilities.length - 2}</Tag> : null}
+                                {record.capabilities.slice(0, 2).map((item) => (
+                                  <Tag key={item} title={item}>{runtimeV3CapabilityLabel(L, item)}</Tag>
+                                ))}
+                                {record.capabilities.length > 2 ? (
+                                  <Tag title={record.capabilities.slice(2).join(", ")}>
+                                    +{record.capabilities.length - 2}
+                                  </Tag>
+                                ) : null}
                               </Space>
                             ),
                           },
@@ -257,7 +293,9 @@ export function AssetsPage({
                             title: L("r4.assets.columnEvidence"),
                             dataIndex: "evidence_ids",
                             width: 100,
-                            render: (value: string[]) => formatCount(value.length),
+                            render: (value: string[]) => (
+                              <Tag>{L("r4.assets.evidenceCount", { count: formatCount(value.length) })}</Tag>
+                            ),
                           },
                           {
                             title: L("r4.assets.columnLastSeen"),
@@ -374,7 +412,7 @@ export function AssetsPage({
               column={1}
               bordered
               items={[
-                { key: "type", label: L("r4.assets.columnType"), children: localizedAssetType(L, selectedAsset.asset_type) },
+                { key: "type", label: L("r4.assets.columnType"), children: runtimeV3AssetTypeLabel(L, selectedAsset.asset_type) },
                 { key: "value", label: L("r4.assets.columnValue"), children: observedText(selectedAsset.value) },
                 { key: "confidence", label: L("r4.assets.columnConfidence"), children: selectedAsset.confidence == null ? L("r3.common.unknown") : formatPercent(selectedAsset.confidence) },
                 { key: "first", label: L("r4.assets.firstSeen"), children: formatTimestamp(selectedAsset.first_seen_at) },
@@ -382,11 +420,17 @@ export function AssetsPage({
                 { key: "runs", label: L("r4.assets.provenanceRunIds"), children: selectedAsset.run_ids.join(", ") || L("r3.common.notAvailable") },
                 { key: "observations", label: L("r4.assets.provenanceObservationIds"), children: selectedAsset.observation_ids.join(", ") || L("r3.common.notAvailable") },
                 { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: selectedAsset.evidence_ids.join(", ") || L("r3.common.notAvailable") },
-                { key: "capabilities", label: L("r4.assets.provenanceCapabilities"), children: selectedAsset.capabilities.join(", ") || L("r3.common.notAvailable") },
+                {
+                  key: "capabilities",
+                  label: L("r4.assets.provenanceCapabilities"),
+                  children: selectedAsset.capabilities.length
+                    ? selectedAsset.capabilities.map((item) => runtimeV3CapabilityLabel(L, item)).join("、")
+                    : L("r3.common.notAvailable"),
+                },
               ]}
             />
             <ProductResultPanel
-              label={localizedAssetType(L, selectedAsset.asset_type)}
+              label={runtimeV3AssetTypeLabel(L, selectedAsset.asset_type)}
               view={{
                 result_kind: selectedAsset.asset_type,
                 structured: selectedAsset.attributes,

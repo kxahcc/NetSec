@@ -1,9 +1,14 @@
-import { Descriptions, Empty, Table, Tabs, Tag, Typography } from "antd";
+import { Button, Descriptions, Empty, Table, Tabs, Tag, Typography } from "antd";
 import cytoscape from "cytoscape";
 import { useEffect, useMemo, useRef } from "react";
 
+import {
+  runtimeV3AssetTypeLabel,
+  runtimeV3CapabilityLabel,
+} from "./runtime-v3-format";
 import { useI18n } from "../i18n";
 import { formatCount } from "../product/number-format";
+import { observedText } from "../product/observed-value";
 import type { ProjectRelationRecord } from "../types/product-v3";
 
 const { Text } = Typography;
@@ -13,6 +18,16 @@ function relationLabel(L: (key: string) => string, relationType: string): string
   const translated = L(key);
   return translated === key ? relationType : translated;
 }
+
+const GRAPH_NODE_TYPES = [
+  { type: "domain", color: "#0891b2", shape: "ellipse" },
+  { type: "ip", color: "#7c3aed", shape: "hexagon" },
+  { type: "service", color: "#16a34a", shape: "round-rectangle" },
+  { type: "certificate", color: "#d97706", shape: "diamond" },
+  { type: "url", color: "#2563eb", shape: "round-rectangle" },
+  { type: "api_endpoint", color: "#db2777", shape: "rectangle" },
+  { type: "network_address", color: "#475569", shape: "hexagon" },
+] as const;
 
 export function ProductRelationPanel({
   relations,
@@ -27,6 +42,7 @@ export function ProductRelationPanel({
 }) {
   const { L } = useI18n();
   const graphRef = useRef<HTMLDivElement | null>(null);
+  const graphInstanceRef = useRef<cytoscape.Core | null>(null);
   const relationsByKey = useMemo(
     () => new Map(relations.map((item) => [item.relation_key, item])),
     [relations],
@@ -36,13 +52,13 @@ export function ProductRelationPanel({
     for (const relation of relations) {
       nodes.set(relation.source_asset_key, {
         id: relation.source_asset_key,
-        label: `${relation.source_type}: ${relation.source_value}`,
+        label: `${runtimeV3AssetTypeLabel(L, relation.source_type)} · ${relation.source_value}`,
         nodeType: relation.source_type,
         value: relation.source_value,
       });
       nodes.set(relation.target_asset_key, {
         id: relation.target_asset_key,
-        label: `${relation.target_type}: ${relation.target_value}`,
+        label: `${runtimeV3AssetTypeLabel(L, relation.target_type)} · ${relation.target_value}`,
         nodeType: relation.target_type,
         value: relation.target_value,
       });
@@ -79,20 +95,23 @@ export function ProductRelationPanel({
             label: "data(label)",
             "font-size": 10,
             "text-wrap": "wrap",
-            "text-max-width": "140px",
+            "text-max-width": "170px",
             "text-background-color": "#ffffff",
             "text-background-opacity": 0.9,
             "text-background-padding": "3px",
             "text-margin-y": 8,
             "text-valign": "bottom",
-            width: "28px",
-            height: "28px",
+            width: "34px",
+            height: "34px",
           },
         },
-        { selector: 'node[nodeType = "domain"]', style: { "background-color": "#13a8a8" } },
-        { selector: 'node[nodeType = "ip"]', style: { "background-color": "#722ed1" } },
-        { selector: 'node[nodeType = "service"]', style: { "background-color": "#52c41a", shape: "round-rectangle" } },
-        { selector: 'node[nodeType = "certificate"]', style: { "background-color": "#fa8c16", shape: "diamond" } },
+        { selector: 'node[nodeType = "domain"]', style: { "background-color": "#0891b2" } },
+        { selector: 'node[nodeType = "ip"]', style: { "background-color": "#7c3aed", shape: "hexagon" } },
+        { selector: 'node[nodeType = "service"]', style: { "background-color": "#16a34a", shape: "round-rectangle" } },
+        { selector: 'node[nodeType = "certificate"]', style: { "background-color": "#d97706", shape: "diamond" } },
+        { selector: 'node[nodeType = "url"]', style: { "background-color": "#2563eb", shape: "round-rectangle" } },
+        { selector: 'node[nodeType = "api_endpoint"]', style: { "background-color": "#db2777", shape: "rectangle" } },
+        { selector: 'node[nodeType = "network_address"]', style: { "background-color": "#475569", shape: "hexagon" } },
         {
           selector: "edge",
           style: {
@@ -113,14 +132,17 @@ export function ProductRelationPanel({
         { selector: ":selected", style: { "border-color": "#111827", "border-width": 3, "line-color": "#111827" } },
       ],
       layout: {
-        name: "cose",
+        name: "breadthfirst",
         animate: false,
         fit: true,
-        padding: 36,
-        nodeRepulsion: () => 9000,
-        idealEdgeLength: () => 120,
+        directed: true,
+        padding: 48,
+        spacingFactor: 1.35,
+        avoidOverlap: true,
+        nodeDimensionsIncludeLabels: true,
       },
     });
+    graphInstanceRef.current = graph;
     graph.on("tap", "edge", (event) => {
       const relation = relationsByKey.get(event.target.id());
       if (relation) onInspect(relation);
@@ -133,8 +155,15 @@ export function ProductRelationPanel({
     return () => {
       observer.disconnect();
       graph.destroy();
+      graphInstanceRef.current = null;
     };
   }, [elements, onInspect, relations.length, relationsByKey]);
+
+  const fitGraph = () => {
+    const graph = graphInstanceRef.current;
+    if (!graph) return;
+    graph.fit(undefined, 36);
+  };
 
   if (!relations.length) {
     return (
@@ -160,7 +189,29 @@ export function ProductRelationPanel({
           {
             key: "graph",
             label: L("r4.assets.graphTitle"),
-            children: <div ref={graphRef} className="r4-graph-canvas" aria-label={L("r4.assets.graphTitle")} />,
+            children: (
+              <div className="r4-graph-surface">
+                <div className="r4-graph-toolbar">
+                  <div className="r4-graph-legend" aria-label={L("r4.assets.graphLegendTitle")}>
+                    <span className="r4-graph-legend-label">{L("r4.assets.graphLegendTitle")}</span>
+                    {GRAPH_NODE_TYPES.filter((item) => relations.some((relation) => (
+                      relation.source_type === item.type || relation.target_type === item.type
+                    ))).map((item) => (
+                      <span className="r4-graph-legend-item" key={item.type}>
+                        <i style={{ background: item.color }} />
+                        {runtimeV3AssetTypeLabel(L, item.type)}
+                      </span>
+                    ))}
+                    <span className="r4-graph-legend-item">
+                      <i className="r4-graph-legend-edge" />
+                      {L("r4.assets.graphLegendEdge")}
+                    </span>
+                  </div>
+                  <Button size="small" onClick={fitGraph}>{L("r4.assets.graphReset")}</Button>
+                </div>
+                <div ref={graphRef} className="r4-graph-canvas" aria-label={L("r4.assets.graphTitle")} />
+              </div>
+            ),
           },
           {
             key: "table",
@@ -182,12 +233,22 @@ export function ProductRelationPanel({
                   {
                     title: L("r4.assets.columnSource"),
                     key: "source",
-                    render: (_value, record) => `${record.source_type}: ${record.source_value}`,
+                    render: (_value, record) => (
+                      <div className="r4-relation-endpoint">
+                        <Tag>{runtimeV3AssetTypeLabel(L, record.source_type)}</Tag>
+                        <Text>{observedText(record.source_value)}</Text>
+                      </div>
+                    ),
                   },
                   {
                     title: L("r4.assets.columnTarget"),
                     key: "target",
-                    render: (_value, record) => `${record.target_type}: ${record.target_value}`,
+                    render: (_value, record) => (
+                      <div className="r4-relation-endpoint">
+                        <Tag>{runtimeV3AssetTypeLabel(L, record.target_type)}</Tag>
+                        <Text>{observedText(record.target_value)}</Text>
+                      </div>
+                    ),
                   },
                   {
                     title: L("r4.assets.columnRuns"),
@@ -221,11 +282,25 @@ export function RelationProvenance({ relation }: { relation: ProjectRelationReco
       bordered
       items={[
         { key: "relation", label: L("r4.assets.columnRelation"), children: relationLabel(L, relation.relation_type) },
-        { key: "source", label: L("r4.assets.columnSource"), children: `${relation.source_type}: ${relation.source_value}` },
-        { key: "target", label: L("r4.assets.columnTarget"), children: `${relation.target_type}: ${relation.target_value}` },
+        {
+          key: "source",
+          label: L("r4.assets.columnSource"),
+          children: `${runtimeV3AssetTypeLabel(L, relation.source_type)} · ${relation.source_value}`,
+        },
+        {
+          key: "target",
+          label: L("r4.assets.columnTarget"),
+          children: `${runtimeV3AssetTypeLabel(L, relation.target_type)} · ${relation.target_value}`,
+        },
         { key: "runs", label: L("r4.assets.provenanceRunIds"), children: relation.run_ids.join(", ") || L("r3.common.notAvailable") },
         { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: relation.evidence_ids.join(", ") || L("r3.common.notAvailable") },
-        { key: "capabilities", label: L("r4.assets.provenanceCapabilities"), children: relation.capabilities.join(", ") || L("r3.common.notAvailable") },
+        {
+          key: "capabilities",
+          label: L("r4.assets.provenanceCapabilities"),
+          children: relation.capabilities.length
+            ? relation.capabilities.map((item) => runtimeV3CapabilityLabel(L, item)).join("、")
+            : L("r3.common.notAvailable"),
+        },
       ]}
     />
   );

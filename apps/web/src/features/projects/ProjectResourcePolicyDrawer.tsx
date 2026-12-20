@@ -2,6 +2,7 @@ import { Alert, Button, Drawer, Form, Select, Space, Tag, Typography } from "ant
 import { useEffect, useMemo } from "react";
 
 import { useI18n } from "../../i18n";
+import { projectResourceLabel } from "../../product/resource-labels";
 import type {
   ProductResourceOptions,
   ProductResourcePolicy,
@@ -136,14 +137,21 @@ export function ProjectResourcePolicyDrawer({
                       mode="multiple"
                       allowClear
                       maxTagCount="responsive"
-                      options={available.map((id) => ({ value: id, label: id }))}
+                      options={available.map((id) => ({
+                        value: id,
+                        label: projectResourceLabel(L, category, id),
+                        title: id,
+                      }))}
                       placeholder={available.length ? L("r3.projects.effectiveResources") : L("r3.projects.noResources")}
                       notFoundContent={L("r3.projects.noResources")}
                     />
                   </Form.Item>
                 ) : null}
                 {current.mode === "all_installed" ? (
-                  <Text type="secondary">{available.join(" · ") || L("r3.projects.noResources")}</Text>
+                  <Text type="secondary">
+                    {available.map((id) => projectResourceLabel(L, category, id)).join(" · ")
+                      || L("r3.projects.noResources")}
+                  </Text>
                 ) : null}
               </div>
             );

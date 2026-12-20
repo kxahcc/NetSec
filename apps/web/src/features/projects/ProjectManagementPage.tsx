@@ -22,6 +22,7 @@ import { Badge } from "../../components/ui";
 import { useI18n } from "../../i18n";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
+import { projectResourceLabel } from "../../product/resource-labels";
 import { rememberSelectedRun } from "../../product/handoff";
 import { formatCount } from "../../product/number-format";
 import { formatTimestamp } from "../../product/time-format";
@@ -360,8 +361,12 @@ export function ProjectManagementPage({
                             <div className="r3-tag-list">
                               {selection.mode === "all_installed"
                                 ? <Tag>{L("r3.projects.resourceAllInstalled")}</Tag>
-                                : selection.ids.slice(0, 6).map((id) => <Tag key={id}>{id}</Tag>)}
-                              {selection.ids.length > 6 ? <Tag>+{selection.ids.length - 6}</Tag> : null}
+                                : selection.ids.slice(0, 6).map((id) => (
+                                  <Tag key={id} title={id}>{projectResourceLabel(L, category, id)}</Tag>
+                                ))}
+                              {selection.ids.length > 6 ? (
+                                <Tag title={selection.ids.slice(6).join(", ")}>+{selection.ids.length - 6}</Tag>
+                              ) : null}
                             </div>
                           </div>
                         );

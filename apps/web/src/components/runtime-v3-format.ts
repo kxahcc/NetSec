@@ -38,6 +38,11 @@ export function runtimeV3TaskTypeLabel(L: Localizer, taskType: string): string {
   return L(`runtimeV3.taskType.${taskType || "general"}`);
 }
 
+export function runtimeV3DeliveryModeLabel(L: Localizer, mode: string | null | undefined): string {
+  const normalized = String(mode || "report").trim() || "report";
+  return L(`r3.professional.delivery.${normalized}`);
+}
+
 export function runtimeV3RoleLabel(L: Localizer, role: string): string {
   const key = `runtimeV3.role.${role || "unknown"}.label`;
   const label = L(key);
@@ -91,6 +96,30 @@ export function runtimeV3PackLabel(L: Localizer, packId: string): string {
   const key = `runtimeV3.pack.${packId}`;
   const label = L(key);
   return label === key ? packId.replace(/[-_]+/g, " ") : label;
+}
+
+export function runtimeV3AssetTypeLabel(L: Localizer, assetType: string): string {
+  const normalized = String(assetType || "").trim();
+  if (!normalized) return L("runtimeV3.run.notAvailable");
+  const key = `r4.asset.type.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.assetType.unknown") : label;
+}
+
+export function runtimeV3CapabilityLabel(L: Localizer, capabilityId: string): string {
+  const normalized = String(capabilityId || "").trim();
+  if (!normalized) return L("runtimeV3.run.notAvailable");
+  const key = `runtimeV3.capability.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.capability.unknown") : label;
+}
+
+export function runtimeV3ProviderLabel(L: Localizer, providerId: string): string {
+  const normalized = String(providerId || "").trim();
+  if (!normalized) return L("runtimeV3.run.notAvailable");
+  const key = `runtimeV3.provider.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.provider.unknown") : label;
 }
 
 export function runtimeV3ObservationKindLabel(L: Localizer, kind: string): string {

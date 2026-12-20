@@ -387,6 +387,13 @@
   width: min(260px, 100%);
 }
 
+.r4-surface-hint {
+  display: block;
+  margin: -0.25rem 0 0.75rem;
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
 .r4-surface-empty {
   display: grid;
   justify-items: center;
@@ -417,9 +424,66 @@
   min-width: 0;
 }
 
+.r4-graph-surface {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.r4-graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.85rem;
+}
+
+.r4-graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem 0.75rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.r4-graph-legend-label {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.r4-graph-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  white-space: nowrap;
+}
+
+.r4-graph-legend-item i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+}
+
+.r4-graph-legend-item i.r4-graph-legend-edge {
+  width: 20px;
+  height: 0;
+  border-radius: 0;
+  border-top: 2px solid #98a7bd;
+}
+
+.r4-relation-endpoint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 .r4-graph-canvas {
   width: 100%;
-  height: 380px;
+  height: 480px;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -576,7 +640,7 @@
   }
 
   .r4-graph-canvas {
-    height: 320px;
+    height: 360px;
   }
 
   .r4-professional-template-picker {

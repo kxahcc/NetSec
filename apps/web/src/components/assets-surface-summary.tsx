@@ -2,6 +2,7 @@ import { CheckCircleOutlined, NodeIndexOutlined } from "@ant-design/icons";
 import { Progress, Tag, Typography } from "antd";
 import { useMemo } from "react";
 
+import { runtimeV3AssetTypeLabel } from "./runtime-v3-format";
 import { useI18n } from "../i18n";
 import { formatCount, formatPercent } from "../product/number-format";
 import type {
@@ -12,12 +13,6 @@ import type {
 const { Text } = Typography;
 
 const TYPE_COLORS = ["#2563eb", "#0ea5a4", "#7c3aed", "#f59e0b", "#ef4444", "#64748b"];
-
-function localizedAssetType(L: (key: string) => string, value: string): string {
-  const key = `r4.asset.type.${value}`;
-  const label = L(key);
-  return label === key ? value : label;
-}
 
 export function AssetsSurfaceSummary({
   assets,
@@ -74,7 +69,7 @@ export function AssetsSurfaceSummary({
               {typeCounts.map(([type, count], index) => (
                 <div className="r4-asset-legend-item" key={type}>
                   <span className="r4-asset-type-dot" style={{ background: TYPE_COLORS[index % TYPE_COLORS.length] }} />
-                  <span>{localizedAssetType(L, type)}</span>
+                  <span>{runtimeV3AssetTypeLabel(L, type)}</span>
                   <strong>{formatCount(count)}</strong>
                 </div>
               ))}

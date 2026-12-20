@@ -2,6 +2,7 @@ import { Alert, Button, Empty, Tag, Typography } from "antd";
 
 import { ProductLoadingPanel } from "../../components/product-state-panel";
 import {
+  runtimeV3EnvironmentProfileLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
@@ -67,7 +68,11 @@ export function ProfessionalSessionList({
                   {String(session.metadata.agent_role || "") ? (
                     <Tag>{runtimeV3RoleLabel(L, String(session.metadata.agent_role))}</Tag>
                   ) : null}
-                  {contract?.environment_profile ? <Tag>{contract.environment_profile}</Tag> : null}
+                  {contract?.environment_profile ? (
+                    <Tag title={contract.environment_profile}>
+                      {runtimeV3EnvironmentProfileLabel(L, contract.environment_profile)}
+                    </Tag>
+                  ) : null}
                 </span>
                 <span className="r3-professional-session-meta">
                   {session.last_run_status ? (

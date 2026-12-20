@@ -875,6 +875,16 @@
   width: 100%;
 }
 
+@media (min-width: 1081px) {
+  .r3-task-list-panel,
+  .r3-professional-sessions {
+    position: sticky;
+    top: calc(var(--topbar-height) + 16px);
+    max-height: calc(100vh - var(--topbar-height) - 32px);
+    overflow-y: auto;
+  }
+}
+
 .r3-run-card {
   display: grid;
   gap: 0.32rem;

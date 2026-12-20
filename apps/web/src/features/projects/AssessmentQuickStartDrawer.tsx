@@ -4,6 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../../api";
+import {
+  runtimeV3DeliveryModeLabel,
+  runtimeV3RoleLabel,
+  runtimeV3TaskTypeLabel,
+} from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { rememberSelectedRun } from "../../product/handoff";
 import { productApi } from "../../product/product-api";
@@ -51,7 +56,7 @@ export function AssessmentQuickStartDrawer({
   const [submitting, setSubmitting] = useState<"" | "save" | "launch">("");
   const [error, setError] = useState("");
   const catalogQuery = useQuery({
-    queryKey: ["r3-project-catalog", projectId],
+    queryKey: ["runtime-v3-catalog", projectId],
     queryFn: () => api.runtimeV3Catalog(projectId) as Promise<RuntimeV3CatalogResponse>,
     enabled: open && Boolean(projectId),
   });
@@ -78,9 +83,10 @@ export function AssessmentQuickStartDrawer({
     const roles = catalogQuery.data?.roles || [];
     return roles.map((role) => ({
       value: role.profile_id,
-      label: `${role.profile_id} · ${role.role}`,
+      label: runtimeV3RoleLabel(L, role.role),
+      title: role.profile_id,
     }));
-  }, [catalogQuery.data?.roles]);
+  }, [L, catalogQuery.data?.roles]);
 
   const planOptions = useMemo(
     () => [
@@ -257,7 +263,14 @@ export function AssessmentQuickStartDrawer({
           </div>
           <div>
             <Text type="secondary">{L("r4.quickStart.delivery")}</Text>
-            <div><Tag color="blue">{template?.default_delivery_contract?.task_type || "general"}</Tag><Tag>{template?.default_delivery_contract?.verification_mode || "report"}</Tag></div>
+            <div>
+              <Tag color="blue">
+                {runtimeV3TaskTypeLabel(L, template?.default_delivery_contract?.task_type || "general")}
+              </Tag>
+              <Tag>
+                {runtimeV3DeliveryModeLabel(L, template?.default_delivery_contract?.verification_mode)}
+              </Tag>
+            </div>
           </div>
         </div>
       </div>

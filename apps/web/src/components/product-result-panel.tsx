@@ -1,5 +1,6 @@
 import { Collapse, Descriptions, Space, Tag, Typography } from "antd";
 
+import { runtimeV3CapabilityLabel } from "./runtime-v3-format";
 import { useI18n } from "../i18n";
 
 const { Text } = Typography;
@@ -48,7 +49,9 @@ export function ProductResultPanel({ view, label: explicitLabel }: { view: Produ
         <strong>{label}</strong>
         <Space wrap>
           {view.truncated ? <Tag color="gold">{L("r4.result.truncated")}</Tag> : null}
-          {(view.provenance?.capabilities || []).slice(0, 2).map((item) => <Tag key={item}>{item}</Tag>)}
+          {(view.provenance?.capabilities || []).slice(0, 2).map((item) => (
+            <Tag key={item} title={item}>{runtimeV3CapabilityLabel(L, item)}</Tag>
+          ))}
         </Space>
       </div>
       {view.summary ? <Text type="secondary">{view.summary}</Text> : null}

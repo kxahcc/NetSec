@@ -69,6 +69,16 @@ function cachePercent(run: RuntimeV3RunSummary): number {
   );
 }
 
+function hasRunModelTelemetry(run: RuntimeV3RunSummary): boolean {
+  return Boolean(
+    run.provider_identity
+    || run.model_identity
+    || Number(run.model_calls || 0) > 0
+    || Number(run.prompt_tokens || 0) > 0
+    || Number(run.completion_tokens || 0) > 0,
+  );
+}
+
 function countBy<T>(rows: T[], keyOf: (row: T) => string): Array<[string, number]> {
   const counts = new Map<string, number>();
   for (const row of rows) {
@@ -173,6 +183,9 @@ export function RuntimeV3AnalyticsPage({
   const activeRuns = runs.filter((run) => ["planned", "running", "paused"].includes(run.status)).length;
   const finalReports = runs.filter((run) => run.report_status === "final").length;
   const aggregateCache = runtimeV3CachePercent(totalPrompt, totalCached, 0);
+  const hasModelTelemetry = runs.some(hasRunModelTelemetry);
+  const hasCacheSample = totalPrompt > 0;
+  const notCollected = L("r3.agent.contextNotCollected");
 
   const evidenceMix = useMemo<BreakdownRow[]>(
     () => breakdownRows(
@@ -246,14 +259,18 @@ export function RuntimeV3AnalyticsPage({
       title: L("analytics.column.cache"),
       key: "cache",
       width: 70,
-      render: (_, run) => `${cachePercent(run)}%`,
+      render: (_, run) => Number(run.prompt_tokens || 0) > 0
+        ? `${cachePercent(run)}%`
+        : notCollected,
     },
     {
       title: L("analytics.column.cost"),
       key: "cost",
       width: 80,
       align: "right",
-      render: (_, run) => formatRuntimeV3Cost(Number(run.estimated_cost_usd || 0)),
+      render: (_, run) => Number(run.model_calls || 0) > 0
+        ? formatRuntimeV3Cost(Number(run.estimated_cost_usd || 0))
+        : notCollected,
     },
   ];
 
@@ -308,14 +325,16 @@ export function RuntimeV3AnalyticsPage({
             <p className="eyebrow">{L("analytics.efficiencyEyebrow")}</p>
             <h2>{L("analytics.efficiencyTitle")}</h2>
           </div>
-          <Text type="secondary">{L("analytics.efficiencyHint")}</Text>
+          <Text type="secondary">
+            {hasModelTelemetry ? L("analytics.efficiencyHint") : L("analytics.telemetryUnavailable")}
+          </Text>
         </div>
         <div className="runtime-v3-analytics-kpis">
-          <AnalyticsKpi label={L("analytics.metricTurns")} value={formatCount(totalTurns)} />
-          <AnalyticsKpi label={L("analytics.metricModelCalls")} value={formatCount(totalModelCalls)} />
-          <AnalyticsKpi label={L("analytics.metricTokens")} value={formatCount(totalTokens)} />
-          <AnalyticsKpi label={L("analytics.metricCache")} value={`${aggregateCache}%`} />
-          <AnalyticsKpi label={L("analytics.metricCost")} value={formatRuntimeV3Cost(totalCost)} />
+          <AnalyticsKpi label={L("analytics.metricTurns")} value={hasModelTelemetry ? formatCount(totalTurns) : notCollected} />
+          <AnalyticsKpi label={L("analytics.metricModelCalls")} value={hasModelTelemetry ? formatCount(totalModelCalls) : notCollected} />
+          <AnalyticsKpi label={L("analytics.metricTokens")} value={hasModelTelemetry ? formatCount(totalTokens) : notCollected} />
+          <AnalyticsKpi label={L("analytics.metricCache")} value={hasCacheSample ? `${aggregateCache}%` : notCollected} />
+          <AnalyticsKpi label={L("analytics.metricCost")} value={hasModelTelemetry ? formatRuntimeV3Cost(totalCost) : notCollected} />
           <AnalyticsKpi label={L("analytics.metricObservations")} value={formatCount(totalObservations)} />
           <AnalyticsKpi
             label={L("analytics.metricContractFailures")}

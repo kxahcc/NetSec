@@ -17,12 +17,18 @@ import {
   Typography,
 } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { api } from "../../api";
 import { AssessmentAdmissionBanner } from "../../components/assessment-admission-banner";
 import { ProductCoverageMatrix } from "../../components/product-coverage-matrix";
 import { ProductRunCard } from "../../components/product-run-card";
 import { ProductLoadingPanel } from "../../components/product-state-panel";
+import {
+  runtimeV3CapabilityLabel,
+  runtimeV3ProviderLabel,
+  runtimeV3RoleLabel,
+} from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { rememberSelectedRun } from "../../product/handoff";
 import { formatCount } from "../../product/number-format";
@@ -37,6 +43,7 @@ import type {
   AssessmentWorkItemView,
   ProductView,
 } from "../../types/product-v3";
+import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 import { AssessmentQuickStartDrawer } from "./AssessmentQuickStartDrawer";
 
 const { Text, Paragraph } = Typography;
@@ -94,10 +101,22 @@ export function ProjectOverviewPanel({
     queryFn: () => productApi.getProjectRelations(projectId, { limit: 1 }),
     select: (data) => data.total,
   });
+  const catalogQuery = useQuery({
+    queryKey: ["runtime-v3-catalog", projectId],
+    queryFn: () => api.runtimeV3Catalog(projectId) as Promise<RuntimeV3CatalogResponse>,
+  });
   const overview = overviewQuery.data || null;
   const templates = templatesQuery.data || [];
   const plans = overview?.active_plans || EMPTY_PLANS;
   const workItems = overview?.work_items || EMPTY_WORK_ITEMS;
+  const roleByProfileId = useMemo(
+    () => new Map((catalogQuery.data?.roles || []).map((role) => [role.profile_id, role.role])),
+    [catalogQuery.data?.roles],
+  );
+  const profileLabel = (profileId: string) => {
+    const role = roleByProfileId.get(profileId);
+    return role ? runtimeV3RoleLabel(L, role) : L("runtimeV3.profile.unknown");
+  };
 
   useEffect(() => {
     if (!overview) return;
@@ -271,10 +290,22 @@ export function ProjectOverviewPanel({
                     <Text type="secondary">{L(perspective.reason_key || "assessment.perspective.reason.missingCapability")}</Text>
                   )}
                   {perspective.missing_capabilities.length ? (
-                    <Text type="secondary">{L("r4.perspective.missingCapabilities", { value: perspective.missing_capabilities.join(", ") })}</Text>
+                    <Text type="secondary" title={perspective.missing_capabilities.join(", ")}>
+                      {L("r4.perspective.missingCapabilities", {
+                        value: perspective.missing_capabilities
+                          .map((item) => runtimeV3CapabilityLabel(L, item))
+                          .join("、"),
+                      })}
+                    </Text>
                   ) : null}
                   {perspective.missing_providers.length ? (
-                    <Text type="secondary">{L("r4.perspective.missingProviders", { value: perspective.missing_providers.join(", ") })}</Text>
+                    <Text type="secondary" title={perspective.missing_providers.join(", ")}>
+                      {L("r4.perspective.missingProviders", {
+                        value: perspective.missing_providers
+                          .map((item) => runtimeV3ProviderLabel(L, item))
+                          .join("、"),
+                      })}
+                    </Text>
                   ) : null}
                   {perspective.perspective_id === "attack_surface" && perspective.status !== "blocked" ? (
                     <Button size="small" type="link" onClick={() => onOpenWorkspace?.("assets")}>{L("r4.perspective.openSurface")}</Button>
@@ -346,7 +377,9 @@ export function ProjectOverviewPanel({
                     </div>
                     <div className="r4-work-item-meta">
                       <Tag>{L(`r4.workItem.origin.${view.item.origin}`)}</Tag>
-                      {view.item.agent_profile_id ? <Tag>{view.item.agent_profile_id}</Tag> : null}
+                      {view.item.agent_profile_id ? (
+                        <Tag title={view.item.agent_profile_id}>{profileLabel(view.item.agent_profile_id)}</Tag>
+                      ) : null}
                     </div>
                     {view.last_run ? (
                       <ProductRunCard

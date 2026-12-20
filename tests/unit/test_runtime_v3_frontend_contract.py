@@ -519,3 +519,31 @@ def test_runtime_machine_enums_have_bilingual_labels() -> None:
         assert combined.count(f'"{key}"') == 2, key
     settings = _read("features/settings/model-settings-sections.tsx")
     assert "runtimeV3ReasoningEffortLabel(t, effort)" in settings
+
+
+def test_runtime_role_catalog_has_bilingual_labels_and_descriptions() -> None:
+    config = (
+        ROOT / "configs" / "runtime-v3" / "domain-agents.yaml"
+    ).read_text(encoding="utf-8")
+    domain_roles = set(re.findall(r"^\s+role:\s+([a-z0-9_]+)\s*$", config, re.MULTILINE))
+    assert len(domain_roles) == 19
+    i18n = _read("i18n.tsx")
+    roles = domain_roles | {"main_agent", "evidence_judge", "objective_verifier"}
+    for role in sorted(roles):
+        for suffix in (".label", ".description"):
+            key = f"runtimeV3.role.{role}{suffix}"
+            assert i18n.count(f'"{key}"') == 2, key
+
+
+def test_v4_1_machine_identifiers_use_shared_bilingual_formatters() -> None:
+    labels = _read("locales/runtimeV3Kinds.ts")
+    assert labels.count('"runtimeV3.capability.recon.dns.resolve"') == 2
+    assert labels.count('"runtimeV3.provider.aws_readonly"') == 2
+    formatter = _read("components/runtime-v3-format.ts")
+    assert "export function runtimeV3CapabilityLabel(" in formatter
+    assert "export function runtimeV3ProviderLabel(" in formatter
+    assert "runtimeV3CapabilityLabel(L" in _read("features/assets/AssetsPage.tsx")
+    assert "runtimeV3ProviderLabel(L" in _read("features/projects/ProjectOverviewPanel.tsx")
+    quick_start = _read("features/projects/AssessmentQuickStartDrawer.tsx")
+    assert "runtimeV3RoleLabel(L" in quick_start
+    assert "runtimeV3DeliveryModeLabel(L" in quick_start
