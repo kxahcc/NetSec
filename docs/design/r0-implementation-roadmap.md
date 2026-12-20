@@ -323,7 +323,9 @@ R4 的能力域、页面与操作逻辑、项目级 read model/API/producer、�
 不修改 Kernel、Judge/settlement 或命令解析；设计现已确认，V4.1 实现必须同时遵守 V4.0、
 [`V4.1 模块小设计卡`](v4.1-assessment-plan-and-surface-foundation-design.md) 与
 [`Perspective Capability Readiness 审计`](../audit/v4-perspective-capability-readiness.md)，
-不得以“先看看页面”为由提前接入未就绪视角。当前状态：**设计门已确认；V4.1 尚未开始实现**。
+不得以“先看看页面”为由提前接入未就绪视角。当前状态：**设计门已确认；V4.1 已进入实现，
+完成评估计划/项目总览/资产与关系底座及多轮 Kali 真实浏览器修正，但浏览器全矩阵与最终
+clean release gate 尚未收口，保持 PARTIAL；V4.2–V4.7 尚未开始**。
 V4.0 同时冻结主生态位：Agent 对话与专业模式保持两个主执行入口；AssessmentPlan、预置方案、
 WorkItem、TriggerRule 是项目业务层支撑，不增加第三个执行模式或顶级入口。
 实现原则同步冻结：模型拥有探索、假设、工具与委派选择；平台拥有 scope/权限/证据/coverage/Judge/
