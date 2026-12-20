@@ -8,7 +8,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     // Rolldown groups are currently preloaded as a union even when a group is
-    // referenced only from a lazy route (AgentCockpit's @ant-design/x chunk was
+    // referenced only from a lazy route (the Agent workspace @ant-design/x chunk was
     // fetched by every page).  Native ESM imports still load the true static
     // dependency graph; disabling the eager union avoids paying for route-only
     // chunks before the user opens that route.
