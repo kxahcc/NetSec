@@ -2707,9 +2707,10 @@ def test_query_rewrite_preserves_original_and_filters_new_target_identifiers() -
     assert rewritten.rewrite_confidence == pytest.approx(0.91)
 
 
-def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence() -> None:
-    import time
-
+def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from netsec_knowledge_service import refresh as refresh_module
     from netsec_knowledge_service.refresh import (
         KnowledgeMaintenanceDaemon,
         KnowledgeRefreshSummary,
@@ -2738,13 +2739,29 @@ def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence() -> None:
             self.calls.append("scan")
             return KnowledgeRefreshSummary()
 
+    class _Wake:
+        def __init__(self) -> None:
+            self.waits = 0
+
+        def wait(self, timeout: float) -> bool:
+            assert timeout == 5.0
+            self.waits += 1
+            return False
+
+        def clear(self) -> None:
+            return None
+
+    class _Stop:
+        def is_set(self) -> bool:
+            return wake.waits >= 2
+
     service = _Service()
+    wake = _Wake()
+    monkeypatch.setattr(refresh_module.time, "monotonic", lambda: 10.0)
     daemon = KnowledgeMaintenanceDaemon(service, interval_seconds=5.0)  # type: ignore[arg-type]
-    daemon.start()
-    deadline = time.time() + 12.0
-    while service.ingestion.recovery_count < 2 and time.time() < deadline:
-        time.sleep(0.1)
-    daemon.stop()
+    daemon._wake = wake  # type: ignore[assignment]
+    daemon._stop = _Stop()  # type: ignore[assignment]
+    daemon._run()
     assert service.ingestion.recovery_count >= 2
     assert service.calls.index("recover") < service.calls.index("refresh")
 
