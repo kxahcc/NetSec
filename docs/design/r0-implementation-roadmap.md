@@ -319,6 +319,9 @@ R4 的能力域、页面与操作逻辑、项目级 read model/API/producer、�
 主体实现。当前状态：**设计已提交，待用户确认**。
 V4.0 同时冻结主生态位：Agent 对话与专业模式保持两个主执行入口；AssessmentPlan、预置方案、
 WorkItem、TriggerRule 是项目业务层支撑，不增加第三个执行模式或顶级入口。
+实现原则同步冻结：模型拥有探索、假设、工具与委派选择；平台拥有 scope/权限/证据/coverage/Judge/
+终态/恢复等确定性边界；Coverage Blueprint 是 rubric、Template/TriggerRule 禁止固定步骤序列，
+任何按领域硬编码下一步工具的实现都按 workflow 回退处理。
 
 #### V4.1–V4.7 — R4 主体任务
 
