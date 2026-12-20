@@ -15,8 +15,9 @@ R3.6 的历史收口提交为 `a60e7f6f8768c256b4533c574154376f1c881c8b`；R3.5 
 
 V4.0 正式开工前的前置债务收口补记见下：`2feea6aef` 的提前 R4 页面接入由 `ea7cd8ef4`
 回退；`b6257ab4c` 与 `1649674a4` 完成设置 readback/MCP callable 修复及剩余前端旧语义、
-旧路由、无消费者语料清理；`74e6bb52e` 提交 V4.0 总体设计门。R4.0–R4.2 的运行时与产品
-基础保持 VERIFIED，V4.1–V4.7 主体实现等待 V4.0 设计确认。
+旧路由、无消费者语料清理；`74e6bb52e` 提交 V4.0 总体设计门；`a8cf47762` 修复 Kali 回读
+发现的 `/system/status` 数据库模式误报并完成最终干净门禁。R4.0–R4.2 的运行时与产品基础
+保持 VERIFIED，V4.1–V4.7 主体实现等待 V4.0 设计确认。
 
 ## 阶段路线归属
 
@@ -57,12 +58,18 @@ V4.1–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本�
 提交 `b6257ab4c` 修复并验证：
 
 - `runtime_config_view.py` 使用真实 Knowledge SQLite engine 计算数据库状态，`/runtime-config`
-  的 `active.database.connected=true`、`persistent=true` 与 `/system/status` 一致；
+  的 `active.database.mode=sqlite`、`connected=true`、`persistent=true`；
 - `runtime_v3_tool_inventory.py` 不再把 MCP server 与 tool schema 双计到
   `external_mcp_callable`，callable 不大于 total；
 - 删除 `settings-action-codes.ts`、无消费者旧 settings action/readiness/cockpit/governance/
   preflight 文案以及 `/system/status` 的 `worker_pool_role: "retired"`；
 - 定向回归见 `tests/unit/test_runtime_v3_settings_readback.py`。
+
+提交 `a8cf47762` 修复首次 Kali 回读发现的剩余状态偏差：`route_platform_status.py` 不再用
+“database_url 是否非空”猜测 PostgreSQL，而是复用 `database_runtime_status()` 并传入真实
+Knowledge engine；`/system/status` 现返回 `database_mode=sqlite`、`database_configured=true`、
+`database_connected=true`，与 `/runtime-config` 一致。`test_runtime_v3_settings_readback.py`
+锁定该 readback。
 
 ### 2. 剩余前端旧语义、旧入口与语料债务
 
@@ -94,12 +101,25 @@ V4.1–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本�
 提交 `74e6bb52e` 新增
 `docs/design/v4.0-r4-product-capability-experience-design.md`，冻结 R4 主体开始前的产品能力域、
 展示面、数据/producer、图、配置归属、缓存与缺测语义、i18n、状态矩阵和 V4.1–V4.7 验收条件。
-该提交的完整 release gate 结果：
+`74e6bb52e` 的完整 release gate 与 `a8cf47762` 最终收口 gate 均通过；最终干净提交证据为：
 
-- `commit=74e6bb52ee17e0b3bf011494823cf23a58e4f37a`、`dirty=false`、`passed=true`、`failures=[]`；
+- `commit=a8cf477624764f480a56417d2c7e047b14e59c1d`、`dirty=false`、`passed=true`、`failures=[]`；
 - unit：1120 passed / 2 skipped；guard：42 passed；
 - Runtime V3 R1 gate：306 passed；golden/fault：19/19；
 - 前端 typecheck 与完整 build（含 i18n/runtime labels/bundle budget）通过。
+
+Kali `/home/kali/netsec` 已快进至 `a8cf477624` 并重启生产控制面；实际回读：
+
+- `/health`：`status=ok`、`build_revision=a8cf477624`、仓库 `dirty=false`；
+- `/system/status`：`database_mode=sqlite`、`database_configured=true`、`database_connected=true`，
+  无 `worker_pool_role`；`/runtime-config`：SQLite connected/persistent，retrieval=`bm25`，
+  graph expansion=true，semantic/reranker=false；
+- `/model-provider`：`deepseek_official / deepseek-flash`、LiteLLM 后端、22 个 V3 角色；默认未使用
+  `pro`；
+- `/tool-inventory`：`external_mcp_total=117`、`external_mcp_callable=117`、`missing_count=0`；
+- `/app/` HTTP 200；Playwright/Edge 真实页面烟测通过设置页（显示 SQLite、22 个角色、旧设置文案
+  不存在）、Agent 对话与报告页（中文空态、无裸 `Verdict/Claim/Evidence/Artifact`、console error=0）。
+  截图保存在本机 `output/playwright/r3.5-pre-v4.0-{agent,settings,reports}.png`。
 
 本次没有启动真实外部模型 live run；V4.1–V4.7 仍为 `PARTIAL`，等待 V4.0 用户确认和逐任务
 模块小设计卡后才开始编码。

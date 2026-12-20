@@ -96,9 +96,11 @@ producer、合同与 deterministic 测试，但产品页面、readback、全局�
 
 - **提前 R4 页面接入已撤回**：`2feea6aef` 在 V4.0 之前提前接入 Assets/Analytics/Reports/MCP
   页面与资源目录；该实现已由 `ea7cd8ef4` 完整回退，不再作为 V4.1–V4.4 的进度或验收证据。
-- **V4.5-01/02/03 已解决**：`b6257ab4c` 修复 SQLite 配置 readback、MCP callable 双计、
-  旧 settings action/readiness/cockpit/governance/preflight 映射与 `/system/status` 的
-  `worker_pool_role` 字段；新增 `test_runtime_v3_settings_readback.py` 回归。
+- **V4.5-01/02/03 已解决**：`b6257ab4c` 修复 `/runtime-config` SQLite readback、MCP callable
+  双计、旧 settings action/readiness/cockpit/governance/preflight 映射与 `/system/status` 的
+  `worker_pool_role` 字段；`a8cf47762` 修复 Kali 实测发现的 `/system/status` `database_mode`
+  误报（现复用统一 `database_runtime_status()` 并传入真实 Knowledge engine），新增
+  `test_runtime_v3_settings_readback.py` 回归。
 - **R3.5 剩余前端旧语义已清零**：`1649674a4` 删除无消费者 `asmDepth.ts`/`reviewLabels.ts`，
   将 `generated.ts` 从 3,232 个 key 收敛到 304 个仍被引用的 key，增加未使用生成 key 与旧 V2
   产品文案机械门；补齐 observation kind/status 与 artifact media type 双语映射；清退旧
@@ -107,9 +109,17 @@ producer、合同与 deterministic 测试，但产品页面、readback、全局�
   `docs/design/v4.0-r4-product-capability-experience-design.md`，覆盖 R4 能力域、页面与操作
   逻辑、项目级 read model/API/producer、真实关系图、缓存/缺测语义、配置归属、i18n、状态矩阵
   与 V4.1–V4.7 退出条件。当前状态为待用户确认，确认前不得开始 V4.1 主体页面实现。
-- **干净全量门禁通过**：提交 `74e6bb52ee17e0b3bf011494823cf23a58e4f37a` 上执行完整
-  release gate，`dirty=false`、`passed=true`、`failures=[]`；unit 1120 passed / 2 skipped、
-  guard 42、Runtime V3 R1 gate 306、golden/fault 19/19、前端 typecheck 与 build 通过。
+- **干净全量门禁通过**：`74e6bb52e` 上的首次干净门禁与 `a8cf477624764f480a56417d2c7e047b14e59c1d`
+  上的最终收口 gate 均通过；最终 `dirty=false`、`passed=true`、`failures=[]`；unit 1120
+  passed / 2 skipped、guard 42、Runtime V3 R1 gate 306、golden/fault 19/19、前端 typecheck 与
+  build 通过。
+- **Kali 与浏览器回读通过**：Kali 已更新到 `a8cf477624`；`/health`、`/system/status`、
+  `/runtime-config` 均为 SQLite connected，retrieval=`bm25` + SQL graph，semantic/reranker=false；
+  `/model-provider` 为 `deepseek_official / deepseek-flash` + LiteLLM，22 个 V3 角色；
+  `/tool-inventory` 外部 MCP `117/117`、missing 0；`/app/` HTTP 200。Playwright/Edge 真实页面
+  烟测显示设置页正确显示 SQLite 与 22 个角色、无旧 Worker 文案，报告页为中文空态、无裸
+  `Verdict/Claim/Evidence/Artifact`，console error=0；截图见
+  `output/playwright/r3.5-pre-v4.0-{agent,settings,reports}.png`。
 - **状态不夸大**：R4.0–R4.2 基础保持 VERIFIED；V4.1–V4.7 仍是 PARTIAL，V4.1–V4.4 的
   项目读模型接线尚未正式开始，V4.6/V4.7 领域深度缺口仍按 28 号矩阵执行。真实外部模型 live
   acceptance 仍未执行，仍属 R5/T5。

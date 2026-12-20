@@ -6,7 +6,7 @@
 R3 已完成并经 R293 收口（实现提交 `fdab6d765`，clean gate 提交 `356f04948`）。
 R3.5、R3.6、R4.0–R4.2 已作为正式插入收口阶段纳入本路线并标记 VERIFIED（见 §2.1 与
 `docs/audit/runtime-v3-closure-ledger.md`）。R3.5–R4.2 的剩余前端旧语义、旧路由与设置
-readback 债务已在 `V4.0` 之前清零（提交 `b6257ab4c`、`1649674a4`）；`2feea6aef` 的提前
+readback 债务已在 `V4.0` 之前清零（提交 `b6257ab4c`、`1649674a4`、`a8cf47762`）；`2feea6aef` 的提前
 R4 页面接入已由 `ea7cd8ef4` 回退。R4 主体任务仍保留原编号 V4.1–V4.7，并在开工前增加
 [`V4.0 总体设计门`](v4.0-r4-product-capability-experience-design.md)（设计提交 `74e6bb52e`，
 待用户确认）。V4.1–V4.7 当前均为 PARTIAL，详见
@@ -346,13 +346,17 @@ V4.1–V4.7 已逐项对账，当前状态统一为 `PARTIAL`，均未达到 `VE
 
 - `2feea6aef` 曾在 V4.0 之前提前接入 Assets/Analytics/Reports/MCP 的 R4 页面与资源目录；
   该实现缺少总体设计和缺测语义，已由 `ea7cd8ef4` 回退，不得作为 V4.1–V4.4 的完成证据。
-- `b6257ab4c` 修复 SQLite 配置 readback、MCP callable 重复计数、移除旧 settings action 映射与
-  `/system/status` 的旧 worker-pool 字段；`1649674a4` 清退剩余旧工作区别名/路由重定向、
+- `b6257ab4c` 修复 SQLite `/runtime-config` readback、MCP callable 重复计数、移除旧 settings
+  action 映射与 `/system/status` 的旧 worker-pool 字段；`a8cf47762` 修复 Kali 实测发现的
+  `/system/status` `database_mode` 误报，改为复用统一数据库运行时状态并传入真实 Knowledge
+  engine；`1649674a4` 清退剩余旧工作区别名/路由重定向、
   旧 locale 文件与无消费者生成文案，补齐观察类型/媒体类型双语映射、旧中文标签并加机械
   防回归检查。`skills/` 未改动。
-- `74e6bb52e` 新增 V4.0 总体设计门文档。在干净提交 `74e6bb52e` 上执行完整 release gate：
-  `passed=true`、`dirty=false`、`failures=[]`；unit 1120 passed / 2 skipped、guard 42、
-  Runtime V3 R1 gate 306、golden/fault 19/19、前端 typecheck 与 build 通过。
+- `74e6bb52e` 新增 V4.0 总体设计门文档；`a8cf47762` 完成最终状态修复。在干净提交
+  `a8cf47762` 上执行完整 release gate：`passed=true`、`dirty=false`、`failures=[]`；unit 1120
+  passed / 2 skipped、guard 42、Runtime V3 R1 gate 306、golden/fault 19/19、前端 typecheck 与
+  build 通过。Kali 已同步并实测 `/system/status` 与 `/runtime-config` 均为 SQLite connected，
+  `/tool-inventory` 为 `117/117`，`/app/` HTTP 200，设置页与报告页真实浏览器烟测通过。
 - R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1–V4.7 仍全部为 PARTIAL，正式实现等待
   V4.0 确认及其逐任务模块小设计卡。
 
