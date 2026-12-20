@@ -347,6 +347,7 @@ def install_runtime_v3_product_surface(
             service.admission_service.ensure_can_start(
                 project_id=project_id,
                 work_session_id=work_session_id,
+                environment_profile=environment_profile,
             )
             if continuity_mode == "sustained":
                 operation = manager.start_sustained(
@@ -476,6 +477,7 @@ def install_runtime_v3_product_surface(
         model_catalog_provider=manager.catalog,
         inventory_provider=installed_inventory,
         project_material_service=project_material_service,
+        workspace_directory=active_settings.runtime_v3_workspace_directory,
     )
     service_holder["service"] = product_service
     product_service.attach_start_run(start_runtime_v3_run)

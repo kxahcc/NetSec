@@ -320,12 +320,14 @@ def register_runtime_v3_assessment_routes(
         project_id: str,
         http_request: Request,
         work_session_id: str = Query(default="", max_length=200),
+        environment_profile: str = Query(default="", max_length=160),
     ) -> AdmissionPolicyView:
         project_authorizer(http_request, project_id)
         return _call(
             service.admission,
             project_id,
             work_session_id=work_session_id,
+            environment_profile=environment_profile,
         )
 
     @router.get(

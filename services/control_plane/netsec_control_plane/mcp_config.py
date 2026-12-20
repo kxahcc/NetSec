@@ -263,6 +263,15 @@ class LocalMCPConnectorConfigStore:
             if resolved_config_path.is_absolute()
             else repo_root / resolved_config_path
         )
+        self._document_cache_key: tuple[str, int, int] | None = None
+        self._document_cache: (
+            tuple[
+                MCPConnectorConfigDocument,
+                Literal["runtime_config", "runtime_defaults"],
+                tuple[str, ...],
+            ]
+            | None
+        ) = None
 
     def catalog_path(self) -> str:
         return str(self.config_path if self.config_path.exists() else self.defaults_path)
@@ -285,7 +294,14 @@ class LocalMCPConnectorConfigStore:
 
     def response(self) -> MCPConnectorConfigResponse:
         document, source, warnings = self.get_document_with_source()
-        statuses = tuple(self._status_for(connector, source=source) for connector in document.connectors)
+        statuses = tuple(
+            self._status_for(
+                connector,
+                source=source,
+                tool_schemas=document.tool_schemas,
+            )
+            for connector in document.connectors
+        )
         tool_statuses = tuple(
             self._tool_status_for(tool_schema, connectors=statuses, source=source)
             for tool_schema in document.tool_schemas
@@ -415,11 +431,29 @@ class LocalMCPConnectorConfigStore:
     def get_document_with_source(
         self,
     ) -> tuple[MCPConnectorConfigDocument, Literal["runtime_config", "runtime_defaults", "generated_default"], tuple[str, ...]]:
-        warnings: list[str] = []
         if self.config_path.exists():
-            return self._read_document(self.config_path, source="runtime_config", warnings=warnings), "runtime_config", tuple(warnings)
-        if self.defaults_path.exists():
-            return self._read_document(self.defaults_path, source="runtime_defaults", warnings=warnings), "runtime_defaults", tuple(warnings)
+            path = self.config_path
+            source: Literal["runtime_config", "runtime_defaults"] = "runtime_config"
+        elif self.defaults_path.exists():
+            path = self.defaults_path
+            source = "runtime_defaults"
+        else:
+            return MCPConnectorConfigDocument(), "generated_default", ("No external MCP connector config file exists yet.",)
+        try:
+            stat = path.stat()
+            cache_key = (str(path), stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            cache_key = None
+        if cache_key is not None and self._document_cache_key == cache_key and self._document_cache is not None:
+            document, cached_source, warnings = self._document_cache
+            return document, cached_source, warnings
+        warnings: list[str] = []
+        document = self._read_document(path, source=source, warnings=warnings)
+        cached = (document, source, tuple(warnings))
+        if cache_key is not None:
+            self._document_cache_key = cache_key
+            self._document_cache = cached
+        return cached
         return MCPConnectorConfigDocument(), "generated_default", ("No external MCP connector config file exists yet.",)
 
     def _read_document(
@@ -550,6 +584,7 @@ class LocalMCPConnectorConfigStore:
         connector: MCPConnectorDocument,
         *,
         source: Literal["runtime_config", "runtime_defaults", "generated_default"],
+        tool_schemas: tuple[MCPToolSchemaDocument, ...] = (),
     ) -> MCPConnectorStatus:
         checks = _validate_connector(connector)
         blocked = any(check.status == "blocked" for check in checks)
@@ -568,10 +603,18 @@ class LocalMCPConnectorConfigStore:
             source=source,
             checks=checks,
             credentials=tuple(dict(row) for row in connector_credential_rows(connector.server_id)),
-            services=self._service_rows_for(connector.server_id),
+            services=self._service_rows_for(
+                connector.server_id,
+                tool_schemas=tool_schemas,
+            ),
         )
 
-    def _service_rows_for(self, server_id: str) -> tuple[dict[str, object], ...]:
+    def _service_rows_for(
+        self,
+        server_id: str,
+        *,
+        tool_schemas: tuple[MCPToolSchemaDocument, ...] = (),
+    ) -> tuple[dict[str, object], ...]:
         """Aggregate this connector's tools into the services they depend on.
 
         Both kinds of dependency are listed.  A keyed service (Shodan, GitHub,
@@ -584,7 +627,11 @@ class LocalMCPConnectorConfigStore:
 
         from .credential_providers import PROVIDERS, tool_credential_verdict
 
-        schemas = [schema for schema in self.get_document_with_source()[0].tool_schemas if schema.server_id == server_id]
+        schemas = [
+            schema
+            for schema in tool_schemas
+            if schema.server_id == server_id
+        ]
         present = set(configured_secret_names())
         aggregated: dict[str, dict[str, object]] = {}
         for schema in schemas:

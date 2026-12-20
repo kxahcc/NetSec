@@ -158,10 +158,13 @@ def test_overview_templates_and_admission_are_honest_project_projections(
     admission = client.get("/runtime-v3/projects/proj-v41-api/admission")
     assert admission.status_code == 200, admission.text
     assert admission.json()["limits"] == {
-        "max_active_runs_global": 4,
-        "max_active_runs_per_project": 2,
+        "max_active_runs_global": 0,
+        "max_active_runs_per_project": 0,
         "max_active_runs_per_session": 1,
     }
+    assert admission.json()["resource_mode"] in {"resource_aware", "unavailable"}
+    assert admission.json()["resources"]["source"]
+    assert admission.json()["next_run_budget"]["memory_mb"] > 0
     assert admission.json()["active_global"] >= 0
 
     relations = client.get("/runtime-v3/projects/proj-v41-api/relations")

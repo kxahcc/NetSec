@@ -19,6 +19,7 @@ export interface RuntimeV3RunSummary {
   scope_targets?: string[];
   resource_scope_targets?: string[];
   capability_packs?: string[];
+  environment_profile?: string;
   environment_id?: string;
   environment_kind?: string;
   adapter_id?: string;

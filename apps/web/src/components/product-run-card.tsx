@@ -37,7 +37,9 @@ export function ProductRunCard({
     ? L("r3.tasks.sourceAgentChat")
     : run.source_kind === "professional_task"
       ? L("r3.tasks.sourceProfessional")
-      : run.source_kind;
+      : run.source_kind
+        ? L("r3.tasks.unknownSource")
+        : "";
   const preset = run.preset_id
     ? translatedOr(L, `r3.professional.preset.${run.preset_id}`, run.preset_id)
     : "";
@@ -53,8 +55,8 @@ export function ProductRunCard({
       <span className="r3-run-card-top">
         <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(run.status))}>{runtimeV3StatusLabel(L, run.status)}</Tag>
         <Tag>{runtimeV3TaskTypeLabel(L, run.task_type)}</Tag>
-        {run.plan_id ? <Tag>{L("r4.plan.label")} · {run.plan_id}</Tag> : null}
-        {run.work_item_id ? <Tag>{L("r4.workItem.label")} · {run.work_item_id}</Tag> : null}
+        {run.plan_id ? <Tag title={run.plan_id}>{L("r4.plan.label")}</Tag> : null}
+        {run.work_item_id ? <Tag color="cyan" title={run.work_item_id}>{L("r4.workItem.label")}</Tag> : null}
         {run.continuity_mode === "sustained" ? <Tag color="purple">{L("r3.professional.continuity.sustained")}</Tag> : null}
         {selected ? <Text strong className="r3-run-card-selected">{L("r3.projects.selected")}</Text> : null}
       </span>

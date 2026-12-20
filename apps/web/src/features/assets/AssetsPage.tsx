@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { AssessmentAdmissionBanner } from "../../components/assessment-admission-banner";
+import { AssetsSurfaceSummary } from "../../components/assets-surface-summary";
 import { ProductCoverageMatrix } from "../../components/product-coverage-matrix";
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { ProductRelationPanel, RelationProvenance } from "../../components/product-relation-panel";
@@ -184,6 +185,13 @@ export function AssetsPage({
         </section>
       ) : (
         <section className="panel span-12 r4-surface-panel">
+          <AssetsSurfaceSummary
+            assets={assets}
+            dimensions={attackPerspective?.dimensions || []}
+            findingCount={findings.length}
+            relationCount={relationProjection?.total || 0}
+            unclassifiedCount={readModel?.unclassified_observation_count || 0}
+          />
           <Tabs
             destroyOnHidden
             items={[
@@ -239,7 +247,7 @@ export function AssetsPage({
                             width: 220,
                             render: (_value, record) => (
                               <Space size={[4, 4]} wrap>
-                                <Tag>{formatCount(record.run_ids.length)} Runs</Tag>
+                                <Tag>{L("r4.assets.runCount", { count: formatCount(record.run_ids.length) })}</Tag>
                                 {record.capabilities.slice(0, 2).map((item) => <Tag key={item}>{item}</Tag>)}
                                 {record.capabilities.length > 2 ? <Tag>+{record.capabilities.length - 2}</Tag> : null}
                               </Space>

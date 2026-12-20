@@ -4,7 +4,10 @@ import { InputNumber } from "antd";
 import { useMemo, useState } from "react";
 
 import { Badge, Panel } from "../../components/ui";
-import { runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
+import {
+  runtimeV3ReasoningEffortLabel,
+  runtimeV3TaskTypeLabel,
+} from "../../components/runtime-v3-format";
 import { ModelRouteFields, applyProviderSelection, productProviderOptions } from "./model-route-fields";
 import { PRODUCT_PROVIDER_PRESETS, providerFamilyLabel, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
 import { ModelProviderCheckSummary, RoleProfileSummary, getBackendOptions, getProviderPresetMap } from "./settings-detail-panels";
@@ -379,7 +382,7 @@ export function RoleModelSettings({
                   allowClear
                   value={roleModelForm.reasoningEffort || undefined}
                   onChange={(reasoningEffort) => setRoleModelForm({ ...roleModelForm, reasoningEffort: String(reasoningEffort || "") })}
-                  options={reasoningEfforts.map((effort) => ({ value: effort, label: effort }))}
+                  options={reasoningEfforts.map((effort) => ({ value: effort, label: runtimeV3ReasoningEffortLabel(t, effort) }))}
                 />
               </Form.Item>
             </SettingsFormGrid>

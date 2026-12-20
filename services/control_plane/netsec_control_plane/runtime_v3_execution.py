@@ -82,6 +82,7 @@ from .runtime_v3_api_models import (
     RuntimeV3CatalogRole,
     RuntimeV3RunRequest,
 )
+from .runtime_v3_host_resources import run_resource_budget
 from .runtime_v3_bundle import (
     RuntimeV3ExecutionBundle,
     authorize_adapter_scope as _authorize_adapter_scope,
@@ -1504,6 +1505,9 @@ class RuntimeV3RunManager:
                     "model_bindings": model_bindings,
                     "environment": environment.model_dump(mode="json"),
                     "environment_profile": request.environment_profile,
+                    "resource_reservation": run_resource_budget(
+                        environment
+                    ).as_dict(),
                 },
             }
         )

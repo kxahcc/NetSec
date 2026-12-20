@@ -7,6 +7,7 @@ import { productApi } from "../product/product-api";
 import { productQueryKeys } from "../product/product-query-keys";
 import type { RunAgentTree } from "../types/product-v3";
 import {
+  runtimeV3ReasoningEffortLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
@@ -83,7 +84,7 @@ export function ProductAgentTree({ runId }: { runId: string }) {
               {node.task_type ? <span>{runtimeV3TaskTypeLabel(L, node.task_type)}</span> : null}
               {node.max_steps > 0 ? <span>{L("r3.tasks.agent.maxSteps")}: {node.max_steps}</span> : null}
               {node.continuity_mode ? <span>{translatedOr(L, `r3.professional.continuity.${node.continuity_mode}`, node.continuity_mode)}</span> : null}
-              {node.reasoning_effort ? <span>{L("r3.tasks.agent.reasoningEffort")}: {node.reasoning_effort}</span> : null}
+              {node.reasoning_effort ? <span>{L("r3.tasks.agent.reasoningEffort")}: {runtimeV3ReasoningEffortLabel(L, node.reasoning_effort)}</span> : null}
             </div>
             {node.result_summary ? (
               <div className="r3-agent-node-result">

@@ -53,6 +53,10 @@ profiles:
       - assessment-planning
     available_providers: [internal_service, native_process, python_runtime]
     limits:
+      resource_reservation:
+        cpu_cores: 0.5
+        memory_mb: 512
+        workspace_mb: 2048
       # The operator owns the local Kali VM and declares the authorized project scope.
       # Scoped side effects therefore run without stalling for per-action UI
       # approval; untrusted deployments must use container/platform isolation.
@@ -109,6 +113,10 @@ profiles:
       - assessment-planning
     available_providers: [internal_service, container_process, python_runtime]
     limits:
+      resource_reservation:
+        cpu_cores: 0.5
+        memory_mb: 512
+        workspace_mb: 1024
       container:
         # ``current`` means the agent process itself is already the isolated
         # submission container. Use ``docker`` only when the control plane
@@ -129,6 +137,10 @@ profiles:
     allowed_packs: [web-api, crypto, mcp, assessment-planning]
     available_providers: [internal_service, platform_api, remote_mcp, quickjs_runtime]
     limits:
+      resource_reservation:
+        cpu_cores: 0.25
+        memory_mb: 256
+        workspace_mb: 256
       approval_policy: auto
   mcp-only:
     kind: remote_mcp
@@ -142,5 +154,9 @@ profiles:
     allowed_packs: [mcp, assessment-planning]
     available_providers: [internal_service, remote_mcp]
     limits:
+      resource_reservation:
+        cpu_cores: 0.1
+        memory_mb: 128
+        workspace_mb: 128
       approval_policy: auto
 

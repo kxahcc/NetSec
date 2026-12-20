@@ -76,6 +76,9 @@ def test_runtime_defaults_have_one_source_for_paths_context_and_memory() -> None
     assert defaults.context.summary_chars == 800
     assert defaults.context.output_excerpt_chars == 600
     assert defaults.context.memory_record_limit == 8
+    assert defaults.admission.max_active_runs_global == 0
+    assert defaults.admission.max_active_runs_per_project == 0
+    assert defaults.admission.max_active_runs_per_session == 1
 
 
 def test_explicit_environment_configuration_changes_environment_not_core_code(

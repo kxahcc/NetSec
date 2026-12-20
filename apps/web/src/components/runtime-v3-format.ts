@@ -54,6 +54,39 @@ export function runtimeV3EnvironmentKindLabel(L: Localizer, kind: string): strin
   return L(`runtimeV3.environmentKind.${kind || "unknown"}`);
 }
 
+export function runtimeV3EnvironmentProfileLabel(
+  L: Localizer,
+  profile: string,
+): string {
+  const raw = String(profile || "").trim();
+  if (!raw) return L("runtimeV3.run.notAvailable");
+  const key = `runtimeV3.environmentProfile.${raw}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.environmentProfile.unknown", { profile: raw }) : label;
+}
+
+export function runtimeV3ReasoningEffortLabel(
+  L: Localizer,
+  effort: string | null | undefined,
+): string {
+  const raw = String(effort || "").trim().toLowerCase();
+  if (!raw) return L("runtimeV3.run.notAvailable");
+  const key = `runtimeV3.reasoningEffort.${raw}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.reasoningEffort.unknown", { value: raw }) : label;
+}
+
+export function runtimeV3TerminalReasonLabel(
+  L: Localizer,
+  reason: string | null | undefined,
+): string {
+  const token = String(reason || "").trim().toLowerCase().replace(/[.\s-]+/g, "_");
+  if (!token) return L("runtimeV3.run.notAvailable");
+  const key = `runtimeV3.terminal.${token}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.terminal.unknown", { value: token }) : label;
+}
+
 export function runtimeV3PackLabel(L: Localizer, packId: string): string {
   const key = `runtimeV3.pack.${packId}`;
   const label = L(key);

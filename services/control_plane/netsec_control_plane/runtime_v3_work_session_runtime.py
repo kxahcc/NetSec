@@ -155,6 +155,7 @@ class RuntimeV3WorkSessionRuntimeMixin:
             admission.ensure_can_start(
                 project_id=project_id,
                 work_session_id=work_session_id,
+                environment_profile=request.environment_profile or (contract.environment_profile if contract is not None else ""),
             )
         launched = self._start_run(
             project_id=project_id,

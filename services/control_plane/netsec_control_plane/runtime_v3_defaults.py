@@ -27,8 +27,8 @@ class RuntimeV3ContextDefaults:
 
 @dataclass(frozen=True)
 class RuntimeV3AdmissionDefaults:
-    max_active_runs_global: int = 4
-    max_active_runs_per_project: int = 2
+    max_active_runs_global: int = 0
+    max_active_runs_per_project: int = 0
     max_active_runs_per_session: int = 1
     max_pending_plan_proposals: int = 12
     plan_proposal_ttl_seconds: int = 86400
@@ -138,23 +138,21 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
     ):
         raise ValueError("runtime.context numeric limits must be positive")
     admission_defaults = RuntimeV3AdmissionDefaults(
-        max_active_runs_global=int(admission.get("max_active_runs_global", 4)),
-        max_active_runs_per_project=int(admission.get("max_active_runs_per_project", 2)),
+        max_active_runs_global=int(admission.get("max_active_runs_global", 0)),
+        max_active_runs_per_project=int(admission.get("max_active_runs_per_project", 0)),
         max_active_runs_per_session=int(admission.get("max_active_runs_per_session", 1)),
         max_pending_plan_proposals=int(admission.get("max_pending_plan_proposals", 12)),
         plan_proposal_ttl_seconds=int(admission.get("plan_proposal_ttl_seconds", 86400)),
     )
-    if any(
-        value < 1
-        for value in (
-            admission_defaults.max_active_runs_global,
-            admission_defaults.max_active_runs_per_project,
-            admission_defaults.max_active_runs_per_session,
-            admission_defaults.max_pending_plan_proposals,
-            admission_defaults.plan_proposal_ttl_seconds,
-        )
-    ):
+    if admission_defaults.max_active_runs_global < 0 or admission_defaults.max_active_runs_per_project < 0:
+        raise ValueError("runtime.admission count ceilings must be zero or positive")
+    if admission_defaults.max_active_runs_per_session < 1:
         raise ValueError("runtime.admission numeric limits must be positive")
+    if (
+        admission_defaults.max_pending_plan_proposals < 1
+        or admission_defaults.plan_proposal_ttl_seconds < 1
+    ):
+        raise ValueError("runtime.admission proposal limits must be positive")
     if admission_defaults.max_active_runs_per_session != 1:
         raise ValueError("runtime.admission.max_active_runs_per_session must remain 1")
     return RuntimeV3Defaults(

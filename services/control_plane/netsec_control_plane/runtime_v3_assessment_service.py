@@ -14,6 +14,8 @@ from .runtime_v3_assessment_errors import (
     AssessmentOperationError,
 )
 from .runtime_v3_assessment_models import (
+    AdmissionResourceBudget,
+    AdmissionResourceSnapshot,
     AdmissionActiveRun,
     AdmissionLimitsView,
     AdmissionPolicyView,
@@ -382,6 +384,8 @@ class RuntimeV3AssessmentService:
                 self.product_service._validate_delivery_contract(
                     definition.default_delivery_contract,
                     project_config=context["config"],
+                    inventory=context["inventory"],
+                    catalog=context["catalog"],
                 )
             except ValueError:
                 blocked = True
@@ -442,7 +446,12 @@ class RuntimeV3AssessmentService:
         else:
             try:
                 self.product_service.admission_service.ensure_can_start(
-                    project_id=item.project_id
+                    project_id=item.project_id,
+                    environment_profile=(
+                        item.delivery_contract.environment_profile
+                        if item.delivery_contract is not None
+                        else ""
+                    ),
                 )
             except AdmissionBlockedError:
                 status = WorkItemStatus.CAPACITY_BLOCKED
@@ -519,6 +528,7 @@ class RuntimeV3AssessmentService:
             self.product_service._validate_delivery_contract(
                 plan.default_delivery_contract,
                 project_config=config,
+                inventory=self.product_service.inventory(),
             )
         return plan.model_copy(
             update={
@@ -673,6 +683,8 @@ class RuntimeV3AssessmentService:
             self.product_service._validate_delivery_contract(
                 item.delivery_contract,
                 project_config=context["config"],
+                inventory=context["inventory"],
+                catalog=context["catalog"],
             )
         return item.model_copy(
             update={
@@ -850,6 +862,8 @@ class RuntimeV3AssessmentService:
                 self.product_service._validate_delivery_contract(
                     proposal.delivery_contract,
                     project_config=context["config"],
+                    inventory=context["inventory"],
+                    catalog=context["catalog"],
                 )
             except ValueError:
                 return "blocked", (), "assessment.proposal.reason.resourcePolicyBlocked", target_exists
@@ -988,6 +1002,8 @@ class RuntimeV3AssessmentService:
             self.product_service._validate_delivery_contract(
                 delivery_contract,
                 project_config=context["config"],
+                inventory=context["inventory"],
+                catalog=context["catalog"],
             )
         if request.target_plan_id:
             target_plan = self.product_store.get_assessment_plan(request.target_plan_id)
@@ -1211,29 +1227,25 @@ class RuntimeV3AssessmentService:
         project_id: str,
         *,
         work_session_id: str = "",
+        environment_profile: str = "",
     ) -> AdmissionPolicyView:
         self.product_service.ensure_project(project_id)
         admission = self.product_service.admission_service
         snapshot = admission.snapshot(
             project_id=project_id,
             work_session_id=work_session_id,
+            environment_profile=environment_profile,
         )
-        blocked_scope = ""
-        try:
-            admission.ensure_can_start(
-                project_id=project_id,
-                work_session_id=work_session_id,
-            )
-            can_start = True
-        except AdmissionBlockedError as exc:
-            can_start = False
-            blocked_scope = str(exc.details.get("blocked_scope") or "")
         active_runs = tuple(
             AdmissionActiveRun(
                 run_id=str(item.get("run_id") or ""),
                 project_id=str(item.get("project_id") or ""),
                 work_session_id=str(item.get("work_session_id") or ""),
+                environment_profile=str(item.get("environment_profile") or ""),
                 status=str(item.get("status") or ""),
+                cpu_cores=float(item.get("cpu_cores") or 0.0),
+                memory_mb=int(item.get("memory_mb") or 0),
+                workspace_mb=int(item.get("workspace_mb") or 0),
             )
             for item in snapshot["active_runs"]
         )
@@ -1243,9 +1255,24 @@ class RuntimeV3AssessmentService:
             active_global=int(snapshot["active_global"]),
             active_project=int(snapshot["active_project"]),
             active_session=int(snapshot["active_session"]),
-            can_start=can_start,
-            blocked_scope=blocked_scope,
+            can_start=bool(snapshot.get("can_start")),
+            blocked_scope=str(snapshot.get("blocked_scope") or ""),
             active_runs=active_runs,
+            resource_mode=str(snapshot.get("resource_mode") or "resource_aware"),
+            environment_profile=str(snapshot.get("environment_profile") or ""),
+            resources=AdmissionResourceSnapshot.model_validate(
+                snapshot.get("resources") or {}
+            ),
+            reserved=AdmissionResourceBudget.model_validate(
+                snapshot.get("reserved") or {}
+            ),
+            next_run_budget=AdmissionResourceBudget.model_validate(
+                snapshot.get("next_run_budget") or {}
+            ),
+            remaining_resources=AdmissionResourceBudget.model_validate(
+                snapshot.get("remaining_resources") or {}
+            ),
+            remaining_run_slots=max(0, int(snapshot.get("remaining_run_slots") or 0)),
         )
 
     def overview(self, project_id: str) -> ProjectOverviewView:
@@ -1442,6 +1469,8 @@ class RuntimeV3AssessmentService:
             self.product_service._validate_delivery_contract(
                 contract,
                 project_config=context["config"],
+                inventory=context["inventory"],
+                catalog=context["catalog"],
             )
         except ValueError as exc:
             message = str(exc).casefold()
@@ -1508,6 +1537,7 @@ class RuntimeV3AssessmentService:
             self.product_service.admission_service.ensure_can_start(
                 project_id=item.project_id,
                 work_session_id="",
+                environment_profile=contract.environment_profile,
             )
             target = item.resource_scope_targets[0] if item.resource_scope_targets else ""
             coverage_metadata = coverage_run_metadata(

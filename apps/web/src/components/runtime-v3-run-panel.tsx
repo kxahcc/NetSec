@@ -32,14 +32,14 @@ import type {
   RuntimeV3Finding,
   RuntimeV3RunViewModel,
 } from "../types";
-import { actorLabel, statusLabel } from "./agent-conversation-labels";
+import { actorLabel } from "./agent-conversation-labels";
+import { ProductRunProvenance } from "./product-run-provenance";
 import {
   formatRuntimeV3Bytes,
   formatRuntimeV3Cost,
   runtimeV3ApprovalStatusLabel,
   runtimeV3ApprovalTone,
   runtimeV3CachePercent,
-  runtimeV3EnvironmentKindLabel,
   runtimeV3EvaluatorStatusLabel,
   runtimeV3EvaluatorTone,
   runtimeV3EventLabel,
@@ -47,7 +47,6 @@ import {
   runtimeV3ObservationKindLabel,
   runtimeV3ObservationSummary,
   runtimeV3ObservationTrustLabel,
-  runtimeV3PackLabel,
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
   runtimeV3StatusLabel,
@@ -83,15 +82,6 @@ function EmptyBlock({ title, hint }: { title: string; hint?: string }) {
       />
     </div>
   );
-}
-
-function capabilityPackSummary(
-  L: (key: string, params?: Record<string, string | number | boolean>) => string,
-  packs: string[],
-): string {
-  if (!packs.length) return L("runtimeV3.run.notAvailable");
-  const labels = packs.map((packId) => runtimeV3PackLabel(L, packId));
-  return labels.length > 8 ? `${labels.slice(0, 8).join("、")} +${labels.length - 8}` : labels.join("、");
 }
 
 export function RuntimeV3RunPanel({ runId }: { runId: string }) {
@@ -633,31 +623,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               </div>
             ),
             children: (
-              <Descriptions
-                size="small"
-                bordered
-                column={{ xs: 1, sm: 2, lg: 3 }}
-                items={[
-            { key: "run", label: L("runtimeV3.run.runId"), children: summary.run_id },
-            { key: "task", label: L("runtimeV3.run.taskId"), children: summary.task_id || "—" },
-            { key: "role", label: L("runtimeV3.run.role"), children: summary.agent_role || L("runtimeV3.run.notAvailable") },
-            { key: "profile", label: L("runtimeV3.run.profile"), children: summary.agent_profile_id || L("runtimeV3.run.notAvailable") },
-            { key: "environment", label: L("runtimeV3.run.metricEnvironment"), children: summary.environment_id || L("runtimeV3.run.notAvailable") },
-            { key: "environmentKind", label: L("runtimeV3.run.environmentKind"), children: runtimeV3EnvironmentKindLabel(L, summary.environment_kind || "") },
-            { key: "packs", label: L("runtimeV3.run.packs"), children: capabilityPackSummary(L, summary.capability_packs || []) },
-            { key: "scope", label: L("runtimeV3.run.scopeTargets"), children: (summary.scope_targets || []).join(", ") || L("runtimeV3.run.notAvailable") },
-            { key: "resourceScope", label: L("runtimeV3.run.resourceScope"), children: (summary.resource_scope_targets || []).join(", ") || L("runtimeV3.run.notAvailable") },
-            { key: "adapter", label: L("runtimeV3.run.adapter"), children: summary.adapter_id || L("runtimeV3.run.notAvailable") },
-            { key: "package", label: L("runtimeV3.run.taskPackage"), children: summary.task_package || L("runtimeV3.run.notAvailable") },
-            { key: "projectMaterials", label: L("runtimeV3.run.projectMaterials"), children: (summary.project_materials || []).length ? (summary.project_materials || []).map((item) => `${item.name} → ${item.workspace_path}`).join(" · ") : L("runtimeV3.run.notAvailable") },
-            { key: "provider", label: L("runtimeV3.run.provider"), children: summary.provider_identity || L("runtimeV3.run.notAvailable") },
-            { key: "model", label: L("runtimeV3.run.model"), children: summary.model_identity || L("runtimeV3.run.notAvailable") },
-            { key: "revision", label: L("runtimeV3.run.metricRevision"), children: summary.revision },
-            { key: "terminal", label: L("runtimeV3.run.terminalReason"), children: summary.terminal_reason ? statusLabel(summary.terminal_reason, L) : L("runtimeV3.run.notAvailable") },
-            { key: "contractFailures", label: L("runtimeV3.run.metricContractFailures"), children: summary.contract_failure_count || 0 },
-            { key: "duplicateActions", label: L("runtimeV3.run.metricDuplicateActions"), children: summary.duplicate_action_count || 0 },
-                ]}
-              />
+              <ProductRunProvenance summary={summary} />
             ),
           },
         ]}

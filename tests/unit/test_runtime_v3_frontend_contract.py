@@ -383,6 +383,7 @@ def test_model_catalog_and_project_materials_are_product_driven() -> None:
     projects = _read("features/projects/ProjectManagementPage.tsx")
     materials = _read("features/projects/ProjectMaterialsPanel.tsx")
     run_panel = _read("components/runtime-v3-run-panel.tsx")
+    provenance = _read("components/product-run-provenance.tsx")
 
     assert "api.modelProviderModels(" in route_fields
     assert "selectedCatalog.context_window_tokens" in route_fields
@@ -396,7 +397,8 @@ def test_model_catalog_and_project_materials_are_product_driven() -> None:
     assert "api.uploadProjectMaterial(" in materials
     assert "api.importProjectGitMaterial(" in materials
     assert "formatRuntimeV3Bytes" in materials
-    assert "summary.project_materials" in run_panel
+    assert "ProductRunProvenance" in run_panel
+    assert "summary.project_materials" in provenance
 
 
 def test_runtime_v3_machine_values_use_shared_bilingual_labels() -> None:
@@ -490,3 +492,30 @@ def test_v4_1_quick_start_and_capacity_are_shared_across_product_entries() -> No
     assert "AssessmentAdmissionBanner" in agent_chat
     assert "AssessmentAdmissionBanner" in professional
     assert "AssessmentAdmissionBanner" in assets
+    assert "r4.assets.runCount" in assets
+    assert "} Runs" not in assets
+    assert "runtimeV3TerminalReasonLabel" in _read("features/project-tasks/ProjectTasksPage.tsx")
+
+
+def test_runtime_machine_enums_have_bilingual_labels() -> None:
+    combined = "\n".join(
+        (
+            _read("i18n.tsx"),
+            _read("locales/runtimeV3Kinds.ts"),
+            _read("locales/r4Assessment.ts"),
+            _read("locales/r3Product.ts"),
+        )
+    )
+    for key in (
+        "runtimeV3.terminal.objective_verified",
+        "runtimeV3.terminal.provider_failed",
+        "runtimeV3.terminal.evaluator_rejected",
+        "runtimeV3.terminal.cleanup_unverified",
+        "runtimeV3.terminal.unknown",
+        "runtimeV3.environmentProfile.kali-full",
+        "runtimeV3.reasoningEffort.low",
+        "runtimeV3.reasoningEffort.unknown",
+    ):
+        assert combined.count(f'"{key}"') == 2, key
+    settings = _read("features/settings/model-settings-sections.tsx")
+    assert "runtimeV3ReasoningEffortLabel(t, effort)" in settings

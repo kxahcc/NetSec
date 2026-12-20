@@ -1460,6 +1460,7 @@ class RunSummary(V3Model):
     scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    environment_profile: str = ""
     environment_id: str = ""
     environment_kind: str = ""
     adapter_id: str = ""

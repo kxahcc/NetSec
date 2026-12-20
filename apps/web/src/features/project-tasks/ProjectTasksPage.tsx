@@ -1,5 +1,5 @@
 import { FolderOpenOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Descriptions, Empty, Pagination, Select, Space, Tag, Typography } from "antd";
+import { Alert, Button, Collapse, Empty, Pagination, Select, Space, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
@@ -11,9 +11,14 @@ import { ProductLoadingPanel, ProductMessagePanel } from "../../components/produ
 import { RuntimeV3RunPanel } from "../../components/runtime-v3-run-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import {
+  runtimeV3EnvironmentProfileLabel,
+  runtimeV3ReportStatusLabel,
+  runtimeV3TerminalReasonLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
+  runtimeV3StatusTone,
   runtimeV3TaskTypeLabel,
+  runtimeV3ToneColor,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import {
@@ -28,7 +33,7 @@ import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 
-const { Text } = Typography;
+const { Paragraph, Text } = Typography;
 
 const SOURCE_OPTIONS = ["agent_chat", "professional_task"];
 const STATUS_OPTIONS = ["planned", "running", "paused", "succeeded", "partial", "failed", "cancelled"];
@@ -257,28 +262,69 @@ export function ProjectTasksPage({
                 <div className="panel-head">
                   <div><p className="eyebrow">{L("r3.tasks.detailTitle")}</p><h2>{selectedTask.title || selectedTask.objective || selectedTask.run_id}</h2></div>
                   <Space wrap>
-                    <Tag>{runtimeV3StatusLabel(L, selectedTask.status)}</Tag>
+                    <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(selectedTask.status))}>
+                      {runtimeV3StatusLabel(L, selectedTask.status)}
+                    </Tag>
                     {selectedTask.operation_id ? <Tag color="purple">{L("r3.professional.continuity.sustained")}</Tag> : null}
                     <Button icon={<FolderOpenOutlined />} onClick={openSource}>{L("r3.tasks.openSource")}</Button>
                   </Space>
                 </div>
-                <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 2 }} bordered>
-                  <Descriptions.Item label={L("r3.tasks.runId")}><Text code>{selectedTask.run_id}</Text></Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.workSession")}>{selectedTask.work_session_id || L("r3.common.notAvailable")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.workSessionVersion")}>{selectedTask.work_session_version || L("r3.common.notAvailable")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.sourceSession")}>{selectedTask.source_kind ? sourceLabel(L, selectedTask.source_kind) : L("r3.common.unknown")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.agentRole")}>{selectedTask.agent_role ? runtimeV3RoleLabel(L, selectedTask.agent_role) : L("r3.common.notAvailable")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.preset")}>{selectedTask.preset_id ? presetLabel(L, selectedTask.preset_id) : L("r3.common.notAvailable")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.environment")}>{selectedTask.environment_profile || L("r3.common.notAvailable")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.deliveryMode")}>{selectedTask.delivery_mode ? deliveryLabel(L, selectedTask.delivery_mode) : L("r3.common.notAvailable")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.adapter")}>{selectedTask.adapter_id || L("r3.common.notAvailable")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.operation")}>{selectedTask.operation_id || L("r3.tasks.noOperation")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.configSnapshot")}><Text code>{selectedTask.config_snapshot_id || L("r3.common.notAvailable")}</Text></Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.scopeSnapshot")}><Text code>{selectedTask.scope_snapshot_id || L("r3.common.notAvailable")}</Text></Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.terminalReason")}>{selectedTask.terminal_reason || L("r3.common.notAvailable")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.createdAt")}>{formatTimestamp(selectedTask.created_at || "")}</Descriptions.Item>
-                  <Descriptions.Item label={L("r3.tasks.updatedAt")}>{formatTimestamp(selectedTask.updated_at || "")}</Descriptions.Item>
-                </Descriptions>
+                <Paragraph className="r3-task-objective">{selectedTask.objective || L("r3.common.notAvailable")}</Paragraph>
+                <div className="r3-task-chip-row">
+                  <Tag color="blue">{runtimeV3TaskTypeLabel(L, selectedTask.task_type)}</Tag>
+                  {selectedTask.preset_id ? <Tag>{presetLabel(L, selectedTask.preset_id)}</Tag> : null}
+                  {selectedTask.source_kind ? <Tag>{sourceLabel(L, selectedTask.source_kind)}</Tag> : null}
+                  {selectedTask.agent_role ? <Tag>{runtimeV3RoleLabel(L, selectedTask.agent_role)}</Tag> : null}
+                </div>
+                <div className="r3-task-highlight-grid">
+                  <div className="r3-task-highlight">
+                    <span>{L("r3.tasks.agentRole")}</span>
+                    <strong>{selectedTask.agent_role ? runtimeV3RoleLabel(L, selectedTask.agent_role) : L("r3.common.notAvailable")}</strong>
+                  </div>
+                  <div className="r3-task-highlight">
+                    <span>{L("r3.tasks.environment")}</span>
+                    <strong>{runtimeV3EnvironmentProfileLabel(L, selectedTask.environment_profile || "")}</strong>
+                  </div>
+                  <div className="r3-task-highlight">
+                    <span>{L("r3.tasks.deliveryMode")}</span>
+                    <strong>{selectedTask.delivery_mode ? deliveryLabel(L, selectedTask.delivery_mode) : L("r3.common.notAvailable")}</strong>
+                  </div>
+                  <div className="r3-task-highlight">
+                    <span>{L("r3.tasks.terminalReason")}</span>
+                    <strong>{runtimeV3TerminalReasonLabel(L, selectedTask.terminal_reason)}</strong>
+                  </div>
+                </div>
+                <div className="r3-task-evidence-strip">
+                  <span>{L("r3.tasks.evidence")}: <strong>{formatCount(selectedTask.evidence_count)}</strong></span>
+                  <span>{L("r3.tasks.findings")}: <strong>{formatCount(selectedTask.finding_count)}</strong></span>
+                  <span>{L("r3.tasks.reports")}: <strong>{runtimeV3ReportStatusLabel(L, selectedTask.report_status)}</strong></span>
+                  <span>{L("r3.tasks.updatedAt")}: <strong>{formatTimestamp(selectedTask.updated_at || "")}</strong></span>
+                </div>
+                <Collapse
+                  ghost
+                  className="r3-task-technical"
+                  items={[{
+                    key: "technical",
+                    label: (
+                      <span>
+                        <strong>{L("r3.tasks.technicalTitle")}</strong>
+                        <Text type="secondary"> · {L("r3.tasks.technicalHint")}</Text>
+                      </span>
+                    ),
+                    children: (
+                      <div className="r3-task-technical-grid">
+                        <span>{L("r3.tasks.runId")}</span><Text code copyable={{ text: selectedTask.run_id }}>{selectedTask.run_id}</Text>
+                        <span>{L("r3.tasks.workSession")}</span><Text code copyable={{ text: selectedTask.work_session_id }}>{selectedTask.work_session_id || L("r3.common.notAvailable")}</Text>
+                        <span>{L("r3.tasks.workSessionVersion")}</span><strong>{selectedTask.work_session_version || L("r3.common.notAvailable")}</strong>
+                        <span>{L("r3.tasks.adapter")}</span><strong>{selectedTask.adapter_id || L("r3.common.notAvailable")}</strong>
+                        <span>{L("r3.tasks.operation")}</span><strong>{selectedTask.operation_id || L("r3.tasks.noOperation")}</strong>
+                        <span>{L("r3.tasks.configSnapshot")}</span><Text code copyable={{ text: selectedTask.config_snapshot_id }}>{selectedTask.config_snapshot_id || L("r3.common.notAvailable")}</Text>
+                        <span>{L("r3.tasks.scopeSnapshot")}</span><Text code copyable={{ text: selectedTask.scope_snapshot_id }}>{selectedTask.scope_snapshot_id || L("r3.common.notAvailable")}</Text>
+                        <span>{L("r3.tasks.createdAt")}</span><strong>{formatTimestamp(selectedTask.created_at || "")}</strong>
+                      </div>
+                    ),
+                  }]}
+                />
               </section>
 
               <section className="panel r3-task-agent-tree">

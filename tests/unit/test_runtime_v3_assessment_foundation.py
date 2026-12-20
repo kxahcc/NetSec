@@ -31,6 +31,9 @@ from netsec_control_plane.runtime_v3_admission import (  # noqa: E402
 from netsec_control_plane.runtime_v3_capability_results import (  # noqa: E402
     normalize_observation,
 )
+from netsec_control_plane.runtime_v3_host_resources import (  # noqa: E402
+    HostResourceSnapshot,
+)
 from netsec_control_plane.runtime_v3_assessment_models import (  # noqa: E402
     AssessmentPlanCreateRequest,
     PlanProposalCreateRequest,
@@ -611,6 +614,82 @@ def test_admission_enforces_global_project_and_session_limits(tmp_path: Path) ->
             ),
         ).ensure_can_start(project_id="proj-c", work_session_id="ws-c1")
     assert global_exc.value.details["blocked_scope"] == "global"
+
+
+def test_default_admission_is_resource_aware_not_a_small_count_cap(
+    tmp_path: Path,
+) -> None:
+    runtime_store = RuntimeV3SQLiteStore(tmp_path / "resource-admission.sqlite3")
+    for index in range(3):
+        runtime_store.create_run(
+            f"run-resource-{index}",
+            TaskSpec(
+                task_id=f"task-resource-{index}",
+                objective="Resource-aware fixture",
+                metadata={
+                    "project_id": "proj-resource",
+                    "work_session_id": f"ws-{index}",
+                    "environment_profile": "kali-full",
+                    "resource_reservation": {
+                        "cpu_cores": 0.5,
+                        "memory_mb": 512,
+                        "workspace_mb": 2048,
+                    },
+                },
+            ),
+        )
+        runtime_store.set_run_status(f"run-resource-{index}", RunStatus.RUNNING)
+    snapshot = HostResourceSnapshot(
+        cpu_cores=16,
+        load_average_1m=0.5,
+        memory_total_mb=32 * 1024,
+        memory_available_mb=24 * 1024,
+        disk_total_mb=200 * 1024,
+        disk_free_mb=150 * 1024,
+        source="fixture",
+        available=True,
+    )
+    service = RuntimeV3AdmissionService(
+        runtime_store=runtime_store,
+        resource_probe=lambda _profile: snapshot,
+    )
+    state = service.ensure_can_start(
+        project_id="proj-resource",
+        work_session_id="ws-new",
+    )
+    assert state["limits"]["max_active_runs_global"] == 0
+    assert state["limits"]["max_active_runs_per_project"] == 0
+    assert state["active_project"] == 3
+    assert state["remaining_run_slots"] > 0
+    assert state["reserved"]["cpu_cores"] == 1.5
+
+    low_memory = HostResourceSnapshot(
+        cpu_cores=8,
+        load_average_1m=0.2,
+        memory_total_mb=2048,
+        memory_available_mb=512,
+        disk_total_mb=100 * 1024,
+        disk_free_mb=80 * 1024,
+        source="fixture",
+        available=True,
+    )
+    low = RuntimeV3AdmissionService(
+        runtime_store=runtime_store,
+        resource_probe=lambda _profile: low_memory,
+    )
+    with pytest.raises(AdmissionBlockedError) as resource_exc:
+        low.ensure_can_start(
+            project_id="proj-resource",
+            work_session_id="ws-another",
+        )
+    assert resource_exc.value.details["blocked_scope"] == "memory"
+
+    with pytest.raises(AdmissionBlockedError) as session_exc:
+        service.ensure_can_start(
+            project_id="proj-resource",
+            work_session_id="ws-0",
+        )
+    assert session_exc.value.details["blocked_scope"] == "session"
 
 
 def test_project_relations_merge_only_explicit_structured_edges() -> None:

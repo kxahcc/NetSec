@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from .runtime_v3_product_models import (
@@ -51,6 +52,7 @@ class RuntimeV3ProductService(
         inventory_provider: Callable[[], ResourceInventory] | None = None,
         project_material_service: Any | None = None,
         admission_service: RuntimeV3AdmissionService | None = None,
+        workspace_directory: str | Path | None = None,
     ) -> None:
         self.runtime_store = runtime_store
         self.product_store = product_store
@@ -65,6 +67,7 @@ class RuntimeV3ProductService(
                 max_active_runs_per_project=admission_defaults.max_active_runs_per_project,
                 max_active_runs_per_session=admission_defaults.max_active_runs_per_session,
             ),
+            workspace_directory=workspace_directory,
         )
         self._start_run: Callable[..., dict[str, Any]] | None = None
 
@@ -79,11 +82,13 @@ class RuntimeV3ProductService(
         contract: Any | None,
         *,
         project_config: Any | None = None,
+        inventory: Any | None = None,
+        catalog: Any | None = None,
     ) -> None:
         validate_work_session_delivery_contract(
             contract,
-            catalog=self.model_catalog_provider(),
-            inventory=self.inventory(),
+            catalog=catalog or self.model_catalog_provider(),
+            inventory=inventory or self.inventory(),
             project_config=project_config,
         )
 

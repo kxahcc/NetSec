@@ -62,5 +62,6 @@ export function statusLabel(
   const terminalKey = `runtimeV3.terminal.${token}`;
   const terminalText = L(terminalKey);
   if (terminalText !== terminalKey) return terminalText;
-  return humanize(value) || "-";
+  const unknownTerminal = L("runtimeV3.terminal.unknown", { value: String(value || "") });
+  return unknownTerminal === "runtimeV3.terminal.unknown" ? "-" : unknownTerminal;
 }

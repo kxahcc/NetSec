@@ -80,6 +80,23 @@ export const RUNTIME_V3_KINDS_ZH: Record<string, string> = {
   "runtimeV3.mediaType.png": "PNG 图像",
   "runtimeV3.mediaType.jpeg": "JPEG 图像",
   "runtimeV3.mediaType.archive": "压缩包",
+
+  "runtimeV3.terminal.unknown": "未知结束原因（{value}）",
+
+  "runtimeV3.environmentProfile.kali-full": "Kali 本地虚拟机",
+  "runtimeV3.environmentProfile.container-portable": "便携容器",
+  "runtimeV3.environmentProfile.competition-sandbox": "比赛平台沙箱",
+  "runtimeV3.environmentProfile.mcp-only": "远程 MCP",
+  "runtimeV3.environmentProfile.unknown": "未登记环境（{profile}）",
+
+  "runtimeV3.reasoningEffort.none": "不推理",
+  "runtimeV3.reasoningEffort.minimal": "极简思考",
+  "runtimeV3.reasoningEffort.low": "低",
+  "runtimeV3.reasoningEffort.medium": "中",
+  "runtimeV3.reasoningEffort.high": "高",
+  "runtimeV3.reasoningEffort.xhigh": "很高",
+  "runtimeV3.reasoningEffort.max": "最高",
+  "runtimeV3.reasoningEffort.unknown": "自定义强度（{value}）",
 };
 
 export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
@@ -157,4 +174,21 @@ export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
   "runtimeV3.mediaType.png": "PNG image",
   "runtimeV3.mediaType.jpeg": "JPEG image",
   "runtimeV3.mediaType.archive": "Archive",
+
+  "runtimeV3.terminal.unknown": "Unknown terminal reason ({value})",
+
+  "runtimeV3.environmentProfile.kali-full": "Kali local VM",
+  "runtimeV3.environmentProfile.container-portable": "Portable container",
+  "runtimeV3.environmentProfile.competition-sandbox": "Competition platform sandbox",
+  "runtimeV3.environmentProfile.mcp-only": "Remote MCP",
+  "runtimeV3.environmentProfile.unknown": "Unregistered environment ({profile})",
+
+  "runtimeV3.reasoningEffort.none": "No reasoning",
+  "runtimeV3.reasoningEffort.minimal": "Minimal",
+  "runtimeV3.reasoningEffort.low": "Low",
+  "runtimeV3.reasoningEffort.medium": "Medium",
+  "runtimeV3.reasoningEffort.high": "High",
+  "runtimeV3.reasoningEffort.xhigh": "Very high",
+  "runtimeV3.reasoningEffort.max": "Maximum",
+  "runtimeV3.reasoningEffort.unknown": "Custom effort ({value})",
 };

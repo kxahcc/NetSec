@@ -713,8 +713,8 @@ class ProjectOverviewView(ProductModel):
 
 
 class AdmissionLimitsView(ProductModel):
-    max_active_runs_global: int = Field(ge=1)
-    max_active_runs_per_project: int = Field(ge=1)
+    max_active_runs_global: int = Field(ge=0)
+    max_active_runs_per_project: int = Field(ge=0)
     max_active_runs_per_session: int = Field(ge=1)
 
 
@@ -722,7 +722,28 @@ class AdmissionActiveRun(ProductModel):
     run_id: str
     project_id: str = ""
     work_session_id: str = ""
+    environment_profile: str = ""
     status: str
+    cpu_cores: float = Field(default=0.0, ge=0.0)
+    memory_mb: int = Field(default=0, ge=0)
+    workspace_mb: int = Field(default=0, ge=0)
+
+
+class AdmissionResourceBudget(ProductModel):
+    cpu_cores: float = Field(default=0.0, ge=0.0)
+    memory_mb: int = Field(default=0, ge=0)
+    workspace_mb: int = Field(default=0, ge=0)
+
+
+class AdmissionResourceSnapshot(ProductModel):
+    source: str = "unavailable"
+    available: bool = False
+    cpu_cores: float = Field(default=0.0, ge=0.0)
+    load_average_1m: float = Field(default=0.0, ge=0.0)
+    memory_total_mb: int = Field(default=0, ge=0)
+    memory_available_mb: int = Field(default=0, ge=0)
+    disk_total_mb: int = Field(default=0, ge=0)
+    disk_free_mb: int = Field(default=0, ge=0)
 
 
 class AdmissionPolicyView(ProductModel):
@@ -737,6 +758,19 @@ class AdmissionPolicyView(ProductModel):
     can_start: bool = True
     blocked_scope: str = ""
     active_runs: tuple[AdmissionActiveRun, ...] = Field(default_factory=tuple)
+    resource_mode: Literal["resource_aware", "count_bounded", "unavailable"] = (
+        "resource_aware"
+    )
+    environment_profile: str = ""
+    resources: AdmissionResourceSnapshot | None = None
+    reserved: AdmissionResourceBudget = Field(default_factory=AdmissionResourceBudget)
+    next_run_budget: AdmissionResourceBudget = Field(
+        default_factory=AdmissionResourceBudget
+    )
+    remaining_resources: AdmissionResourceBudget = Field(
+        default_factory=AdmissionResourceBudget
+    )
+    remaining_run_slots: int = Field(default=0, ge=0)
 
 
 class ProjectRelationRecord(ProductModel):

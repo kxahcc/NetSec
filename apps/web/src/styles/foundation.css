@@ -2839,9 +2839,63 @@ h3 {
 
 .runtime-v3-provenance {
   display: grid;
-  gap: 0.55rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
   padding-top: 0.85rem;
   border-top: 1px solid rgba(214, 224, 230, 0.7);
+}
+
+.runtime-v3-provenance-section {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid rgba(214, 224, 230, 0.82);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.runtime-v3-provenance-audit {
+  grid-column: 1 / -1;
+}
+
+.runtime-v3-provenance-section h4 {
+  margin: 0;
+  color: #33465a;
+  font-size: 0.82rem;
+}
+
+.runtime-v3-provenance-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem 0.8rem;
+}
+
+.runtime-v3-provenance-field {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.runtime-v3-provenance-field > span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.runtime-v3-provenance-field > div {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.runtime-v3-provenance-field code,
+.runtime-v3-provenance-field .ant-typography {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .runtime-v3-section-heading {
@@ -3221,6 +3275,11 @@ h3 {
   .runtime-v3-reports-banner {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .runtime-v3-provenance,
+  .runtime-v3-provenance-fields {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

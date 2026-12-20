@@ -799,6 +799,78 @@
   overflow-wrap: anywhere;
 }
 
+.r3-task-objective {
+  margin: 0 0 0.7rem;
+  color: var(--muted);
+}
+
+.r3-task-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+
+.r3-task-highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.7rem;
+}
+
+.r3-task-highlight {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.r3-task-highlight span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.r3-task-highlight strong {
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.r3-task-evidence-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.1rem;
+  margin-bottom: 0.45rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.r3-task-evidence-strip strong {
+  color: var(--ink);
+}
+
+.r3-task-technical-grid {
+  display: grid;
+  grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
+  gap: 0.45rem 0.8rem;
+  align-items: center;
+  padding: 0.55rem 0.2rem 0.2rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.r3-task-technical-grid code,
+.r3-task-technical-grid .ant-typography {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
 .r3-task-detail-column > .runtime-v3-run-panel {
   width: 100%;
 }
@@ -886,6 +958,7 @@
   .r3-material-row,
   .r3-professional-side-panels,
   .r3-task-filters,
+  .r3-task-highlight-grid,
   .r3-quota-grid,
   .r3-metric-strip {
     grid-template-columns: minmax(0, 1fr);

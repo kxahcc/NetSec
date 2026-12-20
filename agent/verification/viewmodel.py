@@ -501,6 +501,9 @@ class RuntimeV3ViewModelProjector:
                 scope_targets=scope_targets,
                 resource_scope_targets=task.resource_scope_targets,
                 capability_packs=task.capability_packs,
+                environment_profile=str(
+                    task.metadata.get("environment_profile") or ""
+                ),
                 environment_id=str(
                     environment_meta.get("environment_id")
                     or task.environment_id

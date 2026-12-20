@@ -667,8 +667,40 @@ export interface AssessmentAdmissionPolicy {
     run_id: string;
     project_id: string;
     work_session_id: string;
+    environment_profile: string;
     status: string;
+    cpu_cores: number;
+    memory_mb: number;
+    workspace_mb: number;
   }>;
+  resource_mode: "resource_aware" | "count_bounded" | "unavailable";
+  environment_profile: string;
+  resources: {
+    source: string;
+    available: boolean;
+    cpu_cores: number;
+    load_average_1m: number;
+    memory_total_mb: number;
+    memory_available_mb: number;
+    disk_total_mb: number;
+    disk_free_mb: number;
+  };
+  reserved: {
+    cpu_cores: number;
+    memory_mb: number;
+    workspace_mb: number;
+  };
+  next_run_budget: {
+    cpu_cores: number;
+    memory_mb: number;
+    workspace_mb: number;
+  };
+  remaining_resources: {
+    cpu_cores: number;
+    memory_mb: number;
+    workspace_mb: number;
+  };
+  remaining_run_slots: number;
 }
 
 export interface ProjectRelationRecord {
