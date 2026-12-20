@@ -93,11 +93,13 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "database",
         "workspace",
         "packages",
+        "project_materials",
         "memory",
         "artifacts",
         "context",
         "capabilities",
     }
+    assert config["runtime"]["project_materials"]["directory"] == "runtime/runtime-v3-project-materials"
 
 
 def test_task_and_capability_contract_are_declarative() -> None:
