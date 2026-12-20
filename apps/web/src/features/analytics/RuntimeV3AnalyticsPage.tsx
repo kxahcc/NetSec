@@ -236,7 +236,7 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.run"),
       key: "run",
-      width: 210,
+      width: 190,
       render: (_, run) => (
         <div className="runtime-v3-analytics-run-cell">
           <Text strong title={run.objective}>{run.objective || run.run_id}</Text>
@@ -253,8 +253,15 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.type"),
       key: "type",
-      width: 76,
-      render: (_, run) => runtimeV3TaskTypeLabel(L, run.task_type),
+      width: 96,
+      render: (_, run) => {
+        const label = runtimeV3TaskTypeLabel(L, run.task_type);
+        return (
+          <span className="runtime-v3-analytics-type-cell" title={label}>
+            {label}
+          </span>
+        );
+      },
     },
     {
       title: L("analytics.column.turns"),

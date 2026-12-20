@@ -3416,6 +3416,17 @@ h3 {
   overflow-x: auto;
 }
 
+.runtime-v3-analytics-table th {
+  white-space: nowrap;
+}
+
+.runtime-v3-analytics-type-cell {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .runtime-v3-analytics-filters .ant-select {
   min-width: 180px;
 }

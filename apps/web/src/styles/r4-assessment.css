@@ -822,13 +822,16 @@
 
 @media (max-width: 760px) {
   .r4-metric-strip,
-  .r4-trigger-metrics,
   .r4-trigger-rule-metrics,
   .r4-trigger-form-grid,
   .r4-quickstart-summary,
   .r4-surface-summary,
   .r4-surface-summary-numbers {
     grid-template-columns: 1fr;
+  }
+
+  .r4-trigger-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .r4-trigger-head {
