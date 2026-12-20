@@ -185,6 +185,47 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
     )
 
 
+def test_project_scoped_pack_is_hidden_without_project_context() -> None:
+    from agent.tools.assessment_planning_pack import (
+        ASSESSMENT_PLANNING_PACK_ID,
+        build_assessment_planning_pack,
+    )
+
+    def handler(arguments, task, provider):
+        del arguments, task, provider
+        return {"kind": "assessment_plan_proposal", "status": "ok"}
+
+    registry = CapabilityPackRegistry(
+        (build_assessment_planning_pack(handler),),
+        allowed_pack_ids=(ASSESSMENT_PLANNING_PACK_ID,),
+    )
+    unbound = TaskSpec(
+        task_id="task-unbound",
+        objective="Plan an assessment.",
+        capability_packs=(ASSESSMENT_PLANNING_PACK_ID,),
+    )
+    assert "assessment.plan.propose" not in {
+        item.capability_id for item in registry.capabilities_for_task(unbound)
+    }
+    searched = registry.execute(
+        run_id="run-unbound",
+        step=0,
+        task=unbound,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        capability_id="capability.search",
+        arguments={"query": "assessment plan propose"},
+    )
+    assert searched.payload["results"] == []
+
+    bound = unbound.model_copy(update={"metadata": {"project_id": "project-1"}})
+    assert "assessment.plan.propose" in {
+        item.capability_id for item in registry.capabilities_for_task(bound)
+    }
+
+
 def test_search_activates_a_pack_for_the_next_context() -> None:
     definition = _pack_definition()
     registry = CapabilityPackRegistry(

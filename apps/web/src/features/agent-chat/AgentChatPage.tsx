@@ -1,12 +1,10 @@
 import { FolderOpenOutlined, PlusOutlined, SendOutlined } from "@ant-design/icons";
-import { App as AntApp, Alert, Button, Input, Space, Typography } from "antd";
+import { App as AntApp, Alert, Button, Input, Space } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api";
-import { ProductAgentTree } from "../../components/product-agent-tree";
-import { ProductContextInspector } from "../../components/product-context-inspector";
-import { ProductDecisionPanel } from "../../components/product-decision-panel";
+import { AssessmentAdmissionBanner } from "../../components/assessment-admission-banner";
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
@@ -15,8 +13,6 @@ import { useI18n } from "../../i18n";
 import {
   clearAgentDraft,
   consumeSelectedWorkSession,
-  readAgentDraft,
-  writeAgentDraft,
   writeProfessionalDraft,
 } from "../../product/handoff";
 import { productApi } from "../../product/product-api";
@@ -25,12 +21,15 @@ import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
 import type { WorkSessionRecord, WorkSessionView } from "../../types/product-v3";
 import type { RuntimeV3RunViewModel } from "../../types/runtime-v3";
+import { AgentContextRail } from "./AgentContextRail";
 import { AgentAuthorizationCard } from "./AgentAuthorizationCard";
 import { AgentChatSessionList } from "./AgentChatSessionList";
 import { AgentChatThread } from "./AgentChatThread";
+import { PlanProposalInbox } from "./PlanProposalInbox";
+import { useAgentChatDraft } from "./use-agent-chat-draft";
+import { AgentQuickStartLauncher } from "../projects/AgentQuickStartLauncher";
 
 const { TextArea } = Input;
-const { Text } = Typography;
 
 export function AgentChatPage({
   currentProjectId,
@@ -55,7 +54,6 @@ export function AgentChatPage({
   const [startError, setStartError] = useState("");
   const [inspectedRunId, setInspectedRunId] = useState("");
   const autoSelectedProjectRef = useRef("");
-  const draftRestoredRef = useRef(false);
 
   const sessionsQuery = useQuery({
     queryKey: productQueryKeys.workSessions(undefined, "agent_chat"),
@@ -99,17 +97,23 @@ export function AgentChatPage({
     setStartError("");
   }, [currentProjectId]);
 
-  useEffect(() => {
-    if (draftRestoredRef.current) return;
-    draftRestoredRef.current = true;
-    const draft = readAgentDraft();
-    if (!draft) return;
-    clearAgentDraft();
-    autoSelectedProjectRef.current = currentProjectId || "__all__";
-    setPendingObjective(draft.objective);
-    setPendingSessionId(draft.workSessionId);
-    if (draft.workSessionId) setSelectedSessionId(draft.workSessionId);
-  }, [currentProjectId]);
+  const persistAgentDraft = useAgentChatDraft({
+    currentProjectId,
+    selectedSessionId,
+    objective,
+    setObjective,
+    onRestore: (draft) => {
+      if (draft.projectId && draft.projectId !== currentProjectId) {
+        autoSelectedProjectRef.current = draft.projectId;
+        onSelectProject(draft.projectId);
+      } else {
+        autoSelectedProjectRef.current = currentProjectId || "__all__";
+      }
+      setPendingObjective(draft.objective);
+      setPendingSessionId(draft.workSessionId);
+      if (draft.workSessionId) setSelectedSessionId(draft.workSessionId);
+    },
+  });
 
   useEffect(() => {
     if (sessionsQuery.isLoading) return;
@@ -164,6 +168,7 @@ export function AgentChatPage({
       title: text.slice(0, 120),
     });
     await invalidateSession(sessionId);
+    clearAgentDraft({ projectId: currentProjectId, sessionId });
     setSelectedSessionId(sessionId);
     setInspectedRunId(launched.run_id);
     setPendingSessionId("");
@@ -223,6 +228,7 @@ export function AgentChatPage({
   };
 
   const openSession = (session: WorkSessionRecord) => {
+    persistAgentDraft();
     setPendingSessionId("");
     setPendingObjective("");
     setStartError("");
@@ -236,6 +242,7 @@ export function AgentChatPage({
 
   const switchProjectFromContext = (projectId: string) => {
     if (!projectId || projectId === currentProjectId) return;
+    persistAgentDraft();
     setObjective("");
     setSelectedSessionId("");
     setPendingSessionId("");
@@ -253,7 +260,7 @@ export function AgentChatPage({
 
   const openProjectsPreservingDraft = () => {
     if (pendingObjective) {
-      writeAgentDraft({ workSessionId: pendingSessionId, objective: pendingObjective });
+      persistAgentDraft(pendingSessionId, pendingObjective);
     }
     onOpenWorkspace?.("projects");
   };
@@ -261,7 +268,10 @@ export function AgentChatPage({
   const handoffDraft = () => {
     const text = (pendingObjective || objective).trim();
     if (!text) return;
-    writeProfessionalDraft({ projectId: currentProjectId, objective: text });
+    writeProfessionalDraft(
+      { projectId: currentProjectId, objective: text },
+      { projectId: currentProjectId, sessionId: "__new__" },
+    );
     onOpenWorkspace?.("professional");
   };
 
@@ -288,6 +298,7 @@ export function AgentChatPage({
             <Button
               icon={<PlusOutlined />}
               onClick={() => {
+                persistAgentDraft();
                 setSelectedSessionId("");
                 setInspectedRunId("");
                 setObjective("");
@@ -312,6 +323,7 @@ export function AgentChatPage({
         onOpenProjects={openProjectsPreservingDraft}
         loading={projectsQuery.isFetching}
       />
+      {currentProjectId ? <AssessmentAdmissionBanner projectId={currentProjectId} /> : null}
 
       {sessionsQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
       {sessionsQuery.isError ? (
@@ -335,8 +347,8 @@ export function AgentChatPage({
           <AgentChatThread
             sessionView={sessionView}
             loading={sessionQuery.isLoading}
-            error={sessionQuery.isError ? (sessionQuery.error as Error) : null}
-            onRetry={() => void sessionQuery.refetch()}
+            error={(sessionQuery.error || runViewQuery.error) as Error | null}
+            onRetry={() => { void sessionQuery.refetch(); if (activeRunId) void runViewQuery.refetch(); }}
             runs={runs}
             activeRunId={activeRunId}
             runView={runView}
@@ -365,6 +377,15 @@ export function AgentChatPage({
 
             {startError ? <Alert type="error" showIcon message={L("r3.agent.runStartFailed")} description={startError} /> : null}
 
+            {currentProject && !pendingObjective && !objective.trim() && !runs.length ? (
+              <AgentQuickStartLauncher
+                project={currentProject}
+                onLaunched={() => onOpenWorkspace?.("project_tasks")}
+              />
+            ) : null}
+
+            {currentProjectId ? <PlanProposalInbox projectId={currentProjectId} workSessionId={selectedSessionId} /> : null}
+
             <div className="r3-chat-composer">
               <TextArea
                 aria-label={L("r3.agent.inputLabel")}
@@ -385,20 +406,7 @@ export function AgentChatPage({
               </Button>
             </div>
           </AgentChatThread>
-          <aside className="panel r3-agent-rail">
-            <div className="panel-head">
-              <div><p className="eyebrow">{L("r3.agent.contextTitle")}</p><h2>{L("r3.agent.contextTitle")}</h2></div>
-            </div>
-            <ProductContextInspector view={runView} />
-            <div className="r3-rail-section">
-              <Text strong>{L("r3.agent.decisionTitle")}</Text>
-              <ProductDecisionPanel view={runView} />
-            </div>
-            <div className="r3-rail-section">
-              <Text strong>{L("r3.agent.agentTreeTitle")}</Text>
-              {activeRunId ? <ProductAgentTree runId={activeRunId} /> : <Text type="secondary">{L("r3.agent.contextNoRun")}</Text>}
-            </div>
-          </aside>
+          <AgentContextRail runView={runView} activeRunId={activeRunId} />
         </div>
       ) : null}
     </div>

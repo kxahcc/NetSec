@@ -24,6 +24,11 @@ from netsec_runtime_v3_contracts import (
 from agent.tools.capabilities import capabilities_after_preflight
 from agent.kernel.live_context import model_visible_live_context
 from agent.harness.prompt_composer import PromptComposer
+from agent.runtime.coverage_context import (
+    coverage_blueprint_refs,
+    coverage_gap_dimensions,
+    coverage_rubric_items,
+)
 from agent.runtime.task_context_projection import (
     project_material_context_entries,
     task_outcome_projection,
@@ -367,6 +372,8 @@ class RuntimeV3ContextBuilder:
         profile = task.agent_profile
         active_skills = _active_skills(task)
         project_materials = project_material_context_entries(task)
+        blueprint_refs = coverage_blueprint_refs(task)
+        coverage_rubric = coverage_rubric_items(task)
         available_roles = self._available_roles(task)
         live_context = model_visible_live_context(task)
         scope_targets = tuple(
@@ -428,6 +435,16 @@ class RuntimeV3ContextBuilder:
                 sort_keys=True,
                 separators=(",", ":"),
             ),
+            "coverage_blueprint_refs": " | ".join(blueprint_refs),
+            "coverage_rubric": json.dumps(
+                [
+                    item.model_dump(mode="json")
+                    for item in coverage_rubric
+                ],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
             "live_context": (
                 json.dumps(
                     live_context.model_dump(mode="json"),
@@ -461,6 +478,9 @@ class RuntimeV3ContextBuilder:
         live_context = model_visible_live_context(task)
         active_skills = _active_skills(task)
         project_materials = project_material_context_entries(task)
+        blueprint_refs = coverage_blueprint_refs(task)
+        coverage_rubric = coverage_rubric_items(task)
+        coverage_gaps = coverage_gap_dimensions(task, observations)
         dynamic_skills = _runtime_activated_skills(
             observations,
             baseline_rows=active_skills,
@@ -749,6 +769,9 @@ class RuntimeV3ContextBuilder:
                 ),
                 recent_reflections=recent_reflections,
                 capability_health=visible_preflight,
+                coverage_blueprint_refs=blueprint_refs,
+                coverage_rubric=coverage_rubric,
+                coverage_gaps=coverage_gaps,
             ),
             guidance=capability_guidance,
         )

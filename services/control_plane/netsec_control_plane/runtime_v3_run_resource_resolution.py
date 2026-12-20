@@ -10,6 +10,7 @@ from .runtime_v3_product_models import (
     ResourceSelectionMode,
 )
 from .runtime_v3_resource_inventory import (
+    PROJECT_CONTEXT_DEFAULT_CAPABILITY_PACKS,
     ResourceInventory,
     validate_project_resource_policy,
 )
@@ -117,12 +118,28 @@ def resolve_run_resources(
                 "environment: "
                 + ", ".join(outside_environment)
             )
-        selected_packs = requested_packs
+        selected_packs = tuple(
+            dict.fromkeys(
+                (
+                    *requested_packs,
+                    *(
+                        item
+                        for item in PROJECT_CONTEXT_DEFAULT_CAPABILITY_PACKS
+                        if item in effective_allowed_packs
+                    ),
+                )
+            )
+        )
     else:
         selected_packs = tuple(
-            item
-            for item in inventory.default_capability_packs
-            if item in effective_allowed_packs
+            dict.fromkeys(
+                item
+                for item in (
+                    *inventory.default_capability_packs,
+                    *PROJECT_CONTEXT_DEFAULT_CAPABILITY_PACKS,
+                )
+                if item in effective_allowed_packs
+            )
         )
 
     return ResolvedRunResources(

@@ -26,6 +26,15 @@ class RuntimeV3ContextDefaults:
 
 
 @dataclass(frozen=True)
+class RuntimeV3AdmissionDefaults:
+    max_active_runs_global: int = 4
+    max_active_runs_per_project: int = 2
+    max_active_runs_per_session: int = 1
+    max_pending_plan_proposals: int = 12
+    plan_proposal_ttl_seconds: int = 86400
+
+
+@dataclass(frozen=True)
 class RuntimeV3Defaults:
     database_path: str
     workspace_directory: str
@@ -36,6 +45,7 @@ class RuntimeV3Defaults:
     memory_backend: str
     memory_path: str
     context: RuntimeV3ContextDefaults
+    admission: RuntimeV3AdmissionDefaults
     default_capability_packs: tuple[str, ...]
 
 
@@ -68,6 +78,7 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
     artifacts = runtime.get("artifacts")
     memory = runtime.get("memory")
     context = runtime.get("context")
+    admission = runtime.get("admission") or {}
     capabilities = runtime.get("capabilities")
     for name, value in (
         ("runtime.database", database),
@@ -81,6 +92,8 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
     ):
         if not isinstance(value, Mapping):
             raise ValueError(f"{name} must be a mapping")
+    if not isinstance(admission, Mapping):
+        raise ValueError("runtime.admission must be a mapping")
     backend = str(database.get("backend") or "").strip().lower()
     if backend != "sqlite":
         raise ValueError("runtime.database.backend must be sqlite")
@@ -124,6 +137,26 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
         )
     ):
         raise ValueError("runtime.context numeric limits must be positive")
+    admission_defaults = RuntimeV3AdmissionDefaults(
+        max_active_runs_global=int(admission.get("max_active_runs_global", 4)),
+        max_active_runs_per_project=int(admission.get("max_active_runs_per_project", 2)),
+        max_active_runs_per_session=int(admission.get("max_active_runs_per_session", 1)),
+        max_pending_plan_proposals=int(admission.get("max_pending_plan_proposals", 12)),
+        plan_proposal_ttl_seconds=int(admission.get("plan_proposal_ttl_seconds", 86400)),
+    )
+    if any(
+        value < 1
+        for value in (
+            admission_defaults.max_active_runs_global,
+            admission_defaults.max_active_runs_per_project,
+            admission_defaults.max_active_runs_per_session,
+            admission_defaults.max_pending_plan_proposals,
+            admission_defaults.plan_proposal_ttl_seconds,
+        )
+    ):
+        raise ValueError("runtime.admission numeric limits must be positive")
+    if admission_defaults.max_active_runs_per_session != 1:
+        raise ValueError("runtime.admission.max_active_runs_per_session must remain 1")
     return RuntimeV3Defaults(
         database_path=paths["runtime.database.path"],
         workspace_directory=paths["runtime.workspace.directory"],
@@ -135,6 +168,7 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
         memory_backend=memory_backend,
         memory_path=paths["runtime.memory.path"],
         context=context_defaults,
+        admission=admission_defaults,
         default_capability_packs=packs,
     )
 

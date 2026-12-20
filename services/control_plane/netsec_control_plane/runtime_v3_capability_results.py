@@ -6,25 +6,17 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from netsec_runtime_v3_contracts import (
-    CapabilityAsset,
-    CapabilityCoverage,
-    CapabilityDelivery,
-    CapabilitySignal,
-    NormalizedCapabilityResult,
-    Observation,
+    CapabilityAsset, CapabilityCoverage, CapabilityDelivery, CapabilityRelation,
+    CapabilitySignal, NormalizedCapabilityResult, Observation,
 )
 from netsec_web_intel_service import (
-    normalize_osint_result,
-    normalize_recon_result,
-    normalize_web_result,
+    normalize_osint_result, normalize_recon_relations, normalize_recon_result,
+    normalize_web_relations, normalize_web_result,
     provenance_target as _provenance_target,
 )
 from .runtime_v3_capability_results_ctf import _normalize_ctf
 from .runtime_v3_capability_results_crypto import _normalize_crypto
-from .runtime_v3_capability_results_security import (
-    _normalize_host_cloud,
-    _normalize_technical,
-)
+from .runtime_v3_capability_results_security import _normalize_host_cloud, _normalize_technical
 from .runtime_v3_product_base import utc_now
 from .runtime_v3_product_utils import stable_id
 
@@ -42,6 +34,7 @@ _RECON_KINDS = frozenset(
 _WEB_API_KINDS = frozenset(
     {
         "http_response",
+        "osint_http_response",
         "browser",
         "web_session",
         "api_schema",
@@ -112,13 +105,16 @@ def normalize_observation(
     assets: list[CapabilityAsset] = []
     coverage: list[CapabilityCoverage] = []
     signals: list[CapabilitySignal] = []
+    relations: list[CapabilityRelation] = []
     delivery: CapabilityDelivery | None = None
     handled = False
     if kind in _RECON_KINDS:
         assets, coverage, signals = normalize_recon_result(kind, payload, observation)
+        relations = normalize_recon_relations(kind, payload, observation)
         handled = True
     elif kind in _WEB_API_KINDS:
         assets, coverage, signals = normalize_web_result(kind, payload, observation)
+        relations = normalize_web_relations(kind, payload, observation)
         handled = True
     elif kind in _OSINT_KINDS:
         assets, coverage, signals = normalize_osint_result(kind, payload, observation)
@@ -207,6 +203,7 @@ def normalize_observation(
         assets=tuple(assets),
         coverage=tuple(coverage),
         signals=tuple(signals),
+        relations=tuple(relations),
         delivery=delivery,
         evidence_ids=merged_evidence,
         artifact_ids=artifact_ids,

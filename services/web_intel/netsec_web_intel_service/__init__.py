@@ -1,6 +1,10 @@
 """Runtime V3 domain-intelligence parsing and normalization service."""
 
-from .recon_results import normalize_osint_result, normalize_recon_result
+from .recon_results import (
+    normalize_osint_result,
+    normalize_recon_result,
+)
+from .relations import normalize_recon_relations, normalize_web_relations
 from .values import (
     canonical_host,
     canonical_url,
@@ -29,8 +33,10 @@ __all__ = [
     "normalize_asn",
     "normalize_domain",
     "normalize_osint_result",
+    "normalize_recon_relations",
     "normalize_recon_result",
     "normalize_url",
+    "normalize_web_relations",
     "normalize_web_result",
     "provenance_target",
 ]

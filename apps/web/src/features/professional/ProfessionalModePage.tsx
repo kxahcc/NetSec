@@ -1,18 +1,18 @@
-import { FolderOpenOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { FolderOpenOutlined } from "@ant-design/icons";
 import { App as AntApp, Alert, Button, Space, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../../api";
+import { AssessmentAdmissionBanner } from "../../components/assessment-admission-banner";
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
-import { WorkspaceOverview } from "../../components/product-workspace";
-import { runtimeV3StatusLabel } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import {
   clearProfessionalDraft,
   consumeSelectedWorkSession,
   readProfessionalDraft,
+  writeProfessionalDraft,
   type ProfessionalDraft,
 } from "../../product/handoff";
 import { productApi } from "../../product/product-api";
@@ -27,6 +27,9 @@ import type {
 import type { RuntimeV3CatalogResponse, RuntimeV3RunViewModel } from "../../types/runtime-v3";
 import { ProfessionalSessionList } from "./ProfessionalSessionList";
 import { ProfessionalTaskForm, type ProfessionalTaskSubmission } from "./ProfessionalTaskForm";
+import { ProfessionalNoProject } from "./ProfessionalNoProject";
+import { ProfessionalPageHeader } from "./ProfessionalPageHeader";
+import { ProfessionalTemplatePicker } from "./ProfessionalTemplatePicker";
 import { ProfessionalTaskTracking } from "./ProfessionalTaskTracking";
 
 const { Text } = Typography;
@@ -53,6 +56,7 @@ export function ProfessionalModePage({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
   const [initialDraft, setInitialDraft] = useState<ProfessionalDraft | null>(null);
+  const [draftRevision, setDraftRevision] = useState(0);
 
   useEffect(() => {
     const draft = readProfessionalDraft();
@@ -61,14 +65,15 @@ export function ProfessionalModePage({
     if (draft.projectId && draft.projectId !== currentProjectId) {
       onSelectProject(draft.projectId);
     }
-    clearProfessionalDraft();
     setNewTask(true);
     setEditing(false);
-    // The handoff draft is consumed once when the page mounts.
+    // Restore the latest handoff once; the scoped draft remains available
+    // while the operator switches projects or sessions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
+    setInitialDraft(readProfessionalDraft({ projectId: currentProjectId }));
     setSelectedSessionId("");
     setSelectedRunId("");
     setNewTask(true);
@@ -207,6 +212,7 @@ export function ProfessionalModePage({
     setSelectedSessionId(sessionId);
     setNewTask(false);
     setEditing(false);
+    clearProfessionalDraft({ projectId: currentProjectId });
     setInitialDraft(null);
     await invalidateProject(sessionId);
     try {
@@ -245,7 +251,18 @@ export function ProfessionalModePage({
     setSelectedSessionId("");
     setSelectedRunId("");
     setFormError("");
-    setInitialDraft(null);
+    setInitialDraft(readProfessionalDraft({ projectId: currentProjectId }));
+    setDraftRevision((value) => value + 1);
+  };
+
+  const applyTemplate = (draft: ProfessionalDraft) => {
+    setInitialDraft(draft);
+    setDraftRevision((value) => value + 1);
+    writeProfessionalDraft(draft, { projectId: currentProjectId });
+    setSelectedSessionId("");
+    setNewTask(true);
+    setEditing(false);
+    setFormError("");
   };
 
   const startEditing = () => {
@@ -266,62 +283,31 @@ export function ProfessionalModePage({
 
   if (!currentProjectId) {
     return (
-      <div className="span-12 r3-page r3-professional-page">
-        <WorkspaceOverview
-          eyebrow={L("r3.professional.eyebrow")}
-          title={L("r3.professional.title")}
-          description={L("r3.professional.description")}
-          metrics={[
-            { label: L("r3.context.currentProject"), value: L("r3.common.noProject") },
-            { label: L("r3.professional.sessionsTitle"), value: L("r3.common.notAvailable") },
-          ]}
-        />
-        <ProductProjectContextBar
-          projects={projects}
-          currentProjectId={currentProjectId}
-          onSelectProject={onSelectProject}
-          onOpenProjects={() => onOpenWorkspace?.("projects")}
-        />
-        <ProductMessagePanel
-          tone="info"
-          title={L("r3.professional.noProject")}
-          description={L("r3.professional.noProjectHint")}
-          action={<Button type="primary" onClick={() => onOpenWorkspace?.("projects")}>{L("r3.common.openProjects")}</Button>}
-        />
-      </div>
+      <ProfessionalNoProject
+        projects={projects}
+        onSelectProject={onSelectProject}
+        onOpenWorkspace={onOpenWorkspace}
+      />
     );
   }
 
   const showComposer = newTask || editing || !selectedSessionId;
-  const formKey = `${currentProjectId}:${editing ? `${selectedSessionId}:${selectedSession?.current_version || 0}` : "new"}:${initialDraft?.objective || ""}`;
+  const formKey = `${currentProjectId}:${editing ? `${selectedSessionId}:${selectedSession?.current_version || 0}` : "new"}:${draftRevision}`;
   const catalogLoading = catalogQuery.isLoading || resourceOptionsQuery.isLoading;
   const catalogFailed = catalogQuery.isError || resourceOptionsQuery.isError || !catalogQuery.data || !resourceOptionsQuery.data;
   const catalogError = (catalogQuery.error || resourceOptionsQuery.error) as Error | null;
+  const roots = currentProject?.config_snapshot.scope_snapshot.allowed_roots || [];
 
   return (
     <div className="span-12 r3-page r3-professional-page">
-      <WorkspaceOverview
-        eyebrow={L("r3.professional.eyebrow")}
-        title={L("r3.professional.title")}
-        description={L("r3.professional.description")}
-        metrics={[
-          { label: L("r3.context.currentProject"), value: currentProject?.title || currentProjectId },
-          { label: L("r3.professional.sessionsTitle"), value: sessions.length },
-          { label: L("r3.professional.runsTitle"), value: sessionView?.runs.length || 0 },
-          { label: L("r3.agent.latestRun"), value: activeRun ? runtimeV3StatusLabel(L, activeRun.status) : L("r3.common.notAvailable") },
-        ]}
-        actions={(
-          <Space wrap>
-            <Button
-              icon={<ReloadOutlined />}
-              loading={sessionsQuery.isFetching}
-              onClick={() => { void sessionsQuery.refetch(); void sessionQuery.refetch(); }}
-            >
-              {L("r3.common.refresh")}
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={startNewTask}>{L("r3.professional.newTask")}</Button>
-          </Space>
-        )}
+      <ProfessionalPageHeader
+        projectTitle={currentProject?.title || currentProjectId}
+        sessionCount={sessions.length}
+        runCount={sessionView?.runs.length || 0}
+        activeStatus={activeRun?.status || ""}
+        refreshing={sessionsQuery.isFetching}
+        onRefresh={() => { void sessionsQuery.refetch(); void sessionQuery.refetch(); }}
+        onNewTask={startNewTask}
       />
 
       <ProductProjectContextBar
@@ -331,6 +317,7 @@ export function ProfessionalModePage({
         onOpenProjects={() => onOpenWorkspace?.("projects")}
         loading={projectsQuery.isFetching}
       />
+      <AssessmentAdmissionBanner projectId={currentProjectId} />
 
       <div className="span-12 r3-professional-layout">
         <ProfessionalSessionList
@@ -366,18 +353,28 @@ export function ProfessionalModePage({
                 />
               ) : null}
               {!catalogLoading && !catalogFailed && catalogQuery.data && resourceOptionsQuery.data ? (
-                <ProfessionalTaskForm
+                <>
+                  {!editing ? (
+                    <ProfessionalTemplatePicker
+                      projectId={currentProjectId}
+                      roots={roots}
+                      onApply={applyTemplate}
+                    />
+                  ) : null}
+                  <ProfessionalTaskForm
                   key={formKey}
                   projectId={currentProjectId}
                   catalog={catalogQuery.data}
                   resourceOptions={resourceOptionsQuery.data}
                   initialDraft={initialDraft}
+                  onDraftChange={editing ? undefined : (draft) => writeProfessionalDraft(draft, { projectId: currentProjectId })}
                   initialSession={editing ? selectedSession : null}
                   submitLabel={L(editing ? "r3.professional.updateAndLaunch" : "r3.professional.createOrLaunch")}
                   submitting={submitting}
                   error={formError}
                   onSubmit={launchFromSubmission}
-                />
+                  />
+                </>
               ) : null}
             </>
           ) : sessionQuery.isLoading ? (
@@ -399,6 +396,8 @@ export function ProfessionalModePage({
               runView={runView}
               submitting={submitting}
               error={formError}
+              runError={runViewQuery.isError ? (runViewQuery.error as Error).message : ""}
+              onRetryRun={() => void runViewQuery.refetch()}
               onSelectRun={setSelectedRunId}
               onLaunchAnother={() => void launchAnotherRun()}
               onEdit={startEditing}

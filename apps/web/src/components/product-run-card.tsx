@@ -53,6 +53,8 @@ export function ProductRunCard({
       <span className="r3-run-card-top">
         <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(run.status))}>{runtimeV3StatusLabel(L, run.status)}</Tag>
         <Tag>{runtimeV3TaskTypeLabel(L, run.task_type)}</Tag>
+        {run.plan_id ? <Tag>{L("r4.plan.label")} · {run.plan_id}</Tag> : null}
+        {run.work_item_id ? <Tag>{L("r4.workItem.label")} · {run.work_item_id}</Tag> : null}
         {run.continuity_mode === "sustained" ? <Tag color="purple">{L("r3.professional.continuity.sustained")}</Tag> : null}
         {selected ? <Text strong className="r3-run-card-selected">{L("r3.projects.selected")}</Text> : null}
       </span>

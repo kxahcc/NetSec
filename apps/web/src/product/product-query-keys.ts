@@ -6,6 +6,12 @@ export const productQueryKeys = {
   configSnapshots: (projectId: string) =>
     ["product-v3", "config-snapshots", projectId] as const,
   readModel: (projectId: string) => ["product-v3", "read-model", projectId] as const,
+  overview: (projectId: string) => ["product-v3", "overview", projectId] as const,
+  admission: (projectId: string) => ["product-v3", "admission", projectId] as const,
+  assessmentTemplates: (projectId: string) =>
+    ["product-v3", "assessment-templates", projectId] as const,
+  projectRelations: (projectId: string) =>
+    ["product-v3", "project-relations", projectId] as const,
   workSessions: (projectId?: string, kind?: string) =>
     ["product-v3", "work-sessions", projectId || "all", kind || "all"] as const,
   workSession: (workSessionId: string) =>

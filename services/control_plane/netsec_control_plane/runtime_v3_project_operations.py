@@ -11,6 +11,7 @@ from netsec_execution_service import (
     load_runtime_v3_environment_profile,
     load_runtime_v3_environment_profiles,
 )
+from .runtime_v3_assessment_registry import validate_assessment_focus
 from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
     ProjectCreateRequest,
@@ -105,6 +106,9 @@ class RuntimeV3ProjectOperationsMixin:
         )
         if not allowed_roots:
             raise ValueError("project requires at least one authorized target")
+        assessment_focus = validate_assessment_focus(
+            request.assessment_focus
+        )
         project_id = request.project_id.strip() or f"proj_{uuid4().hex}"
         scope_snapshot = ProjectScopeSnapshot(
             snapshot_id=f"scope_{uuid4().hex}",
@@ -122,6 +126,7 @@ class RuntimeV3ProjectOperationsMixin:
                 scope_snapshot,
                 owner_user_id=owner_user_id,
                 resource_policy=default_project_resource_policy(self.inventory()),
+                assessment_focus=assessment_focus,
             )
         except ValueError as exc:
             message = str(exc)
@@ -149,7 +154,7 @@ class RuntimeV3ProjectOperationsMixin:
         *,
         actor_id: str = "operator",
     ) -> ProjectView:
-        project, _config = self.ensure_project(project_id)
+        project, config = self.ensure_project(project_id)
         scope = project.scope_snapshot
         added_roots = (
             normalize_scope_roots(request.new_roots)
@@ -164,14 +169,32 @@ class RuntimeV3ProjectOperationsMixin:
         quotas = request.quotas if request.quotas is not None else scope.quotas
         roe_notes = request.roe_notes if request.roe_notes is not None else scope.roe_notes
         objectives = request.objectives if request.objectives is not None else scope.objectives
-        if (
+        effective_focus = (
+            config.assessment_focus
+            if request.assessment_focus is None
+            else validate_assessment_focus(request.assessment_focus)
+        )
+        scope_changed = not (
             title == scope.title
             and risk_mode == scope.risk_mode
             and quotas == scope.quotas
             and roe_notes == scope.roe_notes
             and objectives == scope.objectives
             and allowed_roots == scope.allowed_roots
-        ):
+        )
+        focus_changed = effective_focus != config.assessment_focus
+        if not scope_changed and not focus_changed:
+            return self.project_view(project_id)
+        reason = request.reason or "project authorization updated"
+        if not scope_changed:
+            self.product_store.append_config_snapshot(
+                project_id,
+                scope,
+                config.resource_policy,
+                assessment_focus=effective_focus,
+                actor_id=actor_id,
+                reason=reason,
+            )
             return self.project_view(project_id)
         updated_scope = ProjectScopeSnapshot(
             snapshot_id=f"scope_{uuid4().hex}",
@@ -187,8 +210,9 @@ class RuntimeV3ProjectOperationsMixin:
         self.product_store.save_project_authorization(
             project_id,
             updated_scope,
+            assessment_focus=effective_focus,
             actor_id=actor_id,
-            reason=request.reason or "project authorization updated",
+            reason=reason,
         )
         return self.project_view(project_id)
 

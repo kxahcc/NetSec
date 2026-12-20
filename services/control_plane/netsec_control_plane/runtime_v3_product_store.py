@@ -12,16 +12,20 @@ from .runtime_v3_product_schema import (
     initialize_product_schema,
     read_product_schema_version,
 )
+from .runtime_v3_assessment_store import AssessmentStoreMixin
 from .runtime_v3_project_config_store import ProjectConfigStoreMixin
 from .runtime_v3_project_material_store import ProjectMaterialStoreMixin
 from .runtime_v3_project_registry import ProjectRecordStoreMixin
+from .runtime_v3_work_session_cleanup import WorkSessionCleanupMixin
 from .runtime_v3_work_session_store import WorkSessionStoreMixin
 
 
 class RuntimeV3ProductStore(
+    AssessmentStoreMixin,
     ProjectRecordStoreMixin,
     ProjectConfigStoreMixin,
     ProjectMaterialStoreMixin,
+    WorkSessionCleanupMixin,
     WorkSessionStoreMixin,
 ):
     """Co-located product metadata store with responsibility-specific mixins."""

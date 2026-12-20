@@ -92,6 +92,8 @@ def _run_brief(
         work_session_id=session_id,
         work_session_kind=session_kind,
         work_session_version=session_version,
+        plan_id=str(task.metadata.get("plan_id") or ""),
+        work_item_id=str(task.metadata.get("work_item_id") or ""),
         source_kind=str(task.metadata.get("source_kind") or session_kind),
         title=(metadata_title or session_title or task.objective[:120]),
         task_id=task.task_id,

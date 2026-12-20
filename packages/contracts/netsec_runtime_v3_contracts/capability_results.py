@@ -42,6 +42,16 @@ class CapabilitySignal(V3Model):
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
+class CapabilityRelation(V3Model):
+    relation_type: str = Field(min_length=1, max_length=120)
+    source_type: str = Field(min_length=1, max_length=80)
+    source_value: str = Field(min_length=1, max_length=2000)
+    target_type: str = Field(min_length=1, max_length=80)
+    target_value: str = Field(min_length=1, max_length=2000)
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
 class CapabilityDelivery(V3Model):
     kind: Literal[
         "flag_candidate",
@@ -91,6 +101,7 @@ class NormalizedCapabilityResult(V3Model):
     assets: tuple[CapabilityAsset, ...] = Field(default_factory=tuple)
     coverage: tuple[CapabilityCoverage, ...] = Field(default_factory=tuple)
     signals: tuple[CapabilitySignal, ...] = Field(default_factory=tuple)
+    relations: tuple[CapabilityRelation, ...] = Field(default_factory=tuple)
     delivery: CapabilityDelivery | None = None
     evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
     artifact_ids: tuple[str, ...] = Field(default_factory=tuple)
@@ -173,5 +184,26 @@ def capability_signal(
         signal_type=signal_type[:120],
         summary=str(summary or "")[:2000],
         details=dict(details or {}),
+        confidence=confidence,
+    )
+
+
+def capability_relation(
+    relation_type: str,
+    source_type: str,
+    source_value: Any,
+    target_type: str,
+    target_value: Any,
+    *,
+    attributes: Mapping[str, Any] | None = None,
+    confidence: float | None = None,
+) -> CapabilityRelation:
+    return CapabilityRelation(
+        relation_type=relation_type[:120],
+        source_type=source_type[:80],
+        source_value=str(source_value).strip()[:2000],
+        target_type=target_type[:80],
+        target_value=str(target_value).strip()[:2000],
+        attributes=dict(attributes or {}),
         confidence=confidence,
     )

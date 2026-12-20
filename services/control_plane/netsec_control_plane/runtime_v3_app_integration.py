@@ -343,20 +343,29 @@ def install_runtime_v3_product_surface(
             task_package=task_package,
             max_steps=max_steps,
         )
-        if continuity_mode == "sustained":
-            operation = manager.start_sustained(
-                run_request,
-                operation_id=operation_id,
+        with service.admission_service.hold_start():
+            service.admission_service.ensure_can_start(
                 project_id=project_id,
                 work_session_id=work_session_id,
             )
-            if not any(run.run_id == run_id for run in operation.runs):
-                raise ValueError("sustained operation did not reserve the initial run")
-            wait_reason = str(operation.state.wait.reason or "")
-            if wait_reason.startswith("run_start_failed"):
-                raise ValueError("sustained run launch failed: " + wait_reason)
-        else:
-            manager.start(run_request, run_id=run_id)
+            if continuity_mode == "sustained":
+                operation = manager.start_sustained(
+                    run_request,
+                    operation_id=operation_id,
+                    project_id=project_id,
+                    work_session_id=work_session_id,
+                )
+                if not any(run.run_id == run_id for run in operation.runs):
+                    raise ValueError(
+                        "sustained operation did not reserve the initial run"
+                    )
+                wait_reason = str(operation.state.wait.reason or "")
+                if wait_reason.startswith("run_start_failed"):
+                    raise ValueError(
+                        "sustained run launch failed: " + wait_reason
+                    )
+            else:
+                manager.start(run_request, run_id=run_id)
         if work_session_id:
             from .runtime_v3_product_models import WorkSessionRunLink, utc_now
 
@@ -440,6 +449,7 @@ def install_runtime_v3_product_surface(
     from .runtime_v3_product_service import RuntimeV3ProductService
     from .runtime_v3_project_materials import ProjectMaterialService
     from .runtime_v3_resource_inventory import ResourceInventory
+    from .runtime_v3_assessment_service import RuntimeV3AssessmentService
 
     if product_store is None:
         from .runtime_v3_product_store import RuntimeV3ProductStore
@@ -469,10 +479,24 @@ def install_runtime_v3_product_surface(
     )
     service_holder["service"] = product_service
     product_service.attach_start_run(start_runtime_v3_run)
+    assessment_service = RuntimeV3AssessmentService(
+        product_service=product_service,
+    )
+    service_holder["assessment_service"] = assessment_service
+
+    from .runtime_v3_assessment_capability import (
+        build_assessment_extra_pack_factory,
+    )
+
+    manager.attach_extra_pack_factory(
+        build_assessment_extra_pack_factory(assessment_service)
+    )
     product_store.sync_run_links(manager.store)
+    product_store.sync_work_item_launch_links(manager.store)
 
     def sync_product_run_links() -> None:
         product_store.sync_run_links(manager.store)
+        product_store.sync_work_item_launch_links(manager.store)
 
     manager.add_maintenance_callback(sync_product_run_links)
     register_runtime_v3_product_routes(
@@ -485,6 +509,7 @@ def install_runtime_v3_product_surface(
         actor_resolver=request_actor,
         owner_id_resolver=request_owner_id,
         material_service=project_material_service,
+        assessment_service=assessment_service,
     )
     if active_settings.runtime_v3_auto_recover:
         manager.recover_running()

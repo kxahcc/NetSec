@@ -1310,6 +1310,15 @@ class ToolInvocation(V3Model):
     summary: str = ""
 
 
+class CoverageRubricItem(V3Model):
+    """Generic model-facing coverage rubric item frozen for one Run."""
+
+    dimension_id: str = Field(min_length=1, max_length=120)
+    coverage_surfaces: tuple[str, ...] = Field(default_factory=tuple)
+    result_kinds: tuple[str, ...] = Field(default_factory=tuple)
+    required: bool = True
+
+
 class ContextWorkboard(V3Model):
     open_observation_count: int = Field(default=0, ge=0)
     latest_error: str = ""
@@ -1325,6 +1334,11 @@ class ContextWorkboard(V3Model):
     capability_health: tuple[CapabilityPreflightItem, ...] = Field(
         default_factory=tuple
     )
+    coverage_blueprint_refs: tuple[str, ...] = Field(default_factory=tuple)
+    coverage_rubric: tuple[CoverageRubricItem, ...] = Field(
+        default_factory=tuple
+    )
+    coverage_gaps: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class ProjectMaterialContextEntry(V3Model):

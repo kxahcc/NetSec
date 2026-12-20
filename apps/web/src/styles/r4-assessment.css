@@ -1,0 +1,409 @@
+/* V4.1 project assessment overview, quick-start and attack-surface workspace. */
+
+.r4-overview-panel,
+.r4-surface-panel,
+.r4-surface-empty {
+  grid-column: 1 / -1;
+}
+
+.r4-overview-panel {
+  display: grid;
+  gap: 1rem;
+}
+
+.r4-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.r4-metric-strip > div {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid rgba(217, 224, 232, 0.88);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.r4-metric-strip span {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 650;
+}
+
+.r4-metric-strip strong {
+  color: var(--ink);
+  font-size: 1.28rem;
+  line-height: 1.2;
+}
+
+.r4-overview-block {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid rgba(217, 224, 232, 0.7);
+}
+
+.r4-block-head,
+.r4-card-top,
+.r4-admission-block,
+.r4-work-item-meta {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.r4-block-head > div,
+.r4-card-top > div,
+.r4-admission-block > div {
+  min-width: 0;
+}
+
+.r4-block-title,
+.r4-admission-block > div,
+.r4-suggestion-card > div,
+.r4-perspective-card,
+.r4-plan-card,
+.r4-work-item-card {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.r4-block-title {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+}
+
+.r4-block-title .anticon {
+  margin-top: 0.2rem;
+  color: var(--accent);
+}
+
+.r4-block-title > div {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.r4-focus-row,
+.r4-tag-wrap,
+.r4-coverage-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.r4-perspective-grid,
+.r4-suggestion-grid,
+.r4-plan-grid,
+.r4-work-item-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.75rem;
+}
+
+.r4-perspective-card,
+.r4-suggestion-card,
+.r4-plan-card,
+.r4-work-item-card {
+  min-width: 0;
+  padding: 0.9rem;
+  border: 1px solid rgba(217, 224, 232, 0.9);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.r4-perspective-card.blocked {
+  border-style: dashed;
+  background: rgba(248, 250, 252, 0.76);
+}
+
+.r4-perspective-card.partial {
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+.r4-perspective-card .ant-btn-link {
+  justify-self: start;
+  padding-inline: 0;
+}
+
+.r4-coverage-compact {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.r4-coverage-chip-row .ant-tag {
+  margin-inline-end: 0;
+}
+
+.r4-coverage-dimension-cell,
+.r4-empty-copy {
+  display: grid;
+  gap: 0.18rem;
+}
+
+.r4-admission-block {
+  align-items: center;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid rgba(37, 99, 235, 0.16);
+  border-radius: 14px;
+  background: #f8fbff;
+}
+
+.r4-suggestion-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.r4-work-item-card > .r3-run-card {
+  padding: 0.68rem 0.75rem;
+}
+
+.r4-quickstart-form,
+.r4-focus-drawer {
+  display: grid;
+  gap: 1rem;
+}
+
+.r4-quickstart-form label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.r4-quickstart-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--soft);
+}
+
+.r4-quickstart-summary > div {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.r4-focus-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  width: 100%;
+}
+
+.r4-focus-drawer .ant-checkbox-group {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.r4-focus-drawer .ant-checkbox-wrapper {
+  width: 100%;
+  margin-inline-start: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.r4-surface-panel {
+  min-width: 0;
+}
+
+.r4-surface-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-bottom: 0.8rem;
+}
+
+.r4-surface-toolbar .ant-select {
+  width: min(260px, 100%);
+}
+
+.r4-surface-empty {
+  display: grid;
+  justify-items: center;
+  gap: 0.65rem;
+  padding: 2.5rem 1rem;
+  text-align: center;
+}
+
+.r4-empty-icon {
+  display: inline-grid;
+  width: 54px;
+  height: 54px;
+  place-items: center;
+  border-radius: 18px;
+  color: var(--accent);
+  background: #eff6ff;
+  font-size: 1.5rem;
+}
+
+.r4-coverage-surface {
+  display: grid;
+  gap: 1rem;
+}
+
+.r4-relation-panel {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.r4-graph-canvas {
+  width: 100%;
+  height: 380px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 50%, #ffffff 0%, #f7f9fc 100%);
+}
+
+.r4-proposal-list {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  border-radius: 16px;
+  background: #f8fbff;
+}
+
+.r4-proposal-list-head,
+.r4-proposal-card,
+.r4-proposal-meta {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.r4-asset-detail,
+.r4-result-panel {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.r4-result-panel {
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--soft);
+}
+
+.r4-result-panel pre {
+  max-height: 260px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.76rem;
+}
+
+.r4-proposal-card {
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #fff;
+}
+
+.r4-agent-quickstart {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.8rem;
+  border: 1px solid rgba(217, 224, 232, 0.9);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.r4-quickstart-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.65rem;
+}
+
+.r4-quickstart-card {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.r4-quickstart-card.blocked {
+  border-style: dashed;
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.r4-quickstart-card .ant-btn {
+  justify-self: start;
+}
+
+.r4-professional-template-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 360px);
+  gap: 0.85rem;
+  align-items: center;
+  margin-bottom: 1rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid rgba(37, 99, 235, 0.16);
+  border-radius: 14px;
+  background: #f8fbff;
+}
+
+.r4-professional-template-picker > div {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.r4-admission-alert {
+  grid-column: 1 / -1;
+}
+
+.r4-proposal-meta {
+  grid-template-columns: repeat(auto-fit, minmax(100px, auto));
+  align-items: center;
+  justify-content: start;
+}
+
+@media (max-width: 1180px) {
+  .r4-metric-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .r4-metric-strip,
+  .r4-quickstart-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .r4-suggestion-card,
+  .r4-admission-block {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .r4-surface-toolbar,
+  .r4-surface-toolbar .ant-select {
+    width: 100%;
+  }
+
+  .r4-graph-canvas {
+    height: 320px;
+  }
+
+  .r4-professional-template-picker {
+    grid-template-columns: 1fr;
+  }
+}

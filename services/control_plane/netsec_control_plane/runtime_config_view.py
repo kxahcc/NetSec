@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from .knowledge_bootstrap import _runtime_secret_fingerprint
+from .runtime_v3_defaults import load_runtime_v3_defaults
 from .runtime_status import database_runtime_status
 
 
@@ -56,6 +58,7 @@ def runtime_config_snapshot(
     active_object_storage = active_settings.knowledge_object_storage.model_dump(
         mode="json"
     )
+    runtime_v3_defaults = load_runtime_v3_defaults()
     saved_object_storage = saved_document.object_storage.model_dump(mode="json")
 
     database_pending = (
@@ -167,6 +170,9 @@ def runtime_config_snapshot(
         },
         "system_config_path": str(active_system_config_store.config_path),
         "system_secret_path": str(active_system_config_store.secret_path),
+        "runtime_v3": {
+            "admission": asdict(runtime_v3_defaults.admission),
+        },
     }
     pending_sections = [
         section

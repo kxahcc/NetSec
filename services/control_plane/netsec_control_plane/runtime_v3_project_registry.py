@@ -71,6 +71,7 @@ class ProjectRecordStoreMixin:
         *,
         owner_user_id: str | None,
         resource_policy: ProjectResourcePolicy,
+        assessment_focus: tuple[str, ...] = (),
         actor_id: str = "operator",
         reason: str = "project created",
     ) -> tuple[ProjectRecord, ProjectConfigSnapshot]:
@@ -108,6 +109,7 @@ class ProjectRecordStoreMixin:
                     version=1,
                     scope_snapshot=scope_snapshot,
                     resource_policy=resource_policy,
+                    assessment_focus=assessment_focus,
                     previous_config_snapshot_id="",
                     actor_id=actor_id,
                     reason=reason,
@@ -191,6 +193,7 @@ class ProjectRecordStoreMixin:
         project_id: str,
         scope_snapshot: ProjectScopeSnapshot,
         *,
+        assessment_focus: tuple[str, ...] | None = None,
         actor_id: str = "operator",
         reason: str = "project authorization updated",
     ) -> tuple[ProjectRecord, ProjectConfigSnapshot]:
@@ -218,6 +221,13 @@ class ProjectRecordStoreMixin:
                 resource_policy = ProjectResourcePolicy.model_validate(
                     json.loads(str(latest["resource_policy_json"]))
                 )
+                current_focus = ProjectConfigStoreMixin._focus_from_row(latest)
+                effective_focus = (
+                    tuple(sorted(set(assessment_focus)))
+                    if assessment_focus is not None
+                    else current_focus
+                )
+                focus_json = canonical_json(effective_focus)
                 scope_json = canonical_json(scope_snapshot)
                 connection.execute(
                     """
@@ -233,7 +243,10 @@ class ProjectRecordStoreMixin:
                         project_id,
                     ),
                 )
-                if str(latest["scope_json"]) == scope_json:
+                if (
+                    str(latest["scope_json"]) == scope_json
+                    and str(latest["assessment_focus_json"]) == focus_json
+                ):
                     snapshot = ProjectConfigStoreMixin._config_from_row(latest)
                 else:
                     snapshot = ProjectConfigStoreMixin._insert_config_snapshot(
@@ -242,6 +255,7 @@ class ProjectRecordStoreMixin:
                         version=int(latest["version"]) + 1,
                         scope_snapshot=scope_snapshot,
                         resource_policy=resource_policy,
+                        assessment_focus=effective_focus,
                         previous_config_snapshot_id=str(
                             latest["config_snapshot_id"]
                         ),

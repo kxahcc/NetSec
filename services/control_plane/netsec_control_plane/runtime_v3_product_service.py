@@ -15,6 +15,8 @@ from .runtime_v3_product_models import (
     WorkSessionUpdateRequest,
     WorkSessionView,
 )
+from .runtime_v3_admission import AdmissionLimits, RuntimeV3AdmissionService
+from .runtime_v3_defaults import load_runtime_v3_defaults
 from .runtime_v3_product_store import RuntimeV3ProductStore
 from .runtime_v3_project_read_model import (
     build_project_capability_results,
@@ -48,12 +50,22 @@ class RuntimeV3ProductService(
         model_catalog_provider: Callable[[], Any],
         inventory_provider: Callable[[], ResourceInventory] | None = None,
         project_material_service: Any | None = None,
+        admission_service: RuntimeV3AdmissionService | None = None,
     ) -> None:
         self.runtime_store = runtime_store
         self.product_store = product_store
         self.model_catalog_provider = model_catalog_provider
         self._inventory_provider = inventory_provider
         self.project_material_service = project_material_service
+        admission_defaults = load_runtime_v3_defaults().admission
+        self.admission_service = admission_service or RuntimeV3AdmissionService(
+            runtime_store=runtime_store,
+            limits=AdmissionLimits(
+                max_active_runs_global=admission_defaults.max_active_runs_global,
+                max_active_runs_per_project=admission_defaults.max_active_runs_per_project,
+                max_active_runs_per_session=admission_defaults.max_active_runs_per_session,
+            ),
+        )
         self._start_run: Callable[..., dict[str, Any]] | None = None
 
     def attach_start_run(

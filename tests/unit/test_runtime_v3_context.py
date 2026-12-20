@@ -434,3 +434,72 @@ def test_context_guides_model_through_pending_mutation_cleanup() -> None:
     assert "mutation.verify_cleanup" not in guidance
     assert "cleanup_for" not in guidance
     assert "mutation-1" not in guidance
+
+
+def test_coverage_rubric_is_stable_prefix_and_gaps_are_dynamic_workboard() -> None:
+    task = TaskSpec(
+        task_id="task-coverage",
+        objective="Map the authorized attack surface.",
+        metadata={
+            "coverage_blueprint_refs": ["attack_surface.v1"],
+            "coverage_rubric": [
+                {
+                    "dimension_id": "dns_resolution",
+                    "coverage_surfaces": ["dns"],
+                    "result_kinds": ["dns_records"],
+                    "required": True,
+                },
+                {
+                    "dimension_id": "tcp_services",
+                    "coverage_surfaces": ["tcp"],
+                    "result_kinds": ["tcp_probe"],
+                    "required": True,
+                },
+                {
+                    "dimension_id": "browser_surface",
+                    "coverage_surfaces": ["browser"],
+                    "result_kinds": ["browser"],
+                    "required": False,
+                },
+            ],
+            "coverage_completed_dimensions": [],
+        },
+    )
+    builder = RuntimeV3ContextBuilder()
+    before = builder.build(
+        run_id="run-coverage",
+        step=0,
+        task=task,
+        observations=(),
+        capabilities=(),
+    )
+    after = builder.build(
+        run_id="run-coverage",
+        step=1,
+        task=task,
+        observations=(
+            Observation(
+                observation_id="obs-dns",
+                run_id="run-coverage",
+                step=0,
+                kind="dns_records",
+                status="ok",
+                summary="DNS record observed",
+            ),
+        ),
+        capabilities=(),
+    )
+
+    assert before.workboard.coverage_blueprint_refs == ("attack_surface.v1",)
+    assert [item.dimension_id for item in before.workboard.coverage_rubric] == [
+        "dns_resolution",
+        "tcp_services",
+        "browser_surface",
+    ]
+    assert before.workboard.coverage_gaps == (
+        "dns_resolution",
+        "tcp_services",
+    )
+    assert after.workboard.coverage_gaps == ("tcp_services",)
+    assert before.stable_prefix_sha256 == after.stable_prefix_sha256
+    assert builder.stable_prefix(task)["coverage_blueprint_refs"] == "attack_surface.v1"

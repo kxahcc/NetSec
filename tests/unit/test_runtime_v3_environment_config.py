@@ -137,7 +137,7 @@ def test_named_environment_profile_controls_providers_and_packs(
     assert environment.kind == ExecutionEnvironmentKind.REMOTE_MCP
     assert environment.supports_shell is False
     assert environment.supports_browser is False
-    assert environment.limits["allowed_packs"] == ["mcp"]
+    assert environment.limits["allowed_packs"] == ["mcp", "assessment-planning"]
     assert environment.limits["available_providers"] == [
         "internal_service",
         "remote_mcp",

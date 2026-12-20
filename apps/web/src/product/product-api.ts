@@ -1,5 +1,17 @@
 import { requestJson } from "../api";
 import type {
+  AssessmentAdmissionPolicy,
+  AssessmentPlanProposalAcceptance,
+  AssessmentPlanProposalView,
+  AssessmentPlanCreateRequest,
+  AssessmentPlanView,
+  AssessmentTemplateView,
+  AssessmentWorkItemCreateRequest,
+  AssessmentWorkItemLaunchResponse,
+  AssessmentWorkItemView,
+  ProjectOverviewView,
+  ProjectRelationProjection,
+  AssessmentPerspectiveId,
   ProductConfigSnapshot,
   ProductCreateRequest,
   ProductReadModel,
@@ -55,6 +67,7 @@ export const productApi = {
       roe_notes?: string;
       objectives?: string;
       new_roots?: string[];
+      assessment_focus?: AssessmentPerspectiveId[];
       reason?: string;
     },
   ) =>
@@ -174,6 +187,100 @@ export const productApi = {
 
   getProjectReadModel: (projectId: string) =>
     requestJson<ProductReadModel>(`/runtime-v3/projects/${enc(projectId)}/read-model`),
+
+  getProjectOverview: (projectId: string) =>
+    requestJson<ProjectOverviewView>(`/runtime-v3/projects/${enc(projectId)}/overview`),
+
+  getProjectAdmission: (projectId: string) =>
+    requestJson<AssessmentAdmissionPolicy>(`/runtime-v3/projects/${enc(projectId)}/admission`),
+
+  getAssessmentTemplates: (projectId: string) =>
+    requestJson<AssessmentTemplateView[]>(
+      `/runtime-v3/assessment-templates${queryString({ project_id: projectId })}`,
+    ),
+
+  listAssessmentPlans: (projectId: string, includeArchived = false) =>
+    requestJson<AssessmentPlanView[]>(
+      `/runtime-v3/projects/${enc(projectId)}/assessment-plans${queryString({
+        include_archived: includeArchived ? 1 : undefined,
+      })}`,
+    ),
+
+  createAssessmentPlan: (projectId: string, body: AssessmentPlanCreateRequest) =>
+    requestJson<AssessmentPlanView>(`/runtime-v3/projects/${enc(projectId)}/assessment-plans`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  updateAssessmentPlan: (planId: string, body: Partial<AssessmentPlanCreateRequest> & { reason?: string }) =>
+    requestJson<AssessmentPlanView>(`/runtime-v3/assessment-plans/${enc(planId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+
+  archiveAssessmentPlan: (planId: string, reason = "archived by operator") =>
+    requestJson<AssessmentPlanView>(`/runtime-v3/assessment-plans/${enc(planId)}:archive`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+
+  listWorkItems: (projectId: string, options: { planId?: string; includeArchived?: boolean } = {}) =>
+    requestJson<AssessmentWorkItemView[]>(
+      `/runtime-v3/projects/${enc(projectId)}/work-items${queryString({
+        plan_id: options.planId,
+        include_archived: options.includeArchived ? 1 : undefined,
+      })}`,
+    ),
+
+  createWorkItem: (projectId: string, body: AssessmentWorkItemCreateRequest) =>
+    requestJson<AssessmentWorkItemView>(`/runtime-v3/projects/${enc(projectId)}/work-items`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  updateWorkItem: (workItemId: string, body: Partial<AssessmentWorkItemCreateRequest> & { reason?: string }) =>
+    requestJson<AssessmentWorkItemView>(`/runtime-v3/work-items/${enc(workItemId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+
+  archiveWorkItem: (workItemId: string, reason = "archived by operator") =>
+    requestJson<AssessmentWorkItemView>(`/runtime-v3/work-items/${enc(workItemId)}:archive`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+
+  launchWorkItem: (workItemId: string, idempotencyKey = "") =>
+    requestJson<AssessmentWorkItemLaunchResponse>(`/runtime-v3/work-items/${enc(workItemId)}:launch`, {
+      method: "POST",
+      body: JSON.stringify({ idempotency_key: idempotencyKey }),
+    }),
+
+  getProjectRelations: (projectId: string, options: { relationType?: string; offset?: number; limit?: number } = {}) =>
+    requestJson<ProjectRelationProjection>(
+      `/runtime-v3/projects/${enc(projectId)}/relations${queryString({
+        relation_type: options.relationType,
+        offset: options.offset,
+        limit: options.limit,
+      })}`,
+    ),
+
+  listPlanProposals: (projectId: string, status = "") =>
+    requestJson<AssessmentPlanProposalView[]>(
+      `/runtime-v3/projects/${enc(projectId)}/plan-proposals${queryString({ status })}`,
+    ),
+
+  acceptPlanProposal: (proposalId: string) =>
+    requestJson<AssessmentPlanProposalAcceptance>(
+      `/runtime-v3/plan-proposals/${enc(proposalId)}:accept`,
+      { method: "POST", body: "{}" },
+    ),
+
+  rejectPlanProposal: (proposalId: string, reason = "") =>
+    requestJson<AssessmentPlanProposalView>(
+      `/runtime-v3/plan-proposals/${enc(proposalId)}:reject`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
 
   getRunAgentTree: (runId: string) =>
     requestJson<RunAgentTree>(`/runtime-v3/runs/${enc(runId)}/agent-tree`),

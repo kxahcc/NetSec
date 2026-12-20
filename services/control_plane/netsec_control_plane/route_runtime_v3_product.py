@@ -28,6 +28,7 @@ from .runtime_v3_product_models import (
 from .route_runtime_v3_product_reads import (
     register_runtime_v3_product_read_routes,
 )
+from .route_runtime_v3_assessment import register_runtime_v3_assessment_routes
 from .route_runtime_v3_project_materials import register_runtime_v3_project_material_routes
 from .runtime_v3_product_service import RuntimeV3ProductService
 
@@ -43,6 +44,7 @@ def register_runtime_v3_product_routes(
     actor_resolver: Callable[[Request], str],
     owner_id_resolver: Callable[[Request], str | None],
     material_service: Any | None = None,
+    assessment_service: Any | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/runtime-v3", tags=["runtime-v3-product"])
 
@@ -79,6 +81,15 @@ def register_runtime_v3_product_routes(
             )
         except ValueError as exc:
             message = str(exc)
+            if "assessment perspective" in message:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "code": "invalid_assessment_focus",
+                        "message": message,
+                        "details": {},
+                    },
+                ) from None
             raise HTTPException(
                 status_code=409 if "already exists" in message else 400,
                 detail=message,
@@ -108,6 +119,15 @@ def register_runtime_v3_product_routes(
         except KeyError:
             raise HTTPException(status_code=404, detail="project not found") from None
         except ValueError as exc:
+            if "assessment perspective" in str(exc):
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "code": "invalid_assessment_focus",
+                        "message": str(exc),
+                        "details": {},
+                    },
+                ) from None
             raise HTTPException(status_code=400, detail=str(exc)) from None
 
     @router.get(
@@ -381,6 +401,14 @@ def register_runtime_v3_product_routes(
         project_authorizer=project_authorizer,
         actor_resolver=actor_resolver,
     )
+
+    if assessment_service is not None:
+        register_runtime_v3_assessment_routes(
+            router,
+            service=assessment_service,
+            project_authorizer=project_authorizer,
+            actor_resolver=actor_resolver,
+        )
 
     app.include_router(router)
     return router

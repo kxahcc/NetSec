@@ -29,6 +29,12 @@ runtime:
     summary_chars: 800
     output_excerpt_chars: 600
     memory_record_limit: 8
+  admission:
+    max_active_runs_global: 4
+    max_active_runs_per_project: 2
+    max_active_runs_per_session: 1
+    max_pending_plan_proposals: 12
+    plan_proposal_ttl_seconds: 86400
   capabilities:
     default_packs:
       - web-api

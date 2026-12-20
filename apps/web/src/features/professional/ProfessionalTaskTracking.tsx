@@ -25,6 +25,8 @@ export function ProfessionalTaskTracking({
   runView,
   submitting,
   error,
+  runError,
+  onRetryRun,
   onSelectRun,
   onLaunchAnother,
   onEdit,
@@ -37,6 +39,8 @@ export function ProfessionalTaskTracking({
   runView: RuntimeV3RunViewModel | null;
   submitting: boolean;
   error: string;
+  runError?: string;
+  onRetryRun?: () => void;
   onSelectRun: (runId: string) => void;
   onLaunchAnother: () => void;
   onEdit: () => void;
@@ -68,6 +72,15 @@ export function ProfessionalTaskTracking({
         ) : null}
       </div>
       {error ? <Alert type="error" showIcon message={L("r3.professional.launchFailed")} description={error} className="r3-form-alert" /> : null}
+      {runError ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={L("r3.state.failedTitle")}
+          description={runError}
+          action={onRetryRun ? <Button size="small" onClick={onRetryRun}>{L("r3.common.retry")}</Button> : undefined}
+        />
+      ) : null}
       {activeRun?.operation_id ? (
         <section className="r3-subpanel r3-operation-card">
           <Space wrap>

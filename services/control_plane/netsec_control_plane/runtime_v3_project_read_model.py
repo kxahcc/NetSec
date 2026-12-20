@@ -37,14 +37,19 @@ __all__ = [
     "build_project_read_model",
     "build_project_run_briefs",
     "build_run_agent_tree",
+    "canonical_asset_key",
 ]
 
 
-def _asset_key(asset: CapabilityAsset) -> str:
-    value = asset.value.strip()
-    if asset.asset_type in {"domain", "ip", "cidr", "network_address"}:
+def canonical_asset_key(asset_type: str, asset_value: str) -> str:
+    value = str(asset_value).strip()
+    if asset_type in {"domain", "ip", "cidr", "network_address"}:
         value = value.casefold().rstrip(".")
-    return stable_id("asset", [asset.asset_type, value])
+    return stable_id("asset", [asset_type, value])
+
+
+def _asset_key(asset: CapabilityAsset) -> str:
+    return canonical_asset_key(asset.asset_type, asset.value)
 
 
 def _coverage_key(surface: str, subject: str) -> str:

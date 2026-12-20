@@ -15,6 +15,7 @@ import type {
 } from "../../types/product-v3";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 import { ProfessionalPackageUpload } from "./ProfessionalPackageUpload";
+import { draftFromFormValues } from "./professional-draft";
 import { allowedPackIds, environmentPolicyAllows } from "./professional-support";
 
 const { TextArea } = Input;
@@ -53,6 +54,7 @@ export function ProfessionalTaskForm({
   submitLabel,
   submitting,
   error,
+  onDraftChange,
   onSubmit,
 }: {
   projectId: string;
@@ -63,6 +65,7 @@ export function ProfessionalTaskForm({
   submitLabel?: string;
   submitting?: boolean;
   error?: string;
+  onDraftChange?: (draft: ProfessionalDraft) => void;
   onSubmit: (values: ProfessionalTaskSubmission) => void | Promise<void>;
 }) {
   const { L } = useI18n();
@@ -143,21 +146,21 @@ export function ProfessionalTaskForm({
       || catalog.roles.find((role) => role.role === String(metadata.agent_role || "") && (!role.task_types.length || role.task_types.includes(initialTaskType)))?.profile_id
       || undefined;
     form.setFieldsValue({
-      title: initialSession?.title || "",
+      title: initialSession?.title || initialDraft?.title || "",
       objective: initialSession?.objective || initialDraft?.objective || "",
-      task_type: initialTaskType,
-      preset_id: initialPreset,
-      role_profile_id: roleProfile,
-      target_context: contract?.target_context || catalog.default_target_context,
-      continuity_mode: contract?.continuity_mode || catalog.default_continuity_mode,
-      verification_mode: contract?.verification_mode || catalog.default_delivery_mode,
-      environment_profile: environment,
-      capability_packs: requestedPacks.filter((pack) => allowedPacksForEnvironment.has(pack)),
-      adapter_id: contract?.adapter_id || undefined,
-      task_package: contract?.task_package || "",
-      max_steps: Number(metadata.max_steps || catalog.default_max_steps || 96),
-      target: String(metadata.target || ""),
-      resource_scope_targets: lines(metadata.resource_scope_targets as string[] | undefined).join("\n"),
+      task_type: contract?.task_type || initialDraft?.task_type || initialTaskType,
+      preset_id: contract?.preset_id || initialDraft?.preset_id || initialPreset,
+      role_profile_id: roleProfile || initialDraft?.role_profile_id || undefined,
+      target_context: contract?.target_context || initialDraft?.target_context || catalog.default_target_context,
+      continuity_mode: contract?.continuity_mode || initialDraft?.continuity_mode || catalog.default_continuity_mode,
+      verification_mode: contract?.verification_mode || initialDraft?.verification_mode || catalog.default_delivery_mode,
+      environment_profile: contract?.environment_profile || initialDraft?.environment_profile || environment,
+      capability_packs: (contract?.capability_packs?.length ? contract.capability_packs : initialDraft?.capability_packs?.length ? initialDraft.capability_packs : requestedPacks).filter((pack) => allowedPacksForEnvironment.has(pack)),
+      adapter_id: contract?.adapter_id || initialDraft?.adapter_id || undefined,
+      task_package: contract?.task_package || initialDraft?.task_package || "",
+      max_steps: Number(metadata.max_steps || initialDraft?.max_steps || catalog.default_max_steps || 96),
+      target: String(metadata.target || initialDraft?.target || ""),
+      resource_scope_targets: lines((metadata.resource_scope_targets as string[] | undefined) || initialDraft?.resource_scope_targets).join("\n"),
     });
   }, [catalog, form, initialDraft?.objective, initialSession?.current_version, initialSession?.work_session_id, resourceOptions]);
 
@@ -204,6 +207,7 @@ export function ProfessionalTaskForm({
       form={form}
       layout="vertical"
       className="r3-professional-form"
+      onValuesChange={(_changed, allValues) => onDraftChange?.(draftFromFormValues(projectId, allValues, catalog))}
       onFinish={() => {
         const values = form.getFieldsValue(true);
         const role = catalog.roles.find((item) => (item.profile_id || item.role) === values.role_profile_id) || null;

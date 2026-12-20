@@ -30,6 +30,7 @@ import type { WorkspaceId } from "../../product/workspaces";
 import type { ProductResourcePolicy, ProductView } from "../../types/product-v3";
 import { ProjectFormDrawer, type ProjectFormSubmission } from "./ProjectFormDrawer";
 import { ProjectMaterialsPanel } from "./ProjectMaterialsPanel";
+import { ProjectOverviewPanel } from "./ProjectOverviewPanel";
 import { ProjectResourcePolicyDrawer } from "./ProjectResourcePolicyDrawer";
 
 const { Text, Paragraph } = Typography;
@@ -321,6 +322,11 @@ export function ProjectManagementPage({
                     <Button icon={<RadarChartOutlined />} onClick={() => onOpenWorkspace?.("professional")}>{L("r3.projects.openProfessional")}</Button>
                   </div>
                 </section>
+
+                <ProjectOverviewPanel
+                  project={selected}
+                  onOpenWorkspace={onOpenWorkspace}
+                />
 
                 <section className="panel r3-project-resource-card">
                   <div className="panel-head">

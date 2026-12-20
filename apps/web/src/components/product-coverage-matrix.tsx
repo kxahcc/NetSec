@@ -1,0 +1,87 @@
+import { Progress, Table, Tag, Typography } from "antd";
+
+import { useI18n } from "../i18n";
+import { formatCount } from "../product/number-format";
+import type { AssessmentCoverageDimensionSummary } from "../types/product-v3";
+
+const { Text } = Typography;
+
+const STATE_TONE: Record<AssessmentCoverageDimensionSummary["state"], string> = {
+  observed: "green",
+  observed_negative: "cyan",
+  unknown: "gold",
+  blocked: "red",
+  unavailable: "default",
+  missing: "default",
+};
+
+export function ProductCoverageMatrix({
+  dimensions,
+  compact = false,
+}: {
+  dimensions: AssessmentCoverageDimensionSummary[];
+  compact?: boolean;
+}) {
+  const { L } = useI18n();
+  if (!dimensions.length) {
+    return <Text type="secondary">{L("r4.assets.noCoverage")}</Text>;
+  }
+  if (compact) {
+    const covered = dimensions.filter((item) => ["observed", "observed_negative"].includes(item.state)).length;
+    return (
+      <div className="r4-coverage-compact">
+        <Progress
+          percent={Math.round((covered / dimensions.length) * 100)}
+          showInfo={false}
+          size="small"
+          strokeColor="#2563eb"
+        />
+        <div className="r4-coverage-chip-row">
+          {dimensions.map((item) => (
+            <Tag key={item.dimension_id} color={STATE_TONE[item.state]}>
+              {L(item.label_key)} · {L(`r4.coverage.state.${item.state}`)}
+            </Tag>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Table<AssessmentCoverageDimensionSummary>
+      rowKey="dimension_id"
+      size="small"
+      pagination={false}
+      dataSource={dimensions}
+      scroll={{ x: 720 }}
+      columns={[
+        {
+          title: L("r4.assets.columnSurface"),
+          dataIndex: "dimension_id",
+          render: (_value, record) => (
+            <div className="r4-coverage-dimension-cell">
+              <strong>{L(record.label_key)}</strong>
+              <Text type="secondary">{record.coverage_surfaces.join(" · ")}</Text>
+            </div>
+          ),
+        },
+        {
+          title: L("r4.assets.columnState"),
+          dataIndex: "state",
+          width: 180,
+          render: (value: AssessmentCoverageDimensionSummary["state"], record) => (
+            <Tag color={STATE_TONE[value]}>
+              {L(`r4.coverage.state.${value}`)}
+              {record.required ? "" : ` · ${L("r4.coverage.optional")}`}
+            </Tag>
+          ),
+        },
+        {
+          title: L("r4.assets.columnObservations"),
+          dataIndex: "observation_count",
+          width: 120,
+          render: (value: number) => formatCount(value),
+        },
+      ]}
+    />
+  );
+}

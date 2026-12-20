@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 import sqlite3
 import subprocess
 import sys
@@ -256,7 +255,7 @@ def test_project_materials_enter_stable_context_without_internal_ids(tmp_path: P
     assert context.project_materials[0].content_sha256
 
 
-def test_product_schema_four_migrates_additive_three_and_creates_material_table(
+def test_product_schema_three_migrates_additively_and_creates_material_table(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "product-v3.sqlite3"
@@ -271,7 +270,7 @@ def test_product_schema_four_migrates_additive_three_and_creates_material_table(
         connection.commit()
 
     store = RuntimeV3ProductStore(path)
-    assert store.schema_version() == "netsec.runtime_v3_product_schema/4"
+    assert store.schema_version() == "netsec.runtime_v3_product_schema/5"
     with store._connection() as connection:
         table = connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='runtime_v3_project_materials'"

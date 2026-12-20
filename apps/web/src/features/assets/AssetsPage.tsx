@@ -1,461 +1,406 @@
-import { FileTextOutlined, ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons";
-import { Alert, Button, Empty, Progress, Select, Skeleton, Space, Tag, Typography } from "antd";
+import { ApartmentOutlined, FolderOpenOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Alert, Button, Descriptions, Drawer, Empty, Select, Space, Table, Tabs, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
-import { api } from "../../api";
+import { AssessmentAdmissionBanner } from "../../components/assessment-admission-banner";
+import { ProductCoverageMatrix } from "../../components/product-coverage-matrix";
+import { ProductProjectContextBar } from "../../components/product-project-context-bar";
+import { ProductRelationPanel, RelationProvenance } from "../../components/product-relation-panel";
+import { ProductResultPanel } from "../../components/product-result-panel";
+import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
-import {
-  runtimeV3ObservationKindLabel,
-  runtimeV3ObservationStatusLabel,
-  runtimeV3ReportStatusLabel,
-  runtimeV3ReportStatusTone,
-  runtimeV3StatusLabel,
-  runtimeV3StatusTone,
-  runtimeV3TaskTypeLabel,
-} from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
-import { formatCount } from "../../product/number-format";
+import { formatCount, formatPercent } from "../../product/number-format";
 import { observedText } from "../../product/observed-value";
+import { productApi } from "../../product/product-api";
+import { productQueryKeys } from "../../product/product-query-keys";
+import { usePaging } from "../../product/table-paging";
 import { formatTimestamp } from "../../product/time-format";
 import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
 import type {
-  RuntimeV3Evidence,
-  RuntimeV3Finding,
-  RuntimeV3Observation,
-  RuntimeV3RunSummary,
-  RuntimeV3RunViewModel,
-} from "../../types";
+  ProductAsset,
+  ProductCoverageRecord,
+  ProjectRelationRecord,
+} from "../../types/product-v3";
 
-const { Paragraph, Text } = Typography;
+const { Text, Paragraph } = Typography;
 
-type AssetsPageProps = {
-  currentProjectId?: string;
-  onSelectProject?: (projectId: string) => void;
-  onOpenWorkspace?: (workspace: WorkspaceId) => void;
-};
-
-type ObservedEndpoint = {
-  target: string;
-  origin: string;
-  observations: number;
-  evidence: number;
-  findings: number;
-  lastSeen: string;
-  kinds: Array<[string, number]>;
-  statuses: string[];
-};
-
-type EvidenceKindRow = {
-  kind: string;
-  count: number;
-  percent: number;
-};
-
-function normalizedTarget(value: string | null | undefined): string {
-  const raw = String(value || "").trim();
-  if (!raw) return "";
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return raw;
-  try {
-    const parsed = new URL(raw);
-    const path = `${parsed.pathname || "/"}${parsed.search}`;
-    return `${parsed.origin}${path}`;
-  } catch {
-    return raw;
-  }
-}
-
-function targetOrigin(target: string): string {
-  try {
-    return new URL(target).origin;
-  } catch {
-    return target;
-  }
-}
-
-function newerTimestamp(left: string, right: string): string {
-  if (!left) return right;
-  if (!right) return left;
-  return new Date(right).getTime() > new Date(left).getTime() ? right : left;
-}
-
-function countKinds(observations: RuntimeV3Observation[]): Array<[string, number]> {
-  const counts = new Map<string, number>();
-  for (const observation of observations) {
-    const kind = String(observation.kind || "").trim();
-    if (!kind) continue;
-    counts.set(kind, (counts.get(kind) || 0) + 1);
-  }
-  return [...counts.entries()].sort((left, right) => right[1] - left[1]);
+function localizedAssetType(L: (key: string, params?: Record<string, string | number | boolean>) => string, value: string): string {
+  const key = `r4.asset.type.${value}`;
+  const translated = L(key);
+  return translated === key ? value : translated;
 }
 
 export function AssetsPage({
   currentProjectId = "",
   onSelectProject,
   onOpenWorkspace,
-}: AssetsPageProps) {
+}: {
+  currentProjectId?: string;
+  onSelectProject?: (projectId: string) => void;
+  onOpenWorkspace?: (workspace: WorkspaceId) => void;
+}) {
   const { L } = useI18n();
   const projectsQuery = useProductProjects();
   const projects = projectsQuery.projects;
-  const projectId = currentProjectId;
-  const [selectedRunId, setSelectedRunId] = useState("");
-  const runsQuery = useQuery({
-    queryKey: ["runtime-v3-runs", projectId || "all"],
-    queryFn: () => api.runtimeV3Runs(100, projectId) as Promise<RuntimeV3RunSummary[]>,
+  const project = projects.find((item) => item.project_id === currentProjectId) || null;
+  const projectId = project?.project_id || "";
+  const [assetType, setAssetType] = useState("");
+  const [runId, setRunId] = useState("");
+  const [selectedAsset, setSelectedAsset] = useState<ProductAsset | null>(null);
+  const [selectedRelation, setSelectedRelation] = useState<ProjectRelationRecord | null>(null);
+  const assetPaging = usePaging(20, undefined, { showSizeChanger: false });
+
+  const overviewQuery = useQuery({
+    queryKey: productQueryKeys.overview(projectId),
+    queryFn: () => productApi.getProjectOverview(projectId),
     enabled: Boolean(projectId),
-    refetchInterval: 4000,
+    refetchInterval: 8000,
   });
-  const runs = useMemo(() => runsQuery.data || [], [runsQuery.data]);
-
-  useEffect(() => {
-    if (!runs.length) {
-      setSelectedRunId("");
-      return;
-    }
-    if (selectedRunId && runs.some((run) => run.run_id === selectedRunId)) return;
-    const active = runs.find((run) => ["planned", "running", "paused"].includes(run.status));
-    setSelectedRunId(active?.run_id || runs[0].run_id);
-  }, [runs, selectedRunId]);
-
-  const selectedSummary = runs.find((run) => run.run_id === selectedRunId) || null;
-  const viewQuery = useQuery({
-    queryKey: ["runtime-v3-run-view", selectedRunId],
-    queryFn: () => api.runtimeV3Run(selectedRunId) as Promise<RuntimeV3RunViewModel>,
-    enabled: Boolean(selectedRunId),
-    retry: false,
-    refetchInterval: selectedSummary && ["planned", "running", "paused"].includes(selectedSummary.status)
-      ? 2500
-      : false,
-    refetchIntervalInBackground: true,
+  const readModelQuery = useQuery({
+    queryKey: productQueryKeys.readModel(projectId),
+    queryFn: () => productApi.getProjectReadModel(projectId),
+    enabled: Boolean(projectId),
+    refetchInterval: 8000,
   });
-  const view = viewQuery.data || null;
-  const summary = view?.summary || selectedSummary;
+  const relationsQuery = useQuery({
+    queryKey: productQueryKeys.projectRelations(projectId),
+    queryFn: () => productApi.getProjectRelations(projectId, { limit: 500 }),
+    enabled: Boolean(projectId),
+    refetchInterval: 8000,
+  });
 
-  const scopeTargets = useMemo(
-    () => [...new Set([
-      ...(summary?.scope_targets || []),
-      ...(summary?.resource_scope_targets || []),
-    ].map((target) => normalizedTarget(target)).filter(Boolean))],
-    [summary?.resource_scope_targets, summary?.scope_targets],
+  const overview = overviewQuery.data || null;
+  const readModel = readModelQuery.data || null;
+  const relationProjection = relationsQuery.data || null;
+  const attackPerspective = overview?.perspectives.find((item) => item.perspective_id === "attack_surface") || null;
+  const assets = readModel?.assets || [];
+  const coverage = readModel?.coverage || [];
+  const findings = readModel?.findings || [];
+  const relations = relationProjection?.relations || [];
+  const assetTypes = useMemo(() => [...new Set(assets.map((item) => item.asset_type))].sort(), [assets]);
+  const assetRuns = useMemo(
+    () => [...new Set(assets.flatMap((item) => item.run_ids))].sort(),
+    [assets],
   );
+  const filteredAssets = useMemo(
+    () => assets.filter((item) => (!assetType || item.asset_type === assetType) && (!runId || item.run_ids.includes(runId))),
+    [assetType, assets, runId],
+  );
+  const roots = project?.config_snapshot.scope_snapshot.allowed_roots || [];
+  const hasAnyData = assets.length + coverage.length + findings.length + relations.length > 0;
 
-  const observedEndpoints = useMemo<ObservedEndpoint[]>(() => {
-    if (!view) return [];
-    const observationsByTarget = new Map<string, RuntimeV3Observation[]>();
-    const evidenceByTarget = new Map<string, RuntimeV3Evidence[]>();
-    const evidenceTargetById = new Map<string, string>();
-    for (const observation of view.observations) {
-      const target = normalizedTarget(observedText(observation.target));
-      if (!target) continue;
-      observationsByTarget.set(target, [...(observationsByTarget.get(target) || []), observation]);
-    }
-    for (const evidence of view.evidence) {
-      const target = normalizedTarget(observedText(evidence.target));
-      if (!target) continue;
-      evidenceByTarget.set(target, [...(evidenceByTarget.get(target) || []), evidence]);
-      evidenceTargetById.set(evidence.evidence_id, target);
-    }
-    const findingsByTarget = new Map<string, Set<string>>();
-    for (const finding of view.findings) {
-      const targets = new Set(
-        finding.evidence_ids
-          .map((evidenceId) => evidenceTargetById.get(evidenceId) || "")
-          .filter(Boolean),
-      );
-      for (const target of targets) {
-        const current = findingsByTarget.get(target) || new Set<string>();
-        current.add(finding.finding_id);
-        findingsByTarget.set(target, current);
-      }
-    }
-    const keys = new Set([...observationsByTarget.keys(), ...evidenceByTarget.keys()]);
-    return [...keys]
-      .map((target) => {
-        const observations = observationsByTarget.get(target) || [];
-        const evidence = evidenceByTarget.get(target) || [];
-        return {
-          target,
-          origin: targetOrigin(target),
-          observations: observations.length,
-          evidence: evidence.length,
-          findings: findingsByTarget.get(target)?.size || 0,
-          lastSeen: observations.reduce(
-            (latest, item) => newerTimestamp(latest, item.occurred_at),
-            "",
-          ),
-          kinds: countKinds(observations),
-          statuses: [...new Set(observations.map((item) => item.status).filter(Boolean))],
-        };
-      })
-      .sort((left, right) => (
-        right.evidence - left.evidence
-        || right.observations - left.observations
-        || left.target.localeCompare(right.target)
-      ));
-  }, [view]);
-
-  const evidenceKinds = useMemo<EvidenceKindRow[]>(() => {
-    if (!view) return [];
-    const counts = new Map<string, number>();
-    for (const evidence of view.evidence) {
-      const kind = String(evidence.kind || "unknown");
-      counts.set(kind, (counts.get(kind) || 0) + 1);
-    }
-    const total = Math.max(1, view.evidence.length);
-    return [...counts.entries()]
-      .sort((left, right) => right[1] - left[1])
-      .map(([kind, count]) => ({
-        kind,
-        count,
-        percent: Math.max(1, Math.round((count / total) * 100)),
-      }));
-  }, [view]);
-
-  const refresh = () => {
-    void runsQuery.refetch();
-    if (selectedRunId) void viewQuery.refetch();
-  };
+  if (!projectId) {
+    return (
+      <div className="span-12 r3-page">
+        <WorkspaceOverview
+          eyebrow={L("r4.assets.eyebrow")}
+          title={L("r4.assets.title")}
+          description={L("r4.assets.description")}
+          metrics={[{ label: L("r3.context.currentProject"), value: L("r3.common.notAvailable") }]}
+        />
+        <ProductProjectContextBar
+          projects={projects}
+          currentProjectId={currentProjectId}
+          onSelectProject={(value) => onSelectProject?.(value)}
+          onOpenProjects={() => onOpenWorkspace?.("projects")}
+        />
+        <ProductMessagePanel
+          tone="info"
+          title={L("r4.assets.noProjectTitle")}
+          description={L("r4.assets.noProjectHint")}
+          action={<Button onClick={() => onOpenWorkspace?.("projects")}>{L("r3.common.openProjects")}</Button>}
+        />
+      </div>
+    );
+  }
 
   return (
-    <div className="span-12 runtime-v3-page-stack runtime-v3-assets-page">
+    <div className="span-12 r3-page r4-assets-page">
       <WorkspaceOverview
-        eyebrow={L("assets.workspace.eyebrow")}
-        title={L("assets.workspace.title")}
-        description={L("assets.workspace.description")}
+        eyebrow={L("r4.assets.eyebrow")}
+        title={L("r4.assets.title")}
+        description={L("r4.assets.description")}
         metrics={[
-          { label: L("assets.workspace.metricScope"), value: formatCount(scopeTargets.length) },
-          { label: L("assets.workspace.metricEndpoints"), value: formatCount(observedEndpoints.length) },
-          { label: L("assets.workspace.metricEvidence"), value: formatCount(view?.evidence.length || 0) },
-          { label: L("assets.workspace.metricFindings"), value: formatCount(view?.findings.length || 0) },
+          { label: L("r4.assets.metricAssets"), value: formatCount(assets.length), hint: `${formatCount(roots.length)} ${L("r3.context.scopeRoots")}` },
+          { label: L("r4.assets.metricCoverage"), value: formatCount(coverage.length) },
+          { label: L("r4.assets.metricFindings"), value: formatCount(findings.length) },
+          { label: L("r4.assets.metricRelations"), value: formatCount(relationProjection?.total || 0) },
+          { label: L("r4.assets.metricUnclassified"), value: formatCount(readModel?.unclassified_observation_count || 0) },
         ]}
         actions={(
           <Space wrap>
-            <Button icon={<ReloadOutlined />} loading={runsQuery.isFetching} onClick={refresh}>
-              {L("common.refresh")}
+            <Button icon={<ReloadOutlined />} loading={overviewQuery.isFetching || readModelQuery.isFetching || relationsQuery.isFetching} onClick={() => { void overviewQuery.refetch(); void readModelQuery.refetch(); void relationsQuery.refetch(); }}>
+              {L("r3.common.refresh")}
             </Button>
-            <Button
-              icon={<ThunderboltOutlined />}
-              onClick={() => onOpenWorkspace?.("agent_chat")}
-            >
-              {L("assets.workspace.newTask")}
-            </Button>
-            <Button icon={<FileTextOutlined />} onClick={() => onOpenWorkspace?.("reports")}>
-              {L("analytics.openReports")}
-            </Button>
+            <Button icon={<FolderOpenOutlined />} onClick={() => onOpenWorkspace?.("project_tasks")}>{L("r4.assets.openRuns")}</Button>
           </Space>
         )}
+      />
+
+      <ProductProjectContextBar
+        projects={projects}
+        currentProjectId={projectId}
+        onSelectProject={(value) => onSelectProject?.(value)}
+        onOpenProjects={() => onOpenWorkspace?.("projects")}
+        loading={projectsQuery.isFetching}
+      />
+      <AssessmentAdmissionBanner projectId={projectId} />
+
+      {overviewQuery.isLoading || readModelQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
+      {overviewQuery.isError || readModelQuery.isError ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={L("r3.state.failedTitle")}
+          description={((overviewQuery.error || readModelQuery.error) as Error)?.message}
+          action={<Button size="small" onClick={() => { void overviewQuery.refetch(); void readModelQuery.refetch(); }}>{L("r3.common.retry")}</Button>}
+        />
+      ) : null}
+      {relationsQuery.isError ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={L("r4.assets.relationsUnavailable")}
+          description={(relationsQuery.error as Error).message}
+          action={<Button size="small" onClick={() => void relationsQuery.refetch()}>{L("r3.common.retry")}</Button>}
+        />
+      ) : null}
+      {attackPerspective?.status === "blocked" ? (
+        <Alert type="warning" showIcon message={L(attackPerspective.reason_key || "assessment.perspective.reason.missingCapability")} />
+      ) : null}
+
+      {!hasAnyData && !overviewQuery.isLoading && !readModelQuery.isLoading && !relationsQuery.isLoading && !relationsQuery.isError ? (
+        <section className="panel span-12 r4-surface-empty">
+          <span className="r4-empty-icon"><ApartmentOutlined /></span>
+          <strong>{L("r4.assets.emptyTitle")}</strong>
+          <Paragraph type="secondary">{L("r4.assets.emptyHint")}</Paragraph>
+          <Space wrap>
+            <Button type="primary" onClick={() => onOpenWorkspace?.("projects")}>{L("r3.common.openProjects")}</Button>
+            <Button onClick={() => onOpenWorkspace?.("project_tasks")}>{L("r4.assets.openRuns")}</Button>
+          </Space>
+        </section>
+      ) : (
+        <section className="panel span-12 r4-surface-panel">
+          <Tabs
+            destroyOnHidden
+            items={[
+              {
+                key: "assets",
+                label: `${L("r4.assets.tabAssets")} · ${formatCount(assets.length)}`,
+                children: (
+                  <>
+                    <div className="r4-surface-toolbar">
+                      <Select
+                        allowClear
+                        value={assetType || undefined}
+                        placeholder={L("r4.assets.filterType")}
+                        options={assetTypes.map((value) => ({ value, label: localizedAssetType(L, value) }))}
+                        onChange={(value) => { setAssetType(value || ""); assetPaging.reset(); }}
+                      />
+                      <Select
+                        allowClear
+                        value={runId || undefined}
+                        placeholder={L("r4.assets.filterRun")}
+                        options={assetRuns.map((value) => ({ value, label: value }))}
+                        onChange={(value) => { setRunId(value || ""); assetPaging.reset(); }}
+                      />
+                    </div>
+                    {filteredAssets.length ? (
+                      <Table<ProductAsset>
+                        rowKey="asset_key"
+                        size="middle"
+                        dataSource={filteredAssets}
+                        pagination={assetPaging.pagination}
+                        scroll={{ x: 920 }}
+                        columns={[
+                          {
+                            title: L("r4.assets.columnType"),
+                            dataIndex: "asset_type",
+                            width: 130,
+                            render: (value: string) => <Tag color="blue">{localizedAssetType(L, value)}</Tag>,
+                          },
+                          {
+                            title: L("r4.assets.columnValue"),
+                            dataIndex: "value",
+                            render: (value: string) => <Text copyable={{ text: value }}>{observedText(value)}</Text>,
+                          },
+                          {
+                            title: L("r4.assets.columnConfidence"),
+                            dataIndex: "confidence",
+                            width: 110,
+                            render: (value: number | null) => value == null ? L("r3.common.unknown") : formatPercent(value),
+                          },
+                          {
+                            title: L("r4.assets.columnSources"),
+                            key: "sources",
+                            width: 220,
+                            render: (_value, record) => (
+                              <Space size={[4, 4]} wrap>
+                                <Tag>{formatCount(record.run_ids.length)} Runs</Tag>
+                                {record.capabilities.slice(0, 2).map((item) => <Tag key={item}>{item}</Tag>)}
+                                {record.capabilities.length > 2 ? <Tag>+{record.capabilities.length - 2}</Tag> : null}
+                              </Space>
+                            ),
+                          },
+                          {
+                            title: L("r4.assets.columnEvidence"),
+                            dataIndex: "evidence_ids",
+                            width: 100,
+                            render: (value: string[]) => formatCount(value.length),
+                          },
+                          {
+                            title: L("r4.assets.columnLastSeen"),
+                            dataIndex: "last_seen_at",
+                            width: 170,
+                            render: (value: string) => formatTimestamp(value),
+                          },
+                          {
+                            title: "",
+                            key: "inspect",
+                            width: 110,
+                            render: (_value, record) => <Button size="small" type="link" onClick={() => setSelectedAsset(record)}>{L("r4.assets.inspect")}</Button>,
+                          },
+                        ]}
+                      />
+                    ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("r4.assets.noAssets")} />}
+                  </>
+                ),
+              },
+              {
+                key: "coverage",
+                label: L("r4.assets.tabCoverage"),
+                children: (
+                  <div className="r4-coverage-surface">
+                    <ProductCoverageMatrix dimensions={attackPerspective?.dimensions || []} />
+                    {coverage.length ? (
+                      <Table<ProductCoverageRecord>
+                        rowKey="coverage_key"
+                        size="small"
+                        pagination={false}
+                        dataSource={coverage.slice(0, 100)}
+                        scroll={{ x: 760 }}
+                        columns={[
+                          { title: L("r4.assets.columnSurface"), dataIndex: "surface", width: 160 },
+                          { title: L("r4.assets.columnSubject"), dataIndex: "subject" },
+                          {
+                            title: L("r4.assets.columnState"),
+                            dataIndex: "state",
+                            width: 150,
+                            render: (value: string) => <Tag>{L(`r4.coverage.state.${value}`)}</Tag>,
+                          },
+                          {
+                            title: L("r4.assets.columnObservations"),
+                            dataIndex: "observation_count",
+                            width: 120,
+                            render: (value: number) => formatCount(value),
+                          },
+                          {
+                            title: L("r4.assets.columnLastSeen"),
+                            dataIndex: "last_observed_at",
+                            width: 170,
+                            render: (value: string) => formatTimestamp(value),
+                          },
+                        ]}
+                      />
+                    ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("r4.assets.noCoverage")} />}
+                  </div>
+                ),
+              },
+              {
+                key: "findings",
+                label: `${L("r4.assets.tabFindings")} · ${formatCount(findings.length)}`,
+                children: findings.length ? (
+                  <Table
+                    rowKey="record_id"
+                    size="small"
+                    pagination={false}
+                    dataSource={findings.slice(0, 100)}
+                    scroll={{ x: 760 }}
+                    columns={[
+                      {
+                        title: L("r4.assets.columnValue"),
+                        dataIndex: "title",
+                        render: (value: string, record) => (
+                          <div>
+                            <strong>{observedText(value || record.summary || record.finding_id)}</strong>
+                            <Text type="secondary">{observedText(record.summary)}</Text>
+                          </div>
+                        ),
+                      },
+                      { title: L("r4.assets.provenanceRunIds"), dataIndex: "run_id", width: 190 },
+                      {
+                        title: L("r4.assets.columnEvidence"),
+                        dataIndex: "evidence_ids",
+                        width: 110,
+                        render: (value: string[]) => formatCount(value.length),
+                      },
+                    ]}
+                  />
+                ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("r4.assets.noFindings")} />,
+              },
+              {
+                key: "relations",
+                label: `${L("r4.assets.tabRelations")} · ${formatCount(relationProjection?.total || 0)}`,
+                children: relationsQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} />
+                  : relationsQuery.isError ? <ProductMessagePanel tone="warning" title={L("r4.assets.relationsUnavailable")} description={(relationsQuery.error as Error).message} />
+                    : <ProductRelationPanel relations={relations} truncated={Boolean(relationProjection?.truncated)} total={relationProjection?.total || 0} onInspect={setSelectedRelation} />,
+              },
+            ]}
+          />
+        </section>
+      )}
+
+      <Drawer
+        open={Boolean(selectedAsset)}
+        width={480}
+        title={L("r4.assets.provenanceTitle")}
+        onClose={() => setSelectedAsset(null)}
       >
-        {projects.length > 1 ? (
-          <div className="runtime-v3-project-picker">
-            <Text type="secondary">{L("analytics.project")}</Text>
-            <Select
-              value={projectId || undefined}
-              placeholder={L("analytics.projectPlaceholder")}
-              onChange={(value) => onSelectProject?.(String(value))}
-              options={projects.map((project) => ({
-                value: project.project_id,
-                label: `${project.title || project.project_id} · ${project.config_snapshot.scope_snapshot.allowed_roots[0] || project.project_id}`,
-              }))}
+        {selectedAsset ? (
+          <div className="r4-asset-detail">
+            <Descriptions
+              size="small"
+              column={1}
+              bordered
+              items={[
+                { key: "type", label: L("r4.assets.columnType"), children: localizedAssetType(L, selectedAsset.asset_type) },
+                { key: "value", label: L("r4.assets.columnValue"), children: observedText(selectedAsset.value) },
+                { key: "confidence", label: L("r4.assets.columnConfidence"), children: selectedAsset.confidence == null ? L("r3.common.unknown") : formatPercent(selectedAsset.confidence) },
+                { key: "first", label: L("r4.assets.firstSeen"), children: formatTimestamp(selectedAsset.first_seen_at) },
+                { key: "last", label: L("r4.assets.columnLastSeen"), children: formatTimestamp(selectedAsset.last_seen_at) },
+                { key: "runs", label: L("r4.assets.provenanceRunIds"), children: selectedAsset.run_ids.join(", ") || L("r3.common.notAvailable") },
+                { key: "observations", label: L("r4.assets.provenanceObservationIds"), children: selectedAsset.observation_ids.join(", ") || L("r3.common.notAvailable") },
+                { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: selectedAsset.evidence_ids.join(", ") || L("r3.common.notAvailable") },
+                { key: "capabilities", label: L("r4.assets.provenanceCapabilities"), children: selectedAsset.capabilities.join(", ") || L("r3.common.notAvailable") },
+              ]}
+            />
+            <ProductResultPanel
+              label={localizedAssetType(L, selectedAsset.asset_type)}
+              view={{
+                result_kind: selectedAsset.asset_type,
+                structured: selectedAsset.attributes,
+                provenance: {
+                  run_ids: selectedAsset.run_ids,
+                  evidence_ids: selectedAsset.evidence_ids,
+                  capabilities: selectedAsset.capabilities,
+                },
+              }}
             />
           </div>
         ) : null}
-      </WorkspaceOverview>
+      </Drawer>
 
-      {!projectId ? (
-        <section className="panel span-12 runtime-v3-assets-empty">
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={(
-              <span>
-                <strong>{L("assets.workspace.noProject")}</strong>
-                <Text type="secondary">{L("assets.workspace.noProjectHint")}</Text>
-              </span>
-            )}
-          />
-        </section>
-      ) : runsQuery.isLoading ? (
-        <section className="panel span-12">
-          <Skeleton active paragraph={{ rows: 8 }} />
-        </section>
-      ) : runsQuery.isError ? (
-        <section className="panel span-12">
-          <Alert
-            type="error"
-            showIcon
-            message={L("assets.workspace.loadFailed")}
-            description={(runsQuery.error as Error)?.message}
-          />
-        </section>
-      ) : !runs.length ? (
-        <section className="panel span-12 runtime-v3-assets-empty">
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={(
-              <span>
-                <strong>{L("assets.workspace.noRuns")}</strong>
-                <Text type="secondary">{L("assets.workspace.noRunsHint")}</Text>
-              </span>
-            )}
-          />
-          <Button type="primary" onClick={() => onOpenWorkspace?.("agent_chat")}>
-            {L("assets.workspace.newTask")}
-          </Button>
-        </section>
-      ) : (
-        <>
-          <section className="panel span-12 runtime-v3-assets-toolbar">
-            <div className="runtime-v3-assets-toolbar-select">
-              <div>
-                <p className="eyebrow">{L("assets.workspace.runEyebrow")}</p>
-                <Text strong>{L("assets.workspace.runTitle")}</Text>
-              </div>
-              <Select
-                value={selectedRunId || undefined}
-                onChange={(value) => setSelectedRunId(String(value))}
-                options={runs.map((run) => ({
-                  value: run.run_id,
-                  label: `${runtimeV3TaskTypeLabel(L, run.task_type)} · ${runtimeV3StatusLabel(L, run.status)} · ${run.objective.slice(0, 52)}`,
-                }))}
-              />
-            </div>
-            {selectedSummary ? (
-              <div className="runtime-v3-assets-run-tags">
-                <Tag color={runtimeV3StatusTone(selectedSummary.status)}>
-                  {runtimeV3StatusLabel(L, selectedSummary.status)}
-                </Tag>
-                <Tag>{runtimeV3TaskTypeLabel(L, selectedSummary.task_type)}</Tag>
-                <Tag color={runtimeV3ReportStatusTone(selectedSummary.report_status)}>
-                  {runtimeV3ReportStatusLabel(L, selectedSummary.report_status)}
-                </Tag>
-                <Text code>{selectedSummary.run_id}</Text>
-              </div>
-            ) : null}
-          </section>
-
-          <div className="runtime-v3-assets-layout">
-            <section className="panel runtime-v3-assets-endpoints">
-              <div className="runtime-v3-section-head-row">
-                <div>
-                  <p className="eyebrow">{L("assets.workspace.endpointsEyebrow")}</p>
-                  <h2>{L("assets.workspace.endpointsTitle")}</h2>
-                </div>
-                <Text type="secondary">
-                  {L("assets.workspace.endpointsHint", { count: observedEndpoints.length })}
-                </Text>
-              </div>
-              {viewQuery.isLoading ? (
-                <Skeleton active paragraph={{ rows: 8 }} />
-              ) : viewQuery.isError || !view ? (
-                <Alert
-                  type="warning"
-                  showIcon
-                  message={L("assets.workspace.detailUnavailable")}
-                  description={L("assets.workspace.detailUnavailableHint")}
-                />
-              ) : observedEndpoints.length ? (
-                <div className="runtime-v3-endpoint-list">
-                  {observedEndpoints.map((endpoint) => (
-                    <article className="runtime-v3-endpoint-row" key={endpoint.target}>
-                      <div className="runtime-v3-endpoint-main">
-                        <div className="runtime-v3-endpoint-target">
-                          <Text code className="runtime-v3-endpoint-url" title={endpoint.target}>
-                            {endpoint.target}
-                          </Text>
-                          <Tag>{endpoint.origin}</Tag>
-                        </div>
-                        <Space wrap size={[6, 6]} className="runtime-v3-tag-row">
-                          <Tag color="blue">{L("assets.workspace.countObservations", { count: endpoint.observations })}</Tag>
-                          <Tag color="green">{L("runtimeV3.runs.evidenceCount", { count: endpoint.evidence })}</Tag>
-                          {endpoint.findings ? (
-                            <Tag color="gold">{L("runtimeV3.run.metricFindings")} {endpoint.findings}</Tag>
-                          ) : null}
-                          {endpoint.kinds.slice(0, 3).map(([kind, count]) => (
-                            <Tag key={kind}>{runtimeV3ObservationKindLabel(L, kind)} · {count}</Tag>
-                          ))}
-                        </Space>
-                      </div>
-                      <div className="runtime-v3-endpoint-meta">
-                        <Text type="secondary">
-                          {endpoint.lastSeen ? formatTimestamp(endpoint.lastSeen) : L("runtimeV3.run.notAvailable")}
-                        </Text>
-                        <Space wrap size={[4, 4]}>
-                          {endpoint.statuses.map((status) => (
-                            <Tag key={status}>{runtimeV3ObservationStatusLabel(L, status)}</Tag>
-                          ))}
-                        </Space>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                <div className="runtime-v3-assets-empty-inline">
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={L("assets.workspace.noEndpoints")}
-                  />
-                </div>
-              )}
-            </section>
-
-            <aside className="runtime-v3-assets-side">
-              <section className="panel runtime-v3-asset-side-card">
-                <p className="eyebrow">{L("assets.workspace.scopeEyebrow")}</p>
-                <h3>{L("assets.workspace.scopeTitle")}</h3>
-                {scopeTargets.length ? (
-                  <div className="runtime-v3-asset-scope-list">
-                    {scopeTargets.map((target) => (
-                      <Text code key={target}>{target}</Text>
-                    ))}
-                  </div>
-                ) : (
-                  <Text type="secondary">{L("assets.workspace.noScope")}</Text>
-                )}
-              </section>
-
-              <section className="panel runtime-v3-asset-side-card">
-                <p className="eyebrow">{L("assets.workspace.mixEyebrow")}</p>
-                <h3>{L("assets.workspace.evidenceMixTitle")}</h3>
-                {evidenceKinds.length ? (
-                  <div className="runtime-v3-asset-mix-list">
-                    {evidenceKinds.map((item) => (
-                      <div className="runtime-v3-asset-mix-row" key={item.kind}>
-                        <div>
-                          <Text>{runtimeV3ObservationKindLabel(L, item.kind)}</Text>
-                          <Text type="secondary">{formatCount(item.count)}</Text>
-                        </div>
-                        <Progress percent={item.percent} showInfo={false} size="small" />
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <Text type="secondary">{L("assets.workspace.noEvidence")}</Text>
-                )}
-              </section>
-
-              <section className="panel runtime-v3-asset-side-card">
-                <p className="eyebrow">{L("assets.workspace.findingsEyebrow")}</p>
-                <h3>{L("assets.workspace.findingsTitle")}</h3>
-                {view?.findings.length ? (
-                  <div className="runtime-v3-asset-findings">
-                    {view.findings.map((finding) => (
-                      <article key={finding.finding_id}>
-                        <Text strong>{finding.title || L("runtimeV3.run.findingFallback")}</Text>
-                        {finding.summary ? <Paragraph ellipsis={{ rows: 2 }}>{finding.summary}</Paragraph> : null}
-                        <Text type="secondary">
-                          {L("runtimeV3.runs.evidenceCount", { count: finding.evidence_ids.length })}
-                        </Text>
-                      </article>
-                    ))}
-                  </div>
-                ) : (
-                  <Text type="secondary">{L("assets.workspace.noFindings")}</Text>
-                )}
-              </section>
-            </aside>
-          </div>
-        </>
-      )}
+      <Drawer
+        open={Boolean(selectedRelation)}
+        width={520}
+        title={L("r4.assets.provenanceTitle")}
+        onClose={() => setSelectedRelation(null)}
+      >
+        <RelationProvenance relation={selectedRelation} />
+      </Drawer>
     </div>
   );
 }

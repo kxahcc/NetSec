@@ -32,7 +32,7 @@ def normalize_web_result(
     assets: list[CapabilityAsset] = []
     coverage: list[CapabilityCoverage] = []
     signals: list[CapabilitySignal] = []
-    if kind in {"http_response", "browser", "web_session"}:
+    if kind in {"http_response", "osint_http_response", "browser", "web_session"}:
         raw_url = (
             payload.get("url")
             or observation.target

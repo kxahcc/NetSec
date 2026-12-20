@@ -13,7 +13,7 @@ from .runtime_v3_product_models import (
     ProjectScopeSnapshot,
     utc_now,
 )
-from .runtime_v3_product_store_helpers import parse_dt
+from .runtime_v3_product_store_helpers import json_load, parse_dt
 from .runtime_v3_product_utils import canonical_json, canonical_sha256
 
 
@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS runtime_v3_project_snapshots (
     scope_snapshot_id TEXT NOT NULL,
     scope_json TEXT NOT NULL,
     resource_policy_json TEXT NOT NULL,
+    assessment_focus_json TEXT NOT NULL DEFAULT '[]',
     policy_sha256 TEXT NOT NULL,
     config_sha256 TEXT NOT NULL,
     previous_config_snapshot_id TEXT NOT NULL DEFAULT '',
@@ -46,6 +47,11 @@ class ProjectConfigStoreMixin:
 
     @staticmethod
     def _config_from_row(row: Mapping[str, Any]) -> ProjectConfigSnapshot:
+        raw_focus = (
+            str(row["assessment_focus_json"] or "[]")
+            if "assessment_focus_json" in row.keys()
+            else "[]"
+        )
         return ProjectConfigSnapshot(
             project_id=str(row["project_id"]),
             config_snapshot_id=str(row["config_snapshot_id"]),
@@ -55,6 +61,9 @@ class ProjectConfigStoreMixin:
             ),
             resource_policy=ProjectResourcePolicy.model_validate(
                 json.loads(row["resource_policy_json"])
+            ),
+            assessment_focus=tuple(
+                str(item) for item in (json_load(raw_focus, []) or ())
             ),
             policy_sha256=str(row["policy_sha256"]),
             config_sha256=str(row["config_sha256"]),
@@ -137,11 +146,15 @@ class ProjectConfigStoreMixin:
                     return self._config_from_row(latest)
                 if latest is None:
                     policy = default_policy_factory()
+                    assessment_focus: tuple[str, ...] = ()
                     version = 1
                     previous = ""
                 else:
                     policy = ProjectResourcePolicy.model_validate(
                         json.loads(latest["resource_policy_json"])
+                    )
+                    assessment_focus = ProjectConfigStoreMixin._focus_from_row(
+                        latest
                     )
                     version = int(latest["version"]) + 1
                     previous = str(latest["config_snapshot_id"])
@@ -151,6 +164,7 @@ class ProjectConfigStoreMixin:
                     version=version,
                     scope_snapshot=scope_snapshot,
                     resource_policy=policy,
+                    assessment_focus=assessment_focus,
                     previous_config_snapshot_id=previous,
                     actor_id=actor_id,
                     reason=reason,
@@ -167,6 +181,7 @@ class ProjectConfigStoreMixin:
         scope_snapshot: ProjectScopeSnapshot,
         resource_policy: ProjectResourcePolicy,
         *,
+        assessment_focus: tuple[str, ...] | None = None,
         actor_id: str = "operator",
         reason: str = "project configuration updated",
     ) -> ProjectConfigSnapshot:
@@ -184,10 +199,22 @@ class ProjectConfigStoreMixin:
                 ).fetchone()
                 scope_json = canonical_json(scope_snapshot)
                 policy_json = canonical_json(resource_policy)
+                current_focus = (
+                    self._focus_from_row(latest)
+                    if latest is not None
+                    else ()
+                )
+                effective_focus = (
+                    tuple(sorted(set(assessment_focus)))
+                    if assessment_focus is not None
+                    else current_focus
+                )
+                focus_json = canonical_json(effective_focus)
                 if (
                     latest is not None
                     and str(latest["scope_json"]) == scope_json
                     and str(latest["resource_policy_json"]) == policy_json
+                    and str(latest["assessment_focus_json"]) == focus_json
                 ):
                     connection.commit()
                     return self._config_from_row(latest)
@@ -199,6 +226,7 @@ class ProjectConfigStoreMixin:
                     version=version,
                     scope_snapshot=scope_snapshot,
                     resource_policy=resource_policy,
+                    assessment_focus=effective_focus,
                     previous_config_snapshot_id=previous,
                     actor_id=actor_id,
                     reason=reason,
@@ -210,6 +238,15 @@ class ProjectConfigStoreMixin:
                 raise
 
     @staticmethod
+    def _focus_from_row(row: Mapping[str, Any]) -> tuple[str, ...]:
+        raw = (
+            str(row["assessment_focus_json"] or "[]")
+            if "assessment_focus_json" in row.keys()
+            else "[]"
+        )
+        return tuple(sorted({str(item) for item in (json_load(raw, []) or ())}))
+
+    @staticmethod
     def _insert_config_snapshot(
         connection: sqlite3.Connection,
         *,
@@ -217,6 +254,7 @@ class ProjectConfigStoreMixin:
         version: int,
         scope_snapshot: ProjectScopeSnapshot,
         resource_policy: ProjectResourcePolicy,
+        assessment_focus: tuple[str, ...] = (),
         previous_config_snapshot_id: str,
         actor_id: str,
         reason: str,
@@ -225,18 +263,25 @@ class ProjectConfigStoreMixin:
         created_at = utc_now()
         scope_json = canonical_json(scope_snapshot)
         policy_json = canonical_json(resource_policy)
+        normalized_focus = tuple(sorted(set(assessment_focus)))
+        focus_json = canonical_json(normalized_focus)
         policy_sha = canonical_sha256(resource_policy)
         config_sha = canonical_sha256(
-            {"scope": scope_snapshot, "resource_policy": resource_policy}
+            {
+                "scope": scope_snapshot,
+                "resource_policy": resource_policy,
+                "assessment_focus": normalized_focus,
+            }
         )
         connection.execute(
             """
             INSERT INTO runtime_v3_project_snapshots
             (project_id, version, config_snapshot_id,
              scope_snapshot_id, scope_json, resource_policy_json,
-             policy_sha256, config_sha256, previous_config_snapshot_id,
+             assessment_focus_json, policy_sha256, config_sha256,
+             previous_config_snapshot_id,
              created_at, actor_id, reason)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 project_id,
@@ -245,6 +290,7 @@ class ProjectConfigStoreMixin:
                 scope_snapshot.snapshot_id,
                 scope_json,
                 policy_json,
+                focus_json,
                 policy_sha,
                 config_sha,
                 previous_config_snapshot_id,
@@ -259,6 +305,7 @@ class ProjectConfigStoreMixin:
             version=version,
             scope_snapshot=scope_snapshot,
             resource_policy=resource_policy,
+            assessment_focus=normalized_focus,
             policy_sha256=policy_sha,
             config_sha256=config_sha,
             previous_config_snapshot_id=previous_config_snapshot_id,

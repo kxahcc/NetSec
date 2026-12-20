@@ -21,6 +21,7 @@ from netsec_runtime_v3_contracts import (
 from agent.tools.base_tools import browser_base_capabilities, python_base_capability
 from agent.runtime.session_scope import session_scope_id
 from agent.tools.capability_packs import CapabilityPack, CapabilityPackRegistry
+from agent.tools.capability_outputs import apply_capability_output_kinds
 from agent.tools.advanced_security_packs import build_advanced_security_packs
 from agent.tools.ad_ldif_pack import build_ad_ldif_pack
 from agent.tools.api_graphql_pack import build_api_graphql_pack
@@ -1248,6 +1249,7 @@ def build_domain_pack_registry(
         )
     )
     packs.extend(extra_packs)
+    packs = [apply_capability_output_kinds(pack) for pack in packs]
     return CapabilityPackRegistry(
         packs,
         resident_capability_ids=tuple(sorted(RESIDENT_BASE_CAPABILITY_IDS)),

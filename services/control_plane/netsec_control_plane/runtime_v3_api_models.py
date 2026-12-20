@@ -73,6 +73,7 @@ class RuntimeV3CatalogCapability(BaseModel):
     capability_id: str
     description: str
     domains: tuple[str, ...] = ()
+    output_kinds: tuple[str, ...] = ()
     scope_type: str = ""
     effect_class: str = ""
     risk: str = ""

@@ -456,15 +456,28 @@ class RuntimeV3RunManager:
         self._operation_finished_callbacks: dict[
             str, Callable[[RuntimeV3ExecutionOutcome], None]
         ] = {}
+        self._extra_pack_factory: Callable[[TaskSpec | None], tuple[Any, ...]] | None = None
 
     def new_run_id(self) -> str:
         return f"v3-{uuid.uuid4().hex}"
 
+    def attach_extra_pack_factory(
+        self,
+        factory: Callable[[TaskSpec | None], tuple[Any, ...]] | None,
+    ) -> None:
+        self._extra_pack_factory = factory
+
     def catalog(self) -> RuntimeV3CatalogResponse:
         environment = self.default_environment or load_execution_environment()
+        extra_packs = (
+            tuple(self._extra_pack_factory(None))
+            if self._extra_pack_factory is not None
+            else ()
+        )
         registry = build_domain_pack_registry(
             workspace=(self.workspace_directory / "_catalog").resolve(),
             mcp_tools=self._mcp_tools(),
+            extra_packs=extra_packs,
         )
         allowed = set(registry.installed_pack_ids)
         pack_rows = []
@@ -483,6 +496,7 @@ class RuntimeV3RunManager:
                             capability_id=str(item.get("capability_id") or ""),
                             description=str(item.get("description") or ""),
                             domains=tuple(item.get("domains") or ()),
+                            output_kinds=tuple(item.get("output_kinds") or ()),
                             scope_type=str(item.get("scope_type") or ""),
                             effect_class=str(item.get("effect_class") or ""),
                             risk=str(item.get("risk") or ""),
@@ -1684,6 +1698,11 @@ class RuntimeV3RunManager:
             else None
         )
         task_skill_adapter = self._skill_adapter_for(task)
+        extra_packs = (
+            tuple(self._extra_pack_factory(task))
+            if self._extra_pack_factory is not None
+            else ()
+        )
         registry = build_domain_pack_registry(
             workspace=workspace,
             mcp_tools=self._mcp_tools(
@@ -1702,6 +1721,7 @@ class RuntimeV3RunManager:
                 policy=policy,
             ),
             allowed_pack_ids=effective_allowed_packs,
+            extra_packs=extra_packs,
             skill_search_handler=(
                 task_skill_adapter.agent_handler()
                 if task_skill_adapter is not None

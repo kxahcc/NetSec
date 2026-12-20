@@ -265,6 +265,21 @@ class CapabilityPackRegistry(CapabilityRegistry):
     def allowed_pack_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._allowed_pack_ids))
 
+    def _pack_eligible_for_task(self, pack_id: str, task: TaskSpec) -> bool:
+        """Apply generic, pack-declared activation context to one Run task."""
+
+        pack = self._packs.get(pack_id)
+        if pack is None:
+            return False
+        requirement = str(
+            pack.definition.metadata.get("activation_requirement") or ""
+        ).strip()
+        if not requirement:
+            return True
+        if requirement == "project_context":
+            return bool(str(task.metadata.get("project_id") or "").strip())
+        return False
+
     def activate_pack(self, pack_id: str) -> CapabilityPack:
         pack = self._packs.get(pack_id)
         if pack is None:
@@ -393,6 +408,7 @@ class CapabilityPackRegistry(CapabilityRegistry):
                 if (
                     normalized in self._allowed_pack_ids
                     and normalized not in self._deactivated_pack_ids
+                    and self._pack_eligible_for_task(normalized, task)
                 ):
                     self._activate_pack_closure_locked(normalized)
             active = set(self._active_pack_ids)
@@ -409,7 +425,7 @@ class CapabilityPackRegistry(CapabilityRegistry):
         selected.extend(self._core_capabilities)
         for pack_id in sorted(active):
             pack = self._packs.get(pack_id)
-            if pack is not None:
+            if pack is not None and self._pack_eligible_for_task(pack_id, task):
                 selected.extend(pack.definition.capabilities)
         if task.capability_ids:
             wanted = set(task.capability_ids)
@@ -448,18 +464,36 @@ class CapabilityPackRegistry(CapabilityRegistry):
             )
 
         query = str(arguments.get("query") or task.objective)
+        eligible_pack_ids = frozenset(
+            pack_id
+            for pack_id in self._allowed_pack_ids
+            if self._pack_eligible_for_task(pack_id, task)
+        )
+        eligible_installed_ids = frozenset(
+            pack_id
+            for pack_id in self._packs
+            if self._pack_eligible_for_task(pack_id, task)
+        )
         results: tuple[CapabilitySearchResult, ...] = ()
         activated: list[str] = []
         deactivated: tuple[str, ...] = ()
         try:
             if operation == "search":
-                results = self.search(query, limit=limit)
+                results = self._search_packs(
+                    query,
+                    pack_ids=eligible_pack_ids,
+                    limit=limit,
+                )
                 if results and bool(arguments.get("activate", True)):
                     with self._lock:
                         before = set(self._active_pack_ids)
                         self._activate_pack_closure_locked(results[0].pack_id)
                         activated = sorted(self._active_pack_ids - before)
             elif operation == "activate":
+                if pack_id not in eligible_pack_ids:
+                    raise ValueError(
+                        "capability pack is unavailable in the current task context"
+                    )
                 with self._lock:
                     before = set(self._active_pack_ids)
                     self._activate_pack_closure_locked(pack_id)
@@ -478,7 +512,7 @@ class CapabilityPackRegistry(CapabilityRegistry):
         if operation == "search" and not results:
             blocked = self._search_packs(
                 query,
-                pack_ids=frozenset(self._packs) - self._allowed_pack_ids,
+                pack_ids=eligible_installed_ids - eligible_pack_ids,
                 limit=min(limit, 5),
             )
             if not self._allowed_pack_ids:

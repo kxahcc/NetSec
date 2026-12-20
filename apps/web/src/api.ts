@@ -99,6 +99,12 @@ function errorMessage(payload: unknown, fallback: string): string {
         .filter((item) => item.length > 0);
       if (messages.length) return messages.join("；");
     }
+    if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+      const structured = detail as { message?: unknown; code?: unknown };
+      if (typeof structured.message === "string" && structured.message.trim()) {
+        return structured.message.trim();
+      }
+    }
     if (detail) return JSON.stringify(detail);
   }
   return fallback;

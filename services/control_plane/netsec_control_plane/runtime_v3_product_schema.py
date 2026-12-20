@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import sqlite3
 
+from .runtime_v3_assessment_store import ASSESSMENT_SCHEMA
 from .runtime_v3_project_config_store import PROJECT_CONFIG_SCHEMA
 from .runtime_v3_project_material_store import PROJECT_MATERIAL_SCHEMA
 from .runtime_v3_project_registry import PROJECT_RECORD_SCHEMA
 from .runtime_v3_work_session_store import WORK_SESSION_SCHEMA
 
 
-PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/4"
+PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/5"
 _ADDITIVE_MIGRATIONS = {
+    "netsec.runtime_v3_product_schema/4",
     "netsec.runtime_v3_product_schema/3",
 }
 
@@ -34,8 +36,15 @@ def initialize_product_schema(connection: sqlite3.Connection) -> None:
     connection.executescript(PROJECT_RECORD_SCHEMA)
     connection.executescript(WORK_SESSION_SCHEMA)
     connection.executescript(PROJECT_MATERIAL_SCHEMA)
+    connection.executescript(ASSESSMENT_SCHEMA)
     connection.execute("BEGIN IMMEDIATE")
     try:
+        _ensure_column(
+            connection,
+            "runtime_v3_project_snapshots",
+            "assessment_focus_json",
+            "TEXT NOT NULL DEFAULT '[]'",
+        )
         if row is None:
             connection.execute(
                 "INSERT INTO runtime_v3_product_schema (key, value) "
@@ -71,3 +80,19 @@ def _validate_schema_version(current_version: str) -> None:
         f"unsupported runtime v3 product schema version {current_version!r}; "
         f"expected {PRODUCT_SCHEMA_VERSION!r}"
     )
+
+
+def _ensure_column(
+    connection: sqlite3.Connection,
+    table: str,
+    column: str,
+    ddl: str,
+) -> None:
+    columns = {
+        str(row["name"])
+        for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+    if column not in columns:
+        connection.execute(
+            f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"
+        )

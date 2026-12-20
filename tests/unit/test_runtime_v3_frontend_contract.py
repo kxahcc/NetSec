@@ -125,13 +125,23 @@ def test_structured_workspaces_use_project_work_session_and_run_contracts() -> N
 
 
 def test_assets_analytics_and_reports_use_runtime_v3_projections() -> None:
+    assets = _read("features/assets/AssetsPage.tsx")
+    assert "productApi.getProjectOverview(" in assets
+    assert "productApi.getProjectReadModel(" in assets
+    assert "productApi.getProjectRelations(" in assets
+    assert "api.runtimeV3Runs(" not in assets
+    for relative in (
+        "features/analytics/RuntimeV3AnalyticsPage.tsx",
+        "features/reports/ReportsPage.tsx",
+    ):
+        source = _read(relative)
+        assert "api.runtimeV3Runs(" in source, relative
     for relative in (
         "features/assets/AssetsPage.tsx",
         "features/analytics/RuntimeV3AnalyticsPage.tsx",
         "features/reports/ReportsPage.tsx",
     ):
         source = _read(relative)
-        assert "api.runtimeV3Runs(" in source, relative
         for retired in (
             "api.engagementAnalytics",
             "api.channelJournal",
@@ -140,6 +150,14 @@ def test_assets_analytics_and_reports_use_runtime_v3_projections() -> None:
             "engagementId",
         ):
             assert retired not in source, (relative, retired)
+
+
+def test_v4_1_drafts_are_scoped_by_project_and_session() -> None:
+    handoff = _read("product/handoff.ts")
+    assert "netsec.v3.draft.v2." in handoff
+    assert "sessionId" in handoff
+    assert "professionalDraft.lastScope" in handoff
+    assert "agentDraft.lastScope" in handoff
 
 
 def test_settings_use_v3_roles_and_real_tool_layers() -> None:
@@ -447,3 +465,28 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
     assert "DEFAULT_DELIVERY_MODES" not in form
     for forbidden in ("tool_sequence", "workflow_steps", "command_parser", "argv"):
         assert forbidden not in form.casefold()
+
+
+def test_v4_1_quick_start_and_capacity_are_shared_across_product_entries() -> None:
+    overview = _read("features/projects/ProjectOverviewPanel.tsx")
+    agent_chat = _read("features/agent-chat/AgentChatPage.tsx")
+    professional = _read("features/professional/ProfessionalModePage.tsx")
+    assets = _read("features/assets/AssetsPage.tsx")
+    drawer = _read("features/projects/AssessmentQuickStartDrawer.tsx")
+    launcher = _read("features/projects/AgentQuickStartLauncher.tsx")
+    picker = _read("features/professional/ProfessionalTemplatePicker.tsx")
+
+    assert "AssessmentQuickStartDrawer" in overview
+    assert "AssessmentQuickStartDrawer" in launcher
+    assert "productApi.createAssessmentPlan(" in drawer
+    assert "productApi.createWorkItem(" in drawer
+    assert "productApi.launchWorkItem(" in drawer
+    assert "productApi.getProjectAdmission(" in drawer
+    assert "capacityBlocked" in drawer
+    assert "AgentQuickStartLauncher" in agent_chat
+    assert "ProfessionalTemplatePicker" in professional
+    assert "draftFromAssessmentTemplate" in picker
+    assert "AssessmentAdmissionBanner" in overview
+    assert "AssessmentAdmissionBanner" in agent_chat
+    assert "AssessmentAdmissionBanner" in professional
+    assert "AssessmentAdmissionBanner" in assets

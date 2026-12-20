@@ -199,3 +199,43 @@ def test_none_pack_policy_resolves_explicitly_empty_selection() -> None:
     assert resolved.allowed_skill_ids == ()
     assert resolved.allowed_mcp_connector_ids == ()
     assert resolved.allowed_knowledge_collection_ids == ()
+
+
+def test_project_scoped_planning_pack_is_activated_by_project_policy() -> None:
+    inventory = ResourceInventory(
+        capability_packs=("assessment-planning", "recon", "web-api"),
+        environment_profiles=("kali-full",),
+        skills=(),
+        mcp_connectors=(),
+        knowledge_collections=(),
+        default_capability_packs=("recon", "web-api"),
+        default_environment_profile="kali-full",
+        environment_allowed_packs=(
+            ("kali-full", ("assessment-planning", "recon", "web-api")),
+        ),
+    )
+    policy = default_project_resource_policy(inventory)
+    assert policy.capability_packs.ids == (
+        "assessment-planning",
+        "recon",
+        "web-api",
+    )
+    resolved = resolve_run_resources(policy, inventory)
+    assert resolved.capability_packs == (
+        "recon",
+        "web-api",
+        "assessment-planning",
+    )
+
+    disabled = policy.model_copy(
+        update={
+            "capability_packs": ResourceSelection(
+                mode=ResourceSelectionMode.ALLOWLIST,
+                ids=("recon", "web-api"),
+            )
+        }
+    )
+    assert resolve_run_resources(disabled, inventory).capability_packs == (
+        "recon",
+        "web-api",
+    )

@@ -116,6 +116,7 @@ class ProjectConfigSnapshot(ProductModel):
     version: int = Field(ge=1)
     scope_snapshot: ProjectScopeSnapshot
     resource_policy: ProjectResourcePolicy
+    assessment_focus: tuple[str, ...] = Field(default_factory=tuple)
     policy_sha256: str = Field(min_length=64, max_length=64)
     config_sha256: str = Field(min_length=64, max_length=64)
     previous_config_snapshot_id: str = ""
@@ -153,6 +154,7 @@ class ProjectCreateRequest(ProductModel):
     quotas: ProjectQuotas | None = None
     roe_notes: str = Field(default="", max_length=4000)
     objectives: str = Field(default="", max_length=4000)
+    assessment_focus: tuple[str, ...] = Field(default_factory=tuple)
 
     @field_validator("targets", mode="before")
     @classmethod
@@ -173,6 +175,23 @@ class ProjectCreateRequest(ProductModel):
             raise ValueError("project title must not be blank")
         return title
 
+    @field_validator("assessment_focus", mode="before")
+    @classmethod
+    def normalize_assessment_focus(cls, value: Any) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            value = (value,)
+        return tuple(
+            sorted(
+                {
+                    str(item).strip()
+                    for item in value
+                    if str(item).strip()
+                }
+            )
+        )
+
 
 class ProjectUpdateRequest(ProductModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
@@ -181,6 +200,7 @@ class ProjectUpdateRequest(ProductModel):
     roe_notes: str | None = Field(default=None, max_length=4000)
     objectives: str | None = Field(default=None, max_length=4000)
     new_roots: tuple[str, ...] = Field(default_factory=tuple)
+    assessment_focus: tuple[str, ...] | None = None
     reason: str = Field(default="project updated", max_length=1000)
 
     @field_validator("title", mode="before")
@@ -203,6 +223,23 @@ class ProjectUpdateRequest(ProductModel):
         return tuple(
             dict.fromkeys(
                 str(item).strip() for item in value if str(item).strip()
+            )
+        )
+
+    @field_validator("assessment_focus", mode="before")
+    @classmethod
+    def normalize_assessment_focus(cls, value: Any) -> tuple[str, ...] | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            value = (value,)
+        return tuple(
+            sorted(
+                {
+                    str(item).strip()
+                    for item in value
+                    if str(item).strip()
+                }
             )
         )
 
@@ -331,6 +368,8 @@ class ProjectRunBrief(ProductModel):
     work_session_id: str = ""
     work_session_kind: str = ""
     work_session_version: int = Field(default=0, ge=0)
+    plan_id: str = ""
+    work_item_id: str = ""
     source_kind: str = ""
     title: str = ""
     task_id: str = ""

@@ -74,6 +74,7 @@ export interface ProductConfigSnapshot {
   version: number;
   scope_snapshot: ScopeSnapshotSummary;
   resource_policy: ProductResourcePolicy;
+  assessment_focus: AssessmentPerspectiveId[];
   policy_sha256: string;
   config_sha256: string;
   previous_config_snapshot_id: string;
@@ -103,6 +104,7 @@ export interface ProductCreateRequest {
   quotas?: ScopeQuotas | null;
   roe_notes?: string;
   objectives?: string;
+  assessment_focus?: AssessmentPerspectiveId[];
 }
 
 export type WorkSessionKind = "agent_chat" | "professional_task";
@@ -159,6 +161,8 @@ export interface ProductRunBrief {
   work_session_id: string;
   work_session_kind: WorkSessionKind | "";
   work_session_version: number;
+  plan_id: string;
+  work_item_id: string;
   source_kind: string;
   title: string;
   task_id: string;
@@ -373,4 +377,329 @@ export interface RunAgentTree {
   project_id: string;
   root_agent_instance_id: string;
   nodes: RunAgentNode[];
+}
+
+export type AssessmentPerspectiveId =
+  | "attack_surface"
+  | "cloud"
+  | "supply_chain"
+  | "host_ad"
+  | "source_code";
+
+export type PerspectiveStatus = "available" | "partial" | "blocked";
+
+export interface AssessmentCoverageDimensionDefinition {
+  dimension_id: string;
+  label_key: string;
+  coverage_surfaces: string[];
+  result_kinds: string[];
+  required: boolean;
+  evidence_standard_key: string;
+}
+
+export interface AssessmentCoverageBlueprintDefinition {
+  schema_version: string;
+  blueprint_id: string;
+  perspective_id: string;
+  title_key: string;
+  description_key: string;
+  dimensions: AssessmentCoverageDimensionDefinition[];
+}
+
+export interface AssessmentCoverageDimensionSummary {
+  dimension_id: string;
+  label_key: string;
+  required: boolean;
+  state: "observed" | "observed_negative" | "unknown" | "blocked" | "unavailable" | "missing";
+  observation_count: number;
+  coverage_surfaces: string[];
+  result_kinds: string[];
+  reason_key: string;
+}
+
+export interface AssessmentCoverageSummary {
+  total_records: number;
+  expected_dimensions: number;
+  covered_dimensions: number;
+  observed: number;
+  observed_negative: number;
+  unknown: number;
+  blocked: number;
+  unavailable: number;
+  missing: number;
+  unclassified_observations: number;
+}
+
+export interface AssessmentPerspectiveSummary {
+  schema_version: string;
+  perspective_id: AssessmentPerspectiveId;
+  display_name_key: string;
+  description_key: string;
+  status: PerspectiveStatus;
+  coverage: AssessmentCoverageSummary;
+  dimensions: AssessmentCoverageDimensionSummary[];
+  missing_capabilities: string[];
+  missing_providers: string[];
+  default_selected: boolean;
+  reason_key: string;
+}
+
+export interface AssessmentSuggestedAction {
+  schema_version: string;
+  action_id: string;
+  project_id: string;
+  perspective_id: string;
+  kind: "run_template" | "save_work_item" | "configure_provider" | "import_material" | "configure_assessment_focus";
+  title_key: string;
+  reason_key: string;
+  coverage_gap_ids: string[];
+  template_id: string;
+  work_item_id: string;
+  requirements: string[];
+  availability: "ready" | "blocked";
+  blocked_reason_key: string;
+  created_at: string;
+}
+
+export interface AssessmentTemplateView {
+  schema_version: string;
+  template_id: string;
+  title_key: string;
+  description_key: string;
+  perspective_ids: AssessmentPerspectiveId[];
+  default_assessment_focus: AssessmentPerspectiveId[];
+  coverage_blueprint_refs: string[];
+  suggested_preset_ids: string[];
+  suggested_agent_profile_ids: string[];
+  suggested_capability_packs: string[];
+  default_delivery_contract: WorkSessionDeliveryContract | null;
+  default_environment_profile: string;
+  required_capability_ids: string[];
+  required_provider_kinds: string[];
+  availability: "ready" | "blocked";
+  requirements: string[];
+  blocked_reason_key: string;
+}
+
+export interface AssessmentPlanRecord {
+  schema_version: string;
+  plan_id: string;
+  project_id: string;
+  title: string;
+  objective: string;
+  assessment_focus: AssessmentPerspectiveId[];
+  coverage_blueprint_refs: string[];
+  default_delivery_contract: WorkSessionDeliveryContract | null;
+  source_proposal_id: string;
+  metadata: Record<string, unknown>;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+}
+
+export type WorkItemOrigin = "manual" | "template" | "platform_suggestion" | "agent_proposal" | "trigger";
+export type WorkItemStatus = "planned" | "running" | "paused" | "terminal" | "capacity_blocked";
+
+export interface AssessmentWorkItemRecord {
+  schema_version: string;
+  work_item_id: string;
+  project_id: string;
+  plan_id: string;
+  title: string;
+  objective: string;
+  assessment_focus: AssessmentPerspectiveId[];
+  coverage_blueprint_refs: string[];
+  origin: WorkItemOrigin;
+  agent_profile_id: string;
+  delivery_contract: WorkSessionDeliveryContract | null;
+  resource_scope_targets: string[];
+  max_steps: number;
+  source_proposal_id: string;
+  metadata: Record<string, unknown>;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+}
+
+export interface AssessmentWorkItemView {
+  schema_version: string;
+  item: AssessmentWorkItemRecord;
+  status: WorkItemStatus;
+  last_run: ProductRunBrief | null;
+  runs: ProductRunBrief[];
+  projection_sha256: string;
+  generated_at: string;
+}
+
+export interface AssessmentPlanView {
+  schema_version: string;
+  plan: AssessmentPlanRecord;
+  status: "empty" | "planned" | "running" | "paused" | "terminal";
+  work_items: AssessmentWorkItemView[];
+  active_run_count: number;
+  projection_sha256: string;
+  generated_at: string;
+}
+
+export interface AssessmentWorkItemCreateRequest {
+  work_item_id?: string;
+  plan_id?: string;
+  title: string;
+  objective?: string;
+  assessment_focus?: AssessmentPerspectiveId[];
+  coverage_blueprint_refs?: string[];
+  origin?: WorkItemOrigin;
+  agent_profile_id?: string;
+  delivery_contract?: WorkSessionDeliveryContract | null;
+  resource_scope_targets?: string[];
+  max_steps?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AssessmentPlanCreateRequest {
+  plan_id?: string;
+  title: string;
+  objective?: string;
+  assessment_focus?: AssessmentPerspectiveId[];
+  coverage_blueprint_refs?: string[];
+  default_delivery_contract?: WorkSessionDeliveryContract | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AssessmentWorkItemLaunchResponse {
+  schema_version: string;
+  work_item_id: string;
+  work_session_id: string;
+  run_id: string;
+  operation_id: string;
+  config_snapshot_id: string;
+  capability_packs: string[];
+  environment_profile: string;
+  idempotent: boolean;
+}
+
+export type PlanProposalIntent = "save_work_item" | "create_plan";
+export type PlanProposalStatus = "pending_confirmation" | "accepted" | "rejected" | "expired";
+
+export interface AssessmentPlanProposalRecord {
+  schema_version: string;
+  proposal_id: string;
+  project_id: string;
+  work_session_id: string;
+  run_id: string;
+  action_id: string;
+  observation_id: string;
+  proposal_sha256: string;
+  intent: PlanProposalIntent;
+  target_plan_id: string;
+  title: string;
+  objective: string;
+  assessment_focus: AssessmentPerspectiveId[];
+  template_id: string;
+  coverage_blueprint_refs: string[];
+  agent_profile_id: string;
+  delivery_contract: WorkSessionDeliveryContract | null;
+  resource_scope_targets: string[];
+  metadata: Record<string, unknown>;
+  status: PlanProposalStatus;
+  created_at: string;
+  expires_at: string;
+  decided_at: string | null;
+  decided_by: string;
+  created_object_kind: string;
+  created_object_id: string;
+  rejection_reason: string;
+}
+
+export interface AssessmentPlanProposalView {
+  schema_version: string;
+  proposal: AssessmentPlanProposalRecord;
+  current_availability: "ready" | "blocked";
+  requirements: string[];
+  blocked_reason_key: string;
+  target_exists: boolean;
+  generated_at: string;
+}
+
+export interface AssessmentPlanProposalAcceptance {
+  schema_version: string;
+  proposal: AssessmentPlanProposalView;
+  created_object_kind: "assessment_plan" | "work_item";
+  created_object_id: string;
+  plan: AssessmentPlanView | null;
+  work_item: AssessmentWorkItemView | null;
+}
+
+export interface ProjectOverviewView {
+  schema_version: string;
+  project_id: string;
+  title: string;
+  config_snapshot_id: string;
+  config_version: number;
+  assessment_focus: AssessmentPerspectiveId[];
+  perspectives: AssessmentPerspectiveSummary[];
+  coverage_summary: AssessmentCoverageSummary;
+  suggested_actions: AssessmentSuggestedAction[];
+  active_plan_count: number;
+  active_plans: AssessmentPlanView[];
+  work_items: AssessmentWorkItemView[];
+  active_run_count: number;
+  projection_sha256: string;
+  generated_at: string;
+}
+
+export interface AssessmentAdmissionPolicy {
+  schema_version: string;
+  project_id: string;
+  limits: {
+    max_active_runs_global: number;
+    max_active_runs_per_project: number;
+    max_active_runs_per_session: number;
+  };
+  active_global: number;
+  active_project: number;
+  active_session: number;
+  can_start: boolean;
+  blocked_scope: string;
+  active_runs: Array<{
+    run_id: string;
+    project_id: string;
+    work_session_id: string;
+    status: string;
+  }>;
+}
+
+export interface ProjectRelationRecord {
+  schema_version: string;
+  relation_key: string;
+  relation_type: string;
+  source_asset_key: string;
+  source_type: string;
+  source_value: string;
+  target_asset_key: string;
+  target_type: string;
+  target_value: string;
+  attributes: Record<string, unknown>;
+  confidence: number | null;
+  run_ids: string[];
+  observation_ids: string[];
+  evidence_ids: string[];
+  capabilities: string[];
+  first_seen_at: string;
+  last_seen_at: string;
+  availability: string;
+}
+
+export interface ProjectRelationProjection {
+  schema_version: string;
+  project_id: string;
+  relations: ProjectRelationRecord[];
+  total: number;
+  offset: number;
+  limit: number;
+  truncated: boolean;
+  projection_sha256: string;
+  generated_at: string;
 }

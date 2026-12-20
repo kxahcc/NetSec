@@ -5,11 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+from agent.tools.assessment_planning_pack import ASSESSMENT_PLANNING_PACK_ID
+
 from .runtime_v3_product_models import (
     ProjectResourcePolicy,
     ResourceSelection,
     ResourceSelectionMode,
 )
+
+
+PROJECT_CONTEXT_DEFAULT_CAPABILITY_PACKS = (ASSESSMENT_PLANNING_PACK_ID,)
 
 
 @dataclass(frozen=True)
@@ -125,10 +130,16 @@ def _allowlist(ids: tuple[str, ...]) -> ResourceSelection:
 def default_project_resource_policy(
     inventory: ResourceInventory,
 ) -> ProjectResourcePolicy:
+    installed = set(inventory.capability_packs)
     core_packs = tuple(
-        item
-        for item in inventory.default_capability_packs
-        if item in set(inventory.capability_packs)
+        dict.fromkeys(
+            item
+            for item in (
+                *inventory.default_capability_packs,
+                *PROJECT_CONTEXT_DEFAULT_CAPABILITY_PACKS,
+            )
+            if item in installed
+        )
     )
     return ProjectResourcePolicy(
         capability_packs=_allowlist(core_packs),

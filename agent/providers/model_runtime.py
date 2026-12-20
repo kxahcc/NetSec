@@ -343,6 +343,13 @@ class ProviderNativeModelCall:
             "project_materials": [
                 item.model_dump(mode="json") for item in context.project_materials
             ],
+            "coverage_blueprint_refs": (
+                context.workboard.coverage_blueprint_refs
+            ),
+            "coverage_rubric": [
+                item.model_dump(mode="json")
+                for item in context.workboard.coverage_rubric
+            ],
             "prompt_bundle_hash": context.prompt_bundle_hash,
             "evaluator_instruction": evaluator_instruction,
         }
@@ -407,6 +414,7 @@ class ProviderNativeModelCall:
             "reflection_count": reflection_count,
             "recent_reflections": recent_reflections,
             "guidance": guidance,
+            "coverage_gaps": list(context.workboard.coverage_gaps),
         }
         messages.append(
             {
