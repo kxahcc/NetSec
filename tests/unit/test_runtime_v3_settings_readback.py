@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+
+from netsec_control_plane.runtime_v3_tool_inventory import (  # noqa: E402
+    build_platform_tool_inventory,
+)
+from tests.unit.runtime_v3_control_plane_support import runtime_v3_client  # noqa: E402
+
+
+def test_runtime_config_reports_live_sqlite_connection(tmp_path: Path) -> None:
+    client = runtime_v3_client(tmp_path)
+    try:
+        runtime_config = client.get("/runtime-config").json()
+        system_status = client.get("/system/status").json()
+    finally:
+        client.close()
+
+    assert runtime_config["active"]["database"]["mode"] == "sqlite"
+    assert runtime_config["active"]["database"]["connected"] is True
+    assert runtime_config["active"]["database"]["persistent"] is True
+    assert system_status["runtime"]["database_connected"] is True
+    assert "worker_pool_role" not in system_status["runtime"]["agent_execution"]
+
+
+def test_tool_inventory_counts_callable_mcp_tools_without_double_counting() -> None:
+    connectors = (
+        SimpleNamespace(
+            server_id="server-ok",
+            enabled=True,
+            approval_status="approved",
+            availability="configured",
+            risk_level="low",
+            notes="",
+        ),
+        SimpleNamespace(
+            server_id="server-pending",
+            enabled=True,
+            approval_status="pending",
+            availability="pending_approval",
+            risk_level="low",
+            notes="",
+        ),
+        SimpleNamespace(
+            server_id="server-disabled",
+            enabled=False,
+            approval_status="approved",
+            availability="disabled",
+            risk_level="low",
+            notes="",
+        ),
+    )
+    tool_schemas = (
+        SimpleNamespace(
+            server_id="server-ok",
+            tool_name="alpha",
+            title="alpha",
+            description="",
+            availability="available_with_server",
+        ),
+        SimpleNamespace(
+            server_id="server-ok",
+            tool_name="beta",
+            title="beta",
+            description="",
+            availability="blocked_by_server",
+        ),
+        SimpleNamespace(
+            server_id="server-pending",
+            tool_name="gamma",
+            title="gamma",
+            description="",
+            availability="cataloged",
+        ),
+    )
+    store = SimpleNamespace(
+        response=lambda: SimpleNamespace(
+            connectors=connectors,
+            tool_schemas=tool_schemas,
+        )
+    )
+
+    inventory = build_platform_tool_inventory(
+        catalog_provider=lambda: SimpleNamespace(capability_packs=()),
+        mcp_config_store=store,
+    )
+    metrics = inventory["metrics"]
+    assert metrics["external_mcp_server_count"] == 3
+    assert metrics["external_mcp_total"] == 3
+    assert metrics["external_mcp_callable"] == 1
+    assert metrics["external_mcp_callable"] <= metrics["external_mcp_total"]
+
+    items = {item["item_id"]: item for item in inventory["items"]}
+    assert items["mcp.server.server-ok"]["callable"] is True
+    assert items["mcp.tool.server-ok.alpha"]["callable"] is True
+    assert items["mcp.tool.server-ok.beta"]["callable"] is False
+    assert items["mcp.tool.server-pending.gamma"]["callable"] is False
+
+
+def test_settings_locale_sources_have_no_retired_v2_action_copy() -> None:
+    assert not (
+        ROOT / "apps" / "web" / "src" / "features" / "settings" / "settings-action-codes.ts"
+    ).exists()
+    for relative in (
+        "apps/web/src/i18n.tsx",
+        "apps/web/src/locales/reviewLabels.ts",
+        "apps/web/src/locales/generated.ts",
+    ):
+        source = (ROOT / relative).read_text(encoding="utf-8")
+        for retired in (
+            '"cockpit.',
+            '"governance.',
+            '"settings.preflight.',
+            '"settings.remediation.',
+            '"settings.readiness.',
+            '"session.cockpit.',
+        ):
+            assert retired not in source, (relative, retired)

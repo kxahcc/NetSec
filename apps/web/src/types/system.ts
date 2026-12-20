@@ -34,7 +34,6 @@ export interface SystemStatus {
     agent_execution: {
       primary_runtime: string;
       normal_task_owner: string;
-      worker_pool_role: string;
     };
     build: {
       commit: string;

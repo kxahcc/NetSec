@@ -68,7 +68,6 @@ def build_platform_tool_inventory(
         configured = str(getattr(connector, "availability", "")) == "configured"
         callable_now = enabled and approved and configured
         external_servers += 1
-        external_callable += int(callable_now)
         items.append(
             {
                 "item_id": f"mcp.server.{server_id}",
@@ -113,7 +112,15 @@ def build_platform_tool_inventory(
             if connector
             else False
         )
-        callable_now = enabled and approved
+        server_configured = (
+            str(getattr(connector, "availability", "")) == "configured"
+            if connector
+            else False
+        )
+        tool_available = (
+            str(getattr(schema, "availability", "")) == "available_with_server"
+        )
+        callable_now = enabled and approved and server_configured and tool_available
         external_total += 1
         external_callable += int(callable_now)
         items.append(

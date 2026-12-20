@@ -25,8 +25,14 @@ def runtime_config_snapshot(
         retrieval_strategy == "hybrid"
         and active_settings.knowledge_embedding.provider != "disabled"
     )
+    database_engine = getattr(
+        getattr(knowledge, "sql_store", None),
+        "engine",
+        None,
+    )
     active_database = database_runtime_status(
         active_settings.database_url,
+        engine=database_engine,
         embedding_enabled=semantic_enabled,
     )
     active_embedding = active_settings.knowledge_embedding.model_dump(mode="json")

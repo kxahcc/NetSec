@@ -73,7 +73,6 @@ def register_platform_status_routes(
                 "agent_execution": {
                     "primary_runtime": "runtime_v3_agent_kernel",
                     "normal_task_owner": "runtime_v3_run_manager",
-                    "worker_pool_role": "retired",
                 },
                 "build": build_runtime_metadata(),
             },
