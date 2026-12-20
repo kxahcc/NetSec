@@ -316,7 +316,7 @@ R4 的能力域、页面与操作逻辑、项目级 read model/API/producer、�
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| V4.1 | Assets & Attack Surface：累计资产/覆盖/来源/provenance，可选图与默认表格 | D2.4/D2.5/U3.1 | 规范化结果投影测试 + 浏览器空/错误/未知覆盖状态 | PARTIAL |
+| V4.1 | Assets & Assessment Surface：资产与测绘工作区、typed perspective registry、attack_surface 首个视角、累计资产/覆盖/来源/provenance、真实关系图与默认表格；云/供应链等视角在真实 producer 存在后启用 | D2.4/D2.5/U3.1/V4.0 | 规范化结果投影与 perspective 合同测试 + 浏览器空/错误/未知/无 producer 覆盖状态 | PARTIAL |
 | V4.2 | Run Analytics：真实 KPI/cache/cost/contract failure、异常卡、下钻到 Agent/步骤/证据 | R1/D2.4/U3.5 | 真实 metrics fixture/浏览器；无 producer 显示未采集 | PARTIAL |
 | V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、ProofChain、导出/来源 | D2.4 + runtime reports | report/evidence 来源链测试 + 浏览器 | PARTIAL |
 | V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵 | H1.2/D2.3/U3.4 | 健康/schema/版本/使用/project binding 测试 + 浏览器 | PARTIAL |
