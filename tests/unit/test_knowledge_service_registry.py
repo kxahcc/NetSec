@@ -2707,10 +2707,7 @@ def test_query_rewrite_preserves_original_and_filters_new_target_identifiers() -
     assert rewritten.rewrite_confidence == pytest.approx(0.91)
 
 
-def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from netsec_knowledge_service import refresh as refresh_module
+def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence() -> None:
     from netsec_knowledge_service.refresh import (
         KnowledgeMaintenanceDaemon,
         KnowledgeRefreshSummary,
@@ -2757,8 +2754,11 @@ def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence(
 
     service = _Service()
     wake = _Wake()
-    monkeypatch.setattr(refresh_module.time, "monotonic", lambda: 10.0)
-    daemon = KnowledgeMaintenanceDaemon(service, interval_seconds=5.0)  # type: ignore[arg-type]
+    daemon = KnowledgeMaintenanceDaemon(
+        service,  # type: ignore[arg-type]
+        interval_seconds=5.0,
+        clock=lambda: 10.0,
+    )
     daemon._wake = wake  # type: ignore[assignment]
     daemon._stop = _Stop()  # type: ignore[assignment]
     daemon._run()

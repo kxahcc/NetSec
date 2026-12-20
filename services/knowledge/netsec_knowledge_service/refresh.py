@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -312,9 +313,16 @@ class KnowledgeRefreshService:
 class KnowledgeMaintenanceDaemon:
     """Small background coordinator; durable state remains in SQL and the manifest."""
 
-    def __init__(self, service: KnowledgeRefreshService, *, interval_seconds: float = 60.0) -> None:
+    def __init__(
+        self,
+        service: KnowledgeRefreshService,
+        *,
+        interval_seconds: float = 60.0,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
         self.service = service
         self.interval_seconds = max(5.0, float(interval_seconds))
+        self._clock = clock or time.monotonic
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -370,7 +378,7 @@ class KnowledgeMaintenanceDaemon:
                     )
             except Exception:
                 logger.exception("knowledge maintenance job recovery failed")
-            now = time.monotonic()
+            now = self._clock()
             if now - last_full_refresh >= self.interval_seconds:
                 last_full_refresh = now
                 try:
