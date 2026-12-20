@@ -12,6 +12,7 @@
 
 .knowledge-document-workspace {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   width: 100%;
   min-width: 0;
@@ -73,12 +74,26 @@
 
 .knowledge-reconciliation-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
   padding: 14px;
   border: 1px solid #ffe58f;
   border-radius: 8px;
   background: #fffdf2;
+}
+
+.knowledge-reconciliation-panel > *,
+.knowledge-reconciliation-panel .ant-table-wrapper,
+.knowledge-reconciliation-panel .ant-table-container {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.knowledge-reconciliation-panel .ant-table-content {
+  overflow-x: auto;
 }
 
 .knowledge-purge-form {
