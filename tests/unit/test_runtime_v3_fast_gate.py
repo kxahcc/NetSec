@@ -101,7 +101,7 @@ def test_docs_change_does_not_trigger_runtime_suite() -> None:
 
 def test_acceptance_entrypoint_change_selects_gate_and_entrypoint_tests() -> None:
     tests = _module().select_tests(
-        ["scripts/runtime_v3_acceptance_report.py"]
+        ["tests/tools/runtime_v3_acceptance_report.py"]
     )
 
     assert "tests/unit/test_runtime_v3_acceptance_report.py" in tests

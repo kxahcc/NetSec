@@ -284,13 +284,6 @@ class RuntimeV3HarnessRegistry:
                     key=lambda item: item.profile.role,
                 )
             ],
-            "aliases": [
-                alias.model_dump(mode="json")
-                for alias in sorted(
-                    self.domain_agents.aliases,
-                    key=lambda item: item.legacy_role,
-                )
-            ],
             "core_main_profile": self._core_main_profile.model_dump(mode="json"),
         }
         canonical = json.dumps(
@@ -339,7 +332,6 @@ class RuntimeV3HarnessRegistry:
             surface = self.domain_agents.resolve_role(
                 role=role_value,
                 profile_id=profile_value,
-                task_type=requested_task,
             )
         elif preset_id == "main" and task_value == "general":
             return None, self._core_main_profile, ()

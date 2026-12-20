@@ -65,7 +65,7 @@ class KnowledgeConditionalHttpFetcher:
             raise ValueError("knowledge URL must be an absolute HTTP or HTTPS URL")
         headers = {
             "Accept": "text/html,application/xhtml+xml,application/pdf,text/plain,application/json,*/*;q=0.5",
-            "User-Agent": "NetSec-Agent-V2-Knowledge-Refresh/1.0",
+            "User-Agent": "NetSec-Agent-V3-Knowledge-Refresh/1.0",
         }
         if etag:
             headers["If-None-Match"] = etag

@@ -71,7 +71,7 @@ reverse.
 | `services/execution/.../profiles.py` | Declarative environment profiles, default environment and conflict-free resolution | Kernel or model decisions |
 | `services/execution/.../adapters.py` | Local/container/SSH process and browser adapter selection for a resolved environment | Unrequested Host fallback when isolation is required |
 | `services/control_plane/.../runtime_v3_product_store.py` | Project, WorkSession, immutable config snapshots and rebuildable run index | Run status, evidence, verdict or terminal truth |
-| `services/control_plane/.../runtime_v3_resource_policy.py` | Global-to-project-to-Run resource narrowing and defaults | Global installation, model routing or Kernel decisions |
+| `services/control_plane/.../runtime_v3_resource_inventory.py` | Global resource inventory, project defaults and policy validation | Global installation, model routing or Kernel decisions |
 | `services/control_plane/.../runtime_v3_run_resource_resolution.py` | One Run's frozen resource selection inside project policy and environment limits | A second project or environment authority |
 | `services/control_plane/.../runtime_v3_capability_results.py` | Normalization of structured capability facts into project asset/coverage/finding/delivery projections | Claim acceptance, Judge authority or target exploration |
 | `services/control_plane/.../runtime_v3_project_read_model.py` | Rebuildable project assets, coverage, findings, reports, outcomes and dossier | A second execution truth |

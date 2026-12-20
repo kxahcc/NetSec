@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from netsec_runtime_v3_contracts import (
@@ -59,7 +60,8 @@ class RuntimeV3AgentInstanceResolver:
         if profile is None:
             raise ValueError("root AgentInstance requires a resolved AgentProfileSpec")
         instance_id = task.agent_instance_id or f"{run_id}-root"
-        model_binding = task.metadata.get("model_binding")
+        bindings = task.metadata.get("model_bindings")
+        model_binding = bindings.get("planner") if isinstance(bindings, Mapping) else None
         model_identity = (
             str(model_binding.get("model") or "")
             if isinstance(model_binding, dict)

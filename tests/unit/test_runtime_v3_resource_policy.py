@@ -15,11 +15,13 @@ from netsec_control_plane.runtime_v3_product_models import (  # noqa: E402
     ResourceSelection,
     ResourceSelectionMode,
 )
-from netsec_control_plane.runtime_v3_resource_policy import (  # noqa: E402
+from netsec_control_plane.runtime_v3_resource_inventory import (  # noqa: E402
     ResourceInventory,
     default_project_resource_policy,
-    resolve_run_resources,
     validate_project_resource_policy,
+)
+from netsec_control_plane.runtime_v3_run_resource_resolution import (  # noqa: E402
+    resolve_run_resources,
 )
 
 

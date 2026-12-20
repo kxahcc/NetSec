@@ -12,7 +12,6 @@ MAINTAINED_DIRS = {
     "audit",
     "deployment",
     "design",
-    "gates",
     "guides",
     "runtime-v3-contracts",
 }
@@ -22,7 +21,6 @@ ACTIVE_LINK_ROOTS = (
     DOCS / "README.md",
     DOCS / "design",
     DOCS / "audit",
-    DOCS / "gates",
     DOCS / "guides",
     DOCS / "deployment",
     DOCS / "runtime-v3-contracts",
@@ -33,6 +31,7 @@ MARKDOWN_LINK = re.compile(r"(?<!!!)\[[^\]]*\]\(([^)]+)\)")
 def test_docs_root_contains_only_the_index_and_controlled_directories() -> None:
     assert {path.name for path in DOCS.iterdir() if path.is_dir()} == MAINTAINED_DIRS
     assert {path.name for path in DOCS.iterdir() if path.is_file()} == {"README.md"}
+    assert not (DOCS / "gates").exists()
     for retired in ("v1", "v2", "v3", "interview"):
         assert not (DOCS / retired).exists()
 

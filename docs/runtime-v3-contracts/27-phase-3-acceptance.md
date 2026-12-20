@@ -36,7 +36,7 @@ non-verified.
 
 Machine-readable evidence:
 
-- `docs/gates/runtime-v3-phase3-acceptance.json`;
+- `tests/fixtures/runtime-v3/phase3-acceptance.json`;
 - `runtime/tmp/r262-audit-closure-release.json`;
 - `runtime/tmp/r262-audit-closure-holdout.json`.
 

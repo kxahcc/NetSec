@@ -89,7 +89,7 @@ def _installed_resource_inventory(
     knowledge_catalog_store: Any | None,
 ) -> Any:
     from netsec_execution_service import load_runtime_v3_environment_profiles
-    from .runtime_v3_resource_policy import ResourceInventory
+    from .runtime_v3_resource_inventory import ResourceInventory
 
     profiles = dict(load_runtime_v3_environment_profiles())
     environment_allowed_packs = {
@@ -437,7 +437,7 @@ def install_runtime_v3_product_surface(
 
     from .route_runtime_v3_product import register_runtime_v3_product_routes
     from .runtime_v3_product_service import RuntimeV3ProductService
-    from .runtime_v3_resource_policy import ResourceInventory
+    from .runtime_v3_resource_inventory import ResourceInventory
 
     if product_store is None:
         from .runtime_v3_product_store import RuntimeV3ProductStore

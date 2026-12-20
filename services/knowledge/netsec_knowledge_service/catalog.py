@@ -756,7 +756,7 @@ class KnowledgeCatalogStore:
                 "resumable": True,
             }
         payload: dict[str, Any] = {
-            "schema_version": "v2.knowledge_index/1",
+            "schema_version": "netsec.runtime_v3_knowledge_index/1",
             "generated_at": generated_at.isoformat(),
             "source_count": source_count,
             "chunk_count": chunk_count,

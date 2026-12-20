@@ -1567,7 +1567,7 @@ def test_resume_uses_the_model_binding_frozen_at_run_creation(
         scope_targets=("https://target.test",),
     )
     task = manager._task_for("run-frozen-model", request)
-    frozen = dict(task.metadata["model_binding"])
+    frozen = dict(task.metadata["model_bindings"]["planner"])
 
     planner.provider = "provider-b"
     planner.model = "model-b"
@@ -3002,8 +3002,8 @@ def test_cancel_paused_run_uses_persisted_identity_and_preserves_evidence(
     else:
         raise AssertionError("run did not reach an idle paused state")
     assert summary.evidence_count == 1
-    original_binding = store.task(run_id).metadata["model_binding"]
-    assert original_binding["model"] == "old-model"
+    original_bindings = store.task(run_id).metadata["model_bindings"]
+    assert original_bindings["planner"]["model"] == "old-model"
 
     second = RuntimeV3RunManager(
         store=store,
@@ -3027,7 +3027,7 @@ def test_cancel_paused_run_uses_persisted_identity_and_preserves_evidence(
     events = store.events(run_id)
     assert any(item.event_type == RunEventType.RUN_CANCELLED for item in events)
     assert not any(item.event_type == RunEventType.RUN_RESUMED for item in events)
-    assert store.task(run_id).metadata["model_binding"] == original_binding
+    assert store.task(run_id).metadata["model_bindings"] == original_bindings
     replacement = store.acquire_lease(run_id, "replacement-worker")
     store.release_lease(replacement)
     store.close()

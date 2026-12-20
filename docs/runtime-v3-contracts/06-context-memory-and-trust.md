@@ -62,7 +62,7 @@ evaluator states and terminal candidates.
 
 H4.1 fixes the ContextBuilder compaction contract:
 
-- the frozen `model_binding` supplies the effective role `max_context_tokens`;
+- the frozen `model_bindings["planner"]` supplies the effective role `max_context_tokens`;
   when a provider `context_window_tokens` is also present, the smaller value is
   the safety ceiling. The context profile remains 900K/1M with cache-safe
   watermarks 316,800/320,000 rather than treating the provider maximum as a

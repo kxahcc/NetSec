@@ -306,7 +306,6 @@ def test_runtime_v3_control_plane_modules_stay_under_mechanical_limits() -> None
         "runtime_v3_work_session_runtime.py": 240,
         "runtime_v3_work_session_validation.py": 140,
         "runtime_v3_work_session_views.py": 120,
-        "runtime_v3_resource_policy.py": 260,
         "runtime_v3_capability_result_common.py": 160,
         "runtime_v3_capability_results.py": 220,
         "runtime_v3_capability_results_recon.py": 400,

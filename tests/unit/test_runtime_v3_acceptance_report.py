@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT))
 for relative in (
     "packages/contracts",
     "services/control_plane",
-    "scripts",
+    "tests/gates",
+    "tests/tools",
 ):
     sys.path.insert(0, str(ROOT / relative))
 

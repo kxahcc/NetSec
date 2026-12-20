@@ -15,8 +15,6 @@ PYTHON_ROOTS = ("agent/", "services/", "packages/", "scripts/")
 RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         (
-            "agent/core/models.py",
-            "agent/llm/",
             "packages/contracts/netsec_runtime_v3_contracts/",
             "agent/kernel/",
             "agent/harness/",
@@ -26,9 +24,9 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "agent/verification/",
             "services/control_plane/netsec_control_plane/runtime_v3_execution.py",
             "services/control_plane/netsec_control_plane/runtime_v3_app_integration.py",
+            "services/control_plane/netsec_control_plane/model_config.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_model_roles.py",
             "services/control_plane/netsec_control_plane/runtime_v3_skill_registry.py",
-            "services/control_plane/netsec_control_plane/engagements.py",
-            "services/control_plane/netsec_control_plane/store.py",
             "services/control_plane/netsec_control_plane/runtime_v3_product",
             "services/control_plane/netsec_control_plane/runtime_v3_project",
             "services/control_plane/netsec_control_plane/runtime_v3_work_session",
@@ -42,7 +40,6 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/control_plane/netsec_control_plane/runtime_v3_adapters.py",
             "services/control_plane/netsec_control_plane/runtime_v3_defaults.py",
             "services/execution/netsec_execution_service/",
-            "services/control_plane/netsec_control_plane/runtime_v3_domain_agents.py",
             "services/control_plane/netsec_control_plane/server.py",
             "configs/runtime-v3/defaults.yaml",
             "configs/runtime-v3/control-plane.yaml",
@@ -111,6 +108,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_phase2_lifecycle.py",
             "tests/unit/test_runtime_v3_skill_registry_adapter.py",
             "tests/unit/test_runtime_v3_model_roles.py",
+            "tests/unit/test_model_config.py",
             "tests/unit/test_runtime_v3_agent_collaboration.py",
             "tests/unit/test_runtime_v3_product_store.py",
             "tests/unit/test_runtime_v3_resource_policy.py",
@@ -118,7 +116,6 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_capability_results.py",
             "tests/unit/test_runtime_v3_project_read_model.py",
             "tests/unit/test_runtime_v3_product_api.py",
-            "tests/unit/test_create_app_smoke.py",
         ),
     ),
     (
@@ -134,13 +131,35 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         (
-            "services/control_plane/netsec_control_plane/route_platform.py",
-            "services/control_plane/netsec_control_plane/app_models.py",
+            "services/control_plane/netsec_control_plane/route_platform_status.py",
+            "services/control_plane/netsec_control_plane/app_auth_composition.py",
+            "services/control_plane/netsec_control_plane/app_cache.py",
         ),
         (
-            "tests/unit/test_create_app_smoke.py",
             "tests/unit/test_runtime_v3_api.py",
             "tests/unit/test_runtime_v3_frontend_contract.py",
+        ),
+    ),
+    (
+        (
+            "services/control_plane/netsec_control_plane/auth_backend.py",
+            "services/control_plane/netsec_control_plane/auth_router.py",
+            "services/control_plane/netsec_control_plane/auth_users.py",
+        ),
+        (
+            "tests/unit/test_runtime_v3_api.py",
+            "tests/unit/test_runtime_v3_product_api.py",
+            "tests/unit/test_runtime_v3_frontend_contract.py",
+        ),
+    ),
+    (
+        ("services/knowledge/netsec_knowledge_service/",),
+        (
+            "tests/unit/test_knowledge_service_registry.py",
+            "tests/unit/test_knowledge_catalog_snapshot.py",
+            "tests/unit/test_knowledge_rag_pipeline.py",
+            "tests/unit/test_knowledge_chunked_in.py",
+            "tests/unit/test_online_search_fallback.py",
         ),
     ),
     (
@@ -158,8 +177,11 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         (
             "tests/gates/release_regression_gate.py",
-            "scripts/runtime_v3_acceptance_report.py",
-            "scripts/runtime_v3_acceptance_checks.py",
+            "tests/tools/runtime_v3_acceptance_report.py",
+            "tests/tools/runtime_v3_acceptance_checks.py",
+            "tests/tools/runtime_v3_acceptance_classes.py",
+            "tests/tools/dvwa_acceptance_oracle.py",
+            "tests/tools/synthetic_eval_oracles.py",
         ),
         (
             "tests/unit/test_release_regression_gate.py",
@@ -216,8 +238,6 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         (
             "tests/guard/test_execution_authority.py",
             "tests/unit/test_runtime_v3_architecture_contract.py",
-            "tests/unit/test_canonical_domain_ledger.py",
-            "tests/unit/test_host_preflight.py",
         ),
     ),
     (
@@ -227,8 +247,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/control_plane/netsec_control_plane/server.py",
             "services/control_plane/netsec_control_plane/app.py",
             "apps/web/src/api.ts",
-            "apps/web/src/app/useAssetHostActions.ts",
-            "apps/web/src/app/useConsoleActionBundles.ts",
+            "apps/web/src/app/",
             "apps/web/src/components/runtime-v3-run-panel.tsx",
             "apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx",
             "apps/web/src/features/assets/AssetsPage.tsx",

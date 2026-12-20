@@ -788,7 +788,7 @@
       ],
       "evidence": [
         "configs/runtime-v3/domain-agents.yaml",
-        "services/control_plane/netsec_control_plane/runtime_v3_domain_agents.py",
+        "agent/harness/domain_agents.py",
         "services/control_plane/netsec_control_plane/runtime_v3_execution.py"
       ],
       "blocking": true,
@@ -1071,7 +1071,7 @@
         "tests/guard/test_legacy_execution_kernel_is_not_product.py"
       ],
       "evidence": [
-        "docs/gates/runtime-v3-phase3-acceptance.json",
+        "tests/fixtures/runtime-v3/phase3-acceptance.json",
         "docs/runtime-v3-contracts/27-phase-3-acceptance.md"
       ],
       "blocking": true,

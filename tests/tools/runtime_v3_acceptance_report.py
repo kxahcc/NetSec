@@ -26,14 +26,14 @@ from typing import Any, Mapping, Sequence
 from urllib.parse import parse_qsl, urlparse
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 for relative in (
     "packages/contracts",
     "services/control_plane",
-    "scripts",
     "tests/gates",
+    "tests/tools",
 ):
     value = str(ROOT / relative)
     if value not in sys.path:
@@ -459,14 +459,9 @@ def _active_lease_count(database: Path, run_id: str) -> int:
 
 def _model_bindings(task_metadata: Mapping[str, Any]) -> dict[str, dict[str, str]]:
     raw = _mapping(task_metadata.get("model_bindings"))
-    if not raw:
-        legacy = _mapping(task_metadata.get("model_binding"))
-        raw = {"planner": legacy} if legacy else {}
     result: dict[str, dict[str, str]] = {}
     for role in ("planner", "judge", "objective_verifier"):
         binding = _mapping(raw.get(role))
-        if not binding and role == "objective_verifier":
-            binding = _mapping(raw.get("verifier"))
         if not binding:
             continue
         result[role] = {

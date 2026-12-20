@@ -26,6 +26,7 @@ from agent.runtime import (
     PolicyEngine,
     RunIdentityConflict,
     RuntimeV3HarnessRegistry,
+    RuntimeV3DomainAgentRegistry,
     RuntimeV3SQLiteStore,
     RuntimeV3ContextBuilder,
     RuntimeV3ViewModelProjector,
@@ -34,6 +35,7 @@ from agent.runtime import (
     ToolRuntimeAdapter,
     build_domain_pack_registry,
     default_runtime_v3_harness_registry,
+    default_runtime_v3_domain_agents,
     model_visible_capabilities,
 )
 from agent.runtime.sustained_operation import (
@@ -89,10 +91,6 @@ from .runtime_v3_bundle import (
     default_capability_packs as _default_capability_packs,
     spec_safe as _spec_safe,
     validate_adapter_task_contract as _validate_adapter_task_contract,
-)
-from .runtime_v3_domain_agents import (
-    RuntimeV3DomainAgentRegistry,
-    default_runtime_v3_domain_agents,
 )
 from .runtime_v3_model_runtime import OpenAICompatibleModelCall
 from .runtime_v3_skill_registry import RuntimeV3SkillRegistryAdapter
@@ -1386,7 +1384,6 @@ class RuntimeV3RunManager:
             self.model_status_provider,
             primary_role=_primary_model_role(task),
         )
-        model_binding = model_bindings["planner"]
         environment = self._environment_for_task(request=request)
         if task.environment_id:
             if (
@@ -1481,7 +1478,6 @@ class RuntimeV3RunManager:
                     ),
                     "max_steps": request.max_steps,
                     "task_package": request.task_package,
-                    "model_binding": model_binding,
                     "model_bindings": model_bindings,
                     "environment": environment.model_dump(mode="json"),
                     "environment_profile": request.environment_profile,
@@ -1608,10 +1604,7 @@ class RuntimeV3RunManager:
         primary_role = _primary_model_role(task)
         raw_bindings = task.metadata.get("model_bindings")
         bindings = raw_bindings if isinstance(raw_bindings, Mapping) else {}
-        legacy_binding = task.metadata.get("model_binding")
         planner_binding = bindings.get("planner")
-        if not isinstance(planner_binding, Mapping):
-            planner_binding = legacy_binding
         if not isinstance(planner_binding, Mapping):
             planner_binding = _freeze_role_bindings(
                 self.model_status_provider,

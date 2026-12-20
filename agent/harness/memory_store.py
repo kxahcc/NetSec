@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -12,14 +11,12 @@ from netsec_runtime_v3_contracts import (
     MemoryAuditAction,
     MemoryLayer,
     MemoryRecord,
-    MemoryTrustStatus,
 )
 
 from agent.verification.evidence_redaction import redact_evidence_text
 
 
 _MEMORY_TABLE = "runtime_v3_memory"
-_LEGACY_MEMORY_TABLE = "runtime_v3_memory_legacy_v1"
 _AUDIT_TABLE = "runtime_v3_memory_audit"
 
 
@@ -316,59 +313,18 @@ class _SQLiteBackend:
         existing = connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='runtime_v3_memory'"
         ).fetchone()
-        legacy = False
         if existing is not None:
             columns = {
                 str(row["name"])
                 for row in connection.execute("PRAGMA table_info(runtime_v3_memory)")
             }
-            legacy = "record_json" not in columns
-            if legacy:
-                connection.execute(
-                    "ALTER TABLE runtime_v3_memory RENAME TO runtime_v3_memory_legacy_v1"
+            if "record_json" not in columns:
+                raise RuntimeError(
+                    "unsupported retired runtime_v3_memory schema; "
+                    "create a fresh Runtime V3 memory database"
                 )
         self._create_memory_table(connection)
-        if legacy:
-            self._migrate_legacy(connection)
         self._create_indexes(connection)
-
-    def _migrate_legacy(self, connection: sqlite3.Connection) -> None:
-        now = _utc_now()
-        rows = connection.execute(
-            "SELECT memory_id, scope_key, created_at FROM runtime_v3_memory_legacy_v1"
-        ).fetchall()
-        for raw in rows:
-            old_id = str(raw["memory_id"] or "").strip()
-            digest = hashlib.sha256(
-                (old_id + "|" + str(raw["scope_key"] or "")).encode("utf-8")
-            ).hexdigest()[:24]
-            memory_id = (old_id if old_id else f"legacy-{digest}")[:160]
-            created_at = _parse_datetime(raw["created_at"], fallback=now)
-            record = MemoryRecord(
-                memory_id=memory_id,
-                layer=MemoryLayer.WORK_SESSION,
-                scope_key=f"legacy:{digest}",
-                kind="legacy_tombstone",
-                target="",
-                summary="",
-                trust_status=MemoryTrustStatus.CANDIDATE,
-                confidence=0.0,
-                source_kind="legacy_memory",
-                created_at=created_at,
-                updated_at=now,
-                deleted_at=now,
-                deletion_reason="legacy_schema_migrated",
-            )
-            self._write_record(
-                connection,
-                record,
-                action=MemoryAuditAction.DELETED,
-                actor="platform",
-                reason="legacy_schema_migrated",
-                occurred_at=now,
-                ignore_existing=True,
-            )
-        connection.execute("DROP TABLE runtime_v3_memory_legacy_v1")
 
     @staticmethod
     def _row_values(record: MemoryRecord) -> tuple[Any, ...]:

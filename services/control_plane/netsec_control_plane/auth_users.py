@@ -1,8 +1,8 @@
 """User accounts, password hashing and JWT tokens for multi-tenant auth.
 
-This module is intentionally separate from ``auth.py`` (the legacy static
-bearer-token gate G70).  User-based authentication adds real accounts,
-argon2id password hashing and JWT access/refresh tokens on top.
+User-based authentication provides account persistence, argon2id password
+hashing and JWT access/refresh tokens. Request authentication composition lives
+in the control-plane auth backend and router.
 """
 
 from __future__ import annotations

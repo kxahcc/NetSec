@@ -950,7 +950,7 @@ Phase 3 is complete only after P3.0-P3.7 exit gates, clean release, holdout and
 unseen challenge tests pass.
 
 Acceptance evidence is fixed in
-`docs/gates/runtime-v3-phase3-acceptance.json` and
+`tests/fixtures/runtime-v3/phase3-acceptance.json` and
 `docs/runtime-v3-contracts/27-phase-3-acceptance.md`. The release-candidate code
 is `380b3e180ff44841def96de7f54df187156011df`; all P3.0A-P3.7 tags, release,
 replay, frontend, holdout, requirement-ledger, unseen adapter/competition and

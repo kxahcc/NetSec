@@ -250,13 +250,13 @@ project/work-session provenance，并通过 owner/admin 权限校验；项目不
 - `runtime_v3_work_session_runs`：可重建 run 索引，只保存归属与冻结版本，不保存状态/证据/报告。
 
 `RuntimeV3ProductStore` 由 `ProjectConfigStoreMixin` 与 `WorkSessionStoreMixin` 组合；
-`runtime_v3_product_schema.py` 单独持有 schema version、首次前向迁移、additive 列修复与未知版本
-fail-closed 逻辑，避免单文件聚合继续膨胀。
+`runtime_v3_product_schema.py` 单独持有当前 schema version 与未知/退役版本 fail-closed 逻辑；
+V2 `engagement_id` 列迁移和旧 schema 修复已经删除，旧数据库必须显式退出而不是被自动兼容。
 
 ### 9.2 Runtime 与产品服务
 
 - `runtime_v3_resource_inventory.py` / `runtime_v3_run_resource_resolution.py`：默认策略、global 校验、
-  project 允许集合与 Run 选择收窄；`runtime_v3_resource_policy.py` 为稳定 facade；
+  project 允许集合与 Run 选择收窄；职责直接分属这两个模块，不设兼容 facade；
 - `runtime_v3_project_operations.py`：项目创建/重命名/scope/配置快照/资源策略；
   `runtime_v3_product_service.py`：WorkSession、Run 启动与产品读服务；
 - `runtime_v3_product_scope.py`：资产与目标 scope 授权解析；`runtime_v3_app_integration.py` 只做装配；

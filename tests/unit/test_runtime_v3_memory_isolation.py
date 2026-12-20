@@ -931,28 +931,17 @@ def test_sqlite_memory_is_idempotent_audited_and_scrubs_legacy_rows(
     connection.commit()
     connection.close()
 
-    migrated = SQLiteMemoryPort(legacy_path)
-    audit = migrated.audit_log(memory_id="memory-legacy-1")
-    assert audit and audit[0]["action"] == "deleted"
-    assert audit[0]["reason"] == "legacy_schema_migrated"
-    assert migrated.recall(
-        task=_task(project="project-legacy"),
-        run_id="legacy-new",
-        step=0,
-    ) == ()
+    with pytest.raises(RuntimeError, match="unsupported retired runtime_v3_memory schema"):
+        SQLiteMemoryPort(legacy_path)
     connection = sqlite3.connect(legacy_path)
-    legacy_row = connection.execute(
-        "SELECT summary, target, layer, deleted_at, deletion_reason FROM runtime_v3_memory "
-        "WHERE memory_id = ?",
-        ("memory-legacy-1",),
-    ).fetchone()
+    columns = {
+        str(row[1])
+        for row in connection.execute("PRAGMA table_info(runtime_v3_memory)").fetchall()
+    }
+    count = connection.execute("SELECT COUNT(*) FROM runtime_v3_memory").fetchone()[0]
     connection.close()
-    assert legacy_row[0] == ""
-    assert legacy_row[1] == ""
-    assert legacy_row[2] == "work_session"
-    assert legacy_row[3] is not None
-    assert legacy_row[4] == "legacy_schema_migrated"
-    assert b"legacy-secret" not in legacy_path.read_bytes()
+    assert "record_json" not in columns
+    assert count == 1
 
 
 def test_memory_projection_preserves_provenance_without_rewriting_cache_prefix() -> None:

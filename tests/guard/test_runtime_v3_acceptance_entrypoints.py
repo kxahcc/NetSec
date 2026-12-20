@@ -10,7 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 ACTIVE_SCRIPTS = (
-    ROOT / "scripts" / "runtime_v3_acceptance_report.py",
+    ROOT / "tests" / "tools" / "runtime_v3_acceptance_report.py",
     ROOT / "scripts" / "cvebench_eval.py",
     ROOT / "scripts" / "check_dvwa_preflight.ps1",
     ROOT / "scripts" / "watch_dvwa_run.ps1",
@@ -38,7 +38,7 @@ def test_active_acceptance_entrypoints_do_not_call_retired_v2_routes() -> None:
 
 def test_live_acceptance_uses_canonical_v3_sqlite_not_legacy_online_collection() -> None:
     acceptance = (
-        ROOT / "scripts" / "runtime_v3_acceptance_report.py"
+        ROOT / "tests" / "tools" / "runtime_v3_acceptance_report.py"
     ).read_text(encoding="utf-8")
 
     assert "RuntimeV3SQLiteStore" in acceptance

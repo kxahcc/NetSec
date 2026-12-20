@@ -33,7 +33,8 @@ docs/                        # V3 design, contracts, deployment and active audit
 tests/unit/                  # unit and contract tests
 tests/guard/                 # structural and anti-regression guards
 tests/gates/                 # fast, R1, metrics and regression gate tools
-tests/fixtures/runtime-v3/   # gate manifests and acceptance baselines
+tests/tools/                 # operator-side acceptance collectors and external evaluation oracles
+tests/fixtures/runtime-v3/   # gate manifests, baselines and machine-consumed acceptance artifacts
 deploy/                      # deployment, packaging and portable bundle assets
 scripts/                     # product/operator entrypoints; not a test-gate dumping ground
 ```
@@ -103,8 +104,10 @@ runtime without introducing a second workflow engine.
    to Kernel.
 9. **External Skill or knowledge source** -> `skills/` or `knowledge/` and the
    corresponding service adapter; never vendor corpus files into Agent core code.
-10. **Tests or gates** -> `tests/unit`, `tests/guard`, `tests/gates` and
-    `tests/fixtures/runtime-v3/`; gate baselines never live in `configs/` or docs.
+10. **Tests, gates or acceptance tooling** -> `tests/unit`, `tests/guard`,
+    `tests/gates`, `tests/tools` and `tests/fixtures/runtime-v3/`; gate manifests,
+    baselines and machine-consumed acceptance artifacts never live in `configs/`,
+    `docs/` or product directories.
 
 ## Dependency direction and ownership boundaries
 

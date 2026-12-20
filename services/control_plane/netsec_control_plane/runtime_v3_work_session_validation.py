@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from .runtime_v3_product_models import WorkSessionDeliveryContract
-from .runtime_v3_resource_policy import ResourceInventory, resolve_run_resources
+from .runtime_v3_resource_inventory import ResourceInventory
+from .runtime_v3_run_resource_resolution import resolve_run_resources
 
 
 def validate_work_session_delivery_contract(

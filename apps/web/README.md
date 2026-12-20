@@ -1,31 +1,27 @@
-# NetSec V2 Web UI
+# NetSec Runtime V3 Web Console
 
-Current stack: React + Vite + TypeScript. Shared contract generation from `packages/contracts` remains planned; the current alpha keeps explicit TypeScript API types in `src/types.ts`.
+React + Vite + TypeScript operator console for Runtime V3. The backend serves
+the production bundle from `/app/`; `apps/web/src` is the only supported Web UI
+implementation and `apps/web/dist` is generated, not tracked.
 
-Current bootstrap:
+## Product surfaces
 
-| Component | Status |
+| Surface | Responsibility |
 | --- | --- |
-| React/Vite app | Primary alpha operator console in `src/app.tsx`; covers Engagement, Flow State, Readiness, Assets, Asset Graph, Web Assessment, Knowledge, Skills, Evidence, Host runs/recovery and Reports |
-| `src/` | React/TypeScript 产品界面；这是唯一受支持的 Web UI 实现 |
-| `dist/` | `npm run build` 生成的部署产物，由控制面挂载到 `/app/`（不提交 Git） |
+| Project Management | Persistent authorized Projects: scope, RoE, quotas, resource policy, snapshots and cumulative results |
+| Agent Chat | Free-form main-Agent entry that can create or join a Project, understand the objective and delegate specialized work |
+| Professional Mode | Start an explicit Preset/Role/TargetContext/Continuity/delivery Run on an existing Project and track its dedicated WorkSession |
+| Project Tasks | Project-scoped Run tracking: frozen configuration, timeline, AgentTree, tools, evidence, Evaluator feedback and reports |
+| Assets / Reports / Analytics | Rebuildable project-level Views over canonical Runtime V3 events and artifacts |
+| Knowledge / Skills | Global Knowledge and external Skill catalog management; skills remain an independent extensible corpus |
+| Settings | Model routing, V3 Role models, MCP connectors, Knowledge backends, execution environment and system status |
 
-First screen should be the operator console, not a landing page. Planned views:
+## Boundaries
 
-| View | Purpose |
-| --- | --- |
-| Engagement | Create authorized root domain/CIDR/ASN tasks and scope policy snapshots |
-| Flow State | Supervisor guidance with current phase, stage gates, blockers, metrics and recommended next actions |
-| Model Provider | Configure provider/model/base URL/API path/auth env/key for Host Agent runs without returning secrets to the browser |
-| Assets | Table, multi-select approval/rejection, Asset Graph alpha, source trace, ownership confidence |
-| Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, optional katana/Nuclei safe/naabu/Nmap probes, URL/path/API/admin/login/exposure classification, Web service observations, `hosts_service` relations, technology stack, WAF/CDN, Web Security Candidates, safe findings, latest Web Agent context fingerprint, worker reports, command failure attribution, repair plan, Agent Actions approve/reject/complete queue, retry preview and explicit safe retry; screenshots remain a planned worker |
-| Runs | Two-stage flow, Host Pentest run isolation, checkpoint and branch management |
-| Approvals | Scope, quota, target selection, high-risk action gates |
-| Evidence | Evidence Explorer with Stage 1 target-bound references, artifact URI/hash, confidence and raw artifact pointers; Host evidence sync remains planned |
-| Knowledge | Reviewed source browsing, contextual search, runtime catalog import/update/status changes, and reindex snapshots with citations, TTL and trust level; writable pgvector-backed semantic import UI remains planned |
-| Skills | Skill recommendation, draft generation, draft review, approve, reject, deprecate, version, import/export |
-| Reports | Unified asset discovery and Host attack-chain report preview with report ID, source/markdown hashes, remediation guidance, audit trail, and Markdown download |
-
-Default deployment must bind to `127.0.0.1`; non-loopback access requires authentication.
-
-The V2 UI should preserve the two-stage product flow: assets become Host Agent targets only after operator approval and Web surface assessment coverage. The console should show blocking errors as useful next-step guidance rather than treating them as generic failures.
+- The frontend consumes typed product and Runtime V3 APIs. It does not infer
+  lifecycle, adjudicate evidence, reconstruct obligations or parse model commands.
+- Default deployment binds to `127.0.0.1`; non-loopback access requires authentication.
+- UI copy must be bilingual Chinese/English and must not reintroduce V2 Engagement,
+  stage-gate, worker-pool or fixed-workflow concepts.
+- Run `npm --prefix apps/web run build` for the full typecheck, locale, UX contract,
+  bundle-budget and production-build gate.

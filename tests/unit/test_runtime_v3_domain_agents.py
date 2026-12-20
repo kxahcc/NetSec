@@ -19,10 +19,7 @@ from agent.runtime import (  # noqa: E402
     RuntimeV3SQLiteStore,
     build_domain_pack_registry,
 )
-from netsec_control_plane.runtime_v3_domain_agents import (  # noqa: E402
-    DEFAULT_DOMAIN_AGENT_CONFIG,
-    load_runtime_v3_domain_agents,
-)
+from agent.harness.domain_agents import load_runtime_v3_domain_agents  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3ExecutionBundle,
     RuntimeV3RunManager,
@@ -38,6 +35,9 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     TaskSpec,
     VerificationResult,
 )
+
+
+DEFAULT_DOMAIN_AGENT_CONFIG = ROOT / "configs" / "runtime-v3" / "domain-agents.yaml"
 
 
 EXPECTED_SURFACES = {
@@ -195,46 +195,25 @@ def test_domain_agent_config_covers_every_vertical_slice_without_workflow() -> N
     assert not (set(keys(payload)) & forbidden)
 
 
-def test_domain_agent_role_aliases_support_rename_and_task_type_split() -> None:
+def test_domain_agent_registry_rejects_retired_role_aliases() -> None:
     registry = load_runtime_v3_domain_agents(DEFAULT_DOMAIN_AGENT_CONFIG)
 
-    renamed = registry.resolve_role(
-        role="binary_and_exploitation_analyst",
-        task_type="pwn",
+    assert "role_aliases" not in yaml.safe_load(
+        DEFAULT_DOMAIN_AGENT_CONFIG.read_text(encoding="utf-8")
     )
-    assert renamed is not None
-    assert renamed.profile.role == "binary_and_pwn_analyst"
-
-    recon = registry.resolve_role(
-        role="reconnaissance_and_osint_analyst",
-        task_type="recon",
-    )
-    osint = registry.resolve_role(
-        profile_id="runtime-v3-recon-osint-agent",
-        task_type="osint",
-    )
-    assert recon is not None and recon.profile.role == "reconnaissance_analyst"
-    assert osint is not None and osint.profile.role == "osint_analyst"
-
-    with pytest.raises(ValueError, match="ambiguous"):
-        registry.resolve_role(role="reconnaissance_and_osint_analyst")
-    with pytest.raises(ValueError, match="does not match"):
-        registry.resolve_role(
-            role="osint_analyst",
-            profile_id="runtime-v3-recon-osint-agent",
-            task_type="recon",
+    with pytest.raises(ValueError, match="unknown Runtime V3 agent role"):
+        registry.resolve_role(role="binary_and_exploitation_analyst")
+    with pytest.raises(ValueError, match="unknown Runtime V3 agent profile"):
+        registry.resolve_role(profile_id="runtime-v3-recon-osint-agent")
+    with pytest.raises(ValueError, match="unknown Runtime V3 agent role"):
+        registry.apply(
+            TaskSpec(
+                task_id="retired-role",
+                objective="Retired role names must be rejected.",
+                task_type="repair",
+            ),
+            agent_role="vulnerability_discovery_and_repair_analyst",
         )
-
-    repair = registry.apply(
-        TaskSpec(
-            task_id="legacy-repair",
-            objective="Resolve a legacy combined role.",
-            task_type="repair",
-        ),
-        agent_role="vulnerability_discovery_and_repair_analyst",
-    )
-    assert repair.agent_profile is not None
-    assert repair.agent_profile.role == "repair_engineer"
 
 
 def test_domain_agent_profiles_project_role_skills_and_expected_capabilities(

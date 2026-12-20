@@ -354,7 +354,7 @@ class KnowledgeSqlCatalogStore:
                     chunk_count=chunk_count,
                     embedding_count=embedding_count,
                     metadata_json={
-                        "schema_version": "v2.knowledge_index/1",
+                        "schema_version": "netsec.runtime_v3_knowledge_index/1",
                         "backend": backend,
                         "generated_at": generated_at.isoformat(),
                         "index_snapshot_path": str(index_snapshot_path) if index_snapshot_path else "",

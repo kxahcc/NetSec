@@ -30,11 +30,13 @@ from .runtime_v3_project_scope import (
     normalize_scope_roots,
 )
 from .runtime_v3_project_runtime_views import _as_datetime, _project_runs
-from .runtime_v3_resource_policy import (
-    ResolvedRunResources,
+from .runtime_v3_resource_inventory import (
     default_project_resource_policy,
-    resolve_run_resources,
     validate_project_resource_policy,
+)
+from .runtime_v3_run_resource_resolution import (
+    ResolvedRunResources,
+    resolve_run_resources,
 )
 
 

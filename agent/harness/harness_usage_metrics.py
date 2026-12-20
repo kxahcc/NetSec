@@ -73,7 +73,8 @@ class UsageAccumulator:
         self.estimated_cost_usd = 0.0
         self.providers: set[str] = set()
         self.models: set[str] = set()
-        binding = task.metadata.get("model_binding")
+        bindings = task.metadata.get("model_bindings")
+        binding = bindings.get("planner") if isinstance(bindings, Mapping) else None
         if isinstance(binding, Mapping):
             if binding.get("provider"):
                 self.providers.add(str(binding["provider"]))

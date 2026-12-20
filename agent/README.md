@@ -1,15 +1,19 @@
-# Agent Runtime V3
+# Agent Runtime V3 Core
 
-`agent/` is the home of the Runtime V3 core/harness.
+`agent/` is the only Runtime V3 Kernel and Harness implementation.
 
-- `runtime/` is the single Runtime V3 implementation: kernel/action contract,
-  event store, context and compaction, memory, delegation, agent instances,
-  tool runtime, capability packs, evidence, outcomes, reporting and viewmodel,
-  execution providers and Declarative adapters.
-- `llm/` is the shared LLM provider abstraction and LiteLLM/OpenAI-compatible
-  adapter layer.
-- `core/`, `integrations/`, `storage/` and `reports/` contain shared legacy
-  compatibility helpers still needed by V2 control-plane bridges. New Runtime
-  V3 behavior must not be added there; it belongs in `agent/runtime/`.
+- `kernel/` owns the model loop, action contract, lifecycle limits, outcomes,
+  termination and settlement invariants.
+- `harness/` owns context assembly, compaction, prompts, memory, delegation,
+  Agent instances, role/Skill resolution, progressive disclosure and metrics.
+- `runtime/` owns append-only events, checkpoints, recovery, approvals, scope,
+  artifacts, adapters, operation leases and Run projections.
+- `providers/` owns model and execution-provider abstractions and implementations.
+- `tools/` owns the tool runtime, capability registry and domain capability packs.
+- `verification/` owns evidence, Judge/verifier ports, canonical ViewModel and
+  report projections.
+
+The package uses only Runtime V3 contracts. V2 workflows, parsers, compatibility
+bridges and legacy role aliases are retired and must not be reintroduced.
 
 Canonical repository rules: [docs/design/repository-architecture.md](../docs/design/repository-architecture.md).

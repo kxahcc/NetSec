@@ -31,7 +31,7 @@ from netsec_control_plane.runtime_v3_product_store import (  # noqa: E402
     PRODUCT_SCHEMA_VERSION,
     RuntimeV3ProductStore,
 )
-from netsec_control_plane.runtime_v3_resource_policy import (  # noqa: E402
+from netsec_control_plane.runtime_v3_resource_inventory import (  # noqa: E402
     ResourceInventory,
     default_project_resource_policy,
 )
@@ -247,99 +247,55 @@ def test_work_session_kind_boundaries() -> None:
     assert chat.delivery_contract is None
 
 
-def test_product_schema_is_versioned_and_retires_legacy_project_alias(
+def test_product_schema_creates_clean_runtime_v3_project_identity(
     tmp_path: Path,
 ) -> None:
-    legacy = tmp_path / "legacy-product.sqlite3"
-    with sqlite3.connect(legacy) as connection:
-        connection.executescript(
-            """
-            CREATE TABLE runtime_v3_project_snapshots (
-                project_id TEXT NOT NULL,
-                version INTEGER NOT NULL,
-                config_snapshot_id TEXT NOT NULL UNIQUE,
-                engagement_id TEXT NOT NULL,
-                scope_snapshot_id TEXT NOT NULL,
-                scope_json TEXT NOT NULL,
-                resource_policy_json TEXT NOT NULL,
-                policy_sha256 TEXT NOT NULL,
-                config_sha256 TEXT NOT NULL,
-                previous_config_snapshot_id TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL,
-                actor_id TEXT NOT NULL DEFAULT 'platform',
-                reason TEXT NOT NULL DEFAULT '',
-                PRIMARY KEY (project_id, version)
-            );
-            """
-        )
-        connection.execute(
-            """
-            INSERT INTO runtime_v3_project_snapshots
-            (project_id, version, config_snapshot_id, engagement_id,
-             scope_snapshot_id, scope_json, resource_policy_json,
-             policy_sha256, config_sha256, previous_config_snapshot_id,
-             created_at, actor_id, reason)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                "proj-legacy",
-                1,
-                "cfg-legacy",
-                "proj-legacy",
-                "scope-legacy",
-                "{}",
-                "{}",
-                "a" * 64,
-                "b" * 64,
-                "",
-                "2026-12-18T00:00:00+00:00",
-                "operator",
-                "migration",
-            ),
-        )
-    migrated = RuntimeV3ProductStore(legacy)
-    assert migrated.schema_version() == PRODUCT_SCHEMA_VERSION
-    with migrated._connection() as connection:
-        columns = {
+    store = RuntimeV3ProductStore(tmp_path / "clean-product.sqlite3")
+    assert store.schema_version() == PRODUCT_SCHEMA_VERSION
+    with store._connection() as connection:
+        project_columns = {
+            str(row["name"])
+            for row in connection.execute(
+                "PRAGMA table_info(runtime_v3_projects)"
+            ).fetchall()
+        }
+        snapshot_columns = {
             str(row["name"])
             for row in connection.execute(
                 "PRAGMA table_info(runtime_v3_project_snapshots)"
             ).fetchall()
         }
-        row = connection.execute(
-            "SELECT config_snapshot_id FROM runtime_v3_project_snapshots "
-            "WHERE project_id = 'proj-legacy'"
-        ).fetchone()
-    assert "engagement_id" not in columns
-    assert row is not None and row["config_snapshot_id"] == "cfg-legacy"
-
-    older_column = tmp_path / "older-column.sqlite3"
-    with sqlite3.connect(older_column) as connection:
-        connection.executescript(
-            """
-            CREATE TABLE runtime_v3_work_session_versions (
-                work_session_id TEXT NOT NULL,
-                version INTEGER NOT NULL,
-                title TEXT NOT NULL,
-                objective TEXT NOT NULL DEFAULT '',
-                delivery_contract_json TEXT NOT NULL DEFAULT 'null',
-                metadata_json TEXT NOT NULL DEFAULT '{}',
-                created_by TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (work_session_id, version)
-            );
-            """
-        )
-    repaired = RuntimeV3ProductStore(older_column)
-    assert repaired.schema_version() == PRODUCT_SCHEMA_VERSION
-    with repaired._connection() as connection:
-        columns = {
+        work_session_columns = {
             str(row["name"])
             for row in connection.execute(
                 "PRAGMA table_info(runtime_v3_work_session_versions)"
             ).fetchall()
         }
-    assert "config_snapshot_id" in columns
+        assert "project_id" in project_columns
+        assert "engagement_id" not in project_columns
+        assert "engagement_id" not in snapshot_columns
+        assert "config_snapshot_id" in work_session_columns
+
+
+def test_product_schema_rejects_retired_schema_instead_of_migrating(
+    tmp_path: Path,
+) -> None:
+    retired = tmp_path / "retired-product.sqlite3"
+    with sqlite3.connect(retired) as connection:
+        connection.execute(
+            """
+            CREATE TABLE runtime_v3_product_schema (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "INSERT INTO runtime_v3_product_schema (key, value) "
+            "VALUES ('schema_version', 'netsec.runtime_v3_product_schema/2')"
+        )
+    with pytest.raises(RuntimeError, match="unsupported runtime v3 product schema"):
+        RuntimeV3ProductStore(retired)
 
 
 def test_product_schema_rejects_unknown_future_version(tmp_path: Path) -> None:

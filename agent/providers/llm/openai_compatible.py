@@ -57,9 +57,9 @@ def _provider_retry_wait(state: Any) -> float:
 
 
 class OpenAICompatibleProvider:
-    """Small OpenAI-compatible chat/completions client used by V2 workers.
+    """Small OpenAI-compatible chat/completions client used by Runtime V3.
 
-    DeepSeek already speaks this shape, but V2 role profiles also need to route
+    DeepSeek already speaks this shape, and Runtime V3 role profiles also need to route
     to OpenAI-compatible gateways such as OpenRouter, SiliconFlow, self-hosted
     vLLM, or vendor-specific compatible endpoints without adding a provider
     class for every brand.

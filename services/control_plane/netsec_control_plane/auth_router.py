@@ -14,7 +14,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from .auth_users import UserPublic, public_user
-from .auth_backend import AuthBackend, SystemAdminUser
+from .auth_backend import AuthBackend
 
 
 class RegisterRequest(BaseModel):
@@ -380,7 +380,3 @@ def create_auth_router(
         return {"entries": audit.tail(limit=limit)}
 
     return router
-
-
-def legacy_system_admin() -> SystemAdminUser:
-    return SystemAdminUser()

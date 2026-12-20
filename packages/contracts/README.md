@@ -1,26 +1,23 @@
-# NetSec V2 Contracts
+# NetSec Runtime V3 Contracts
 
-This package will hold the versioned schemas shared by the control plane, Web Asset Intelligence Agent, Host Pentest Agent adapter, Knowledge, Skill, Evidence Judge, and Web UI.
+`netsec_runtime_v3_contracts` is the single typed contract package shared by the
+Agent Runtime V3 core, platform services, headless CLI and React ViewModel.
 
-Initial contract set:
-
-| Contract | Purpose |
+| Module | Responsibility |
 | --- | --- |
-| `ScopePolicySnapshot` | Immutable authorization, denylist, risk mode, quota, time window, and credential-reference snapshot |
-| `Asset` | Domain, subdomain, IP, CIDR, ASN, URL, certificate, service, and Web endpoint identity |
-| `AssetRelation` | Graph edges such as `resolves_to`, `cname_to`, `belongs_to_asn`, `redirects_to`, and `hosts_service` |
-| `EvidenceReference` | Target-bound pointer to raw artifact, callback, readback, session, screenshot, report fragment, or tool output |
-| `WebServiceObservation` | Stable Web service identity and observed host/port/service/url/status/technology/evidence context |
-| `WebSurface` | Stage 1 Web/API surface summary: URLs, observed paths, API endpoints, admin/login interfaces, exposure signals, technologies, WAF/CDN, services, service observations, and screenshots |
-| `AssetAssessmentPackage` | Stage 1 output consumed by target selection and handoff generation |
-| `PentestHandoff` | Versioned handoff from Web Asset Agent/control plane into unified V2 Host Pentest runs |
-| `HostRunRecord` | Prepared or executing Host Pentest run state with handoff, invocation command, status, and timing |
-| `ApprovalDecision` | Human approval, rejection, quota adjustment, branch choice, or high-risk action decision |
-| `AgentEvent` | Append-only event envelope for UI, audit, restore, and reporting |
+| `models.py` | Run, task, action, capability, evidence, claim, verdict, finding, evaluator, report and ViewModel contracts |
+| `base_tools.py` | Resident base capability identity and environment-support semantics |
+| `live_context_contracts.py` | Live-target policy, mutation mode and raw-execution contracts |
+| `memory_contracts.py` | Layered memory records, trust status and audit actions |
+| `harness_metrics_contracts.py` | Context, cache, delegation, memory and recovery metrics |
+| `model_surface.py` | Platform-only fields excluded from model-visible projections |
 
 Rules:
 
-- Contracts are versioned before implementation code depends on them.
-- Contract tests must cover candidate-to-approved transitions, quota enforcement, cross-domain redirects, evidence target binding, and Host run isolation.
-- Default V2 Stage 2 handoff requires Web/domain/URL targets to be approved and covered by the latest Web surface assessment. Explicit user-supplied IP, IP:port, or concrete service targets may enter the Stage 2 Host path directly after scope locking.
-- Agent-to-Agent exchange uses these schemas and evidence references, not unlimited raw context.
+- This package contains Runtime V3 contracts only. V2 contracts, runtime selectors,
+  workflow schemas and compatibility re-exports are retired.
+- Unknown fields fail closed unless a contract explicitly declares an extension map.
+- Platform authority, model-visible projections and evidence identity remain typed
+  boundaries; callers must not reconstruct model command DSLs from contract data.
+- Contract changes require fail-first tests, a web/CLI/API compatibility review and
+  an update to the authoritative requirement ledger when behavior changes.

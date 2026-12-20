@@ -31,15 +31,6 @@ class RuntimeV3ModelRoleDefinition(BaseModel):
     delegation_enabled: bool = False
 
 
-class RuntimeV3ModelRoleAlias(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    legacy_role: str = Field(min_length=1, max_length=160)
-    legacy_profile_id: str = Field(default="", max_length=160)
-    replacement_roles: tuple[str, ...] = Field(min_length=1)
-    task_type_mapping: dict[str, str] = Field(default_factory=dict)
-
-
 CORE_MODEL_ROLES: tuple[str, ...] = (
     "main_agent",
     "evidence_judge",
@@ -141,22 +132,9 @@ def _load_role_definitions(path: Path) -> tuple[RuntimeV3ModelRoleDefinition, ..
     return tuple(definitions)
 
 
-def _load_role_aliases(path: Path) -> tuple[RuntimeV3ModelRoleAlias, ...]:
-    payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    raw_aliases = payload.get("role_aliases", ())
-    if not isinstance(raw_aliases, (list, tuple)):
-        raise ValueError(f"Runtime V3 role_aliases must be a list: {path}")
-    return tuple(RuntimeV3ModelRoleAlias.model_validate(item) for item in raw_aliases)
-
-
 @lru_cache(maxsize=4)
 def _cached_role_definitions(path_text: str) -> tuple[RuntimeV3ModelRoleDefinition, ...]:
     return _load_role_definitions(Path(path_text))
-
-
-@lru_cache(maxsize=4)
-def _cached_role_aliases(path_text: str) -> tuple[RuntimeV3ModelRoleAlias, ...]:
-    return _load_role_aliases(Path(path_text))
 
 
 def runtime_v3_model_role_definitions() -> tuple[RuntimeV3ModelRoleDefinition, ...]:
@@ -166,7 +144,7 @@ def runtime_v3_model_role_definitions() -> tuple[RuntimeV3ModelRoleDefinition, .
 def load_runtime_v3_model_role_definitions(
     path: str | Path | None = None,
 ) -> tuple[RuntimeV3ModelRoleDefinition, ...]:
-    """Load a catalog from an explicit config path for migrations and tests."""
+    """Load a catalog from an explicit config path for tests and diagnostics."""
 
     resolved = Path(path).expanduser().resolve() if path is not None else _configured_domain_agent_path()
     return _load_role_definitions(resolved)
@@ -174,24 +152,6 @@ def load_runtime_v3_model_role_definitions(
 
 def runtime_v3_model_role_names() -> tuple[str, ...]:
     return tuple(item.role for item in runtime_v3_model_role_definitions())
-
-
-def runtime_v3_model_role_aliases() -> tuple[RuntimeV3ModelRoleAlias, ...]:
-    return _cached_role_aliases(str(_configured_domain_agent_path()))
-
-
-def runtime_v3_role_replacements(role: str) -> tuple[str, ...]:
-    """Return canonical replacement roles for a legacy domain role name."""
-
-    value = str(role or "").strip()
-    if not value:
-        return ()
-    if value in set(runtime_v3_model_role_names()):
-        return (value,)
-    for alias in runtime_v3_model_role_aliases():
-        if alias.legacy_role == value:
-            return alias.replacement_roles
-    return ()
 
 
 def runtime_v3_domain_model_role_names() -> tuple[str, ...]:

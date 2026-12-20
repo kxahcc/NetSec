@@ -23,7 +23,7 @@ from .runtime_v3_project_read_model import (
     build_run_agent_tree,
 )
 from .runtime_v3_project_operations import RuntimeV3ProjectOperationsMixin
-from .runtime_v3_resource_policy import ResourceInventory
+from .runtime_v3_resource_inventory import ResourceInventory
 from .runtime_v3_work_session_validation import (
     validate_work_session_delivery_contract,
 )

@@ -14,7 +14,7 @@ and secrets under `runtime/secrets`, both ignored by Git.
 | `defaults.yaml` | `netsec.runtime_v3_defaults/1` | Default execution environment profile, SQLite/workspace/artifact/memory paths, context budgets and default capability packs |
 | `environment-profiles.yaml` | `netsec.runtime_v3_environment_profiles/1` | Local Full Kali, Container Portable, Platform Sandbox / Remote MCP capability profiles |
 | `presets.yaml` | `netsec.runtime_v3_presets/1` | Starting organizational postures (`main`, `general`, `assessment`, `ctf`, `benchmark`) with tool, context, memory and delegation policy |
-| `domain-agents.yaml` | `netsec.runtime_v3_domain_agents/2` | Domain Roles, legacy role aliases and capability mappings |
+| `domain-agents.yaml` | `netsec.runtime_v3_domain_agents/3` | Canonical Domain Roles, Skills and capability mappings |
 | `adapters.yaml` | `netsec.runtime_v3_adapters/1` | Declarative benchmark/competition adapters and official Evaluator bindings |
 
 Adding a target, benchmark or capability pack should happen through these data
@@ -42,6 +42,7 @@ Gate manifests and acceptance baselines belong under `tests/fixtures/runtime-v3/
 - `tests/fixtures/runtime-v3/metrics-baseline.json`
 - `tests/fixtures/runtime-v3/capability-baseline.json`
 - `tests/fixtures/runtime-v3/regression-baseline.json`
+- `tests/fixtures/runtime-v3/phase3-acceptance.json`
 
 Do not place test manifests, coverage baselines or fixture data in `configs/`.
 

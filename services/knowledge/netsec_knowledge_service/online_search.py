@@ -78,7 +78,7 @@ class KnowledgeOnlineSearchResponse(BaseModel):
 class KnowledgeOnlineSearchGateway:
     """Fetches network pages as untrusted Knowledge Gateway inputs.
 
-    V2 does not require search-engine API keys.  The gateway uses direct HTTP:
+    Runtime V3 knowledge indexing does not require search-engine API keys. The gateway uses direct HTTP:
     explicit URLs are fetched directly, while free-text queries are resolved
     through a normal HTML search results page. The gateway records URL,
     retrieval time, TTL, content hash and a compact body that can be persisted as
@@ -142,7 +142,7 @@ class KnowledgeOnlineSearchGateway:
             url,
             {
                 "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
-                "User-Agent": "NetSec-Agent-V2-DirectHTTP/0.1",
+                "User-Agent": "NetSec-Agent-V3-DirectHTTP/0.1",
             },
             None,
             request_model.timeout_seconds,
@@ -169,7 +169,7 @@ class KnowledgeOnlineSearchGateway:
         candidates = [base for base in candidates if base]
         headers = {
             "Accept": "text/html,application/xhtml+xml",
-            "User-Agent": "NetSec-Agent-V2-Knowledge-Gateway/0.1",
+                "User-Agent": "NetSec-Agent-V3-Knowledge-Gateway/0.1",
             "Accept-Language": "en-US,en;q=0.9",
         }
         errors: list[str] = []

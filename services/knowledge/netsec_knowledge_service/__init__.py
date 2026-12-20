@@ -1,4 +1,4 @@
-"""NetSec V2 Knowledge Gateway primitives."""
+"""Runtime V3 Knowledge Gateway primitives."""
 
 from .models import (
     KNOWLEDGE_SCHEMA_VERSION,

@@ -4,9 +4,6 @@ import sqlite3
 import sys
 from pathlib import Path
 
-import pytest
-
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
@@ -15,19 +12,13 @@ from agent.runtime import (  # noqa: E402
     RuntimeV3OperationStore,
     RuntimeV3SQLiteStore,
 )
-from netsec_runtime_v3_contracts import (  # noqa: E402
-    RuntimeSelection,
-    RuntimeVersion,
-    TaskSpec,
-)
+import netsec_runtime_v3_contracts as contracts  # noqa: E402
+from netsec_runtime_v3_contracts import TaskSpec  # noqa: E402
 
 
-def test_v2_execution_is_frozen_and_v3_is_explicit() -> None:
-    with pytest.raises(ValueError, match="V2 is frozen"):
-        RuntimeSelection(version=RuntimeVersion.V2)
-
-    selection = RuntimeSelection(version=RuntimeVersion.V3)
-    assert selection.allow_v3_new_run is True
+def test_v2_runtime_selection_contract_is_retired() -> None:
+    assert not hasattr(contracts, "RuntimeVersion")
+    assert not hasattr(contracts, "RuntimeSelection")
 
 
 def test_v3_sqlite_schema_is_additive_and_has_no_dual_write_tables(

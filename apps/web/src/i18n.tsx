@@ -15,7 +15,7 @@ export type Localizer = (
   params?: Record<string, string | number | boolean>,
 ) => string;
 
-const STORAGE_KEY = "netsec.v2.locale";
+const STORAGE_KEY = "netsec.v3.locale";
 
 const DICTIONARY: Record<Locale, Record<string, string>> = {
   "zh-CN": {
@@ -1132,8 +1132,6 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
   "settings.preflight.CreateEngagement": "先在控制台创建项目，再保存后台执行策略。",
   "settings.preflight.RebuildAgentContext": "在控制台打开这个项目，确认范围／资产／模型／工具配置，重建 Agent 上下文之后，再启用后台执行。",
   "settings.preflight.EnableWorkerPool": "在控制台启用后台执行并取消暂停，执行器才会跑安全任务。",
-  "settings.preflight.StartWorkerService": "执行 `systemctl --user start netsec-v2-worker-pool@<ENGAGEMENT_ID>.service`，然后刷新外部执行器。",
-  "settings.preflight.ManageWorkerService": "在 Kali 上用 `systemctl --user status/start/stop netsec-v2-worker-pool@<ENGAGEMENT_ID>.service` 管理它。",
   "settings.preflight.SystemdStatusFailed": "读取 systemd 用户服务状态失败：{value1}。",
   "settings.preflight.SystemdUnitState": "systemd 用户单元 {value1} 的状态是 {value2}。",
   "settings.readiness.title.ControlPlaneSafety": "控制面安全",
@@ -2999,7 +2997,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "nav.settings": "System Settings",
     "nav.settings.desc": "Models, connectors, knowledge databases, tool environments, risk policy and system configuration.",
     "nav.settings.model": "Scope Settings",
-    "nav.settings.model.desc": "Engagement, scope, risk mode and quotas.",
+    "nav.settings.model.desc": "Projects, scope, risk mode and quotas.",
 
     "workspace.current": "Current workspace",
     "common.refresh": "Refresh",
@@ -3625,8 +3623,6 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
   "settings.preflight.CreateEngagement": "Create the engagement in the console, then save the worker-pool control policy.",
   "settings.preflight.RebuildAgentContext": "Open the engagement, confirm scope, assets, model and tool config, rebuild the Agent context, then enable the worker pool.",
   "settings.preflight.EnableWorkerPool": "Enable the worker-pool control and clear paused before expecting the runner to execute safe workers.",
-  "settings.preflight.StartWorkerService": "Run `systemctl --user start netsec-v2-worker-pool@<ENGAGEMENT_ID>.service`, then refresh the external runners.",
-  "settings.preflight.ManageWorkerService": "Use `systemctl --user status/start/stop netsec-v2-worker-pool@<ENGAGEMENT_ID>.service` on Kali to manage it.",
   "settings.preflight.SystemdStatusFailed": "The systemd user service status check failed: {value1}.",
   "settings.preflight.SystemdUnitState": "The systemd user unit {value1} is {value2}.",
   "settings.readiness.title.ControlPlaneSafety": "Control plane safety",

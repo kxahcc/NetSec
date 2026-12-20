@@ -1,4 +1,4 @@
-schema_version: netsec.runtime_v3_domain_agents/2
+schema_version: netsec.runtime_v3_domain_agents/3
 delegation_roles: &delegation_roles
   - web_security_analyst
   - api_security_analyst
@@ -19,27 +19,6 @@ delegation_roles: &delegation_roles
   - miscellaneous_challenge_solver
   - host_and_directory_security_analyst
   - evaluated_challenge_solver
-role_aliases:
-  - legacy_role: reconnaissance_and_osint_analyst
-    legacy_profile_id: runtime-v3-recon-osint-agent
-    replacement_roles: [reconnaissance_analyst, osint_analyst]
-    task_type_mapping:
-      recon: reconnaissance_analyst
-      osint: osint_analyst
-  - legacy_role: vulnerability_discovery_and_repair_analyst
-    legacy_profile_id: runtime-v3-vulnerability-repair-agent
-    replacement_roles: [vulnerability_research_analyst, repair_engineer]
-    task_type_mapping:
-      vulnerability_discovery: vulnerability_research_analyst
-      repair: repair_engineer
-  - legacy_role: cloud_and_adversarial_security_analyst
-    legacy_profile_id: runtime-v3-cloud-adversarial-agent
-    replacement_roles: [cloud_security_analyst, adversarial_security_analyst]
-    task_type_mapping:
-      cloud: cloud_security_analyst
-      adversarial: adversarial_security_analyst
-  - legacy_role: binary_and_exploitation_analyst
-    replacement_roles: [binary_and_pwn_analyst]
 agents:
   - task_types: [web]
     pack_id: web-api

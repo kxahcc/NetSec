@@ -156,4 +156,4 @@ python tests/gates/release_regression_gate.py --output artifacts/release-regress
 
 升级只替换代码与只读配置，保留 `runtime/`、`artifacts/`、`knowledge/objects/`。升级前记录当前提交、执行 gate、备份 SQLite 与运行配置；升级后按“基础服务 → 控制面与 Web → Knowledge → 工具面 → 端到端任务”的顺序分层验证。
 
-生产配置与测试资产必须分离：`configs/runtime-v3/` 只放运行时声明，门禁清单与基线放在 `tests/fixtures/runtime-v3/`，机器可读发布门放在 `docs/gates/`。
+生产配置与测试资产必须分离：`configs/runtime-v3/` 只放运行时声明；门禁工具放 `tests/gates/`，验收工具放 `tests/tools/`，门禁清单、基线及机器可读验收产物统一放 `tests/fixtures/runtime-v3/`。

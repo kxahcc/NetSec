@@ -77,7 +77,7 @@ from sqlalchemy import create_engine, inspect  # noqa: E402
 def write_knowledge_file(path: Path, *, source_id: str, source_type: str, trust_level: str, title: str, summary: str, body: str) -> Path:
     path.write_text(
         f"""---
-schema_version: v2.knowledge/1
+schema_version: netsec.runtime_v3_knowledge/1
 source_id: {source_id}
 title: {title}
 source_type: {source_type}
@@ -2751,8 +2751,6 @@ def test_knowledge_maintenance_daemon_recovers_jobs_on_fast_cadence() -> None:
 
 def test_query_embedding_cache_reuses_identical_queries() -> None:
     from netsec_knowledge_service.sql_store import (
-        _EMBEDDING_DEGRADED_LOCK,
-        _EMBEDDING_DEGRADED_UNTIL,
         _QUERY_EMBEDDING_CACHE,
         _query_embedding_or_none,
     )

@@ -6,13 +6,12 @@ import importlib.util
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .runtime_v3_model_roles import (
     is_runtime_v3_model_role,
-    runtime_v3_role_replacements,
     runtime_v3_domain_model_role_names,
     runtime_v3_model_role_names,
 )
@@ -118,7 +117,7 @@ class ModelProviderStatus(BaseModel):
     # global/admin default instead of a user-owned override file.
     inherit_default: bool = True
     owner_user_id: str | None = None
-    # Engagement-wide budgets editable from the Web role model settings.
+    # Execution budget defaults editable from the Web role model settings.
     global_uncached_token_budget: int = Field(default=1_000_000, ge=0)
     global_cost_budget_usd: float = Field(default=0.0, ge=0)
     # Secondary net for a pathological tool loop.  Anchored on recorded runs: a
@@ -209,11 +208,9 @@ class ModelRoleProfileDocument(BaseModel):
 
     role: str
     inherit_default: bool = True
-    #: Routing inheritance and budget inheritance are separate decisions. Old
-    #: config files copied the then-current budget defaults into every role while
-    #: still saying ``inherit_default=true``, which made later code-side budget
-    #: fixes invisible. A missing field defaults to true, so those legacy rows
-    #: follow the current role defaults unless an operator explicitly locks one.
+    #: Routing inheritance and budget inheritance are separate decisions.
+    #: Current role rows inherit the current budget defaults unless an operator
+    #: explicitly locks a value.
     inherit_budget_default: bool = True
     provider: str | None = Field(default=None, min_length=1)
     backend: str | None = Field(default=None, min_length=1)
@@ -1330,26 +1327,14 @@ def _with_default_role_profiles(document: ModelProviderConfigDocument) -> ModelP
         for role in runtime_v3_model_role_names()
     }
     persisted: dict[str, ModelRoleProfileDocument] = {}
-    alias_candidates: dict[str, list[ModelRoleProfileDocument]] = {}
     for raw_role, profile in document.role_profiles.items():
         raw_value = str(raw_role or "").strip()
-        if is_runtime_v3_model_role(raw_value):
-            role = _validate_role(raw_value)
-        else:
-            replacements = runtime_v3_role_replacements(raw_value)
-            if not replacements:
-                raise ValueError(f"unsupported model role {raw_value!r}")
-            for replacement in replacements:
-                alias_candidates.setdefault(replacement, []).append(
-                    profile.model_copy(update={"role": replacement})
-                )
-            continue
+        if not is_runtime_v3_model_role(raw_value):
+            raise ValueError(f"unsupported model role {raw_value!r}")
+        role = _validate_role(raw_value)
         if profile.role != role:
             profile = profile.model_copy(update={"role": role})
         persisted[role] = profile
-    for replacement, candidates in alias_candidates.items():
-        if replacement not in persisted and candidates:
-            persisted[replacement] = candidates[0]
     profiles.update(persisted)
     return document.model_copy(update={"role_profiles": profiles})
 

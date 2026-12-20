@@ -35,7 +35,7 @@ Authority: [`agent-harness-blueprint.md`](agent-harness-blueprint.md) 第 7 节�
 
 ### 3.1 工作窗口
 
-`context_window_tokens(task)` 优先读取冻结的 `model_binding`：
+`context_window_tokens(task)` 读取冻结的 `model_bindings["planner"]`：
 
 - 角色/profile 的有效 `max_context_tokens` 是运行预算；
 - 若同时提供 provider `context_window_tokens`，取两者较小值作为安全上限；

@@ -179,7 +179,7 @@ def test_large_profile_watermarks_and_frozen_model_window_are_preserved() -> Non
         ),
         role="planner",
     )
-    task = _task(metadata={"model_binding": binding})
+    task = _task(metadata={"model_bindings": {"planner": binding}})
 
     assert binding["max_context_tokens"] == 900_000
     assert binding["context_window_tokens"] == 1_000_000
@@ -303,10 +303,10 @@ def test_context_stays_append_only_until_explicit_compaction_checkpoint() -> Non
 def test_prompt_watermark_compacts_once_and_retains_bounded_target_tail() -> None:
     task = _task(
         metadata={
-            "model_binding": {
+            "model_bindings": {"planner": {
                 "max_context_tokens": 900_000,
                 "context_window_tokens": 1_000_000,
-            }
+            }}
         }
     )
     observations: list[Observation] = []
@@ -819,10 +819,10 @@ def test_kernel_uses_prompt_watermark_and_does_not_recompact_from_stale_tokens(
     store = RuntimeV3SQLiteStore(tmp_path / "watermark.sqlite3")
     task = _task(
         metadata={
-            "model_binding": {
+            "model_bindings": {"planner": {
                 "max_context_tokens": 1_000_000,
                 "context_window_tokens": 1_000_000,
-            },
+            }},
             "context_compaction": {"retain_entries": 8},
         }
     )

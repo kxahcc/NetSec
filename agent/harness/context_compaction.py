@@ -100,9 +100,6 @@ def context_window_tokens(task: TaskSpec) -> int:
     switch to a later model configuration.
     """
 
-    binding = _binding_window_tokens(task.metadata.get("model_binding"))
-    if binding:
-        return binding
     bindings = task.metadata.get("model_bindings")
     if isinstance(bindings, Mapping):
         planner = _binding_window_tokens(bindings.get("planner"))

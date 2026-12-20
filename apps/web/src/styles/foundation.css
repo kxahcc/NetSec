@@ -2522,7 +2522,7 @@ h3 {
   grid-column: 1 / -1;
 }
 
-/* Runtime V3 product workspaces: keep the mature V2 visual hierarchy and
+/* Runtime V3 product workspaces: keep the established product visual hierarchy and
    render V3 projections as structured cards rather than raw text dumps. */
 .runtime-v3-page-stack {
   display: grid;

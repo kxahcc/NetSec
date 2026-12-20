@@ -1605,22 +1605,3 @@ class RunViewModel(V3Model):
     evaluator_feedback: tuple[EvaluatorFeedbackView, ...] = Field(default_factory=tuple)
     report: ReportView
     harness_metrics: HarnessMetricsReport | None = None
-
-
-class RuntimeVersion(StrEnum):
-    V2 = "v2"
-    V3 = "v3"
-
-
-class RuntimeSelection(V3Model):
-    version: RuntimeVersion
-    allow_v2_new_run: bool = False
-    allow_v3_new_run: bool = True
-
-    @model_validator(mode="after")
-    def validate_selection(self) -> RuntimeSelection:
-        if self.version == RuntimeVersion.V2 and not self.allow_v2_new_run:
-            raise ValueError("V2 is frozen for new execution")
-        if self.version == RuntimeVersion.V3 and not self.allow_v3_new_run:
-            raise ValueError("V3 execution is disabled")
-        return self

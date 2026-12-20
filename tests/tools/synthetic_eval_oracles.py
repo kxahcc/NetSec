@@ -14,7 +14,7 @@ different shape, and the platform has no knowledge of any of them:
 4. ``silent``         - answers HTTP 200 with no success signal at all, which
                         must be reported ``unknown``, never as success.
 
-Run it with no arguments (``python scripts/synthetic_eval_oracles.py``).  The
+Run it with no arguments (``python tests/tools/synthetic_eval_oracles.py``).  The
 exit code is non-zero if the platform fails to discover/submit any oracle or if
 the silent oracle is not reported honestly.
 """
@@ -415,7 +415,7 @@ if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "--serve":
         # Serve one oracle in the foreground so an operator can point a real
         # adapter evaluator endpoint at it and observe accepted/pending feedback.
-        #   python scripts/synthetic_eval_oracles.py --serve header [--port 9001]
+        #   python tests/tools/synthetic_eval_oracles.py --serve header [--port 9001]
         by_name = {
             "json": JsonBodyOracle,
             "header": HeaderOracle,

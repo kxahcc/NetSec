@@ -1,6 +1,6 @@
 # H-M1 配置、注册表与 Deterministic Prompt Composer 详细设计
 
-状态：H1.1–H1.3 已按本设计实现并通过 Registry、Role 迁移、Coverage Matrix、
+状态：H1.1–H1.3 已按本设计实现并通过 Registry、Role 解析、Coverage Matrix、
 Prompt Composer 与 Runtime V3 回归测试（2026-12-18）；后续变更必须保持本文件合同与
 [`r0-implementation-roadmap.md`](r0-implementation-roadmap.md) 中的验收要求。
 
@@ -55,7 +55,7 @@ H-M1 把“Preset 怎样工作、Role 解决什么问题、目标上下文、连
 - `ExecutionPresetSpec.preset_hash`、`SkillManifest.manifest_hash`、
   `AgentProfileSpec.profile_hash`、`PromptDescriptionRecord.record_hash`
   均使用规范化 JSON（sort keys、固定 separator）计算 SHA-256；
-- `RuntimeV3HarnessRegistry.registry_hash` 覆盖 Preset、Role alias 与规范化
+- `RuntimeV3HarnessRegistry.registry_hash` 覆盖 Preset、canonical Role 与规范化
   Role/Skill 引用；变更任一配置都会改变 hash；
 - Run 创建时冻结 EffectiveAgentProfile 和 registry hash，恢复时不得按最新配置重算。
 
@@ -65,8 +65,8 @@ H-M1 把“Preset 怎样工作、Role 解决什么问题、目标上下文、连
 
 1. 解析 Preset；未显式指定时，直接 RuntimeV3 任务默认 `general`，Agent Chat/竞赛根
    由调用方显式传 `main`；
-2. 解析 Role/Profile ID；旧名称先按 `role_aliases` + `task_type` 规范化；拆分后的旧
-   合并角色缺少 task_type 时必须报错，不做猜测；
+2. 解析 Role/Profile ID；只接受 `configs/runtime-v3/domain-agents.yaml` 中的 canonical
+   Role/Profile；V2 名称、旧合并角色和退役 profile 必须显式拒绝，不保留别名迁移表；
 3. 校验 Role 是否支持 `task_type`，`target_context`/`continuity_mode` 是否被 Preset 允许；
    `target_context=competition` 必须同时有已注册 Adapter；
 4. 合并指导文本：平台不变量永远优先，其次 Preset，再 Role；Preset 与 Role 只写自身职责，
@@ -95,21 +95,15 @@ H-M1 把“Preset 怎样工作、Role 解决什么问题、目标上下文、连
 `competition` 不是 Preset；`TargetContext=competition` 必须与 Preset 和
 Competition/Evaluator Adapter 组合。
 
-## 6. Role 目录、迁移与 Coverage
+## 6. Role 目录与 Coverage
 
 H1.2 的 canonical 目录为蓝图定义的 19 个领域 Role；`main_agent` 是唯一可被
 AgentInstance 使用的核心 Agent Role（`evidence_judge`、`objective_verifier` 保持
 Judge/Verifier 服务角色，不因“模型角色”而自动成为委派目标）。
 
-迁移规则采用声明式 `role_aliases`：
-
-- 重命名：`binary_and_exploitation_analyst -> binary_and_pwn_analyst`；
-- 拆分并按 `task_type` 消除歧义：
-  `reconnaissance_and_osint_analyst -> reconnaissance_analyst | osint_analyst`；
-  `vulnerability_discovery_and_repair_analyst -> vulnerability_research_analyst | repair_engineer`；
-  `cloud_and_adversarial_security_analyst -> cloud_security_analyst | adversarial_security_analyst`；
-- 旧 `profile_id` 同样通过别名解析；持久化模型覆盖在迁移时复制到所有 replacement Role，
-  已存在的 canonical 覆盖不被覆盖。
+已退役的 V2 名称、旧合并角色和旧 `profile_id` 不属于 V3 合同。V3 不保留
+`role_aliases`、replacement 映射或持久化模型覆盖迁移；调用方必须使用当前 canonical
+Role/Profile，错误名称直接 fail closed。
 
 Coverage Matrix 由 Role 配置中的 `pack_id + supporting_pack_ids`、实际已安装 pack
 和 pack capability 计算。门禁要求：
@@ -150,7 +144,7 @@ platform invariants
 ## 8. 错误语义与失败处理
 
 - 未知 Preset/Role/Profile/Pack/Skill：明确 `ValueError`，服务层转成可读配置错误；
-- 旧拆分 Role 缺 task_type：明确要求调用方指定 task_type，禁止猜测；
+- 退役 Role/Profile：明确报未知或已退役，禁止猜测和别名迁移；
 - Preset 不允许的 target_context/continuity_mode：拒绝启动，不能静默改写；
 - `competition` 无 Adapter：拒绝启动并说明缺少 official evaluator/submission adapter；
 - 不可表示的策略交集：fail closed，不静默放宽权限；
@@ -167,7 +161,7 @@ platform invariants
 ### H1.2
 
 - 19 个领域 Role 与 3 个核心模型角色的职责边界测试；
-- 旧角色/旧 profile alias 的 rename 与 split 迁移测试；
+- 退役角色与旧 profile 名称被拒绝的测试；
 - Role-Capability Coverage Matrix 全量 pack 覆盖测试，无 orphan pack/悬空 pack；
 - 模型角色设置目录继续从 canonical 配置派生，不恢复旧 V2 8 角色流水线。
 

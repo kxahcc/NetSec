@@ -250,17 +250,6 @@ class AuthBackend:
         return user
 
 
-class SystemAdminUser:
-    """Legacy no-auth mode: every request acts as the system admin."""
-
-    def __init__(self, username: str = "admin") -> None:
-        self.user_id = "system-admin"
-        self.username = username
-        self.role = "admin"
-        self.email = ""
-        self.is_active = True
-
-
 def auth_exempt_path(path: str) -> bool:
     return any(path.startswith(prefix) for prefix in AUTH_EXEMPT_PREFIXES)
 

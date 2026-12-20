@@ -24,7 +24,7 @@ def _write_source(root: Path, source_id: str, *, body: str, title: str = "Snapsh
     path = directory / "KNOWLEDGE.md"
     path.write_text(
         "---\n"
-        "schema_version: v2.knowledge/1\n"
+        "schema_version: netsec.runtime_v3_knowledge/1\n"
         f"source_id: {source_id}\n"
         f"title: {title}\n"
         "source_type: builtin\n"

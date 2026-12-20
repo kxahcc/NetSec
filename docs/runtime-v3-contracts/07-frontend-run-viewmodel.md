@@ -150,9 +150,8 @@ The Settings model-role surface is catalog-driven from the Runtime V3 runtime
 role catalog, not from the retired eight-role V2 pipeline list. The catalog
 contains three core model roles (`main_agent`, `evidence_judge`,
 `objective_verifier`) and the 19 canonical domain Agent roles declared in
-`configs/runtime-v3/domain-agents.yaml`. Legacy combined domain-role names are
-mapped through the declarative `role_aliases` table; ambiguous split roles
-require the task type to choose a replacement. The API exposes role definitions and
+`configs/runtime-v3/domain-agents.yaml`. Retired combined domain-role names and
+old profiles are rejected rather than mapped or silently migrated. The API exposes role definitions and
 resolved role profiles at `GET /model-provider/v3-roles`; role overrides use
 the existing PUT role-profile route with validation against the V3 catalog.
 
@@ -160,8 +159,8 @@ Runtime V3 freezes role-specific model bindings at run creation: the primary
 domain Agent uses its own role profile (falling back to `main_agent`), Judge
 uses `evidence_judge`, Objective Verifier uses `objective_verifier`, and a
 delegated child Agent resolves the model of its delegated domain role. Retired
-V2 role names such as `host_pentest` are rejected by the V3 model configuration
-surface rather than silently migrated.
+V2 role names such as `host_pentest` and retired V3-era combined role names are
+rejected by the V3 model configuration surface rather than silently migrated.
 
 RunSummary also projects the frozen `preset_id`, `target_context`,
 `continuity_mode`, root/sub-agent instance identifiers and

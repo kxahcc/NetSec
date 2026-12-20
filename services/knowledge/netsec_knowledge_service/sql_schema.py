@@ -271,11 +271,10 @@ def initialize_knowledge_schema(engine_or_url: Engine | str) -> Engine:
             "netsec-knowledge/4",
             "netsec-knowledge/5",
         }:
-            # create_all above is idempotent. v2 added graph projection tables;
-            # v3 added document/version ingestion and outbox lifecycle tables;
-            # v4 adds the graph-candidate audit lane; v5 adds persisted
-            # offline retrieval evaluation records; v6 adds an exact
-            # embedding-input fingerprint for safe resumable reuse.
+            # create_all above is idempotent. The current schema includes
+            # graph projections, document/version ingestion, audit lanes,
+            # offline retrieval evaluation records and exact embedding-input
+            # fingerprints for resumable reuse.
             conn.execute(
                 update(knowledge_metadata)
                 .where(knowledge_metadata.c.key == "schema_version")

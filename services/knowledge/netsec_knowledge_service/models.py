@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-KNOWLEDGE_SCHEMA_VERSION = "v2.knowledge/1"
+KNOWLEDGE_SCHEMA_VERSION = "netsec.runtime_v3_knowledge/1"
 KNOWLEDGE_SOURCE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.:-]{1,159}$")
 
 
@@ -156,7 +156,7 @@ class KnowledgeGraphSpec(BaseModel):
 class KnowledgeSource(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_version: Literal["v2.knowledge/1"] = KNOWLEDGE_SCHEMA_VERSION
+    schema_version: Literal["netsec.runtime_v3_knowledge/1"] = KNOWLEDGE_SCHEMA_VERSION
     source_id: str = Field(min_length=2, max_length=160)
     title: str = Field(min_length=1)
     owner: str = "global"

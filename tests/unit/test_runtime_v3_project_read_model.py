@@ -27,7 +27,7 @@ from netsec_control_plane.runtime_v3_project_read_model import (  # noqa: E402
     build_project_read_model,
     build_run_agent_tree,
 )
-from netsec_control_plane.runtime_v3_resource_policy import (  # noqa: E402
+from netsec_control_plane.runtime_v3_resource_inventory import (  # noqa: E402
     ResourceInventory,
     default_project_resource_policy,
 )

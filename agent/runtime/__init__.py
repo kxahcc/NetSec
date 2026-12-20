@@ -29,7 +29,6 @@ from agent.harness.memory import InMemoryMemoryPort, NullMemoryPort, SQLiteMemor
 from agent.tools.domain_packs import McpToolAdapter, build_domain_pack_registry
 from agent.harness.domain_agents import (
     DomainAgentSurface,
-    RoleAliasSpec,
     RuntimeV3DomainAgentRegistry,
     default_runtime_v3_domain_agents,
     load_runtime_v3_domain_agents,
@@ -188,7 +187,6 @@ __all__ = [
     "PLATFORM_INVARIANTS",
     "RuntimeV3HarnessRegistry",
     "RuntimeV3PresetRegistry",
-    "RoleAliasSpec",
     "RuntimeV3DomainAgentRegistry",
     "default_runtime_v3_domain_agents",
     "load_runtime_v3_domain_agents",

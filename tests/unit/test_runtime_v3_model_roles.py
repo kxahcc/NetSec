@@ -164,8 +164,8 @@ def test_runtime_v3_role_api_exposes_and_persists_domain_role(tmp_path: Path) ->
     client.close()
 
 
-def test_legacy_domain_role_overrides_migrate_to_split_replacements(tmp_path: Path) -> None:
-    store = _store(tmp_path / "domain-role-migration")
+def test_retired_domain_role_overrides_are_rejected(tmp_path: Path) -> None:
+    store = _store(tmp_path / "retired-domain-role")
     store.config_path.parent.mkdir(parents=True, exist_ok=True)
     store.config_path.write_text(
         json.dumps(
@@ -215,10 +215,8 @@ def test_legacy_domain_role_overrides_migrate_to_split_replacements(tmp_path: Pa
         encoding="utf-8",
     )
 
-    migrated = store.get_config_document()
-    assert migrated.role_profiles["cloud_security_analyst"].model == "legacy-cloud-adversarial"
-    assert migrated.role_profiles["adversarial_security_analyst"].model == "canonical-adversarial"
-    assert migrated.role_profiles["binary_and_pwn_analyst"].model == "legacy-binary"
+    with pytest.raises(ValueError, match="unsupported model role"):
+        store.get_config_document()
 
 
 def test_v3_execution_binds_domain_judge_verifier_and_delegated_role_models(tmp_path: Path) -> None:
@@ -247,7 +245,7 @@ def test_v3_execution_binds_domain_judge_verifier_and_delegated_role_models(tmp_
     task = manager._task_for("run-v3-role-binding", request)
     assert task.agent_profile is not None
     assert task.agent_profile.role == "web_security_analyst"
-    assert task.metadata["model_binding"]["model"] == "model-web"
+    assert task.metadata["model_bindings"]["planner"]["model"] == "model-web"
     assert task.metadata["model_bindings"]["judge"]["model"] == "model-judge"
     assert task.metadata["model_bindings"]["objective_verifier"]["model"] == "model-verifier"
 
