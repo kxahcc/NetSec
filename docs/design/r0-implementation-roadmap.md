@@ -9,7 +9,10 @@ R3.5、R3.6、R4.0–R4.2 已作为正式插入收口阶段纳入本路线并标
 readback 债务已在 `V4.0` 之前清零（提交 `b6257ab4c`、`1649674a4`、`a8cf47762`）；`2feea6aef` 的提前
 R4 页面接入已由 `ea7cd8ef4` 回退。R4 主体任务仍保留原编号 V4.1–V4.7，并在开工前增加
 [`V4.0 总体设计门`](v4.0-r4-product-capability-experience-design.md)（设计提交 `74e6bb52e`，
-待用户确认）。V4.1–V4.7 当前均为 PARTIAL，详见
+已确认）。V4.1 开工前的
+[`模块小设计卡`](v4.1-assessment-plan-and-surface-foundation-design.md) 与
+[`Perspective Capability Readiness 审计`](../audit/v4-perspective-capability-readiness.md)
+已完成；V4.1–V4.7 实现状态仍均为 PARTIAL，详见
 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
@@ -56,7 +59,7 @@ R0 整体设计已经形成闭环：
 ### 2.1 阶段编号、插入收口与退出规则
 
 规范顺序为：
-`R0 → R1 → R2 → R3 → R3.5 → R3.6 → R4.0 → R4.1 → R4.2 → V4.0 设计门 → R4 主体（V4.1–V4.7）→ R5（G5.1–G5.5）`。
+`R0 → R1 → R2 → R3 → R3.5 → R3.6 → R4.0 → R4.1 → R4.2 → V4.0 设计门（已确认）→ V4.1 DoR（已完成）→ R4 主体（V4.1–V4.7）→ R5（G5.1–G5.5）`。
 
 - R3.5、R3.6、R4.0–R4.2 是宿主阶段的正式插入收口阶段，不是平行路线，也不替代原 R4
   主体任务 V4.1–V4.7；它们共享同一套 Kernel、Harness、工具运行时、证据链和验收体系。
@@ -76,7 +79,7 @@ R0 整体设计已经形成闭环：
 | R4.0 | R4 前置：统一模型网关、目录、思考强度与上下文/cache 基础 | `r4.0-model-and-project-input-foundation.md` §2 | `runtime-v3-closure-ledger.md` R4.0 节；干净提交 `69dc87a76` | VERIFIED |
 | R4.1 | R4 前置：项目材料、Run 冻结、工作区物化与 Git 能力包 | `r4.0-model-and-project-input-foundation.md` §3 | `runtime-v3-closure-ledger.md` R4.1 节；干净提交 `69dc87a76` | VERIFIED |
 | R4.2 | R4 前置：模型设置、项目材料面板、角色搜索与 Run provenance | `r4.0-model-and-project-input-foundation.md` §4 | `runtime-v3-closure-ledger.md` R4.2 节；干净提交 `404d7544c` | VERIFIED |
-| V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `v4.0-r4-product-capability-experience-design.md` | 设计提交 `74e6bb52e`；待用户确认，确认前不得开始 V4.1 页面主体实现 | 待确认 |
+| V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `v4.0-r4-product-capability-experience-design.md`、`v4.1-assessment-plan-and-surface-foundation-design.md` | 设计提交 `74e6bb52e` 已确认；`../audit/v4-perspective-capability-readiness.md` 与 V4.1 小设计卡已完成 | VERIFIED（设计门） |
 
 ### R0 — 设计冻结（已完成）
 
@@ -311,19 +314,35 @@ R4 采用本地单操作员、等价管理员的产品前提，不引入多用�
 | R4.1 | 项目文件/源码包/Git 材料、Run manifest 冻结、工作区物化、SSH SHA-256 staging、`workspace.git.*` | R2/R4.0 | 材料存储/归档/API、Run 冻结、provider/SSH、Git 能力测试 + Kali API/DB | VERIFIED |
 | R4.2 | 模型设置、角色搜索/思考强度、项目材料面板、Run provenance、双语与布局 | R3/R4.0/R4.1 | 前端合同、typecheck/build/bundle-budget、隔离实例 Playwright/Edge 验收 | VERIFIED |
 
-#### V4.0 — R4 主体总体设计门（待确认）
+#### V4.0 — R4 主体总体设计门（已确认）
 
-正式开始 V4.1 前，必须确认
-[`v4.0-r4-product-capability-experience-design.md`](v4.0-r4-product-capability-experience-design.md)。该设计把
+正式实现 V4.1 时，以已确认的
+[`v4.0-r4-product-capability-experience-design.md`](v4.0-r4-product-capability-experience-design.md) 为基线。该设计把
 R4 的能力域、页面与操作逻辑、项目级 read model/API/producer、资产关系图、缓存与缺测语义、
 配置归属、国际化、状态矩阵、T0–T4 验收和 V4.1–V4.7 退出条件放在同一张监督表中。V4.0
-不修改 Kernel、Judge/settlement 或命令解析；确认前不得再以“先看看页面”为由提前接入 R4
-主体实现。当前状态：**设计已提交，待用户确认**。
+不修改 Kernel、Judge/settlement 或命令解析；设计现已确认，V4.1 实现必须同时遵守 V4.0、
+[`V4.1 模块小设计卡`](v4.1-assessment-plan-and-surface-foundation-design.md) 与
+[`Perspective Capability Readiness 审计`](../audit/v4-perspective-capability-readiness.md)，
+不得以“先看看页面”为由提前接入未就绪视角。当前状态：**设计门已确认；V4.1 尚未开始实现**。
 V4.0 同时冻结主生态位：Agent 对话与专业模式保持两个主执行入口；AssessmentPlan、预置方案、
 WorkItem、TriggerRule 是项目业务层支撑，不增加第三个执行模式或顶级入口。
 实现原则同步冻结：模型拥有探索、假设、工具与委派选择；平台拥有 scope/权限/证据/coverage/Judge/
 终态/恢复等确定性边界；Coverage Blueprint 是 rubric、Template/TriggerRule 禁止固定步骤序列，
 任何按领域硬编码下一步工具的实现都按 workflow 回退处理。
+
+#### V4.1 DoR 前置成果（已完成）
+
+1. [`v4.1-assessment-plan-and-surface-foundation-design.md`](v4.1-assessment-plan-and-surface-foundation-design.md)
+   已冻结 V4.1 的用户旅程、项目总览、quick-start、AssessmentPlan/WorkItem/AssessmentTemplate、
+   模型结构化 `PlanProposal`、平台 `SuggestedAction`、`attack_surface` 视角、显式关系投影、API、
+   本地单用户并发准入、状态矩阵、共享组件与 V4.2/V4.3 接口、五栏归属、T0–T4 和回退边界；
+2. [`v4-perspective-capability-readiness.md`](../audit/v4-perspective-capability-readiness.md)
+   已按代码基线 `78d7683ce` 核实 40 packs / 87 capabilities / 19 roles、`output_kinds` 缺口、
+   8 个未直接出现在测试文本中的 capability ID，以及 attack_surface/cloud/supply_chain/host_ad/
+   source_code 五个视角的真实就绪状态；
+3. 门控结论：V4.1 只开启有真实 producer 的 `attack_surface` 基础表/覆盖/发现；关系图须等关系
+   投影通过 T0–T2；云、供应链、Host/AD、源码保持 blocked，分别在 V4.6/V4.7 补能力。两份文档
+   完成只代表 V4.1 可以进入实现，不代表 V4.1 已 `VERIFIED`。
 
 #### R4 通用 DoR / DoD（所有 V4.x 任务适用）
 

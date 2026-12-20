@@ -17,7 +17,8 @@ V4.0 正式开工前的前置债务收口补记见下：`2feea6aef` 的提前 R4
 回退；`b6257ab4c` 与 `1649674a4` 完成设置 readback/MCP callable 修复及剩余前端旧语义、
 旧路由、无消费者语料清理；`74e6bb52e` 提交 V4.0 总体设计门；`a8cf47762` 修复 Kali 回读
 发现的 `/system/status` 数据库模式误报并完成最终干净门禁。R4.0–R4.2 的运行时与产品基础
-保持 VERIFIED，V4.1–V4.7 主体实现等待 V4.0 设计确认。
+保持 VERIFIED。随后 V4.0 设计方向已确认，V4.1 模块小设计卡与 Perspective Capability
+Readiness 审计已补齐；V4.1–V4.7 主体实现仍为 PARTIAL，等待按阶段开始实现。
 
 ## 阶段路线归属
 
@@ -46,10 +47,29 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | R4.0 | 统一成熟模型网关与目录、思考强度透传、配置职责拆分、token/上下文/缓存基础 | `docs/design/r4.0-model-and-project-input-foundation.md` §2 | **已收口** |
 | R4.1 | 项目级文件/源码包/Git 仓库材料、Run 冻结清单、工作区物化、SSH 哈希校验与 `workspace.git.*` 能力包 | `docs/design/r4.0-model-and-project-input-foundation.md` §3 | **已收口** |
 | R4.2 | 模型目录设置、角色搜索与思考强度、项目材料面板、Run provenance、双语与布局产品化 | `docs/design/r4.0-model-and-project-input-foundation.md` §4 | **已收口** |
-| V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `docs/design/v4.0-r4-product-capability-experience-design.md` | **设计已提交，待确认** |
+| V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `docs/design/v4.0-r4-product-capability-experience-design.md`、`docs/design/v4.1-assessment-plan-and-surface-foundation-design.md`、`docs/audit/v4-perspective-capability-readiness.md` | **设计门已确认；V4.1 前置设计/审计已完成** |
 
 V4.1–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次债务收口声明内；不会用本次
 基础能力验收替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
+
+## V4.0 设计确认与 V4.1 开工前置
+
+- V4.0 已确认两个主执行入口仍为 Agent 对话与专业模式；AssessmentPlan/WorkItem/
+  AssessmentTemplate/PlanProposal/SuggestedAction/TriggerRule 是项目业务层支撑，不是第三个执行模式。
+- V4.1 设计卡冻结：项目总览与 quick-start、本地单用户多项目/多会话并发、单操作员前提下的
+  `assessment_focus`、attack_surface 首个视角、显式 `CapabilityRelation` 关系投影、Plan/WorkItem/
+  Template、模型通过 `assessment.plan.propose` 产生待确认提议、AdmissionService、共享组件与
+  V4.2/V4.3 接口、五栏归属、T0–T4 及 additive migration/回退边界。
+- Capability Readiness 审计基线为 `78d7683ce`：当前 40 packs / 87 unique capabilities / 19 roles；
+  87 个 descriptor 的 `output_kinds` 均为空、19 个带 metadata；扫描到 8 个 capability ID 未直接
+  出现在 `tests/` 文本中；`ProjectReadModel` 尚无 relations/perspectives/plans/work_items。
+- V4.1 门控：仅 `attack_surface` 可进入基础资产/覆盖/发现页面；关系图必须等显式关系投影通过
+  T0–T2；cloud、supply_chain、host_ad、source_code 在真实 provider/normalizer/关系/holdout 补齐前
+  保持 blocked，不提前造页面，不把 shell/通用解析器当作完成。
+- 本次只完成 V4.0 后的设计与审计前置，不等于 V4.1 实现完成；V4.1–V4.7 继续均为 PARTIAL。
+- 本次文档门复核：`python -m pytest -q tests/unit/test_docs_layout.py` 通过（2 passed，活动链接全部可解析），
+  `git diff --check` 无空白错误； registry 复核仍为 40 packs / 87 capabilities / 19 metadata /
+  0 `output_kinds` / 8 个测试文本缺口。
 
 ## V4.0 前置债务收口与回退记录（本轮）
 
