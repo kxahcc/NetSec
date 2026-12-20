@@ -16,6 +16,7 @@ from .runtime_v3_product_models import (
     WorkSessionUpdateRequest,
     WorkSessionView,
 )
+from .runtime_v3_analytics_models import ProjectRunAnalyticsView
 from .runtime_v3_admission import AdmissionLimits, RuntimeV3AdmissionService
 from .runtime_v3_defaults import load_runtime_v3_defaults
 from .runtime_v3_product_store import RuntimeV3ProductStore
@@ -25,6 +26,7 @@ from .runtime_v3_project_read_model import (
     build_project_run_briefs,
     build_run_agent_tree,
 )
+from .runtime_v3_project_analytics import build_project_run_analytics
 from .runtime_v3_project_operations import RuntimeV3ProjectOperationsMixin
 from .runtime_v3_resource_inventory import ResourceInventory
 from .runtime_v3_work_session_validation import (
@@ -189,6 +191,14 @@ class RuntimeV3ProductService(
         return build_project_read_model(
             project_id,
             config,
+            runtime_store=self.runtime_store,
+            product_store=self.product_store,
+        )
+
+    def project_run_analytics(self, project_id: str) -> ProjectRunAnalyticsView:
+        self.ensure_project(project_id)
+        return build_project_run_analytics(
+            project_id,
             runtime_store=self.runtime_store,
             product_store=self.product_store,
         )

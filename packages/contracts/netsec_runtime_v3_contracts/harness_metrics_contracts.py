@@ -58,6 +58,8 @@ class HarnessCacheMetrics(V3Model):
     measured_samples: int = Field(default=0, ge=0)
     agent_cache_samples: int = Field(default=0, ge=0)
     missing_telemetry_samples: int = Field(default=0, ge=0)
+    measured_prompt_tokens: int = Field(default=0, ge=0)
+    measured_cached_prompt_tokens: int = Field(default=0, ge=0)
     overall_cache_hit_rate: float | None = None
     cold_start_samples: int = Field(default=0, ge=0)
     steady_state_samples: int = Field(default=0, ge=0)

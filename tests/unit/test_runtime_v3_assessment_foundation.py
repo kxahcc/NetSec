@@ -213,7 +213,7 @@ def _create_project(
     )
 
 
-def test_product_schema_v4_to_v5_is_additive_and_preserves_old_snapshot(
+def test_product_schema_v4_to_v6_is_additive_and_preserves_old_snapshot(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "v4.sqlite3"
@@ -280,7 +280,7 @@ def test_product_schema_v4_to_v5_is_additive_and_preserves_old_snapshot(
         )
 
     store = RuntimeV3ProductStore(db_path)
-    assert PRODUCT_SCHEMA_VERSION == "netsec.runtime_v3_product_schema/5"
+    assert PRODUCT_SCHEMA_VERSION == "netsec.runtime_v3_product_schema/6"
     assert store.schema_version() == PRODUCT_SCHEMA_VERSION
     with store._connection() as connection:
         columns = {
@@ -290,6 +290,16 @@ def test_product_schema_v4_to_v5_is_additive_and_preserves_old_snapshot(
             ).fetchall()
         }
     assert "assessment_focus_json" in columns
+    with store._connection() as connection:
+        tables = {
+            str(row["name"])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+    assert "runtime_v3_trigger_rules" in tables
+    assert "runtime_v3_trigger_dispatches" in tables
+    assert "runtime_v3_target_locks" in tables
     restored = store.get_config_snapshot("proj-old", "projcfg-old")
     assert restored.assessment_focus == ()
     assert restored.config_sha256 == "b" * 64

@@ -165,7 +165,10 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   const pendingApprovals = view.approvals.filter((item) => item.status === "pending");
   const promptTokens = Number(summary.prompt_tokens || 0);
   const cachedTokens = Number(summary.cached_prompt_tokens || 0);
-  const cacheRate = runtimeV3CachePercent(promptTokens, cachedTokens, summary.cache_hit_rate);
+  const measuredCacheRate = view.harness_metrics?.cache?.overall_cache_hit_rate;
+  const cacheRate = measuredCacheRate !== null && measuredCacheRate !== undefined
+    ? Math.round(measuredCacheRate * 1000) / 10
+    : runtimeV3CachePercent(promptTokens, cachedTokens, summary.cache_hit_rate);
   const cacheSamples = view.harness_metrics?.cache?.measured_samples;
   const hasCacheSample = cacheSamples === undefined ? promptTokens > 0 : cacheSamples > 0;
   const findings = view.findings;

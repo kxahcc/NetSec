@@ -172,6 +172,8 @@ class UsageAccumulator:
             measured_samples=self.measured_samples,
             agent_cache_samples=self.agent_cache_samples,
             missing_telemetry_samples=self.missing_telemetry_samples,
+            measured_prompt_tokens=self.cache_prompt_tokens,
+            measured_cached_prompt_tokens=self.cache_cached_tokens,
             overall_cache_hit_rate=overall,
             cold_start_samples=self.cold_start_samples,
             steady_state_samples=self.steady_state_samples,

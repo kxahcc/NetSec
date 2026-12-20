@@ -17,10 +17,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../../api";
+import {
+  ProjectAnalyticsInsights,
+  RunHarnessMetricsCard,
+  type AnalyticsCacheMode,
+} from "../../components/runtime-v3-analytics-insights";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import {
   formatRuntimeV3Cost,
-  runtimeV3CachePercent,
   runtimeV3MediaTypeLabel,
   runtimeV3ObservationKindLabel,
   runtimeV3ReportStatusLabel,
@@ -30,8 +34,12 @@ import {
   runtimeV3TaskTypeLabel,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { rememberSelectedRun } from "../../product/handoff";
+import { userFacingErrorMessage } from "../../product/error-message";
 import type { WorkspaceId } from "../../product/workspaces";
 import { formatCount } from "../../product/number-format";
+import { productApi } from "../../product/product-api";
+import { productQueryKeys } from "../../product/product-query-keys";
 import { usePaging } from "../../product/table-paging";
 import { formatTimestamp } from "../../product/time-format";
 import { useProductProjects } from "../../product/use-product-projects";
@@ -40,6 +48,7 @@ import type {
   RuntimeV3Evidence,
   RuntimeV3Finding,
   RuntimeV3Observation,
+  ProjectRunAnalyticsView,
   RuntimeV3RunSummary,
   RuntimeV3RunViewModel,
 } from "../../types";
@@ -61,20 +70,9 @@ type BreakdownRow = {
   percent: number;
 };
 
-function cachePercent(run: RuntimeV3RunSummary): number {
-  return runtimeV3CachePercent(
-    Number(run.prompt_tokens || 0),
-    Number(run.cached_prompt_tokens || 0),
-    Number(run.cache_hit_rate || 0),
-  );
-}
-
 function hasRunModelTelemetry(run: RuntimeV3RunSummary): boolean {
   return Boolean(
-    run.provider_identity
-    || run.model_identity
-    || Number(run.model_calls || 0) > 0
-    || Number(run.prompt_tokens || 0) > 0
+    Number(run.prompt_tokens || 0) > 0
     || Number(run.completion_tokens || 0) > 0,
   );
 }
@@ -114,6 +112,7 @@ export function RuntimeV3AnalyticsPage({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [taskTypeFilter, setTaskTypeFilter] = useState("all");
   const [selectedRunId, setSelectedRunId] = useState("");
+  const [cacheMode, setCacheMode] = useState<AnalyticsCacheMode>("cumulative");
   const paging = usePaging(
     8,
     (total) => L("analytics.pagingTotal", { total }),
@@ -126,6 +125,17 @@ export function RuntimeV3AnalyticsPage({
     enabled: Boolean(projectId),
     refetchInterval: 4000,
   });
+  const analyticsQuery = useQuery({
+    queryKey: productQueryKeys.analytics(projectId || "none"),
+    queryFn: () => productApi.getProjectAnalytics(projectId) as Promise<ProjectRunAnalyticsView>,
+    enabled: Boolean(projectId),
+    refetchInterval: 5000,
+  });
+  const analytics = analyticsQuery.data || null;
+  const analyticsRunById = useMemo(
+    () => new Map((analytics?.runs || []).map((row) => [row.run_id, row])),
+    [analytics?.runs],
+  );
   const runs = useMemo(() => runsQuery.data || [], [runsQuery.data]);
   const taskTypes = useMemo(
     () => [...new Set(runs.map((run) => run.task_type).filter(Boolean))].sort(),
@@ -169,23 +179,36 @@ export function RuntimeV3AnalyticsPage({
   });
   const view = viewQuery.data || null;
 
-  const totalPrompt = runs.reduce((sum, run) => sum + Number(run.prompt_tokens || 0), 0);
-  const totalCached = runs.reduce((sum, run) => sum + Number(run.cached_prompt_tokens || 0), 0);
-  const totalCompletion = runs.reduce((sum, run) => sum + Number(run.completion_tokens || 0), 0);
-  const totalTokens = totalPrompt + totalCompletion;
-  const totalModelCalls = runs.reduce((sum, run) => sum + Number(run.model_calls || 0), 0);
   const totalTurns = runs.reduce((sum, run) => sum + Number(run.turn_count || 0), 0);
   const totalObservations = runs.reduce((sum, run) => sum + Number(run.observation_count || 0), 0);
   const totalEvidence = runs.reduce((sum, run) => sum + Number(run.evidence_count || 0), 0);
-  const totalCost = runs.reduce((sum, run) => sum + Number(run.estimated_cost_usd || 0), 0);
   const contractFailures = runs.reduce((sum, run) => sum + Number(run.contract_failure_count || 0), 0);
   const duplicateActions = runs.reduce((sum, run) => sum + Number(run.duplicate_action_count || 0), 0);
   const activeRuns = runs.filter((run) => ["planned", "running", "paused"].includes(run.status)).length;
   const finalReports = runs.filter((run) => run.report_status === "final").length;
-  const aggregateCache = runtimeV3CachePercent(totalPrompt, totalCached, 0);
-  const hasModelTelemetry = runs.some(hasRunModelTelemetry);
-  const hasCacheSample = totalPrompt > 0;
   const notCollected = L("r3.agent.contextNotCollected");
+  const modelUsage = analytics?.model_usage || null;
+  const harnessAggregate = analytics?.harness || null;
+  const hasModelTelemetry = modelUsage
+    ? modelUsage.measured_runs > 0
+    : runs.some(hasRunModelTelemetry);
+  const totalTokens = modelUsage
+    ? modelUsage.prompt_tokens + modelUsage.completion_tokens
+    : runs.reduce((sum, run) => sum + Number(run.prompt_tokens || 0) + Number(run.completion_tokens || 0), 0);
+  const totalModelCalls = modelUsage
+    ? modelUsage.model_calls
+    : runs.reduce((sum, run) => sum + Number(run.model_calls || 0), 0);
+  const totalCost = modelUsage
+    ? modelUsage.estimated_cost_usd
+    : runs.reduce((sum, run) => sum + Number(run.estimated_cost_usd || 0), 0);
+  const selectedProjectCache = harnessAggregate
+    ? cacheMode === "steady"
+      ? harnessAggregate.steady_state_cache_hit_rate
+      : harnessAggregate.overall_cache_hit_rate
+    : null;
+  const projectCacheLabel = selectedProjectCache === null
+    ? notCollected
+    : `${Math.round(selectedProjectCache * 1000) / 10}%`;
 
   const evidenceMix = useMemo<BreakdownRow[]>(
     () => breakdownRows(
@@ -259,23 +282,34 @@ export function RuntimeV3AnalyticsPage({
       title: L("analytics.column.cache"),
       key: "cache",
       width: 70,
-      render: (_, run) => Number(run.prompt_tokens || 0) > 0
-        ? `${cachePercent(run)}%`
-        : notCollected,
+      render: (_, run) => {
+        const measured = analyticsRunById.get(run.run_id);
+        if (!measured || measured.cache_measured_samples <= 0 || measured.cache_hit_rate === null) {
+          return notCollected;
+        }
+        return `${Math.round(measured.cache_hit_rate * 1000) / 10}%`;
+      },
     },
     {
       title: L("analytics.column.cost"),
       key: "cost",
       width: 80,
       align: "right",
-      render: (_, run) => Number(run.model_calls || 0) > 0
-        ? formatRuntimeV3Cost(Number(run.estimated_cost_usd || 0))
-        : notCollected,
+      render: (_, run) => {
+        const measured = analyticsRunById.get(run.run_id);
+        const hasTelemetry = measured
+          ? measured.has_model_telemetry
+          : Number(run.prompt_tokens || 0) > 0 || Number(run.completion_tokens || 0) > 0;
+        return hasTelemetry
+          ? formatRuntimeV3Cost(Number(measured?.estimated_cost_usd ?? run.estimated_cost_usd ?? 0))
+          : notCollected;
+      },
     },
   ];
 
   const refresh = () => {
     void runsQuery.refetch();
+    void analyticsQuery.refetch();
     if (selectedRunId) void viewQuery.refetch();
   };
 
@@ -293,7 +327,7 @@ export function RuntimeV3AnalyticsPage({
         ]}
         actions={(
           <Space wrap>
-            <Button icon={<ReloadOutlined />} loading={runsQuery.isFetching} onClick={refresh}>
+            <Button icon={<ReloadOutlined />} loading={runsQuery.isFetching || analyticsQuery.isFetching} onClick={refresh}>
               {L("common.refresh")}
             </Button>
             <Button onClick={() => onOpenWorkspace?.("project_tasks")}>{L("analytics.openTaskCenter")}</Button>
@@ -333,7 +367,7 @@ export function RuntimeV3AnalyticsPage({
           <AnalyticsKpi label={L("analytics.metricTurns")} value={hasModelTelemetry ? formatCount(totalTurns) : notCollected} />
           <AnalyticsKpi label={L("analytics.metricModelCalls")} value={hasModelTelemetry ? formatCount(totalModelCalls) : notCollected} />
           <AnalyticsKpi label={L("analytics.metricTokens")} value={hasModelTelemetry ? formatCount(totalTokens) : notCollected} />
-          <AnalyticsKpi label={L("analytics.metricCache")} value={hasCacheSample ? `${aggregateCache}%` : notCollected} />
+          <AnalyticsKpi label={L("analytics.metricCache")} value={projectCacheLabel} />
           <AnalyticsKpi label={L("analytics.metricCost")} value={hasModelTelemetry ? formatRuntimeV3Cost(totalCost) : notCollected} />
           <AnalyticsKpi label={L("analytics.metricObservations")} value={formatCount(totalObservations)} />
           <AnalyticsKpi
@@ -348,6 +382,27 @@ export function RuntimeV3AnalyticsPage({
           />
         </div>
       </section>
+
+      {analyticsQuery.isError ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={L("analytics.loadFailed")}
+          description={userFacingErrorMessage(analyticsQuery.error, L)}
+          action={<Button size="small" onClick={() => void analyticsQuery.refetch()}>{L("r3.common.retry")}</Button>}
+        />
+      ) : (
+        <ProjectAnalyticsInsights
+          analytics={analytics}
+          cacheMode={cacheMode}
+          onCacheModeChange={setCacheMode}
+          onSelectRun={(runId) => {
+            setStatusFilter("all");
+            setTaskTypeFilter("all");
+            setSelectedRunId(runId);
+          }}
+        />
+      )}
 
       <div className="runtime-v3-analytics-layout">
         <section className="panel runtime-v3-analytics-runs">
@@ -478,14 +533,29 @@ export function RuntimeV3AnalyticsPage({
                 <DetailKpi label={L("analytics.detailArtifacts")} value={view.artifacts.length} />
                 <DetailKpi label={L("analytics.metricTurns")} value={selectedSummary.turn_count} />
               </div>
-              <Button
-                type="primary"
-                block
-                icon={<FileTextOutlined />}
-                onClick={() => onOpenWorkspace?.("reports")}
-              >
-                {L("analytics.openSelectedReport")}
-              </Button>
+              <section className="runtime-v3-analytics-run-harness">
+                <Text strong>{`${L("analytics.runScopeLabel")} · ${L("analytics.harnessTitle")}`}</Text>
+                <RunHarnessMetricsCard metrics={view.harness_metrics} />
+              </section>
+              <Space direction="vertical" style={{ width: "100%" }}>
+                <Button
+                  block
+                  onClick={() => {
+                    rememberSelectedRun(selectedSummary.run_id);
+                    onOpenWorkspace?.("project_tasks");
+                  }}
+                >
+                  {L("analytics.openProcess")}
+                </Button>
+                <Button
+                  type="primary"
+                  block
+                  icon={<FileTextOutlined />}
+                  onClick={() => onOpenWorkspace?.("reports")}
+                >
+                  {L("analytics.openSelectedReport")}
+                </Button>
+              </Space>
               <Breakdown title={L("analytics.evidenceMix")} rows={evidenceMix} />
               <Breakdown title={L("analytics.observationMix")} rows={observationMix} />
               {artifactTypes.length ? <Breakdown title={L("analytics.artifactMix")} rows={artifactTypes} /> : null}

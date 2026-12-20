@@ -580,6 +580,142 @@ export interface AssessmentWorkItemLaunchResponse {
   idempotent: boolean;
 }
 
+export type TriggerConditionKind = "manual" | "time" | "event";
+export type TriggerDispatchStatus =
+  | "queued"
+  | "blocked"
+  | "leased"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "expired";
+
+export interface ProductTriggerRuleDefinition {
+  schema_version: string;
+  rule_id: string;
+  project_id: string;
+  work_item_id: string;
+  template_id: string;
+  condition_kind: TriggerConditionKind;
+  interval_seconds: number | null;
+  event_type: string;
+  cooldown_seconds: number;
+  max_runs_per_day: number;
+  max_total_runs: number;
+  budget_tokens: number;
+  requires_confirmation: boolean;
+  stop_condition: string;
+  enabled: boolean;
+  metadata: Record<string, unknown>;
+}
+
+export interface ProductTriggerRuleView {
+  schema_version: string;
+  rule: ProductTriggerRuleDefinition;
+  next_run_at: string | null;
+  last_enqueued_at: string | null;
+  run_count_total: number;
+  run_count_today: number;
+  archived_at: string | null;
+  active_dispatch_count: number;
+  queued_dispatch_count: number;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductTriggerRuleCreateRequest {
+  project_id: string;
+  work_item_id?: string;
+  template_id?: string;
+  condition_kind?: TriggerConditionKind;
+  interval_seconds?: number | null;
+  event_type?: string;
+  cooldown_seconds?: number;
+  max_runs_per_day?: number;
+  max_total_runs?: number;
+  budget_tokens?: number;
+  requires_confirmation?: boolean;
+  stop_condition?: string;
+  enabled?: boolean;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ProductTriggerRuleUpdateRequest {
+  enabled?: boolean;
+  condition_kind?: TriggerConditionKind;
+  interval_seconds?: number | null;
+  event_type?: string;
+  cooldown_seconds?: number;
+  max_runs_per_day?: number;
+  max_total_runs?: number;
+  budget_tokens?: number;
+  requires_confirmation?: boolean;
+  stop_condition?: string;
+  metadata?: Record<string, unknown>;
+  reason?: string;
+}
+
+export interface ProductTriggerDispatchRecord {
+  schema_version: string;
+  dispatch_id: string;
+  rule_id: string;
+  project_id: string;
+  work_item_id: string;
+  template_id: string;
+  intent: TriggerConditionKind;
+  reason: string;
+  idempotency_key: string;
+  status: TriggerDispatchStatus;
+  blocked_scope: string;
+  error_code: string;
+  error_message: string;
+  scheduled_for: string;
+  queued_at: string;
+  not_before: string;
+  lease_owner: string;
+  lease_expires_at: string | null;
+  attempt_count: number;
+  run_id: string;
+  work_session_id: string;
+  config_snapshot_id: string;
+  operation_id: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  revision: number;
+}
+
+export interface ProductTriggerAuditEvent {
+  schema_version: string;
+  event_id: string;
+  rule_id: string;
+  dispatch_id: string;
+  project_id: string;
+  event_type: string;
+  actor_id: string;
+  summary: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ProductTriggerDispatchView {
+  schema_version: string;
+  dispatch: ProductTriggerDispatchRecord;
+  audit: ProductTriggerAuditEvent[];
+}
+
+export interface ProductTriggerDispatchBatchView {
+  schema_version: string;
+  generated_at: string;
+  reconciled: number;
+  processed: number;
+  launched: number;
+  blocked: number;
+  dispatches: ProductTriggerDispatchView[];
+}
+
 export type PlanProposalIntent = "save_work_item" | "create_plan";
 export type PlanProposalStatus = "pending_confirmation" | "accepted" | "rejected" | "expired";
 

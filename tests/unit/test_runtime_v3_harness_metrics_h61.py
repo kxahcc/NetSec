@@ -183,6 +183,8 @@ def test_real_kernel_samples_steady_cache_context_and_active_tools(tmp_path: Pat
     assert view.summary.cache_hit_rate == 0.64
     assert metrics.cache.agent_invocations == 3
     assert metrics.cache.measured_samples == 3
+    assert metrics.cache.measured_prompt_tokens == 3_000
+    assert metrics.cache.measured_cached_prompt_tokens == 1_920
     assert metrics.cache.cold_start_samples == 1
     assert metrics.cache.steady_state_samples == 2
     assert metrics.cache.steady_state_cache_hit_rate == 0.96
@@ -229,6 +231,8 @@ def test_cache_regression_fails_and_missing_telemetry_is_not_zero(tmp_path: Path
     assert missing.harness_metrics.status is HarnessMetricsStatus.INCOMPLETE
     assert missing.harness_metrics.cache.measured_samples == 0
     assert missing.harness_metrics.cache.missing_telemetry_samples == 1
+    assert missing.harness_metrics.cache.measured_prompt_tokens == 0
+    assert missing.harness_metrics.cache.measured_cached_prompt_tokens == 0
     assert missing.harness_metrics.cache.overall_cache_hit_rate is None
     assert missing.harness_metrics.cache.steady_state_cache_hit_rate is None
     assert _gate(missing.harness_metrics, "steady_state_cache_hit_rate") is (

@@ -117,6 +117,7 @@ class RuntimeV3ProductSurface:
     manager: Any
     product_service: Any
     start_runtime_v3_run: Callable[..., dict[str, Any]]
+    trigger_service: Any
 
 
 def install_runtime_v3_product_surface(
@@ -485,6 +486,16 @@ def install_runtime_v3_product_surface(
         product_service=product_service,
     )
     service_holder["assessment_service"] = assessment_service
+    from .runtime_v3_trigger_service import RuntimeV3TriggerService
+
+    trigger_service = RuntimeV3TriggerService(
+        product_service=product_service,
+        assessment_service=assessment_service,
+        cancel_run=lambda run_id, reason: manager.cancel(
+            run_id,
+            reason=reason,
+        ),
+    )
 
     from .runtime_v3_assessment_capability import (
         build_assessment_extra_pack_factory,
@@ -512,12 +523,16 @@ def install_runtime_v3_product_surface(
         owner_id_resolver=request_owner_id,
         material_service=project_material_service,
         assessment_service=assessment_service,
+        trigger_service=trigger_service,
     )
     if active_settings.runtime_v3_auto_recover:
         manager.recover_running()
         manager.start_supervisor()
-    return RuntimeV3ProductSurface(
+    surface = RuntimeV3ProductSurface(
         manager=manager,
         product_service=product_service,
         start_runtime_v3_run=start_runtime_v3_run,
+        trigger_service=trigger_service,
     )
+    app.state.runtime_v3_product_surface = surface
+    return surface

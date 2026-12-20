@@ -258,6 +258,210 @@
   background: #fff;
 }
 
+.r4-trigger-panel {
+  gap: 0.9rem;
+}
+
+.r4-trigger-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.r4-trigger-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.r4-trigger-metrics > div {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(217, 224, 232, 0.88);
+  border-radius: 13px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.r4-trigger-metrics span,
+.r4-trigger-rule-metrics span,
+.r4-trigger-blocked span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.r4-trigger-metrics strong {
+  color: var(--ink);
+  font-size: 1.16rem;
+}
+
+.r4-trigger-subsection {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.r4-trigger-subhead {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--ink);
+}
+
+.r4-trigger-subhead .anticon {
+  color: var(--accent);
+}
+
+.r4-trigger-rule-grid,
+.r4-trigger-dispatch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 0.75rem;
+}
+
+.r4-trigger-rule-card,
+.r4-trigger-dispatch-card {
+  display: grid;
+  gap: 0.7rem;
+  align-content: start;
+  min-width: 0;
+  padding: 0.9rem;
+  border: 1px solid rgba(217, 224, 232, 0.9);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.r4-trigger-rule-card .r4-card-top,
+.r4-trigger-dispatch-card .r4-card-top {
+  min-width: 0;
+}
+
+.r4-trigger-rule-card .r4-card-top > div,
+.r4-trigger-dispatch-card .r4-card-top > div {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.r4-trigger-rule-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  padding: 0.65rem;
+  border: 1px solid rgba(217, 224, 232, 0.72);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.r4-trigger-rule-metrics > div {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.r4-trigger-rule-metrics strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.r4-trigger-dispatch-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.95rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.r4-trigger-dispatch-meta strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.r4-trigger-blocked {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 0.7rem;
+  border: 1px solid rgba(245, 158, 11, 0.24);
+  border-radius: 12px;
+  background: #fffbeb;
+}
+
+.r4-trigger-blocked > div {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.r4-trigger-blocked strong {
+  color: #78350f;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.r4-trigger-actions {
+  align-self: end;
+}
+
+.r4-trigger-form,
+.r4-trigger-form label {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.r4-trigger-form label {
+  gap: 0.35rem;
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.r4-trigger-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.r4-trigger-form-grid > label {
+  min-width: 0;
+}
+
+.r4-trigger-delivery-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.r4-trigger-switch-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #fff;
+}
+
+.r4-trigger-switch-row > div {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.r4-trigger-switch-row .ant-switch {
+  flex: 0 0 auto;
+  margin-top: 0.1rem;
+}
+
 .r4-surface-panel {
   min-width: 0;
 }
@@ -613,10 +817,21 @@
 
 @media (max-width: 760px) {
   .r4-metric-strip,
+  .r4-trigger-metrics,
+  .r4-trigger-rule-metrics,
+  .r4-trigger-form-grid,
   .r4-quickstart-summary,
   .r4-surface-summary,
   .r4-surface-summary-numbers {
     grid-template-columns: 1fr;
+  }
+
+  .r4-trigger-head {
+    align-items: stretch;
+  }
+
+  .r4-trigger-head > .ant-space {
+    width: 100%;
   }
 
   .r4-surface-summary-card:first-child {

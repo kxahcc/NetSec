@@ -67,6 +67,7 @@ export interface RuntimeV3HarnessContextMetrics {
   model_decisions: number;
   samples: number;
   missing_samples: number;
+  malformed_samples: number;
   agent_instances: number;
   stable_prefix_changes: number;
   compaction_count: number;
@@ -94,8 +95,15 @@ export interface RuntimeV3HarnessMetrics {
   cache: {
     agent_invocations: number;
     measured_samples: number;
+    agent_cache_samples: number;
     missing_telemetry_samples: number;
+    measured_prompt_tokens: number;
+    measured_cached_prompt_tokens: number;
     overall_cache_hit_rate: number | null;
+    cold_start_samples: number;
+    steady_state_samples: number;
+    steady_state_prompt_tokens: number;
+    steady_state_cached_prompt_tokens: number;
     steady_state_cache_hit_rate: number | null;
   };
   context: RuntimeV3HarnessContextMetrics;
@@ -106,26 +114,44 @@ export interface RuntimeV3HarnessMetrics {
     mean_active_tools: number | null;
     min_resident_tools: number | null;
     max_resident_tools: number | null;
+    max_control_actions: number;
     tool_surface_changes: number;
     distinct_tool_surfaces: number;
   };
   delegation: {
     requests: number;
+    rejected_requests: number;
     outcomes: number;
     completed: number;
     partial: number;
     blocked: number;
+    unavailable: number;
+    cancelled: number;
     failed: number;
+    unknown: number;
+    malformed_results: number;
+    completed_rate: number | null;
+    evidence_bearing_results: number;
+    evidence_bearing_rate: number | null;
+    evidence_refs_returned: number;
+    unresolved_gap_count: number;
+    steps_used: number;
+    prompt_tokens: number;
     distinct_role_count: number;
     max_depth: number;
   };
   memory: {
     policy_mode: string;
+    cross_run_policy_enabled: boolean;
     recall_samples: number;
+    turns_with_recalls: number;
     recall_record_samples: number;
     agent_instance_record_samples: number;
     work_session_record_samples: number;
     project_record_samples: number;
+    global_knowledge_record_samples: number;
+    cross_run_record_samples: number;
+    max_records_per_turn: number;
     scope_violation_count: number;
   };
   recovery: {
@@ -133,7 +159,98 @@ export interface RuntimeV3HarnessMetrics {
     tool_recovery_count: number;
     delegation_recovery_count: number;
     evaluator_recovery_count: number;
+    replayed_pending_action_count: number;
+    cleanup_unverified_terminal_events: number;
   };
+}
+
+export interface ProjectAnalyticsAnomaly {
+  schema_version: string;
+  anomaly_id: string;
+  kind: string;
+  severity: "info" | "warning" | "error";
+  count: number;
+  run_ids: string[];
+  gate_id: string;
+  observed: number | null;
+  threshold: number | null;
+  unit: "count" | "ratio" | "tokens";
+  source: string;
+}
+
+export interface ProjectRunAnalyticsRow {
+  run_id: string;
+  title: string;
+  status: string;
+  task_type: string;
+  harness_status: "passed" | "failed" | "incomplete";
+  has_model_telemetry: boolean;
+  model_calls: number;
+  prompt_tokens: number;
+  cached_prompt_tokens: number;
+  uncached_prompt_tokens: number;
+  completion_tokens: number;
+  estimated_cost_usd: number;
+  cache_hit_rate: number | null;
+  steady_state_cache_hit_rate: number | null;
+  cache_measured_samples: number;
+  cache_missing_samples: number;
+  contract_failure_count: number;
+  duplicate_action_count: number;
+  anomaly_kinds: string[];
+}
+
+export interface ProjectRunAnalyticsView {
+  schema_version: string;
+  project_id: string;
+  generated_at: string;
+  scope: {
+    run_count: number;
+    active_run_count: number;
+    completed_run_count: number;
+    attention_run_count: number;
+    final_report_count: number;
+  };
+  model_usage: {
+    model_calls: number;
+    prompt_tokens: number;
+    cached_prompt_tokens: number;
+    uncached_prompt_tokens: number;
+    completion_tokens: number;
+    estimated_cost_usd: number;
+    measured_runs: number;
+    missing_telemetry_runs: number;
+  };
+  harness: {
+    cache_measured_samples: number;
+    cache_missing_samples: number;
+    overall_cache_hit_rate: number | null;
+    steady_state_cache_hit_rate: number | null;
+    context_samples: number;
+    context_missing_samples: number;
+    stable_prefix_changes: number;
+    compaction_count: number;
+    max_prompt_tokens: number | null;
+    delegation_requests: number;
+    delegation_completed: number;
+    delegation_blocked: number;
+    delegation_failed: number;
+    max_delegation_depth: number;
+    memory_recall_samples: number;
+    memory_scope_violation_count: number;
+    recovery_resume_count: number;
+    tool_recovery_count: number;
+    delegation_recovery_count: number;
+    evaluator_recovery_count: number;
+    replayed_pending_action_count: number;
+    cleanup_unverified_count: number;
+    harness_passed_runs: number;
+    harness_failed_runs: number;
+    harness_incomplete_runs: number;
+  };
+  anomalies: ProjectAnalyticsAnomaly[];
+  runs: ProjectRunAnalyticsRow[];
+  projection_sha256: string;
 }
 export interface RuntimeV3TimelineEvent {
   sequence: number;

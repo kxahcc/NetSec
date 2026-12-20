@@ -15,20 +15,26 @@ export function ProductContextInspector({ view }: { view: RuntimeV3RunViewModel 
   const summary = view.summary;
   const metrics = view.harness_metrics;
   const notCollected = L("r3.agent.contextNotCollected");
-  const cacheRate = runtimeV3CachePercent(
-    Number(summary.prompt_tokens || 0),
-    Number(summary.cached_prompt_tokens || 0),
-    Number(summary.cache_hit_rate || 0),
-  );
+  const measuredCacheRate = metrics?.cache?.overall_cache_hit_rate;
+  const cacheRate = measuredCacheRate !== null && measuredCacheRate !== undefined
+    ? Math.round(measuredCacheRate * 1000) / 10
+    : runtimeV3CachePercent(
+      Number(summary.prompt_tokens || 0),
+      Number(summary.cached_prompt_tokens || 0),
+      Number(summary.cache_hit_rate || 0),
+    );
   const activeTools = metrics?.active_tools;
   const context = metrics?.context;
   const memory = metrics?.memory;
   const delegation = metrics?.delegation;
+  const recovery = metrics?.recovery;
   const hasContextMetrics = Boolean(metrics && context && context.samples > 0);
   const cacheSamples = metrics?.cache?.measured_samples;
-  const hasCacheSample = cacheSamples === undefined
-    ? Number(summary.prompt_tokens || 0) > 0
-    : cacheSamples > 0;
+  const hasCacheSample = metrics
+    ? Boolean(cacheSamples && cacheSamples > 0 && measuredCacheRate !== null && measuredCacheRate !== undefined)
+    : Number(summary.prompt_tokens || 0) > 0;
+  const steadySamples = metrics?.cache?.steady_state_samples || 0;
+  const steadyRate = metrics?.cache?.steady_state_cache_hit_rate;
   const modelIdentity = [summary.provider_identity, summary.model_identity].filter(Boolean).join(" / ");
   const capabilityPacks = summary.capability_packs || [];
   return (
@@ -63,6 +69,12 @@ export function ProductContextInspector({ view }: { view: RuntimeV3RunViewModel 
         <Descriptions.Item label={L("r3.agent.contextEvidence")}>{formatCount(summary.evidence_count || 0)}</Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextCache")}>
           {hasCacheSample ? `${cacheRate}%` : notCollected}
+          {steadySamples > 0 && steadyRate !== null && steadyRate !== undefined
+            ? ` · ${L("analytics.cacheScopeSteady")} ${Math.round(steadyRate * 1000) / 10}%`
+            : ""}
+          {metrics?.cache?.missing_telemetry_samples
+            ? ` · ${L("analytics.harnessCacheMissing")} ${formatCount(metrics.cache.missing_telemetry_samples)}`
+            : ""}
         </Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextActiveTools")}>
           {activeTools?.samples
@@ -72,11 +84,18 @@ export function ProductContextInspector({ view }: { view: RuntimeV3RunViewModel 
         <Descriptions.Item label={L("r3.agent.contextStablePrefix")}>
           {hasContextMetrics ? context?.stable_prefix_changes : notCollected}
         </Descriptions.Item>
+        <Descriptions.Item label={L("analytics.harnessContextSamples")}>
+          {hasContextMetrics
+            ? `${formatCount(context?.samples || 0)} · ${L("analytics.harnessContextMissing")} ${formatCount(context?.missing_samples || 0)}`
+            : notCollected}
+        </Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextCompactions")}>
           {hasContextMetrics ? context?.compaction_count : notCollected}
         </Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextMemory")}>
-          {metrics && memory ? memory.recall_samples : notCollected}
+          {metrics && memory
+            ? `${formatCount(memory.recall_samples)} · ${L("analytics.harnessMemoryViolations")} ${formatCount(memory.scope_violation_count)}`
+            : notCollected}
         </Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextDelegation")}>
           {metrics && delegation
@@ -86,6 +105,11 @@ export function ProductContextInspector({ view }: { view: RuntimeV3RunViewModel 
               failed: delegation.failed,
               depth: delegation.max_depth,
             })
+            : notCollected}
+        </Descriptions.Item>
+        <Descriptions.Item label={L("analytics.harnessRecoveryResume")}>
+          {metrics && recovery
+            ? `${formatCount(recovery.resume_count)} · ${L("analytics.harnessReplayedPending")} ${formatCount(recovery.replayed_pending_action_count)} · ${L("analytics.harnessCleanupUnverified")} ${formatCount(recovery.cleanup_unverified_terminal_events)}`
             : notCollected}
         </Descriptions.Item>
       </Descriptions>

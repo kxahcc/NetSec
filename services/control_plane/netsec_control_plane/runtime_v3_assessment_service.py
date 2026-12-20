@@ -723,12 +723,13 @@ class RuntimeV3AssessmentService:
         *,
         actor_id: str = "operator",
         source_proposal_id: str = "",
+        allow_trigger_origin: bool = False,
     ) -> WorkItemView:
         self.product_service.ensure_project(project_id)
-        if request.origin is WorkItemOrigin.TRIGGER:
+        if request.origin is WorkItemOrigin.TRIGGER and not allow_trigger_origin:
             raise AssessmentOperationError(
                 "trigger_not_available",
-                "trigger-origin WorkItems are reserved for V4.2",
+                "trigger-origin WorkItems require the project trigger service",
             )
         now = utc_now()
         item = self._validate_work_item(

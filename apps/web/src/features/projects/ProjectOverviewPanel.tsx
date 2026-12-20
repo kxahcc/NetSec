@@ -4,6 +4,7 @@ import {
   EditOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
@@ -42,10 +43,13 @@ import type {
   AssessmentSuggestedAction,
   AssessmentTemplateView,
   AssessmentWorkItemView,
+  ProductTriggerRuleView,
   ProductView,
 } from "../../types/product-v3";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 import { AssessmentQuickStartDrawer } from "./AssessmentQuickStartDrawer";
+import { ProjectTriggerPanel } from "./ProjectTriggerPanel";
+import { TriggerRuleDrawer } from "./TriggerRuleDrawer";
 
 const { Text, Paragraph } = Typography;
 
@@ -81,6 +85,8 @@ export function ProjectOverviewPanel({
   const [savingFocus, setSavingFocus] = useState(false);
   const [quickStartOpen, setQuickStartOpen] = useState(false);
   const [quickStartTemplate, setQuickStartTemplate] = useState<AssessmentTemplateView | null>(null);
+  const [triggerDrawerOpen, setTriggerDrawerOpen] = useState(false);
+  const [editingTriggerRule, setEditingTriggerRule] = useState<ProductTriggerRuleView | null>(null);
   const [busyWorkItemId, setBusyWorkItemId] = useState("");
   const [actionError, setActionError] = useState("");
 
@@ -133,6 +139,8 @@ export function ProjectOverviewPanel({
       queryClient.invalidateQueries({ queryKey: productQueryKeys.readModel(projectId) }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.admission(projectId) }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.projectRelations(projectId) }),
+      queryClient.invalidateQueries({ queryKey: productQueryKeys.triggerRules(projectId) }),
+      queryClient.invalidateQueries({ queryKey: productQueryKeys.triggerDispatches(projectId) }),
     ]);
   };
 
@@ -205,6 +213,16 @@ export function ProjectOverviewPanel({
     } finally {
       setBusyWorkItemId("");
     }
+  };
+
+  const openCreateTrigger = () => {
+    setEditingTriggerRule(null);
+    setTriggerDrawerOpen(true);
+  };
+
+  const openEditTrigger = (rule: ProductTriggerRuleView) => {
+    setEditingTriggerRule(rule);
+    setTriggerDrawerOpen(true);
   };
 
   const focusOptions = (overview?.perspectives || []).map((item) => ({
@@ -363,7 +381,18 @@ export function ProjectOverviewPanel({
           </div>
 
           <div className="r4-overview-block">
-            <div className="r4-block-head"><strong>{L("r4.overview.workItemsTitle")}</strong></div>
+            <div className="r4-block-head">
+              <strong>{L("r4.overview.workItemsTitle")}</strong>
+              {workItems.length || templates.some((template) => template.availability === "ready") ? (
+                <Button
+                  size="small"
+                  icon={<ThunderboltOutlined />}
+                  onClick={openCreateTrigger}
+                >
+                  {L("r4.trigger.create")}
+                </Button>
+              ) : null}
+            </div>
             {workItems.length ? (
               <div className="r4-work-item-grid">
                 {workItems.map((view) => (
@@ -434,6 +463,16 @@ export function ProjectOverviewPanel({
               </div>
             ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("r4.overview.workItemsEmpty")} />}
           </div>
+
+          <ProjectTriggerPanel
+            projectId={projectId}
+            workItems={workItems}
+            templates={templates}
+            onCreateRule={openCreateTrigger}
+            onEditRule={openEditTrigger}
+            onChanged={invalidateProject}
+            onOpenWorkspace={onOpenWorkspace}
+          />
         </>
       ) : null}
 
@@ -467,6 +506,15 @@ export function ProjectOverviewPanel({
         onClose={() => setQuickStartOpen(false)}
         onSaved={invalidateProject}
         onLaunched={() => onOpenWorkspace?.("project_tasks")}
+      />
+      <TriggerRuleDrawer
+        open={triggerDrawerOpen}
+        projectId={projectId}
+        rule={editingTriggerRule}
+        workItems={workItems}
+        templates={templates}
+        onClose={() => setTriggerDrawerOpen(false)}
+        onSaved={invalidateProject}
       />
     </section>
   );

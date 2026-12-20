@@ -19,6 +19,11 @@ import type {
   ProductResourcePolicy,
   ProjectRunLaunchResponse,
   ProjectTaskListResponse,
+  ProductTriggerDispatchBatchView,
+  ProductTriggerDispatchView,
+  ProductTriggerRuleCreateRequest,
+  ProductTriggerRuleUpdateRequest,
+  ProductTriggerRuleView,
   ProductView,
   RunAgentTree,
   WorkSessionCreateRequest,
@@ -28,6 +33,7 @@ import type {
   WorkSessionRunCreateRequest,
   WorkSessionView,
 } from "../types/product-v3";
+import type { ProjectRunAnalyticsView } from "../types/runtime-v3";
 
 const enc = encodeURIComponent;
 
@@ -188,6 +194,11 @@ export const productApi = {
   getProjectReadModel: (projectId: string) =>
     requestJson<ProductReadModel>(`/runtime-v3/projects/${enc(projectId)}/read-model`),
 
+  getProjectAnalytics: (projectId: string) =>
+    requestJson<ProjectRunAnalyticsView>(
+      `/runtime-v3/projects/${enc(projectId)}/analytics`,
+    ),
+
   getProjectOverview: (projectId: string) =>
     requestJson<ProjectOverviewView>(`/runtime-v3/projects/${enc(projectId)}/overview`),
 
@@ -255,6 +266,82 @@ export const productApi = {
       method: "POST",
       body: JSON.stringify({ idempotency_key: idempotencyKey }),
     }),
+
+  listTriggerRules: (projectId: string) =>
+    requestJson<ProductTriggerRuleView[]>(
+      `/runtime-v3/projects/${enc(projectId)}/trigger-rules`,
+    ),
+
+  createTriggerRule: (
+    projectId: string,
+    body: ProductTriggerRuleCreateRequest,
+  ) =>
+    requestJson<ProductTriggerRuleView>(
+      `/runtime-v3/projects/${enc(projectId)}/trigger-rules`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  updateTriggerRule: (
+    ruleId: string,
+    body: ProductTriggerRuleUpdateRequest,
+  ) =>
+    requestJson<ProductTriggerRuleView>(
+      `/runtime-v3/trigger-rules/${enc(ruleId)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    ),
+
+  archiveTriggerRule: (ruleId: string, reason = "archived from project overview") =>
+    requestJson<ProductTriggerRuleView>(
+      `/runtime-v3/trigger-rules/${enc(ruleId)}`,
+      { method: "DELETE", body: JSON.stringify({ reason }) },
+    ),
+
+  enqueueTriggerRule: (ruleId: string, idempotencyKey = "", reason = "") =>
+    requestJson<ProductTriggerDispatchView>(
+      `/runtime-v3/trigger-rules/${enc(ruleId)}:enqueue`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          idempotency_key: idempotencyKey,
+          reason: reason || "operator enqueued trigger rule",
+        }),
+      },
+    ),
+
+  listTriggerDispatches: (
+    projectId: string,
+    options: { status?: string; ruleId?: string; limit?: number } = {},
+  ) =>
+    requestJson<ProductTriggerDispatchView[]>(
+      `/runtime-v3/projects/${enc(projectId)}/trigger-dispatches${queryString({
+        status: options.status,
+        rule_id: options.ruleId,
+        limit: options.limit,
+      })}`,
+    ),
+
+  confirmTriggerDispatch: (dispatchId: string) =>
+    requestJson<ProductTriggerDispatchView>(
+      `/runtime-v3/trigger-dispatches/${enc(dispatchId)}:confirm`,
+      { method: "POST", body: "{}" },
+    ),
+
+  cancelTriggerDispatch: (
+    dispatchId: string,
+    reason = "operator cancelled trigger dispatch",
+  ) =>
+    requestJson<ProductTriggerDispatchView>(
+      `/runtime-v3/trigger-dispatches/${enc(dispatchId)}:cancel`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
+
+  dispatchTriggerQueue: (projectId: string, maxBatch = 8) =>
+    requestJson<ProductTriggerDispatchBatchView>(
+      `/runtime-v3/projects/${enc(projectId)}/trigger-dispatches:dispatch${queryString({
+        max_batch: maxBatch,
+      })}`,
+      { method: "POST" },
+    ),
 
   getProjectRelations: (projectId: string, options: { relationType?: string; offset?: number; limit?: number } = {}) =>
     requestJson<ProjectRelationProjection>(

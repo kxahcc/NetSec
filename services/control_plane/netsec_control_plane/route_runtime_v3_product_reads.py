@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from .runtime_v3_analytics_models import ProjectRunAnalyticsView
 from .runtime_v3_product_models import ProjectDossier
 from .runtime_v3_product_service import RuntimeV3ProductService
 
@@ -134,6 +135,17 @@ def register_runtime_v3_product_read_routes(
     ) -> ProjectDossier:
         require_project(http_request, project_id)
         return service.project_read_model(project_id).dossier
+
+    @router.get(
+        "/projects/{project_id}/analytics",
+        response_model=ProjectRunAnalyticsView,
+    )
+    def get_project_analytics(
+        project_id: str,
+        http_request: Request,
+    ) -> ProjectRunAnalyticsView:
+        require_project(http_request, project_id)
+        return service.project_run_analytics(project_id)
 
     @router.get("/projects/{project_id}/capability-results")
     def list_project_capability_results(

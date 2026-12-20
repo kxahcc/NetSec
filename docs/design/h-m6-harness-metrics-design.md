@@ -48,7 +48,9 @@ AgentKernel 在完成某一轮 `ModelVisibleContext` 构造后，由
 `metered_usage()` 对 provider 返回的原始 usage 设置
 `cache_telemetry_reported`：只有 provider 实际返回 cache hit/miss 字段才标记为已采集。
 缺少 cache 遥测时不伪造 0% 命中；报告中记为 `not_measured`，并计入
-`cache.missing_telemetry_samples`。
+`cache.missing_telemetry_samples`。已采集样本的 prompt/cached token 分别记录在
+`cache.measured_prompt_tokens` 与 `cache.measured_cached_prompt_tokens`，用于跨 Run
+按真实已采集 token 加权计算累计命中率，不能让缺测调用的 prompt 体积稀释已知命中率。
 
 稳态样本定义为：同一 AgentInstance 的首次 provider 调用是 cold start；其后的、带可用 cache
 遥测的 provider 调用进入 steady-state 聚合。`ModelVisibleContext` 没有发起 provider 调用的缓存复用

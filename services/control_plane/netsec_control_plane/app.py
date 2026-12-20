@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -90,6 +91,9 @@ def _require_admin(
     current = getattr(request.state, "current_user", None)
     if current is None or str(getattr(current, "role", "") or "") != "admin":
         raise HTTPException(status_code=403, detail="admin role required")
+
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -214,9 +218,29 @@ def create_app(
             daemon=True,
         )
         reindex_thread.start()
+        trigger_stop = threading.Event()
+        trigger_thread: threading.Thread | None = None
+        if enable_background_services and getattr(runtime_surface, "trigger_service", None) is not None:
+            def _trigger_loop() -> None:
+                while not trigger_stop.is_set():
+                    try:
+                        runtime_surface.trigger_service.dispatch_batch(max_batch=4)
+                    except Exception:  # noqa: BLE001 - scheduler must not die silently
+                        logger.exception("runtime v3 trigger scheduler tick failed")
+                    trigger_stop.wait(15.0)
+
+            trigger_thread = threading.Thread(
+                target=_trigger_loop,
+                name="runtime-v3-trigger-scheduler",
+                daemon=True,
+            )
+            trigger_thread.start()
         try:
             yield
         finally:
+            trigger_stop.set()
+            if trigger_thread is not None:
+                trigger_thread.join(timeout=2.0)
             reindex_stop.set()
             knowledge_reindex_pending.set()
             reindex_thread.join(timeout=2.0)
