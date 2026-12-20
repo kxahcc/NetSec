@@ -103,12 +103,7 @@ export function AgentChatPage({
     objective,
     setObjective,
     onRestore: (draft) => {
-      if (draft.projectId && draft.projectId !== currentProjectId) {
-        autoSelectedProjectRef.current = draft.projectId;
-        onSelectProject(draft.projectId);
-      } else {
-        autoSelectedProjectRef.current = currentProjectId || "__all__";
-      }
+      autoSelectedProjectRef.current = currentProjectId || "__all__";
       setPendingObjective(draft.objective);
       setPendingSessionId(draft.workSessionId);
       if (draft.workSessionId) setSelectedSessionId(draft.workSessionId);

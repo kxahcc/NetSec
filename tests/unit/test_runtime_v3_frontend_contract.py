@@ -158,6 +158,11 @@ def test_v4_1_drafts_are_scoped_by_project_and_session() -> None:
     assert "sessionId" in handoff
     assert "professionalDraft.lastScope" in handoff
     assert "agentDraft.lastScope" in handoff
+    agent_draft = _read("features/agent-chat/use-agent-chat-draft.ts")
+    assert "readAgentDraft({ projectId: currentProjectId })" in agent_draft
+    assert "readAgentDraft()" not in agent_draft
+    agent_page = _read("features/agent-chat/AgentChatPage.tsx")
+    assert "if (draft.projectId && draft.projectId !== currentProjectId)" not in agent_page
 
 
 def test_settings_use_v3_roles_and_real_tool_layers() -> None:

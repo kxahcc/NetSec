@@ -23,7 +23,7 @@ export function useAgentChatDraft({
   useEffect(() => {
     if (draftRestoredRef.current) return;
     draftRestoredRef.current = true;
-    const draft = readAgentDraft();
+    const draft = readAgentDraft({ projectId: currentProjectId });
     if (draft) restoreRef.current(draft);
   }, [currentProjectId]);
 
