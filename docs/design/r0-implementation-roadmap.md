@@ -300,6 +300,8 @@ handler/provider、结构化结果、normalizer、证据/覆盖与 T0–T3，再
 能力未就绪时只显示缺口/unavailable，不先造空壳页面。V4.0 设计门是这一顺序与展示合同的共同基线。
 项目便捷使用与自动化由 control_plane 的 AssessmentPlan/WorkItem/AssessmentTemplate/TriggerRule 承担；
 Kernel 不感知计划与定时器，触发器只通过标准 Run/WorkSession API 创建有界任务，不直接调用工具。
+R4 采用本地单操作员、等价管理员的产品前提，不引入多用户/RBAC/项目成员共享；必须支持同一用户下
+多项目并行、同项目多 WorkSession/多 Run 并行、后台继续、跨项目隔离、只读并行和同目标写 lease/lock。
 
 #### R4.0–R4.2 — R4 前置基础（已收口）
 
@@ -323,20 +325,34 @@ WorkItem、TriggerRule 是项目业务层支撑，不增加第三个执行模式
 终态/恢复等确定性边界；Coverage Blueprint 是 rubric、Template/TriggerRule 禁止固定步骤序列，
 任何按领域硬编码下一步工具的实现都按 workflow 回退处理。
 
+#### R4 通用 DoR / DoD（所有 V4.x 任务适用）
+
+每个 V4.1–V4.7 任务在编码前必须满足 `docs/design/v4.0-r4-product-capability-experience-design.md`
+§11.1 的 Definition of Ready，至少包含：模块小设计卡、页面/用户旅程与状态矩阵、真实能力就绪
+矩阵、数据/API/迁移/readback、五栏归属、并发与隔离矩阵、T0–T4 与真实浏览器验收计划，以及零未决
+问题。没有通过 DoR 不开始编码。
+
+每个任务在标记完成前必须满足同文档 §11.2 的 Definition of Done：真实 producer→normalizer→read
+model→API→UI 链路、T0–T4 合同/负例/并发恢复测试、真实浏览器覆盖正常/空/错/未知/部分/等待/
+窄屏/项目与会话切换/后台运行、clean 完整 release gate、Kali 同步与 build revision 核对、文档和
+能力矩阵台账更新、无 workflow/领域分支回退、诚实报告未完成与未 live 的部分。缺少任一证据不得
+标记 `VERIFIED`。
+
 #### V4.1–V4.7 — R4 主体任务
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| V4.1 | Assets & Assessment Surface：资产与测绘工作区、typed perspective registry、attack_surface 首个视角；AssessmentPlan/WorkItem/AssessmentTemplate 与项目总览 quick-start（手动/保存计划/建议式触发，不自动运行）；累计资产/覆盖/来源/provenance、真实关系图与默认表格 | D2.4/D2.5/U3.1/V4.0 | 规范化结果投影、perspective 与 plan/template 合同测试 + 浏览器空/错误/未知/无 producer 与一键启动/保存计划状态 | PARTIAL |
-| V4.2 | Run Analytics & Process：真实 KPI/cache/cost/contract failure、异常卡、Timeline/AgentTree/ContextInspector/DecisionPanel、实时与恢复下钻；WorkItem 状态从 Run/Operation 派生、coverage 缺口下一步建议与有界只读触发/排队基础 | R1/D2.4/U3.5/V4.1 | 真实 metrics/event/plan 派生 fixture + 浏览器；无 producer 显示未采集；触发去重/冷却/预算/审计；不伪造思考 | PARTIAL |
+| V4.1 | Assets & Assessment Surface：资产与测绘工作区、typed perspective registry、attack_surface 首个视角；AssessmentPlan/WorkItem/AssessmentTemplate 与项目总览 quick-start（手动/保存计划/建议式触发，不自动运行）；本地单用户多项目/多会话切换、草稿隔离与项目级并发准入基础；累计资产/覆盖/来源/provenance、真实关系图与默认表格 | D2.4/D2.5/U3.1/V4.0 | 规范化结果投影、perspective/plan/template/并发准入合同测试 + 浏览器空/错误/未知/无 producer/多项目与多会话切换/后台继续/一键启动/保存计划状态 | PARTIAL |
+| V4.2 | Run Analytics & Process：真实 KPI/cache/cost/contract failure、异常卡、Timeline/AgentTree/ContextInspector/DecisionPanel、实时与恢复下钻；WorkItem 状态从 Run/Operation 派生、coverage 缺口下一步建议、有界只读触发/排队、后台多会话 Run 的 queued/blocked/lease/lock/幂等与公平配额 | R1/D2.4/U3.5/V4.1 | 真实 metrics/event/plan/并发状态 fixture + 浏览器；无 producer 显示未采集；触发去重/冷却/预算/审计；同目标写锁与跨项目隔离；不伪造思考 | PARTIAL |
 | V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、canonical ReportBlock 阅读器、ProofChain/EvidenceViewer/ResultPanel、交付/Evaluator、导出/来源 | D2.4 + runtime reports | report block/proof chain 来源测试 + 浏览器阅读/证据下钻/导出 | PARTIAL |
 | V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵；Provider/资源健康和项目启用状态作为 AssessmentPlan/WorkItem 可运行前提 | H1.2/D2.3/U3.4/V4.1 | 健康/schema/版本/使用/project binding/plan prerequisite 测试 + 浏览器 | PARTIAL |
-| V4.5 | System Settings 清理与真实 readback 验收；触发器/通知/配额的全局限额与审计 | R2/U3.1/V4.2 | 全局设置/健康/凭据脱敏/触发限额消费者测试；无旧 V2 空壳 | PARTIAL |
+| V4.5 | System Settings 清理与真实 readback 验收；并发/预算/触发器/通知配额的全局限额与审计；不做多用户/RBAC 设置 | R2/U3.1/V4.2 | 全局设置/健康/凭据脱敏/并发/触发限额消费者测试；无旧 V2 空壳 | PARTIAL |
 | V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 每域 T0–T3；真实 fixture/离线 evaluator；更新矩阵 | PARTIAL |
 | V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Supply Chain、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 每域 T0–T3/T4；云/供应链等视角的 producer 与 result schema 优先，缺口明确列项，不允许“有 shell 就算支持” | PARTIAL |
 
 R4 退出条件：每个页面元素都能映射到 producer/read model/API/test；项目报告不重新判定 Finding；
-所有能力域在矩阵中有真实状态与下一缺口；UI 图表均有可读表格/数值。
+所有能力域在矩阵中有真实状态与下一缺口；UI 图表均有可读表格/数值；本地单用户多项目/多会话
+并发、后台继续、跨项目隔离、只读并行与写 lease/lock 都有 API/浏览器/门禁证据。
 
 #### R4 基线对账审计（2026-12-20）
 
