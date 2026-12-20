@@ -97,8 +97,13 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "memory",
         "artifacts",
         "context",
+        "admission",
         "capabilities",
     }
+    admission = config["runtime"]["admission"]
+    assert admission["max_active_runs_global"] == 0
+    assert admission["max_active_runs_per_project"] == 0
+    assert admission["max_active_runs_per_session"] == 1
     assert config["runtime"]["project_materials"]["directory"] == "runtime/runtime-v3-project-materials"
 
 

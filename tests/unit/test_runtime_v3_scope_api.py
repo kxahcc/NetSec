@@ -146,7 +146,11 @@ def test_project_v3_run_binds_explicit_domain_role_and_capability_packs(
     assert summary["target_context"] == "live"
     assert summary["continuity_mode"] == "sustained"
     assert summary["agent_instance_id"].endswith("-root")
-    assert summary["capability_packs"] == ["web-api"]
+    # Project-bound Runs freeze the requested domain pack plus the
+    # platform-owned project-planning pack when the project policy and
+    # environment allow it.  The planning pack is internal/resident, not a
+    # domain workflow, and its capability still cannot target the network.
+    assert summary["capability_packs"] == ["web-api", "assessment-planning"]
 
 
 def test_project_v3_run_rejects_unknown_or_incompatible_domain_role(
