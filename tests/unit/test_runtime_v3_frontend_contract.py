@@ -547,3 +547,9 @@ def test_v4_1_machine_identifiers_use_shared_bilingual_formatters() -> None:
     quick_start = _read("features/projects/AssessmentQuickStartDrawer.tsx")
     assert "runtimeV3RoleLabel(L" in quick_start
     assert "runtimeV3DeliveryModeLabel(L" in quick_start
+
+
+def test_selected_project_survives_initial_load_and_offline_state() -> None:
+    app = _read("app/App.tsx")
+    assert "if (projectsQuery.isPending || projectsQuery.isError) return;" in app
+    assert "window.localStorage.setItem(CURRENT_PROJECT_KEY, projectId)" in app

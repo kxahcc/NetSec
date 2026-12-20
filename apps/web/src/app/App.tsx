@@ -49,6 +49,7 @@ export default function App() {
     refetchInterval: 60_000,
   });
   useEffect(() => {
+    if (projectsQuery.isPending || projectsQuery.isError) return;
     if (!projects.length) {
       if (currentProjectId) {
         setCurrentProjectId("");
@@ -63,7 +64,13 @@ export default function App() {
     setCurrentProjectId(next);
     window.localStorage.setItem(CURRENT_PROJECT_KEY, next);
     void queryClient.invalidateQueries({ queryKey: ["runtime-v3-runs"] });
-  }, [currentProjectId, projects, queryClient]);
+  }, [
+    currentProjectId,
+    projects,
+    projectsQuery.isError,
+    projectsQuery.isPending,
+    queryClient,
+  ]);
   const selectProject = (projectId: string) => {
     setCurrentProjectId(projectId);
     if (projectId) {
