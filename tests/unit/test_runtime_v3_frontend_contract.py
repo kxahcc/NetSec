@@ -190,3 +190,168 @@ def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
         assert len(lines) <= limit, (
             f"{relative} grew to {len(lines)} lines; extract a focused component"
         )
+
+
+def test_run_panel_projects_provenance_and_downloads_artifacts() -> None:
+    panel = _read("components/runtime-v3-run-panel.tsx")
+    evaluator_trace = _read("components/product-evaluator-trace.tsx")
+    types = _read("types/runtime-v3.ts")
+
+    assert "downloadRuntimeV3Artifact" in panel
+    assert "downloadRuntimeV3Artifact" in evaluator_trace
+    assert "downloadRunReportMarkdown" in panel
+    assert 'view.report.status === "final"' in panel
+    assert "item.artifact_id" in panel
+    assert "view.actions" in panel
+    assert "view.observations" in panel
+    assert "view.claims" in panel
+    assert "artifact_id: string" in types
+    assert "download_uri: string" in types
+    assert "harness_metrics?: RuntimeV3HarnessMetrics | null" in types
+
+
+def test_runtime_v3_workspaces_have_complete_i18n_and_structure() -> None:
+    component_paths = (
+        "components/product-project-context-bar.tsx",
+        "components/product-run-card.tsx",
+        "components/product-agent-tree.tsx",
+        "components/product-context-inspector.tsx",
+        "components/product-decision-panel.tsx",
+        "components/product-evaluator-trace.tsx",
+        "components/runtime-v3-run-panel.tsx",
+        "components/runtime-v3-runs-panel.tsx",
+        "features/agent-chat/AgentChatPage.tsx",
+        "features/agent-chat/AgentAuthorizationCard.tsx",
+        "features/agent-chat/AgentChatSessionList.tsx",
+        "features/agent-chat/AgentChatThread.tsx",
+        "features/professional/ProfessionalModePage.tsx",
+        "features/professional/ProfessionalTaskForm.tsx",
+        "features/professional/ProfessionalPackageUpload.tsx",
+        "features/professional/ProfessionalSessionList.tsx",
+        "features/professional/ProfessionalTaskTracking.tsx",
+        "features/projects/ProjectManagementPage.tsx",
+        "features/projects/ProjectFormDrawer.tsx",
+        "features/projects/ProjectResourcePolicyDrawer.tsx",
+        "features/project-tasks/ProjectTasksPage.tsx",
+        "features/reports/ReportsPage.tsx",
+        "features/analytics/RuntimeV3AnalyticsPage.tsx",
+        "features/assets/AssetsPage.tsx",
+    )
+    texts = {relative: _read(relative) for relative in component_paths}
+    i18n = _read("i18n.tsx")
+    r3_locale = _read("locales/r3Product.ts")
+    zh, en = i18n.split('  "en-US": {', 1)
+    r3_zh, r3_en = r3_locale.split("export const R3_PRODUCT_EN", 1)
+
+    for relative, text in texts.items():
+        assert "useI18n" in text, relative
+
+    pattern = re.compile(
+        r'\b[Lt]\("((?:r3|runtimeV3|analytics|assets\.workspace)\.[^"]+)"'
+    )
+    used_keys: set[str] = set()
+    for text in texts.values():
+        used_keys.update(pattern.findall(text))
+    assert used_keys
+    missing_zh = sorted(
+        key for key in used_keys
+        if (f'"{key}"' not in r3_zh if key.startswith("r3.") else f'"{key}"' not in zh)
+    )
+    missing_en = sorted(
+        key for key in used_keys
+        if (f'"{key}"' not in r3_en if key.startswith("r3.") else f'"{key}"' not in en)
+    )
+    assert not missing_zh, f"missing zh-CN labels: {missing_zh}"
+    assert not missing_en, f"missing en-US labels: {missing_en}"
+
+    for key in (
+        "r3.professional.preset.assessment",
+        "r3.professional.delivery.evaluator",
+        "r3.professional.continuity.sustained",
+        "r3.professional.targetContext.lab",
+        "r3.risk.open_mode",
+    ):
+        assert f'"{key}"' in r3_zh
+        assert f'"{key}"' in r3_en
+    for key in (
+        "runtimeV3.status.succeeded",
+        "runtimeV3.reportStatus.final",
+        "runtimeV3.taskType.vulnerability_discovery",
+        "runtimeV3.environmentKind.platform_sandbox",
+        "runtimeV3.approvalStatus.pending",
+        "runtimeV3.evaluatorStatus.accepted",
+        "runtimeV3.event.run_finished",
+    ):
+        assert f'"{key}"' in zh
+        assert f'"{key}"' in en
+
+    styles = _read("styles/foundation.css")
+    for selector in (
+        ".runtime-v3-runs-layout",
+        ".runtime-v3-run-card.selected",
+        ".runtime-v3-run-hero",
+        ".runtime-v3-kpi-grid",
+        ".runtime-v3-record-card",
+        ".runtime-v3-markdown",
+    ):
+        assert selector in styles
+    r3_styles = _read("styles/r3-product.css")
+    for selector in (
+        ".r3-project-context-bar",
+        ".r3-agent-layout",
+        ".r3-auth-confirm-card",
+        ".r3-professional-layout",
+        ".r3-task-filters",
+        ".r3-agent-tree",
+        ".r3-evaluator-trace",
+    ):
+        assert selector in r3_styles
+
+    index = (WEB.parent / "index.html").read_text(encoding="utf-8")
+    assert "NetSec Agent V3 Console" in index
+    assert "NetSec Agent V2 Console" not in index
+
+
+def test_project_tasks_are_project_scoped_backend_paginated_and_not_global_search() -> None:
+    tasks = _read("features/project-tasks/ProjectTasksPage.tsx")
+    assert "productApi.getProjectTasks(currentProjectId, filters)" in tasks
+    assert "offset: page * PAGE_SIZE" in tasks
+    assert "Pagination" in tasks
+    assert "setPage" in tasks
+    assert "runtimeV3Runs(" not in tasks
+    assert "ProductProjectContextBar" in tasks
+
+
+def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> None:
+    page = _read("features/professional/ProfessionalModePage.tsx")
+    form = _read("features/professional/ProfessionalTaskForm.tsx")
+    agent_chat = _read("features/agent-chat/AgentChatPage.tsx")
+    auth_card = _read("features/agent-chat/AgentAuthorizationCard.tsx")
+    projects = _read("features/projects/ProjectManagementPage.tsx")
+
+    assert "productApi.createProject(" in projects
+    assert "productApi.updateProject(" in projects
+    assert "startWorkSessionRun" not in projects
+    assert "productApi.createProject(" not in page
+    assert "if (!currentProjectId)" in page
+    assert "productApi.createProjectWorkSession" in page
+    assert "productApi.startWorkSessionRun" in page
+    assert "productApi.createProjectWorkSession" not in agent_chat
+    assert "productApi.startWorkSessionRun" in agent_chat
+    assert "pendingObjective" in agent_chat
+    assert "AgentAuthorizationCard" in agent_chat
+    assert "disabled={!currentProjectId}" in auth_card
+    for catalog_field in (
+        "catalog.presets",
+        "catalog.target_contexts",
+        "catalog.continuity_modes",
+        "catalog.delivery_modes",
+        "catalog.adapters",
+        "catalog.environments",
+        "catalog.roles",
+    ):
+        assert catalog_field in form
+    assert "DEFAULT_PRESETS" not in form
+    assert "DEFAULT_DELIVERY_MODES" not in form
+    for forbidden in ("tool_sequence", "workflow_steps", "command_parser", "argv"):
+        assert forbidden not in form.casefold()

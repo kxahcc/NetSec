@@ -1,10 +1,12 @@
 {
   "schema_version": "netsec.runtime_v3_regression_baseline/1",
   "updated_at": "2026-12-20T00:00:00+08:00",
+  "scope": "runtime_v3_only_after_v2_retirement",
+  "rationale": "V2 runtime, worker, workflow, config, history and gate tests were physically retired from the V3 branch. These floors freeze the remaining V3-only suites; capability, context, cache and golden/fault baselines remain separately enforced.",
   "policy": {
-    "unit_min_passed": 3300,
-    "guard_min_passed": 150,
-    "runtime_v3_r1_min_passed": 328,
+    "unit_min_passed": 1066,
+    "guard_min_passed": 42,
+    "runtime_v3_r1_min_passed": 304,
     "golden_fault_min_passed": 19
   }
 }

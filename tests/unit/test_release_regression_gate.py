@@ -23,10 +23,11 @@ COMMIT = "a" * 40
 def _baseline() -> dict:
     return {
         "schema_version": BASELINE_SCHEMA,
+        "scope": "runtime_v3_only_after_v2_retirement",
         "policy": {
-            "unit_min_passed": 3300,
-            "guard_min_passed": 150,
-            "runtime_v3_r1_min_passed": 328,
+            "unit_min_passed": 1066,
+            "guard_min_passed": 42,
+            "runtime_v3_r1_min_passed": 304,
             "golden_fault_min_passed": 19,
         },
     }
@@ -55,7 +56,7 @@ def _runtime_v3_gate() -> dict:
             "passed": True,
             "pytest": {
                 "returncode": 0,
-                "passed_count": 328,
+                "passed_count": 304,
                 "failed_count": 0,
                 "skipped_count": 0,
             },
@@ -73,8 +74,8 @@ def _report() -> dict:
         "dirty": False,
         "passed": True,
         "suites": {
-            "unit": _suite("tests/unit", 3300),
-            "guard": _suite("tests/guard", 150),
+            "unit": _suite("tests/unit", 1066),
+            "guard": _suite("tests/guard", 42),
         },
         "runtime_v3_gate": _runtime_v3_gate(),
         "frontend": {
@@ -109,8 +110,8 @@ def test_regression_gate_accepts_full_clean_same_commit_evidence() -> None:
 def test_regression_gate_rejects_reduced_suite_dirty_source_and_v3_gate_regression() -> None:
     report = _report()
     report["dirty"] = True
-    report["suites"]["unit"]["passed_count"] = 3299
-    report["runtime_v3_gate"]["report"]["pytest"]["passed_count"] = 327
+    report["suites"]["unit"]["passed_count"] = 1065
+    report["runtime_v3_gate"]["report"]["pytest"]["passed_count"] = 303
     report["runtime_v3_gate"]["report"]["golden_fault_tests"] = [{"status": "failed"}]
     report["runtime_v3_gate"]["report"]["dirty"] = True
     report["frontend"]["build"]["returncode"] = 1
@@ -149,7 +150,7 @@ def test_regression_gate_rejects_wrong_commit_and_failed_suite() -> None:
     assert "regression_commit_mismatch" in kinds
 
 
-def test_regression_baseline_cannot_drop_below_frozen_floors() -> None:
+def test_regression_baseline_cannot_drop_below_v3_only_frozen_floors() -> None:
     baseline = json.loads(
         (ROOT / "tests" / "fixtures" / "runtime-v3" / "regression-baseline.json").read_text(
             encoding="utf-8"
@@ -157,9 +158,10 @@ def test_regression_baseline_cannot_drop_below_frozen_floors() -> None:
     )
     policy = baseline["policy"]
 
-    assert policy["unit_min_passed"] >= 3300
-    assert policy["guard_min_passed"] >= 150
-    assert policy["runtime_v3_r1_min_passed"] >= 328
+    assert baseline["scope"] == "runtime_v3_only_after_v2_retirement"
+    assert policy["unit_min_passed"] >= 1066
+    assert policy["guard_min_passed"] >= 42
+    assert policy["runtime_v3_r1_min_passed"] >= 304
     assert policy["golden_fault_min_passed"] >= 19
 
 

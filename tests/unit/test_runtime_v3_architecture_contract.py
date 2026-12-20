@@ -331,3 +331,91 @@ def test_runtime_v3_control_plane_modules_stay_under_mechanical_limits() -> None
             f"{filename} grew to {len(lines)} lines; keep responsibilities in "
             "their focused modules instead of regrowing an aggregate"
         )
+
+
+def test_runtime_v3_product_surface_is_not_inlined_in_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    integration = (CONTROL / "runtime_v3_app_integration.py").read_text(
+        encoding="utf-8"
+    )
+    assert "install_runtime_v3_product_surface(" in app_source
+    assert "def _start_runtime_v3_run(" not in app_source
+    assert "def _authorized_runtime_v3_scope(" not in app_source
+    assert "register_runtime_v3_routes(" not in app_source
+    assert "def start_runtime_v3_run(" in integration
+    assert "def authorized_scope(" in integration
+    assert "register_runtime_v3_routes(" in integration
+
+
+def test_model_context_does_not_expose_platform_handles() -> None:
+    contracts = (
+        ROOT
+        / "packages"
+        / "contracts"
+        / "netsec_runtime_v3_contracts"
+        / "models.py"
+    ).read_text(encoding="utf-8")
+    context = _runtime_file("context.py").read_text(encoding="utf-8")
+    for field in ("observation_id", "evidence_id", "artifact_id", "memory_id"):
+        assert f'"{field}"' in contracts
+    assert '"artifact_available"' in context
+    assert '"artifact_id":' not in context
+
+
+def test_sustained_operation_stays_bounded_coordination_not_second_runtime() -> None:
+    limits = {
+        "operation_contracts.py": 220,
+        "operation_controls.py": 350,
+        "operation_coordinator.py": 600,
+        "operation_decisions.py": 220,
+        "operation_run_view.py": 200,
+        "operation_store.py": 350,
+        "sustained_operation.py": 80,
+    }
+    for filename, line_limit in limits.items():
+        source = _runtime_file(filename).read_text(encoding="utf-8")
+        lines = source.splitlines()
+        assert len(lines) <= line_limit, (
+            f"{filename} exceeded its coordination boundary at {len(lines)} lines"
+        )
+        lowered = source.casefold()
+        assert "task_type" not in lowered
+        assert "tool_sequence" not in lowered
+        assert "toolruntime" not in lowered
+
+
+def test_auth_and_exception_handlers_are_composed_outside_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    composition = (CONTROL / "app_auth_composition.py").read_text(encoding="utf-8")
+    guard = (CONTROL / "multitenant_auth_guard.py").read_text(encoding="utf-8")
+    handlers = (CONTROL / "exception_handlers.py").read_text(encoding="utf-8")
+    assert "install_authentication(" in app_source
+    assert "install_multitenant_auth_guard(" in composition
+    assert "async def _auth_guard(" not in app_source
+    assert "def install_multitenant_auth_guard(" in guard
+    assert "async def auth_guard(" in guard
+    assert "@app." not in app_source
+    assert "install_exception_handlers(" in app_source
+    assert "def install_exception_handlers(" in handlers
+    assert "@app.exception_handler(ControlPlaneContractError)" in handlers
+
+
+def test_kernel_run_delegates_action_state_machines() -> None:
+    source = _runtime_file("kernel.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    run = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "run"
+    )
+    run_source = ast.get_source_segment(source, run) or ""
+    assert run.end_lineno - run.lineno + 1 <= 450
+    for handler in (
+        "_decide_next_action",
+        "_handle_finish_action",
+        "_handle_solution_submission",
+        "_record_model_observation_action",
+        "_execute_tool_action",
+    ):
+        assert f"self.{handler}(" in run_source
+        assert f"def {handler}(" in source
