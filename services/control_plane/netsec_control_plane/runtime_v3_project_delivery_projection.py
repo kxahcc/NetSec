@@ -34,7 +34,7 @@ _TERMINAL_RUN_STATUSES = frozenset(
 )
 
 
-def _delivery_contract_for(
+def delivery_contract_for_run(
     task: TaskSpec,
     product_store: RuntimeV3ProductStore,
 ) -> dict[str, Any]:
@@ -52,7 +52,7 @@ def _delivery_contract_for(
     return {}
 
 
-def _delivery_outcome(
+def build_run_delivery_outcome(
     *,
     run_id: str,
     task: TaskSpec,
@@ -73,7 +73,7 @@ def _delivery_outcome(
                     pass
         elif event.event_type is RunEventType.RUN_FINISHED:
             terminal_event = event
-    contract = _delivery_contract_for(task, product_store)
+    contract = delivery_contract_for_run(task, product_store)
     session_id = str(task.metadata.get("work_session_id") or "")
     session_kind = str(task.metadata.get("source_kind") or "")
     if session_id:

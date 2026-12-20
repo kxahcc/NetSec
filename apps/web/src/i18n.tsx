@@ -6,6 +6,7 @@ import { RUNTIME_KNOWLEDGE_EN, RUNTIME_KNOWLEDGE_ZH } from "./locales/runtimeKno
 import { RUNTIME_V3_KINDS_EN, RUNTIME_V3_KINDS_ZH } from "./locales/runtimeV3Kinds";
 import { R3_PRODUCT_EN, R3_PRODUCT_ZH } from "./locales/r3Product";
 import { R4_ASSESSMENT_EN, R4_ASSESSMENT_ZH } from "./locales/r4Assessment";
+import { V43_REPORTS_EN, V43_REPORTS_ZH } from "./locales/v43Reports";
 // Stage prefixes are pipeline proper nouns: declared once, never localized
 // (see product/stage-labels.ts and scripts/check-stage-labels.mjs).
 
@@ -24,6 +25,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...RUNTIME_V3_KINDS_ZH,
     ...R3_PRODUCT_ZH,
     ...R4_ASSESSMENT_ZH,
+    ...V43_REPORTS_ZH,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "新建授权项目",
     "scope.projectCount": "项目数",
@@ -2178,6 +2180,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...RUNTIME_V3_KINDS_EN,
     ...R3_PRODUCT_EN,
     ...R4_ASSESSMENT_EN,
+    ...V43_REPORTS_EN,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "Create authorized project",
     "scope.projectCount": "Projects",

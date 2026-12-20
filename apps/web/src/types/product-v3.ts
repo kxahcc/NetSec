@@ -1,5 +1,14 @@
 import type { ScopeQuotas, ScopeSnapshotSummary } from "./system";
-import type { RuntimeV3RunSummary } from "./runtime-v3";
+import type {
+  RuntimeV3Artifact,
+  RuntimeV3Claim,
+  RuntimeV3EvaluatorFeedback,
+  RuntimeV3Evidence,
+  RuntimeV3Finding,
+  RuntimeV3Observation,
+  RuntimeV3RunSummary,
+  RuntimeV3Verdict,
+} from "./runtime-v3";
 
 export type ProductResourceSelectionMode = "allowlist" | "all_installed" | "none";
 
@@ -870,4 +879,231 @@ export interface ProjectRelationProjection {
   truncated: boolean;
   projection_sha256: string;
   generated_at: string;
+}
+
+export interface ReportBlockBase {
+  block_id: string;
+  order: number;
+  availability: "available" | "missing" | "not_applicable";
+  reason: string;
+  title_key: string;
+  title: string;
+  summary: string;
+  source_run_ids: string[];
+  finding_ids: string[];
+  claim_ids: string[];
+  evidence_ids: string[];
+  verdict_ids: string[];
+  artifact_ids: string[];
+  truncated: boolean;
+}
+
+export interface ProofClaimNode {
+  claim_id: string;
+  step: number;
+  summary: string;
+  evidence_ids: string[];
+}
+
+export interface ProofEvidenceNode {
+  evidence_id: string;
+  observation_id: string;
+  kind: string;
+  summary: string;
+  target: string;
+  artifact_id: string;
+  observed_at: string | null;
+}
+
+export interface ProofObservationNode {
+  observation_id: string;
+  sequence: number;
+  kind: string;
+  status: string;
+  summary: string;
+  target: string;
+  trust_level: string;
+  occurred_at: string | null;
+}
+
+export interface ProofArtifactNode {
+  artifact_id: string;
+  media_type: string;
+  size: number;
+  sha256: string;
+  summary: string;
+  download_uri: string;
+}
+
+export interface ProofVerdictNode {
+  verdict_id: string;
+  claim_id: string;
+  canonical_finding_id: string;
+  status: "accepted" | "rejected" | "inconclusive" | "pending";
+  reason: string;
+  evidence_ids: string[];
+  verifier_id: string;
+  created_at: string | null;
+}
+
+export interface ProofChainView {
+  schema_version: string;
+  finding_id: string;
+  finding_title: string;
+  finding_summary: string;
+  run_id: string;
+  complete: boolean;
+  accepted_verdict_count: number;
+  missing_nodes: string[];
+  missing_reasons: string[];
+  claims: ProofClaimNode[];
+  evidence: ProofEvidenceNode[];
+  observations: ProofObservationNode[];
+  artifacts: ProofArtifactNode[];
+  verdicts: ProofVerdictNode[];
+}
+
+export interface ProjectScopeReportBlock extends ReportBlockBase {
+  block_kind: "project_scope";
+  project_title: string;
+  allowed_roots: string[];
+  roe_notes: string;
+  risk_mode: string;
+  config_snapshot_id: string;
+}
+
+export interface CoverageReportBlock extends ReportBlockBase {
+  block_kind: "coverage";
+  surfaces: string[];
+  record_count: number;
+  observed: number;
+  observed_negative: number;
+  unknown: number;
+  blocked: number;
+  unavailable: number;
+  unclassified_observations: number;
+}
+
+export interface ConfirmedFindingsReportBlock extends ReportBlockBase {
+  block_kind: "confirmed_findings";
+  findings: ProductFinding[];
+  proof_chains: ProofChainView[];
+}
+
+export interface RunSummaryReportBlock extends ReportBlockBase {
+  block_kind: "run_summary";
+  objective: string;
+  status: string;
+  terminal_reason: string;
+  task_type: string;
+  agent_role: string;
+  preset_id: string;
+  target_context: string;
+  continuity_mode: string;
+  environment_profile: string;
+  delivery_mode: string;
+  adapter_id: string;
+  model_identity: string;
+  provider_identity: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface ProofReportBlock extends ReportBlockBase {
+  block_kind: "proof";
+  proof_chains: ProofChainView[];
+  claim_count: number;
+  evidence_count: number;
+  verdict_count: number;
+  artifact_count: number;
+}
+
+export interface DeliveryReportBlock extends ReportBlockBase {
+  block_kind: "delivery";
+  contract: Record<string, unknown>;
+  outcome: ProductDeliveryOutcome | null;
+  evaluator_feedback: RuntimeV3EvaluatorFeedback[];
+  authority: "official_evaluator" | "none";
+}
+
+export interface ReportLimitationItem {
+  code: string;
+  severity: "info" | "warning" | "error";
+  run_id: string;
+  detail: string;
+}
+
+export interface LimitationsReportBlock extends ReportBlockBase {
+  block_kind: "limitations";
+  items: ReportLimitationItem[];
+}
+
+export type ReportBlock =
+  | ProjectScopeReportBlock
+  | CoverageReportBlock
+  | ConfirmedFindingsReportBlock
+  | RunSummaryReportBlock
+  | ProofReportBlock
+  | DeliveryReportBlock
+  | LimitationsReportBlock;
+
+export interface ProjectDossierView {
+  schema_version: string;
+  dossier_id: string;
+  project_id: string;
+  title: string;
+  config_snapshot_id: string;
+  config_version: number;
+  scope_snapshot: ProductConfigSnapshot["scope_snapshot"];
+  generated_at: string;
+  status: "empty" | "partial" | "complete";
+  confirmed_finding_record_ids: string[];
+  run_report_ids: string[];
+  source_run_ids: string[];
+  missing_report_run_ids: string[];
+  pending_delivery_run_ids: string[];
+  observed_surface_count: number;
+  confirmed_findings: ProductFinding[];
+  proof_chains: ProofChainView[];
+  reports: ProductReportSummary[];
+  runs: ProductRunBrief[];
+  delivery_outcomes: ProductDeliveryOutcome[];
+  blocks: ReportBlock[];
+  projection_sha256: string;
+}
+
+export interface RunReportDetailView {
+  schema_version: string;
+  project_id: string;
+  run_id: string;
+  report_id: string;
+  status: "not_started" | "pending" | "final" | "failed";
+  generated_at: string;
+  source_revision: number;
+  source_sha256: string;
+  content_sha256: string;
+  projection_sha256: string;
+  blocks: ReportBlock[];
+  proof_chains: ProofChainView[];
+  evidence: RuntimeV3Evidence[];
+  claims: RuntimeV3Claim[];
+  verdicts: RuntimeV3Verdict[];
+  findings: RuntimeV3Finding[];
+  artifacts: RuntimeV3Artifact[];
+  observations: RuntimeV3Observation[];
+  evaluator_feedback: RuntimeV3EvaluatorFeedback[];
+  delivery_outcome: ProductDeliveryOutcome | null;
+  canonical_markdown: string;
+}
+
+export interface ReportExportView {
+  schema_version: string;
+  artifact_kind: "project_dossier" | "run_report";
+  format: "markdown" | "json";
+  filename: string;
+  media_type: string;
+  content: string;
+  content_sha256: string;
+  generated_at: string;
+  source_projection_sha256: string;
 }

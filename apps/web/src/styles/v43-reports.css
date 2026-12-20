@@ -1,0 +1,447 @@
+/* V4.3 project dossier, run report blocks and proof-chain workspace. */
+
+.v43-reports-page {
+  gap: 1rem;
+}
+
+.v43-report-toolbar,
+.v43-report-summary-head,
+.v43-report-block-head,
+.v43-proof-head,
+.v43-delivery-head,
+.v43-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.8rem 1rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.v43-report-toolbar {
+  padding: 0.95rem 1rem;
+}
+
+.v43-report-toolbar > div,
+.v43-report-summary-head > div,
+.v43-report-block-head > div,
+.v43-proof-head > div,
+.v43-card-top > div {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.v43-report-summary-card {
+  display: grid;
+  gap: 0.85rem;
+  padding: 0.95rem 1rem;
+}
+
+.v43-report-summary-card h2,
+.v43-report-toolbar h2,
+.v43-run-report-list h2 {
+  margin: 0;
+  font-size: 1.08rem;
+  line-height: 1.35;
+}
+
+.v43-dossier-workspace,
+.v43-run-report-main {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.v43-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.v43-dossier-metrics {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.v43-metric {
+  display: grid;
+  gap: 0.16rem;
+  min-width: 0;
+  padding: 0.68rem 0.74rem;
+  border: 1px solid rgba(214, 224, 230, 0.85);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.v43-metric span,
+.v43-block-grid span,
+.v43-evidence-grid span,
+.v43-delivery-grid span,
+.v43-technical-grid span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.v43-metric strong {
+  color: var(--ink);
+  font-size: 1.05rem;
+  line-height: 1.25;
+}
+
+.v43-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.v43-tag-row .ant-tag {
+  margin-inline-end: 0;
+}
+
+.v43-report-blocks {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.v43-report-block {
+  display: grid;
+  gap: 0.78rem;
+  min-width: 0;
+  padding: 0.95rem 1rem;
+  border: 1px solid rgba(214, 224, 230, 0.9);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.v43-report-block.missing,
+.v43-report-block.not_applicable {
+  border-style: dashed;
+  background: rgba(248, 250, 252, 0.76);
+}
+
+.v43-report-block h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.35;
+}
+
+.v43-block-grid,
+.v43-evidence-grid,
+.v43-delivery-grid,
+.v43-technical-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem 0.85rem;
+}
+
+.v43-block-grid > div,
+.v43-evidence-grid > div,
+.v43-delivery-grid > div,
+.v43-technical-grid > div {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  align-content: start;
+}
+
+.v43-block-grid strong,
+.v43-delivery-grid strong,
+.v43-technical-grid strong {
+  color: var(--ink);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.v43-block-grid .ant-typography,
+.v43-delivery-grid .ant-typography,
+.v43-evidence-grid .ant-typography,
+.v43-technical-grid .ant-typography {
+  overflow-wrap: anywhere;
+  font-size: 0.78rem;
+}
+
+.v43-finding-list,
+.v43-limitation-list,
+.v43-proof-list,
+.v43-delivery-history {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.v43-finding-card,
+.v43-proof-chain,
+.v43-delivery-card,
+.v43-evidence-card,
+.v43-artifact-card {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  padding: 0.8rem;
+  border: 1px solid rgba(214, 224, 230, 0.86);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.v43-finding-card .ant-btn-link,
+.v43-proof-item .ant-btn-link {
+  justify-self: start;
+  padding-inline: 0;
+}
+
+.v43-limitation-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.65rem 0.72rem;
+  border: 1px solid rgba(214, 224, 230, 0.8);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.v43-limitation-item > div {
+  display: grid;
+  gap: 0.16rem;
+  min-width: 0;
+}
+
+.v43-proof-chain {
+  background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
+}
+
+.v43-proof-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  justify-content: flex-end;
+}
+
+.v43-proof-missing {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.65rem 0.72rem;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: 12px;
+  background: #fff7f7;
+  color: #991b1b;
+}
+
+.v43-proof-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.62rem;
+  min-width: 0;
+}
+
+.v43-proof-node {
+  display: grid;
+  gap: 0.45rem;
+  align-content: start;
+  min-width: 0;
+  padding: 0.68rem;
+  border: 1px solid rgba(214, 224, 230, 0.76);
+  border-radius: 12px;
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.v43-proof-node > span {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.v43-proof-item {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+  padding: 0.52rem 0.56rem;
+  border: 1px solid rgba(214, 224, 230, 0.8);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.v43-proof-item.missing {
+  border-color: rgba(239, 68, 68, 0.25);
+  background: #fff7f7;
+}
+
+.v43-proof-item strong,
+.v43-proof-item .ant-typography,
+.v43-proof-item code {
+  overflow-wrap: anywhere;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.v43-delivery-card {
+  background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
+}
+
+.v43-delivery-grid > .v43-delivery-wide,
+.v43-evidence-grid > .v43-evidence-wide,
+.v43-block-grid > .v43-delivery-wide {
+  grid-column: 1 / -1;
+}
+
+.v43-delivery-answer {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.65rem 0.72rem;
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  border-radius: 12px;
+  background: #f7fef9;
+}
+
+.v43-delivery-answer pre,
+.v43-canonical-markdown {
+  max-height: 360px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.v43-delivery-history > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.v43-report-technical-panel {
+  padding: 0.35rem 0.5rem;
+}
+
+.v43-report-technical-panel .ant-collapse-header {
+  padding: 0.5rem 0.65rem !important;
+}
+
+.v43-report-technical-content {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.v43-run-report-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  min-width: 0;
+}
+
+.v43-run-report-list {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+  min-width: 0;
+  padding: 0.95rem;
+}
+
+.v43-run-report-list-items {
+  display: grid;
+  gap: 0.5rem;
+  max-height: 720px;
+  overflow-y: auto;
+  padding-right: 0.1rem;
+}
+
+.v43-run-report-item {
+  display: grid;
+  gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid rgba(214, 224, 230, 0.85);
+  border-radius: 13px;
+  background: #fff;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.v43-run-report-item:hover,
+.v43-run-report-item.selected {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: #f3f8ff;
+}
+
+.v43-run-report-item strong,
+.v43-run-report-item .ant-typography,
+.v43-run-report-item code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.v43-report-empty {
+  display: grid;
+  place-items: center;
+  min-height: 220px;
+  padding: 1.4rem;
+}
+
+.v43-evidence-drawer,
+.v43-evidence-card,
+.v43-artifact-card {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.v43-evidence-card {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+@media (max-width: 1120px) {
+  .v43-dossier-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .v43-proof-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .v43-run-report-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .v43-run-report-list-items {
+    max-height: 360px;
+  }
+}
+
+@media (max-width: 760px) {
+  .v43-report-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .v43-metric-grid,
+  .v43-dossier-metrics,
+  .v43-block-grid,
+  .v43-evidence-grid,
+  .v43-delivery-grid,
+  .v43-technical-grid,
+  .v43-proof-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .v43-report-summary-card .ant-space,
+  .v43-report-summary-head .ant-space {
+    width: 100%;
+  }
+}

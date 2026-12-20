@@ -7,6 +7,9 @@ export const productQueryKeys = {
     ["product-v3", "config-snapshots", projectId] as const,
   readModel: (projectId: string) => ["product-v3", "read-model", projectId] as const,
   analytics: (projectId: string) => ["product-v3", "analytics", projectId] as const,
+  dossier: (projectId: string) => ["product-v3", "dossier", projectId] as const,
+  reportDetail: (projectId: string, runId: string) =>
+    ["product-v3", "report-detail", projectId, runId] as const,
   overview: (projectId: string) => ["product-v3", "overview", projectId] as const,
   admission: (projectId: string) => ["product-v3", "admission", projectId] as const,
   assessmentTemplates: (projectId: string) =>

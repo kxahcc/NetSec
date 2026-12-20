@@ -25,7 +25,10 @@ import type {
   ProductTriggerRuleUpdateRequest,
   ProductTriggerRuleView,
   ProductView,
+  ProjectDossierView,
+  ReportExportView,
   RunAgentTree,
+  RunReportDetailView,
   WorkSessionCreateRequest,
   WorkSessionDeliveryContract,
   WorkSessionKind,
@@ -197,6 +200,33 @@ export const productApi = {
   getProjectAnalytics: (projectId: string) =>
     requestJson<ProjectRunAnalyticsView>(
       `/runtime-v3/projects/${enc(projectId)}/analytics`,
+    ),
+
+  getProjectDossier: (projectId: string) =>
+    requestJson<ProjectDossierView>(
+      `/runtime-v3/projects/${enc(projectId)}/dossier`,
+    ),
+
+  getRunReportDetail: (projectId: string, runId: string) =>
+    requestJson<RunReportDetailView>(
+      `/runtime-v3/projects/${enc(projectId)}/reports/${enc(runId)}`,
+    ),
+
+  exportProjectDossier: (
+    projectId: string,
+    format: "markdown" | "json" = "markdown",
+  ) =>
+    requestJson<ReportExportView>(
+      `/runtime-v3/projects/${enc(projectId)}/dossier/export${queryString({ format })}`,
+    ),
+
+  exportRunReport: (
+    projectId: string,
+    runId: string,
+    format: "markdown" | "json" = "markdown",
+  ) =>
+    requestJson<ReportExportView>(
+      `/runtime-v3/projects/${enc(projectId)}/reports/${enc(runId)}/export${queryString({ format })}`,
     ),
 
   getProjectOverview: (projectId: string) =>

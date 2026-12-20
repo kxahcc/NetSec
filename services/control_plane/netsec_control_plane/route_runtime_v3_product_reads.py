@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from .runtime_v3_analytics_models import ProjectRunAnalyticsView
-from .runtime_v3_product_models import ProjectDossier
+from .runtime_v3_report_models import (
+    ProjectDossierView,
+    ReportExportView,
+    RunReportDetailView,
+)
 from .runtime_v3_product_service import RuntimeV3ProductService
 
 
@@ -127,14 +131,61 @@ def register_runtime_v3_product_read_routes(
 
     @router.get(
         "/projects/{project_id}/dossier",
-        response_model=ProjectDossier,
+        response_model=ProjectDossierView,
     )
     def get_project_dossier(
         project_id: str,
         http_request: Request,
-    ) -> ProjectDossier:
+    ) -> ProjectDossierView:
         require_project(http_request, project_id)
-        return service.project_read_model(project_id).dossier
+        return service.project_dossier_view(project_id)
+
+    @router.get(
+        "/projects/{project_id}/reports/{run_id}",
+        response_model=RunReportDetailView,
+    )
+    def get_run_report_detail(
+        project_id: str,
+        run_id: str,
+        http_request: Request,
+    ) -> RunReportDetailView:
+        require_project(http_request, project_id)
+        try:
+            return service.run_report_detail(project_id, run_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="run report not found") from None
+
+    @router.get(
+        "/projects/{project_id}/dossier/export",
+        response_model=ReportExportView,
+    )
+    def export_project_dossier(
+        project_id: str,
+        http_request: Request,
+        format: Literal["markdown", "json"] = "markdown",
+    ) -> ReportExportView:
+        require_project(http_request, project_id)
+        return service.project_dossier_export(project_id, format=format)
+
+    @router.get(
+        "/projects/{project_id}/reports/{run_id}/export",
+        response_model=ReportExportView,
+    )
+    def export_run_report(
+        project_id: str,
+        run_id: str,
+        http_request: Request,
+        format: Literal["markdown", "json"] = "markdown",
+    ) -> ReportExportView:
+        require_project(http_request, project_id)
+        try:
+            return service.run_report_export(
+                project_id,
+                run_id,
+                format=format,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="run report not found") from None
 
     @router.get(
         "/projects/{project_id}/analytics",

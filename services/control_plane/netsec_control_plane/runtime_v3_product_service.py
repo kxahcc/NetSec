@@ -27,6 +27,16 @@ from .runtime_v3_project_read_model import (
     build_run_agent_tree,
 )
 from .runtime_v3_project_analytics import build_project_run_analytics
+from .runtime_v3_report_models import (
+    ProjectDossierView,
+    ReportExportView,
+    RunReportDetailView,
+)
+from .runtime_v3_report_projection import (
+    build_project_dossier_view,
+    build_run_report_detail,
+    render_report_export,
+)
 from .runtime_v3_project_operations import RuntimeV3ProjectOperationsMixin
 from .runtime_v3_resource_inventory import ResourceInventory
 from .runtime_v3_work_session_validation import (
@@ -201,6 +211,51 @@ class RuntimeV3ProductService(
             project_id,
             runtime_store=self.runtime_store,
             product_store=self.product_store,
+        )
+
+    def project_dossier_view(self, project_id: str) -> ProjectDossierView:
+        _project, config = self.ensure_project(project_id)
+        return build_project_dossier_view(
+            project_id,
+            config,
+            runtime_store=self.runtime_store,
+            product_store=self.product_store,
+        )
+
+    def run_report_detail(
+        self,
+        project_id: str,
+        run_id: str,
+    ) -> RunReportDetailView:
+        self.ensure_project(project_id)
+        return build_run_report_detail(
+            project_id,
+            run_id,
+            runtime_store=self.runtime_store,
+            product_store=self.product_store,
+        )
+
+    def project_dossier_export(
+        self,
+        project_id: str,
+        *,
+        format: str = "markdown",
+    ) -> ReportExportView:
+        return render_report_export(
+            self.project_dossier_view(project_id),
+            format=format,
+        )
+
+    def run_report_export(
+        self,
+        project_id: str,
+        run_id: str,
+        *,
+        format: str = "markdown",
+    ) -> ReportExportView:
+        return render_report_export(
+            self.run_report_detail(project_id, run_id),
+            format=format,
         )
 
     def project_tasks(

@@ -1,64 +1,178 @@
-import { FolderOpenOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Button, Empty, Space, Tag, Typography } from "antd";
-import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { DownloadOutlined, FolderOpenOutlined, ReloadOutlined } from "@ant-design/icons";
+import {
+  Alert,
+  App as AntApp,
+  Button,
+  Collapse,
+  Empty,
+  Segmented,
+  Skeleton,
+  Space,
+  Tag,
+  Typography,
+} from "antd";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../../api";
-import { Panel } from "../../components/ui";
-import { WorkspaceOverview } from "../../components/product-workspace";
+import { EvidenceDrawer } from "../../components/evidence-drawer";
+import { ReportBlockReader } from "../../components/report-block-reader";
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
-import { RuntimeV3RunsPanel } from "../../components/runtime-v3-runs-panel";
+import { WorkspaceOverview } from "../../components/product-workspace";
+import {
+  runtimeV3ReportStatusLabel,
+  runtimeV3ReportStatusTone,
+  runtimeV3StatusLabel,
+  runtimeV3StatusTone,
+  runtimeV3TaskTypeLabel,
+} from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
+import { rememberSelectedRun } from "../../product/handoff";
+import { formatCount } from "../../product/number-format";
+import { productApi } from "../../product/product-api";
+import { productQueryKeys } from "../../product/product-query-keys";
+import { formatTimestamp } from "../../product/time-format";
 import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
-import type { RuntimeV3RunSummary } from "../../types";
+import type {
+  ProjectDossierView,
+  ProductRunBrief,
+  ReportBlock,
+  RunReportDetailView,
+} from "../../types";
 
 const { Paragraph, Text } = Typography;
 
-type ReportsPageProps = {
-  currentProjectId?: string;
-  onSelectProject?: (projectId: string) => void;
-  onOpenWorkspace?: (workspace: WorkspaceId) => void;
-};
+type ReportViewMode = "dossier" | "runs";
+type ExportKind = "dossier" | "run";
+type ExportFormat = "markdown" | "json";
+
+function reportStatusTone(status: string): string {
+  return runtimeV3ReportStatusTone(status);
+}
+
+function statusTone(status: string): string {
+  return runtimeV3StatusTone(status);
+}
+
+function runSummaryBlock(detail: RunReportDetailView | null): ReportBlock | null {
+  return detail?.blocks.find((block) => block.block_kind === "run_summary") || null;
+}
 
 export function ReportsPage({
   currentProjectId = "",
   onSelectProject,
   onOpenWorkspace,
-}: ReportsPageProps) {
+}: {
+  currentProjectId?: string;
+  onSelectProject?: (projectId: string) => void;
+  onOpenWorkspace?: (workspace: WorkspaceId) => void;
+}) {
   const { L } = useI18n();
+  const { message } = AntApp.useApp();
   const projectsQuery = useProductProjects();
   const projects = projectsQuery.projects;
-  const selectedProject = projects.find((item) => item.project_id === currentProjectId) || null;
-  const runsQuery = useQuery({
-    queryKey: ["runtime-v3-runs", currentProjectId || "all"],
-    queryFn: () => api.runtimeV3Runs(100, currentProjectId) as Promise<RuntimeV3RunSummary[]>,
+  const [viewMode, setViewMode] = useState<ReportViewMode>("dossier");
+  const [selectedRunId, setSelectedRunId] = useState("");
+  const [evidenceId, setEvidenceId] = useState("");
+  const [exportBusy, setExportBusy] = useState("");
+  const [actionError, setActionError] = useState("");
+
+  const dossierQuery = useQuery({
+    queryKey: productQueryKeys.dossier(currentProjectId || "none"),
+    queryFn: () => productApi.getProjectDossier(currentProjectId),
     enabled: Boolean(currentProjectId),
-    refetchInterval: 4000,
+    refetchInterval: 8000,
   });
-  const runs = useMemo(() => runsQuery.data || [], [runsQuery.data]);
-  const evidenceTotal = runs.reduce((total, run) => total + Number(run.evidence_count || 0), 0);
-  const finalReports = runs.filter((run) => run.report_status === "final").length;
-  const activeRuns = runs.filter((run) => ["planned", "running", "paused"].includes(run.status)).length;
+  const dossier = dossierQuery.data || null;
+  const runs = useMemo(() => dossier?.runs || [], [dossier?.runs]);
+
+  useEffect(() => {
+    setSelectedRunId("");
+    setEvidenceId("");
+  }, [currentProjectId]);
+
+  useEffect(() => {
+    if (!runs.length) {
+      if (selectedRunId) setSelectedRunId("");
+      return;
+    }
+    if (!selectedRunId || !runs.some((run) => run.run_id === selectedRunId)) {
+      setSelectedRunId(runs[0].run_id);
+    }
+  }, [runs, selectedRunId]);
+
+  const reportQuery = useQuery({
+    queryKey: productQueryKeys.reportDetail(currentProjectId, selectedRunId || "none"),
+    queryFn: () => productApi.getRunReportDetail(currentProjectId, selectedRunId),
+    enabled: Boolean(currentProjectId && selectedRunId && viewMode === "runs"),
+    refetchInterval: 8000,
+    retry: false,
+  });
+  const report = reportQuery.data || null;
+  const artifactDownload = useMutation({
+    mutationFn: (artifactId: string) =>
+      api.downloadRuntimeV3Artifact(selectedRunId, artifactId),
+  });
+
+  const refresh = () => {
+    void dossierQuery.refetch();
+    if (viewMode === "runs" && selectedRunId) void reportQuery.refetch();
+  };
+
+  const exportCurrent = async (kind: ExportKind, format: ExportFormat) => {
+    if (!currentProjectId || (kind === "run" && !selectedRunId)) return;
+    setExportBusy(`${kind}:${format}`);
+    setActionError("");
+    try {
+      const result = kind === "dossier"
+        ? await productApi.exportProjectDossier(currentProjectId, format)
+        : await productApi.exportRunReport(currentProjectId, selectedRunId, format);
+      const blob = new Blob([result.content], { type: result.media_type });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = result.filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      message.success(L("v43.reports.exported"));
+    } catch (caught) {
+      setActionError(userFacingErrorMessage(caught, L) || L("v43.reports.exportFailed"));
+    } finally {
+      setExportBusy("");
+    }
+  };
+
+  const selectedProject = projects.find((project) => project.project_id === currentProjectId) || null;
+  const selectedRun = runs.find((run) => run.run_id === selectedRunId) || null;
+  const summaryBlock = runSummaryBlock(report);
+  const confirmedFindings = dossier?.confirmed_findings.length || 0;
+  const finalReports = dossier?.run_report_ids.length || 0;
+  const sourceRuns = dossier?.source_run_ids.length || 0;
+  const missingReports = dossier?.missing_report_run_ids.length || 0;
+  const pendingDeliveries = dossier?.pending_delivery_run_ids.length || 0;
 
   return (
-    <div className="span-12 runtime-v3-page-stack">
+    <div className="span-12 runtime-v3-page-stack v43-reports-page">
       <WorkspaceOverview
         eyebrow={L("runtimeV3.reports.eyebrow")}
         title={L("runtimeV3.reports.title")}
         description={L("runtimeV3.reports.description")}
         metrics={[
-          { label: L("runtimeV3.runs.total"), value: runs.length },
-          { label: L("runtimeV3.runs.evidence"), value: evidenceTotal },
-          { label: L("runtimeV3.runs.finalReports"), value: finalReports },
-          { label: L("runtimeV3.runs.active"), value: activeRuns },
+          { label: L("v43.reports.metricFindings"), value: formatCount(confirmedFindings) },
+          { label: L("v43.reports.metricReports"), value: formatCount(finalReports) },
+          { label: L("v43.reports.metricRuns"), value: formatCount(sourceRuns) },
+          { label: L("v43.reports.metricPending"), value: formatCount(pendingDeliveries) },
         ]}
         actions={(
           <Space wrap>
             <Button
               icon={<ReloadOutlined />}
-              loading={runsQuery.isFetching}
-              onClick={() => void runsQuery.refetch()}
+              loading={dossierQuery.isFetching || reportQuery.isFetching}
+              onClick={refresh}
             >
               {L("common.refresh")}
             </Button>
@@ -77,30 +191,355 @@ export function ReportsPage({
         loading={projectsQuery.isFetching}
       />
 
-      <section className="panel span-12 runtime-v3-reports-banner">
-        <div className="runtime-v3-reports-banner-copy">
-          <p className="eyebrow">{L("runtimeV3.reports.scopeEyebrow")}</p>
-          <h2>{selectedProject?.title || L("runtimeV3.reports.noMission")}</h2>
-          {selectedProject ? (
-            <Text code>{selectedProject.config_snapshot.scope_snapshot.allowed_roots[0] || selectedProject.project_id}</Text>
+      <section className="panel span-12 v43-report-toolbar">
+        <div>
+          <p className="eyebrow">{L("runtimeV3.reports.eyebrow")}</p>
+          <h2>{selectedProject?.title || L("v43.reports.noProjectTitle")}</h2>
+          <Paragraph type="secondary">{L("runtimeV3.reports.canonicalHint")}</Paragraph>
+        </div>
+        <Space wrap>
+          <Segmented
+            value={viewMode}
+            onChange={(value) => setViewMode(value as ReportViewMode)}
+            options={[
+              { label: L("v43.reports.viewDossier"), value: "dossier" },
+              { label: L("v43.reports.viewRuns"), value: "runs" },
+            ]}
+          />
+          {dossier ? (
+            <Tag color={dossier.status === "complete" ? "green" : dossier.status === "partial" ? "gold" : "default"}>
+              {L(`v43.reports.dossierStatus.${dossier.status}`)}
+            </Tag>
           ) : null}
-          <Paragraph>{L("runtimeV3.reports.canonicalHint")}</Paragraph>
-        </div>
-        <div className="runtime-v3-reports-banner-status">
-          <Tag color="green">{L("runtimeV3.reports.live")}</Tag>
-        </div>
+        </Space>
       </section>
 
-      {currentProjectId ? (
-        <RuntimeV3RunsPanel projectId={currentProjectId} />
-      ) : (
-        <Panel span="span-12" eyebrow={L("runtimeV3.reports.eyebrow")} title={L("r3.common.noProject")}>
+      {actionError ? (
+        <Alert
+          className="span-12"
+          type="error"
+          showIcon
+          closable
+          message={actionError}
+          onClose={() => setActionError("")}
+        />
+      ) : null}
+      {artifactDownload.isError ? (
+        <Alert
+          className="span-12"
+          type="error"
+          showIcon
+          message={L("v43.reports.evidence.downloadFailed")}
+          description={userFacingErrorMessage(artifactDownload.error, L)}
+        />
+      ) : null}
+
+      {!currentProjectId ? (
+        <section className="panel span-12 v43-report-empty">
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={L("r3.common.noProjectHint")}
+            description={(
+              <span>
+                <strong>{L("v43.reports.noProjectTitle")}</strong>
+                <Text type="secondary">{L("v43.reports.noProjectHint")}</Text>
+              </span>
+            )}
           />
-        </Panel>
+        </section>
+      ) : dossierQuery.isLoading ? (
+        <section className="panel span-12">
+          <Skeleton active paragraph={{ rows: 8 }} />
+        </section>
+      ) : dossierQuery.isError ? (
+        <Alert
+          className="span-12"
+          type="error"
+          showIcon
+          message={L("v43.reports.loadFailed")}
+          description={userFacingErrorMessage(dossierQuery.error, L)}
+          action={<Button size="small" onClick={() => void dossierQuery.refetch()}>{L("r3.common.retry")}</Button>}
+        />
+      ) : viewMode === "dossier" && dossier ? (
+        <DossierWorkspace
+          dossier={dossier}
+          exportBusy={exportBusy}
+          onExport={(format) => void exportCurrent("dossier", format)}
+          onOpenRun={(runId) => {
+            setSelectedRunId(runId);
+            setViewMode("runs");
+          }}
+        />
+      ) : (
+        <RunReportWorkspace
+          runs={runs}
+          selectedRun={selectedRun}
+          selectedRunId={selectedRunId}
+          onSelectRun={setSelectedRunId}
+          report={report}
+          reportLoading={reportQuery.isLoading}
+          reportError={reportQuery.isError ? userFacingErrorMessage(reportQuery.error, L) : ""}
+          retry={() => void reportQuery.refetch()}
+          exportBusy={exportBusy}
+          onExport={(format) => void exportCurrent("run", format)}
+          summaryBlock={summaryBlock}
+          onOpenEvidence={setEvidenceId}
+          onOpenProcess={() => {
+            if (!selectedRunId) return;
+            rememberSelectedRun(selectedRunId);
+            onOpenWorkspace?.("project_tasks");
+          }}
+        />
       )}
+
+      <EvidenceDrawer
+        open={Boolean(evidenceId)}
+        evidenceId={evidenceId}
+        detail={report}
+        onClose={() => setEvidenceId("")}
+        downloadingArtifactId={artifactDownload.isPending ? report?.evidence.find((item) => item.evidence_id === evidenceId)?.artifact_id || "" : ""}
+        onDownloadArtifact={(artifactId) => artifactDownload.mutate(artifactId)}
+      />
+    </div>
+  );
+}
+
+function DossierWorkspace({
+  dossier,
+  exportBusy,
+  onExport,
+  onOpenRun,
+}: {
+  dossier: ProjectDossierView;
+  exportBusy: string;
+  onExport: (format: ExportFormat) => void;
+  onOpenRun: (runId: string) => void;
+}) {
+  const { L } = useI18n();
+  const isEmpty = !dossier.runs.length && !dossier.confirmed_findings.length && !dossier.run_report_ids.length;
+  if (isEmpty) {
+    return (
+      <section className="panel span-12 v43-report-empty">
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={(
+            <span>
+              <strong>{L("v43.reports.emptyTitle")}</strong>
+              <Text type="secondary">{L("v43.reports.emptyHint")}</Text>
+            </span>
+          )}
+        />
+      </section>
+    );
+  }
+  const technicalItems = [{
+    key: "dossier-technical",
+    label: L("v43.reports.runs.technicalDetails"),
+    children: (
+      <div className="v43-technical-grid">
+        <div><span>{L("v43.reports.dossierId")}</span><Text code>{dossier.dossier_id}</Text></div>
+        <div><span>{L("v43.reports.configVersion")}</span><Text code>{String(dossier.config_version)}</Text></div>
+        <div><span>{L("v43.reports.projectionHash")}</span><Text code>{dossier.projection_sha256}</Text></div>
+        <div><span>{L("v43.reports.generatedAt")}</span><Text>{formatTimestamp(dossier.generated_at) || L("runtimeV3.run.notAvailable")}</Text></div>
+        <div><span>{L("v43.reports.metricMissing")}</span><Text code>{dossier.missing_report_run_ids.join(", ") || L("v43.reports.reason.none")}</Text></div>
+        <div><span>{L("v43.reports.metricPending")}</span><Text code>{dossier.pending_delivery_run_ids.join(", ") || L("v43.reports.reason.none")}</Text></div>
+      </div>
+    ),
+  }];
+  return (
+    <div className="span-12 v43-dossier-workspace">
+      <section className="panel v43-report-summary-card">
+        <div className="v43-report-summary-head">
+          <div>
+            <p className="eyebrow">{L("v43.reports.viewDossier")}</p>
+            <h2>{L("v43.reports.dossierTitle")}</h2>
+            <Paragraph type="secondary">{L("v43.reports.dossierHint")}</Paragraph>
+          </div>
+          <Space wrap>
+            <Button
+              icon={<DownloadOutlined />}
+              loading={exportBusy === "dossier:markdown"}
+              onClick={() => onExport("markdown")}
+            >
+              {L("v43.reports.exportMarkdown")}
+            </Button>
+            <Button
+              loading={exportBusy === "dossier:json"}
+              onClick={() => onExport("json")}
+            >
+              {L("v43.reports.exportJson")}
+            </Button>
+          </Space>
+        </div>
+        <div className="v43-metric-grid v43-dossier-metrics">
+          <Metric label={L("v43.reports.metricFindings")} value={formatCount(dossier.confirmed_findings.length)} />
+          <Metric label={L("v43.reports.metricReports")} value={formatCount(dossier.run_report_ids.length)} />
+          <Metric label={L("v43.reports.metricRuns")} value={formatCount(dossier.source_run_ids.length)} />
+          <Metric label={L("v43.reports.metricPending")} value={formatCount(dossier.pending_delivery_run_ids.length)} />
+          <Metric label={L("v43.reports.metricMissing")} value={formatCount(dossier.missing_report_run_ids.length)} />
+        </div>
+      </section>
+      <ReportBlockReader blocks={dossier.blocks} onOpenRun={onOpenRun} />
+      <section className="panel v43-report-technical-panel">
+        <Collapse ghost items={technicalItems} />
+      </section>
+    </div>
+  );
+}
+
+function RunReportWorkspace({
+  runs,
+  selectedRun,
+  selectedRunId,
+  onSelectRun,
+  report,
+  reportLoading,
+  reportError,
+  retry,
+  exportBusy,
+  onExport,
+  summaryBlock,
+  onOpenEvidence,
+  onOpenProcess,
+}: {
+  runs: ProductRunBrief[];
+  selectedRun: ProductRunBrief | null;
+  selectedRunId: string;
+  onSelectRun: (runId: string) => void;
+  report: RunReportDetailView | null;
+  reportLoading: boolean;
+  reportError: string;
+  retry: () => void;
+  exportBusy: string;
+  onExport: (format: ExportFormat) => void;
+  summaryBlock: ReportBlock | null;
+  onOpenEvidence: (evidenceId: string) => void;
+  onOpenProcess: () => void;
+}) {
+  const { L } = useI18n();
+  if (!runs.length) {
+    return (
+      <section className="panel span-12 v43-report-empty">
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("v43.reports.runs.empty")} />
+      </section>
+    );
+  }
+  const objective = summaryBlock && summaryBlock.block_kind === "run_summary"
+    ? summaryBlock.objective
+    : selectedRun?.objective || selectedRunId;
+  const technicalItems = report ? [{
+    key: "run-technical",
+    label: L("v43.reports.runs.technicalDetails"),
+    children: (
+      <div className="v43-report-technical-content">
+        <div className="v43-technical-grid">
+          <div><span>{L("v43.reports.runs.sourceRevision")}</span><Text code>{String(report.source_revision)}</Text></div>
+          <div><span>{L("v43.reports.runs.sourceSha")}</span><Text code>{report.source_sha256 || L("runtimeV3.run.notAvailable")}</Text></div>
+          <div><span>{L("v43.reports.runs.contentSha")}</span><Text code>{report.content_sha256 || L("runtimeV3.run.notAvailable")}</Text></div>
+          <div><span>{L("v43.reports.runs.projectionSha")}</span><Text code>{report.projection_sha256}</Text></div>
+          <div><span>{L("v43.reports.runs.generatedAt")}</span><Text>{formatTimestamp(report.generated_at) || L("runtimeV3.run.notAvailable")}</Text></div>
+          <div><span>{L("v43.reports.export.filename")}</span><Text code>{report.report_id}</Text></div>
+        </div>
+        <div>
+          <Text strong>{L("v43.reports.runs.canonicalMarkdown")}</Text>
+          {report.canonical_markdown ? (
+            <pre className="v43-canonical-markdown">{report.canonical_markdown}</pre>
+          ) : <Text type="secondary">{L("v43.reports.runs.noReport")}</Text>}
+        </div>
+      </div>
+    ),
+  }] : [];
+  return (
+    <div className="span-12 v43-run-report-layout">
+      <aside className="panel v43-run-report-list">
+        <p className="eyebrow">{L("v43.reports.viewRuns")}</p>
+        <h2>{L("v43.reports.runs.title")}</h2>
+        <Paragraph type="secondary">{L("v43.reports.runs.hint")}</Paragraph>
+        <div className="v43-run-report-list-items">
+          {runs.map((run) => (
+            <button
+              type="button"
+              key={run.run_id}
+              className={`v43-run-report-item${run.run_id === selectedRunId ? " selected" : ""}`}
+              onClick={() => onSelectRun(run.run_id)}
+            >
+              <div className="v43-tag-row">
+                <Tag color={statusTone(run.status)}>{runtimeV3StatusLabel(L, run.status)}</Tag>
+                <Tag color={reportStatusTone(run.report_status)}>
+                  {runtimeV3ReportStatusLabel(L, run.report_status)}
+                </Tag>
+              </div>
+              <strong>{run.title || run.objective || run.run_id}</strong>
+              <Text type="secondary">
+                {runtimeV3TaskTypeLabel(L, run.task_type)} · {L("runtimeV3.runs.evidenceCount", { count: run.evidence_count })}
+              </Text>
+              <Text code>{run.run_id}</Text>
+            </button>
+          ))}
+        </div>
+      </aside>
+      <section className="v43-run-report-main">
+        {!selectedRunId ? (
+          <div className="panel v43-report-empty"><Empty description={L("v43.reports.runs.selectHint")} /></div>
+        ) : reportLoading ? (
+          <div className="panel"><Skeleton active paragraph={{ rows: 10 }} /></div>
+        ) : reportError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={L("v43.reports.loadFailed")}
+            description={reportError}
+            action={<Button size="small" onClick={retry}>{L("r3.common.retry")}</Button>}
+          />
+        ) : report ? (
+          <>
+            <section className="panel v43-report-summary-card">
+              <div className="v43-report-summary-head">
+                <div>
+                  <p className="eyebrow">{L("v43.reports.viewRuns")}</p>
+                  <h2>{objective}</h2>
+                  <Space wrap>
+                    <Tag color={statusTone(selectedRun?.status || "")}>{runtimeV3StatusLabel(L, selectedRun?.status || "")}</Tag>
+                    <Tag color={reportStatusTone(report.status)}>
+                      {runtimeV3ReportStatusLabel(L, report.status)}
+                    </Tag>
+                    <Text code>{report.run_id}</Text>
+                  </Space>
+                </div>
+                <Space wrap>
+                  <Button
+                    icon={<DownloadOutlined />}
+                    loading={exportBusy === "run:markdown"}
+                    onClick={() => onExport("markdown")}
+                  >
+                    {L("v43.reports.exportMarkdown")}
+                  </Button>
+                  <Button loading={exportBusy === "run:json"} onClick={() => onExport("json")}>
+                    {L("v43.reports.exportJson")}
+                  </Button>
+                  <Button onClick={onOpenProcess}>{L("v43.reports.run.openProcess")}</Button>
+                </Space>
+              </div>
+            </section>
+            <ReportBlockReader blocks={report.blocks} onOpenEvidence={onOpenEvidence} />
+            {technicalItems.length ? (
+              <section className="panel v43-report-technical-panel">
+                <Collapse ghost items={technicalItems} />
+              </section>
+            ) : null}
+          </>
+        ) : (
+          <div className="panel v43-report-empty"><Empty description={L("v43.reports.runs.selectHint")} /></div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="v43-metric">
+      <span>{label}</span>
+      <strong>{value}</strong>
     </div>
   );
 }

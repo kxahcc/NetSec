@@ -130,12 +130,16 @@ def test_assets_analytics_and_reports_use_runtime_v3_projections() -> None:
     assert "productApi.getProjectReadModel(" in assets
     assert "productApi.getProjectRelations(" in assets
     assert "api.runtimeV3Runs(" not in assets
-    for relative in (
-        "features/analytics/RuntimeV3AnalyticsPage.tsx",
-        "features/reports/ReportsPage.tsx",
-    ):
-        source = _read(relative)
-        assert "api.runtimeV3Runs(" in source, relative
+    analytics = _read("features/analytics/RuntimeV3AnalyticsPage.tsx")
+    assert "api.runtimeV3Runs(" in analytics
+    reports = _read("features/reports/ReportsPage.tsx")
+    assert "productApi.getProjectDossier(" in reports
+    assert "productApi.getRunReportDetail(" in reports
+    assert "ReportBlockReader" in reports
+    assert "api.runtimeV3Runs(" not in reports
+    report_blocks = _read("components/report-block-reader.tsx")
+    assert "ProofChainViewer" in report_blocks
+    assert "DeliveryOutcomeCard" in report_blocks
     for relative in (
         "features/assets/AssetsPage.tsx",
         "features/analytics/RuntimeV3AnalyticsPage.tsx",

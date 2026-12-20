@@ -24,7 +24,7 @@ from .runtime_v3_product_utils import canonical_sha256, stable_id
 from .runtime_v3_project_capability_projection import (
     run_capability_results,
 )
-from .runtime_v3_project_delivery_projection import _delivery_outcome, _dossier
+from .runtime_v3_project_delivery_projection import build_run_delivery_outcome, _dossier
 from .runtime_v3_project_runtime_views import (
     _project_runs,
     _run_brief,
@@ -285,7 +285,7 @@ def build_project_read_model(
                 content_sha256=view.report.content_sha256,
             )
         )
-        delivery = _delivery_outcome(
+        delivery = build_run_delivery_outcome(
             run_id=run_id,
             task=task,
             events=events,
