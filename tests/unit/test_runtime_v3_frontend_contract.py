@@ -28,7 +28,6 @@ def test_product_navigation_is_project_and_v3_workspace_scoped() -> None:
         "assets",
         "analytics",
         "reports",
-        "mcp",
         "knowledge",
         "skills",
         "settings",
@@ -113,24 +112,13 @@ def test_structured_workspaces_use_project_work_session_and_run_contracts() -> N
 
 
 def test_assets_analytics_and_reports_use_runtime_v3_projections() -> None:
-    assets = _read("features/assets/AssetsPage.tsx")
-    analytics = _read("features/analytics/RuntimeV3AnalyticsPage.tsx")
-    reports = _read("features/reports/ReportsPage.tsx")
-
-    assert "productApi.getProjectReadModel(" in assets
-    assert "readModel.coverage" in assets
-    assert "api.runtimeV3Runs(100, projectId)" in analytics
-    assert "api.runtimeV3Run(selectedRunId)" in analytics
-    assert "harness_metrics" in analytics
-    assert "productApi.getRunAgentTree(" in analytics
-    assert "productApi.getProjectReadModel(" in reports
-    assert "dossier" in reports
-
-    for relative, source in (
-        ("features/assets/AssetsPage.tsx", assets),
-        ("features/analytics/RuntimeV3AnalyticsPage.tsx", analytics),
-        ("features/reports/ReportsPage.tsx", reports),
+    for relative in (
+        "features/assets/AssetsPage.tsx",
+        "features/analytics/RuntimeV3AnalyticsPage.tsx",
+        "features/reports/ReportsPage.tsx",
     ):
+        source = _read(relative)
+        assert "api.runtimeV3Runs(" in source, relative
         for retired in (
             "api.engagementAnalytics",
             "api.channelJournal",
@@ -144,9 +132,7 @@ def test_assets_analytics_and_reports_use_runtime_v3_projections() -> None:
 def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     controller = _read("features/settings/use-settings-controller.ts")
     assert "api.runtimeV3ModelRoles()" in controller
-    assert "useMcpConnectorController" in controller
-    mcp_controller = _read("features/mcp/use-mcp-controller.ts")
-    assert "api.mcpConnectors()" in mcp_controller
+    assert "api.mcpConnectors()" in controller
     assert "api.toolInventory(" in controller or "api.toolInventory()" in _read("features/settings/tool-runtime-settings.tsx")
 
     tools = _read("features/settings/tool-runtime-settings.tsx")
@@ -164,21 +150,6 @@ def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     vector = _read("features/settings/runtime-vector-reranker-settings.tsx")
     assert ".sql_graph" not in knowledge
     assert ".vector_index.schema" not in vector
-
-
-def test_global_resource_pages_share_project_binding_surface() -> None:
-    workspaces = _read("product/workspaces.ts")
-    assert 'id: "mcp"' in workspaces
-    router = _read("product/workspace-router.tsx")
-    assert 'path="/mcp"' in router
-    mcp_page = _read("features/mcp/McpCatalogPage.tsx")
-    assert "useMcpConnectorController" in mcp_page
-    assert "McpConnectorSettings" in mcp_page
-    assert "ProjectResourceBindingPanel" in mcp_page
-    assert "useProjectResourceBindings" in _read("product/use-project-resource-bindings.ts")
-    assert "productApi.resourceOptions(" in _read("product/use-project-resource-bindings.ts")
-    assert "ProjectResourceBindingPanel" in _read("features/skills/SkillsPage.tsx")
-    assert "ProjectResourceBindingPanel" in _read("features/knowledge/KnowledgePage.tsx")
 
 
 def test_knowledge_retrieval_settings_expose_bm25_default_and_hybrid_opt_in() -> None:

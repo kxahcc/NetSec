@@ -36,7 +36,6 @@ export function workspaceFromLocation(pathname: string, search: string): Workspa
     "/deeptest": "analytics",
     "/reports": "reports",
     "/report": "reports",
-    "/mcp-connectors": "mcp",
     "/knowledge": "knowledge",
     "/skills": "skills",
     "/settings": "settings",

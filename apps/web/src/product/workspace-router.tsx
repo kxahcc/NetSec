@@ -9,7 +9,6 @@ export type WorkspaceRouteElements = {
   assets: ReactNode;
   analytics: ReactNode;
   reports: ReactNode;
-  mcp: ReactNode;
   knowledge: ReactNode;
   skills: ReactNode;
   settings: ReactNode;
@@ -35,8 +34,6 @@ export function WorkspaceRouter({ elements }: { elements: WorkspaceRouteElements
       <Route path="/deeptest" element={<Navigate to="/analytics" replace />} />
       <Route path="/reports" element={elements.reports} />
       <Route path="/report" element={<Navigate to="/reports" replace />} />
-      <Route path="/mcp" element={elements.mcp} />
-      <Route path="/mcp-connectors" element={<Navigate to="/mcp" replace />} />
       <Route path="/knowledge" element={elements.knowledge} />
       <Route path="/skills" element={elements.skills} />
       <Route path="/settings" element={elements.settings} />

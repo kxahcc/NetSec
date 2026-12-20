@@ -24,10 +24,6 @@ export const KnowledgePage = lazy(() =>
   import("../features/knowledge/KnowledgePage").then((module) => ({ default: module.KnowledgePage })),
 );
 
-export const McpCatalogPage = lazy(() =>
-  import("../features/mcp/McpCatalogPage").then((module) => ({ default: module.McpCatalogPage })),
-);
-
 export const ReportsPage = lazy(() =>
   import("../features/reports/ReportsPage").then((module) => ({ default: module.ReportsPage })),
 );

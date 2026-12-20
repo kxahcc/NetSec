@@ -6,7 +6,6 @@ export type WorkspaceId =
   | "assets"
   | "analytics"
   | "reports"
-  | "mcp"
   | "knowledge"
   | "skills"
   | "settings";
@@ -84,15 +83,6 @@ export const PRODUCT_WORKSPACES: ProductWorkspace[] = [
     path: "/reports",
     productRole: "management",
     group: "project",
-  },
-  {
-    id: "mcp",
-    labelKey: "nav.mcp",
-    descriptionKey: "nav.mcp.desc",
-    icon: "ApiOutlined",
-    path: "/mcp",
-    productRole: "management",
-    group: "resources",
   },
   {
     id: "knowledge",

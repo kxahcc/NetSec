@@ -5,12 +5,13 @@ import { api, getApiBase, setApiBase as persistApiBase } from "../../api";
 import { useI18n } from "../../i18n";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type { WorkspaceId } from "../../product/workspaces";
-import { useMcpConnectorController } from "../mcp/use-mcp-controller";
 import type {
   HealthStatus,
   KnowledgeCatalogEntry,
   KnowledgeIndexRunListResponse,
   KnowledgeIndexRunRecord,
+  MCPConnectorConfigResponse,
+  MCPConnectorProbeResponse,
   ModelProviderCapabilityCatalog,
   ModelProviderCheckResponse,
   ModelProviderRoute,
@@ -21,6 +22,7 @@ import type {
   SystemStatus,
 } from "../../types";
 import type {
+  McpConnectorForm,
   ModelForm,
   RoleModelForm,
   RunAction,
@@ -67,6 +69,45 @@ function parseFallbackRoutes(value: string): ModelProviderRoute[] {
 }
 
 
+function buildMcpConnectorUpdateRequest(form: McpConnectorForm) {
+  const command = form.commandJson.trim() ? JSON.parse(form.commandJson) : [];
+  if (!Array.isArray(command)) {
+    throw new Error("MCP command must be a JSON array.");
+  }
+  const transport = form.transport === "http" ? "http" : "stdio";
+  const approval = ["pending", "approved", "rejected"].includes(form.approvalStatus)
+    ? form.approvalStatus
+    : "pending";
+  return {
+    enabled: form.enabled,
+    transport,
+    command: transport === "stdio" ? command.map(String) : [],
+    url: transport === "http" ? blankToNull(form.url) : null,
+    risk_level: form.riskLevel === "high" || form.riskLevel === "medium"
+      ? form.riskLevel
+      : "low",
+    prompt_hint: form.promptHint,
+    notes: form.notes,
+    approval_status: approval,
+    actor_id: "operator",
+    reason: "operator updated external MCP connector from Web console",
+  };
+}
+
+
+const emptyMcpForm: McpConnectorForm = {
+  serverId: "",
+  enabled: false,
+  transport: "stdio",
+  commandJson: "[]",
+  url: "",
+  riskLevel: "low",
+  promptHint: "",
+  notes: "",
+  approvalStatus: "pending",
+};
+
+
 export function useSettingsController({
   runAction,
   onOpenWorkspace,
@@ -77,7 +118,6 @@ export function useSettingsController({
   const { L, t, locale } = useI18n();
   const queryClient = useQueryClient();
   const global = netsecQueryKeys.global;
-  const mcp = useMcpConnectorController();
   const [apiBase, setApiBaseState] = useState(() => getApiBase());
   const [apiBaseDraft, setApiBaseDraft] = useState(() => getApiBase());
   const [modelProvider, setModelProvider] = useState<ModelProviderStatus | null>(null);
@@ -86,6 +126,10 @@ export function useSettingsController({
   const [modelProviderCapabilities, setModelProviderCapabilities] = useState<ModelProviderCapabilityCatalog | null>(null);
   const [modelProviderCheck, setModelProviderCheck] = useState<ModelProviderCheckResponse | null>(null);
   const [selectedModelRole, setSelectedModelRole] = useState("main_agent");
+  const [mcpConnectorConfig, setMcpConnectorConfig] = useState<MCPConnectorConfigResponse | null>(null);
+  const [selectedMcpConnectorId, setSelectedMcpConnectorId] = useState("");
+  const [selectedMcpToolName, setSelectedMcpToolName] = useState("");
+  const [mcpProbeResult, setMcpProbeResult] = useState<MCPConnectorProbeResponse | null>(null);
   const [knowledgeCatalog, setKnowledgeCatalog] = useState<KnowledgeCatalogEntry[]>([]);
   const [knowledgeIndexRuns, setKnowledgeIndexRuns] = useState<KnowledgeIndexRunRecord[]>([]);
   const [modelForm, setModelForm] = useState<ModelForm>({
@@ -118,6 +162,7 @@ export function useSettingsController({
     fallbackChainJson: "[]",
     notes: "",
   });
+  const [mcpConnectorForm, setMcpConnectorForm] = useState<McpConnectorForm>(emptyMcpForm);
 
   const healthQuery = useQuery({
     queryKey: global.health,
@@ -140,6 +185,11 @@ export function useSettingsController({
   const v3RolesQuery = useQuery({
     queryKey: global.runtimeV3ModelRoles,
     queryFn: () => api.runtimeV3ModelRoles() as Promise<RuntimeV3ModelRoleCatalogResponse>,
+  });
+  const mcpConnectorsQuery = useQuery({
+    queryKey: global.mcpConnectors,
+    queryFn: () => api.mcpConnectors() as Promise<MCPConnectorConfigResponse>,
+    refetchInterval: 60_000,
   });
   const knowledgeCatalogQuery = useQuery({
     queryKey: global.knowledgeCatalog,
@@ -166,6 +216,9 @@ export function useSettingsController({
   useEffect(() => {
     if (capabilitiesQuery.data) setModelProviderCapabilities(capabilitiesQuery.data);
   }, [capabilitiesQuery.data]);
+  useEffect(() => {
+    if (mcpConnectorsQuery.data) setMcpConnectorConfig(mcpConnectorsQuery.data);
+  }, [mcpConnectorsQuery.data]);
   useEffect(() => {
     if (knowledgeCatalogQuery.data?.entries) {
       setKnowledgeCatalog(knowledgeCatalogQuery.data.entries);
@@ -216,6 +269,34 @@ export function useSettingsController({
       notes: selectedRoleProfile.notes || "",
     });
   }, [selectedRoleProfile]);
+  const mcpConnectors = mcpConnectorConfig?.connectors || [];
+  const mcpToolSchemas = mcpConnectorConfig?.tool_schemas || [];
+  useEffect(() => {
+    if (!mcpConnectors.length) {
+      setSelectedMcpConnectorId("");
+      return;
+    }
+    setSelectedMcpConnectorId((current) =>
+      current && mcpConnectors.some((connector) => connector.server_id === current)
+        ? current
+        : mcpConnectors[0].server_id,
+    );
+  }, [mcpConnectors]);
+  const selectedMcpConnector = mcpConnectors.find((connector) => connector.server_id === selectedMcpConnectorId) || null;
+  useEffect(() => {
+    if (!selectedMcpConnector) return;
+    setMcpConnectorForm({
+      serverId: selectedMcpConnector.server_id,
+      enabled: selectedMcpConnector.enabled,
+      transport: selectedMcpConnector.transport,
+      commandJson: JSON.stringify(selectedMcpConnector.command || [], null, 2),
+      url: selectedMcpConnector.url || "",
+      riskLevel: selectedMcpConnector.risk_level,
+      promptHint: selectedMcpConnector.prompt_hint || "",
+      notes: selectedMcpConnector.notes || "",
+      approvalStatus: selectedMcpConnector.approval_status,
+    });
+  }, [selectedMcpConnector]);
 
   const refreshGlobal = async () => {
     await queryClient.invalidateQueries({ queryKey: global.root });
@@ -289,6 +370,45 @@ export function useSettingsController({
     await queryClient.invalidateQueries({ queryKey: global.modelCapabilities });
   };
 
+  const saveMcpConnector = async (formPatch: Partial<McpConnectorForm> = {}) => {
+    const nextForm = { ...mcpConnectorForm, ...formPatch };
+    const serverId = nextForm.serverId.trim();
+    if (!serverId) throw new Error("MCP connector id is required.");
+    const payload = (await api.updateMcpConnector(
+      serverId,
+      buildMcpConnectorUpdateRequest(nextForm),
+    )) as { connector?: { server_id?: string } };
+    setSelectedMcpConnectorId(payload.connector?.server_id || serverId);
+    await queryClient.invalidateQueries({ queryKey: global.mcpConnectors });
+    await queryClient.invalidateQueries({ queryKey: global.toolInventory });
+  };
+
+  const deleteMcpConnector = async () => {
+    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
+    if (!serverId) throw new Error("Select an MCP connector first.");
+    await api.deleteMcpConnector(serverId);
+    setSelectedMcpConnectorId("");
+    await queryClient.invalidateQueries({ queryKey: global.mcpConnectors });
+    await queryClient.invalidateQueries({ queryKey: global.toolInventory });
+  };
+
+  const probeMcpConnector = async () => {
+    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
+    if (!serverId) throw new Error("Save or select an MCP connector first.");
+    const payload = (await api.probeMcpConnector(serverId, {
+      actor_id: "operator",
+      timeout_seconds: 10,
+      discover_tools: true,
+      persist_discovered_tools: true,
+      protocol_version: "2025-11-25",
+      reason: "operator probed external MCP server and refreshed its tool catalog",
+    })) as MCPConnectorProbeResponse;
+    setMcpProbeResult(payload);
+    if (payload.connector_config) setMcpConnectorConfig(payload.connector_config);
+    await queryClient.invalidateQueries({ queryKey: global.mcpConnectors });
+    await queryClient.invalidateQueries({ queryKey: global.toolInventory });
+  };
+
   const reindexKnowledge = async () => {
     await api.scheduleReindexKnowledge({
       actor_id: "operator",
@@ -320,16 +440,16 @@ export function useSettingsController({
     selectedRoleProfile,
     roleModelForm,
     setRoleModelForm,
-    mcpConnectorConfig: mcp.mcpConnectorConfig,
-    mcpConnectors: mcp.mcpConnectors,
-    selectedMcpConnectorId: mcp.selectedMcpConnectorId,
-    setSelectedMcpConnectorId: mcp.setSelectedMcpConnectorId,
-    mcpConnectorForm: mcp.mcpConnectorForm,
-    setMcpConnectorForm: mcp.setMcpConnectorForm,
-    mcpProbeResult: mcp.mcpProbeResult,
-    mcpToolSchemas: mcp.mcpToolSchemas,
-    selectedMcpToolName: mcp.selectedMcpToolName,
-    setSelectedMcpToolName: mcp.setSelectedMcpToolName,
+    mcpConnectorConfig,
+    mcpConnectors,
+    selectedMcpConnectorId,
+    setSelectedMcpConnectorId,
+    mcpConnectorForm,
+    setMcpConnectorForm,
+    mcpProbeResult,
+    mcpToolSchemas,
+    selectedMcpToolName,
+    setSelectedMcpToolName,
     knowledgeCatalog,
     knowledgeHits: [],
     knowledgeIndexRuns,
@@ -338,9 +458,9 @@ export function useSettingsController({
     saveModelProvider,
     checkModelProvider,
     saveRoleModelProfile,
-    saveMcpConnector: mcp.saveMcpConnector,
-    probeMcpConnector: mcp.probeMcpConnector,
-    deleteMcpConnector: mcp.deleteMcpConnector,
+    saveMcpConnector,
+    probeMcpConnector,
+    deleteMcpConnector,
     reindexKnowledge,
     onOpenWorkspace,
   };

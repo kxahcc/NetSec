@@ -7,7 +7,6 @@ import {
   AgentChatPage,
   AssetsPage,
   KnowledgePage,
-  McpCatalogPage,
   ProfessionalModePage,
   ProjectManagementPage,
   ProjectTasksPage,
@@ -117,7 +116,6 @@ export default function App() {
               analytics: <RuntimeV3AnalyticsPage {...sharedProps} />,
               reports: <ReportsPage {...sharedProps} />,
               knowledge: <KnowledgePage />,
-              mcp: <McpCatalogPage />,
               skills: <SkillsPage />,
               settings: <SettingsPage />,
             }}

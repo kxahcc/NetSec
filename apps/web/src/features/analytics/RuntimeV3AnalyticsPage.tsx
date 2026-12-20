@@ -14,7 +14,7 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../../api";
 import { WorkspaceOverview } from "../../components/product-workspace";
@@ -24,20 +24,16 @@ import {
   runtimeV3ObservationKindLabel,
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
-  runtimeV3RoleLabel,
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
   runtimeV3TaskTypeLabel,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
-import { rememberSelectedRun } from "../../product/handoff";
+import type { WorkspaceId } from "../../product/workspaces";
 import { formatCount } from "../../product/number-format";
-import { productApi } from "../../product/product-api";
-import { productQueryKeys } from "../../product/product-query-keys";
 import { usePaging } from "../../product/table-paging";
 import { formatTimestamp } from "../../product/time-format";
 import { useProductProjects } from "../../product/use-product-projects";
-import type { WorkspaceId } from "../../product/workspaces";
 import type {
   RuntimeV3Artifact,
   RuntimeV3Evidence,
@@ -46,7 +42,6 @@ import type {
   RuntimeV3RunSummary,
   RuntimeV3RunViewModel,
 } from "../../types";
-import type { RunAgentTree } from "../../types/product-v3";
 
 const { Paragraph, Text } = Typography;
 
@@ -64,16 +59,6 @@ type BreakdownRow = {
   count: number;
   percent: number;
 };
-
-type HarnessAnomaly = {
-  key: string;
-  tone: "warning" | "danger" | "info";
-  label: string;
-};
-
-function hasMeasuredCache(run: RuntimeV3RunSummary): boolean {
-  return Number(run.model_calls || 0) > 0 && Number(run.prompt_tokens || 0) > 0;
-}
 
 function cachePercent(run: RuntimeV3RunSummary): number {
   return runtimeV3CachePercent(
@@ -172,13 +157,6 @@ export function RuntimeV3AnalyticsPage({
     refetchIntervalInBackground: true,
   });
   const view = viewQuery.data || null;
-  const harness = view?.harness_metrics || null;
-  const agentTreeQuery = useQuery({
-    queryKey: productQueryKeys.agentTree(selectedRunId),
-    queryFn: () => productApi.getRunAgentTree(selectedRunId) as Promise<RunAgentTree>,
-    enabled: Boolean(selectedRunId),
-    retry: false,
-  });
 
   const totalPrompt = runs.reduce((sum, run) => sum + Number(run.prompt_tokens || 0), 0);
   const totalCached = runs.reduce((sum, run) => sum + Number(run.cached_prompt_tokens || 0), 0);
@@ -193,87 +171,7 @@ export function RuntimeV3AnalyticsPage({
   const duplicateActions = runs.reduce((sum, run) => sum + Number(run.duplicate_action_count || 0), 0);
   const activeRuns = runs.filter((run) => ["planned", "running", "paused"].includes(run.status)).length;
   const finalReports = runs.filter((run) => run.report_status === "final").length;
-  const aggregateCacheMeasured = totalModelCalls > 0 && totalPrompt > 0;
-  const aggregateCache = aggregateCacheMeasured ? runtimeV3CachePercent(totalPrompt, totalCached, 0) : null;
-
-  const anomalies = useMemo<HarnessAnomaly[]>(() => {
-    if (!selectedSummary) return [];
-    const rows: HarnessAnomaly[] = [];
-    const contractFailuresForRun = Number(selectedSummary.contract_failure_count || 0);
-    if (contractFailuresForRun > 0) {
-      rows.push({
-        key: "contract",
-        tone: "danger",
-        label: L("r4.analytics.anomalyContract", { count: contractFailuresForRun }),
-      });
-    }
-    const duplicatesForRun = Number(selectedSummary.duplicate_action_count || 0);
-    if (duplicatesForRun > 0) {
-      rows.push({
-        key: "duplicate",
-        tone: "warning",
-        label: L("r4.analytics.anomalyDuplicate", { count: duplicatesForRun }),
-      });
-    }
-    const modelCalls = Number(selectedSummary.model_calls || 0);
-    const evidenceCount = Number(selectedSummary.evidence_count || 0);
-    if (modelCalls >= 3 && evidenceCount === 0) {
-      rows.push({
-        key: "low-yield",
-        tone: "info",
-        label: L("r4.analytics.anomalyLowYield", { calls: modelCalls }),
-      });
-    }
-    if (harness) {
-      if (harness.status === "failed") {
-        rows.push({ key: "gate-failed", tone: "danger", label: L("r4.analytics.anomalyGateFailed") });
-      } else if (harness.status === "incomplete") {
-        rows.push({ key: "gate-incomplete", tone: "warning", label: L("r4.analytics.anomalyGateIncomplete") });
-      }
-      if (harness.cache.measured_samples > 0 && harness.cache.overall_cache_hit_rate !== null) {
-        const rate = Math.round(Number(harness.cache.overall_cache_hit_rate) * 100);
-        if (rate < 90) {
-          rows.push({
-            key: "cache-low",
-            tone: "warning",
-            label: L("r4.analytics.anomalyLowCache", { rate }),
-          });
-        }
-      }
-      if (harness.cache.missing_telemetry_samples > 0) {
-        rows.push({
-          key: "cache-missing",
-          tone: "info",
-          label: L("r4.analytics.cacheMissing", { count: harness.cache.missing_telemetry_samples }),
-        });
-      }
-      if (harness.context.stable_prefix_changes > 0) {
-        rows.push({
-          key: "prefix",
-          tone: "warning",
-          label: L("r4.analytics.anomalyPrefix", { count: harness.context.stable_prefix_changes }),
-        });
-      }
-      if (harness.delegation.failed > 0 || harness.delegation.blocked > 0) {
-        rows.push({
-          key: "delegation",
-          tone: "warning",
-          label: L("r4.analytics.anomalyDelegation", {
-            failed: harness.delegation.failed,
-            blocked: harness.delegation.blocked,
-          }),
-        });
-      }
-      if (harness.memory.scope_violation_count > 0) {
-        rows.push({
-          key: "memory",
-          tone: "danger",
-          label: L("r4.analytics.anomalyMemory", { count: harness.memory.scope_violation_count }),
-        });
-      }
-    }
-    return rows;
-  }, [L, harness, selectedSummary]);
+  const aggregateCache = runtimeV3CachePercent(totalPrompt, totalCached, 0);
 
   const evidenceMix = useMemo<BreakdownRow[]>(
     () => breakdownRows(
@@ -347,11 +245,7 @@ export function RuntimeV3AnalyticsPage({
       title: L("analytics.column.cache"),
       key: "cache",
       width: 70,
-      render: (_, run) => (
-        hasMeasuredCache(run)
-          ? `${cachePercent(run)}%`
-          : L("r4.analytics.notMeasured")
-      ),
+      render: (_, run) => `${cachePercent(run)}%`,
     },
     {
       title: L("analytics.column.cost"),
@@ -419,10 +313,7 @@ export function RuntimeV3AnalyticsPage({
           <AnalyticsKpi label={L("analytics.metricTurns")} value={formatCount(totalTurns)} />
           <AnalyticsKpi label={L("analytics.metricModelCalls")} value={formatCount(totalModelCalls)} />
           <AnalyticsKpi label={L("analytics.metricTokens")} value={formatCount(totalTokens)} />
-          <AnalyticsKpi
-            label={L("analytics.metricCache")}
-            value={aggregateCache === null ? L("r4.analytics.notMeasured") : `${aggregateCache}%`}
-          />
+          <AnalyticsKpi label={L("analytics.metricCache")} value={`${aggregateCache}%`} />
           <AnalyticsKpi label={L("analytics.metricCost")} value={formatRuntimeV3Cost(totalCost)} />
           <AnalyticsKpi label={L("analytics.metricObservations")} value={formatCount(totalObservations)} />
           <AnalyticsKpi
@@ -583,26 +474,6 @@ export function RuntimeV3AnalyticsPage({
           )}
         </aside>
       </div>
-
-      <HarnessAnalyticsSection
-        L={L}
-        selectedRunId={selectedRunId}
-        summary={selectedSummary}
-        view={view}
-        viewLoading={viewQuery.isLoading}
-        viewFailed={Boolean(
-          selectedRunId && (viewQuery.isError || (!viewQuery.isLoading && !view)),
-        )}
-        anomalies={anomalies}
-        agentTree={agentTreeQuery.data || null}
-        agentTreeLoading={agentTreeQuery.isLoading}
-        agentTreeError={agentTreeQuery.isError}
-        onOpenRunTasks={() => {
-          if (!selectedRunId) return;
-          rememberSelectedRun(selectedRunId);
-          onOpenWorkspace?.("project_tasks");
-        }}
-      />
     </div>
   );
 }
@@ -679,274 +550,6 @@ function FindingPreview({
         </div>
       ) : (
         <Text type="secondary">{L("analytics.noFindings")}</Text>
-      )}
-    </section>
-  );
-}
-
-function HarnessCard({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <article className="r4-harness-card">
-      <Text strong>{title}</Text>
-      <div className="r4-harness-card-body">{children}</div>
-    </article>
-  );
-}
-
-function HarnessAnalyticsSection({
-  L,
-  selectedRunId,
-  summary,
-  view,
-  viewLoading,
-  viewFailed,
-  anomalies,
-  agentTree,
-  agentTreeLoading,
-  agentTreeError,
-  onOpenRunTasks,
-}: {
-  L: (key: string, params?: Record<string, string | number | boolean>) => string;
-  selectedRunId: string;
-  summary: RuntimeV3RunSummary | null;
-  view: RuntimeV3RunViewModel | null;
-  viewLoading: boolean;
-  viewFailed: boolean;
-  anomalies: HarnessAnomaly[];
-  agentTree: RunAgentTree | null;
-  agentTreeLoading: boolean;
-  agentTreeError: boolean;
-  onOpenRunTasks: () => void;
-}) {
-  if (!selectedRunId || !summary) {
-    return (
-      <section className="panel span-12 r4-analytics-harness">
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={L("analytics.detailEmptyHint")}
-        />
-      </section>
-    );
-  }
-  const harness = view?.harness_metrics || null;
-  const nodeById = new Map((agentTree?.nodes || []).map((node) => [node.agent_instance_id, node]));
-  const depthFor = (node: RunAgentTree["nodes"][number]): number => {
-    let depth = 0;
-    let parentId = node.parent_agent_instance_id;
-    while (parentId && nodeById.has(parentId) && depth < 6) {
-      depth += 1;
-      parentId = nodeById.get(parentId)?.parent_agent_instance_id || "";
-    }
-    return depth;
-  };
-  const cacheRate = harness?.cache.overall_cache_hit_rate;
-  const steadyCacheRate = harness?.cache.steady_state_cache_hit_rate;
-  const cacheMeasured = Boolean(harness && harness.cache.measured_samples > 0);
-
-  return (
-    <section className="panel span-12 r4-analytics-harness">
-      <div className="runtime-v3-section-head-row">
-        <div>
-          <p className="eyebrow">{L("r4.analytics.harnessTitle")}</p>
-          <h2>{L("r4.analytics.harnessTitle")}</h2>
-        </div>
-        <Text type="secondary">{L("r4.analytics.harnessHint")}</Text>
-      </div>
-      {viewLoading ? (
-        <Skeleton active paragraph={{ rows: 6 }} />
-      ) : viewFailed || !view ? (
-        <Alert type="warning" showIcon message={L("analytics.detailFailed")} description={L("analytics.detailFailedHint")} />
-      ) : (
-        <>
-          <div className="r4-harness-status">
-            <Space wrap size={[8, 8]}>
-              <Text strong>{L("r4.analytics.harnessStatus")}</Text>
-              {harness ? (
-                <Tag color={harness.status === "passed" ? "success" : harness.status === "failed" ? "error" : "warning"}>
-                  {harness.status === "passed"
-                    ? L("r4.analytics.gatePassed")
-                    : harness.status === "failed"
-                      ? L("r4.analytics.gateFailed")
-                      : L("r4.analytics.gateIncomplete")}
-                </Tag>
-              ) : (
-                <Tag>{L("r4.analytics.notMeasured")}</Tag>
-              )}
-              <Text type="secondary">
-                {L("r4.analytics.terminalReason", {
-                  reason: summary.terminal_reason || L("r4.analytics.notAvailable"),
-                })}
-              </Text>
-            </Space>
-          </div>
-          {harness ? (
-            <div className="r4-harness-grid">
-              <HarnessCard title={L("r4.analytics.cacheTitle")}>
-                {cacheMeasured && cacheRate !== null ? (
-                  <Text>{L("r4.analytics.cacheMeasured", { rate: Math.round(Number(cacheRate) * 100) })}</Text>
-                ) : (
-                  <Text type="secondary">{L("r4.analytics.cacheUnmeasured")}</Text>
-                )}
-                {steadyCacheRate !== null ? (
-                  <Text type="secondary">
-                    {L("r4.analytics.steadyCache", { rate: Math.round(Number(steadyCacheRate) * 100) })}
-                  </Text>
-                ) : null}
-                {harness.cache.missing_telemetry_samples > 0 ? (
-                  <Text type="secondary">
-                    {L("r4.analytics.cacheMissing", { count: harness.cache.missing_telemetry_samples })}
-                  </Text>
-                ) : null}
-              </HarnessCard>
-              <HarnessCard title={L("r4.analytics.contextTitle")}>
-                <Text>
-                  {L("r4.analytics.contextSummary", {
-                    compactions: harness.context.compaction_count,
-                    prefixChanges: harness.context.stable_prefix_changes,
-                    generation: harness.context.max_context_generation,
-                  })}
-                </Text>
-                <Text type="secondary">
-                  {L("r4.analytics.contextTokens", {
-                    max: harness.context.max_prompt_tokens === null
-                      ? L("r4.analytics.notAvailable")
-                      : formatCount(harness.context.max_prompt_tokens),
-                    mean: harness.context.mean_prompt_tokens === null
-                      ? L("r4.analytics.notAvailable")
-                      : formatCount(harness.context.mean_prompt_tokens),
-                  })}
-                </Text>
-              </HarnessCard>
-              <HarnessCard title={L("r4.analytics.delegationTitle")}>
-                <Text>
-                  {L("r4.analytics.delegationSummary", {
-                    requests: harness.delegation.requests,
-                    completed: harness.delegation.completed,
-                    partial: harness.delegation.partial,
-                    blocked: harness.delegation.blocked,
-                    failed: harness.delegation.failed,
-                  })}
-                </Text>
-                <Text type="secondary">
-                  {L("r4.analytics.delegationRoles", {
-                    roles: harness.delegation.distinct_role_count,
-                    depth: harness.delegation.max_depth,
-                  })}
-                </Text>
-              </HarnessCard>
-              <HarnessCard title={L("r4.analytics.memoryTitle")}>
-                <Text>{L("r4.analytics.memorySummary", { violations: harness.memory.scope_violation_count })}</Text>
-                <Text type="secondary">
-                  {L("r4.analytics.memoryRecords", {
-                    project: harness.memory.project_record_samples,
-                    session: harness.memory.work_session_record_samples,
-                    agent: harness.memory.agent_instance_record_samples,
-                  })}
-                </Text>
-              </HarnessCard>
-              <HarnessCard title={L("r4.analytics.recoveryTitle")}>
-                <Text>
-                  {L("r4.analytics.recoverySummary", {
-                    resume: harness.recovery.resume_count,
-                    tool: harness.recovery.tool_recovery_count,
-                    delegation: harness.recovery.delegation_recovery_count,
-                    evaluator: harness.recovery.evaluator_recovery_count,
-                  })}
-                </Text>
-              </HarnessCard>
-            </div>
-          ) : (
-            <Alert type="info" showIcon message={L("r4.analytics.notMeasured")} description={L("r4.analytics.harnessHint")} />
-          )}
-
-          <section className="r4-anomaly-panel">
-            <Text strong>{L("r4.analytics.anomaliesTitle")}</Text>
-            {anomalies.length ? (
-              <div className="r4-anomaly-grid">
-                {anomalies.map((anomaly) => (
-                  <article className={`r4-anomaly-card ${anomaly.tone}`} key={anomaly.key}>
-                    <span className="r4-anomaly-dot" />
-                    <Text>{anomaly.label}</Text>
-                  </article>
-                ))}
-              </div>
-            ) : (
-              <Text type="secondary">{L("r4.analytics.noAnomalies")}</Text>
-            )}
-          </section>
-
-          <div className="r4-agent-evidence-grid">
-            <section className="r4-agent-tree-panel">
-              <div className="r4-panel-head-row">
-                <div>
-                  <Text strong>{L("r4.analytics.agentTreeTitle")}</Text>
-                  <Text type="secondary" className="r4-section-note">{L("r4.analytics.agentTreeHint")}</Text>
-                </div>
-                <Button size="small" onClick={onOpenRunTasks}>{L("r4.analytics.openAgentTree")}</Button>
-              </div>
-              {agentTreeLoading ? (
-                <Skeleton active paragraph={{ rows: 3 }} />
-              ) : agentTreeError ? (
-                <Alert type="warning" showIcon message={L("analytics.detailFailed")} />
-              ) : agentTree?.nodes?.length ? (
-                <div className="r4-agent-node-list">
-                  {agentTree.nodes.map((node) => (
-                    <article
-                      className="r4-agent-node"
-                      key={node.agent_instance_id}
-                      style={{ marginLeft: `${Math.min(depthFor(node), 5) * 14}px` }}
-                    >
-                      <Space wrap size={[4, 4]}>
-                        <Tag color={runtimeV3StatusTone(node.status)}>
-                          {runtimeV3StatusLabel(L, node.status)}
-                        </Tag>
-                        <Tag>{runtimeV3RoleLabel(L, node.role)}</Tag>
-                        <Tag>{node.preset_id}</Tag>
-                        <Text type="secondary">
-                          {L("r4.analytics.agentEvidenceCount", { count: node.evidence_count })}
-                        </Text>
-                      </Space>
-                      <Text strong ellipsis={{ tooltip: node.objective }}>
-                        {node.objective || node.task_id || node.agent_instance_id}
-                      </Text>
-                      {node.result_summary ? (
-                        <Paragraph ellipsis={{ rows: 2 }}>{node.result_summary}</Paragraph>
-                      ) : null}
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                <Text type="secondary">{L("r4.analytics.agentTreeEmpty")}</Text>
-              )}
-            </section>
-
-            <section className="r4-evidence-panel">
-              <Text strong>{L("r4.analytics.evidenceDrilldown")}</Text>
-              {view.evidence.length ? (
-                <div className="r4-evidence-list">
-                  {view.evidence.slice(0, 5).map((item) => (
-                    <article className="r4-evidence-row" key={item.evidence_id}>
-                      <Space wrap size={[4, 4]}>
-                        <Tag>{runtimeV3ObservationKindLabel(L, item.kind)}</Tag>
-                        <Text code className="r4-breakable">{item.target || L("r4.common.notAvailable")}</Text>
-                        <Text type="secondary">{formatTimestamp(item.observed_at)}</Text>
-                      </Space>
-                      {item.summary ? <Paragraph ellipsis={{ rows: 2 }}>{item.summary}</Paragraph> : null}
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                <Text type="secondary">{L("r4.analytics.noEvidenceDrilldown")}</Text>
-              )}
-            </section>
-          </div>
-        </>
       )}
     </section>
   );

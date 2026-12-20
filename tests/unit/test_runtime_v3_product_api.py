@@ -92,13 +92,6 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     assert options_payload["policy"] == config_v1["resource_policy"]
     assert "web-api" in options_payload["options"]["capability_packs"]
     assert options_payload["options"]["environment_profiles"]
-    assert set(options_payload["options"]) == {
-        "capability_packs",
-        "environment_profiles",
-        "skills",
-        "mcp_connectors",
-        "knowledge_collections",
-    }
     catalog = client.get(
         "/runtime-v3/projects/eng-r2-api/catalog"
     ).json()

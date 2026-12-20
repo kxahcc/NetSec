@@ -538,48 +538,6 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               </Button>
             ) : null}
           </div>
-          <Descriptions
-            size="small"
-            bordered
-            column={{ xs: 1, sm: 2, lg: 3 }}
-            items={[
-              {
-                key: "reportId",
-                label: L("r4.reports.reportId"),
-                children: view.report.report_id || L("runtimeV3.run.notAvailable"),
-              },
-              {
-                key: "generatedAt",
-                label: L("r4.reports.generatedAt"),
-                children: view.report.generated_at
-                  ? formatTimestamp(view.report.generated_at)
-                  : L("runtimeV3.run.notAvailable"),
-              },
-              {
-                key: "sourceRevision",
-                label: L("r4.reports.sourceRevision"),
-                children: String(view.report.source_revision ?? 0),
-              },
-              {
-                key: "sourceHash",
-                label: L("r4.reports.reportSourceHash"),
-                children: (
-                  <Text code className="runtime-v3-hash">
-                    {view.report.source_sha256 || L("runtimeV3.run.notAvailable")}
-                  </Text>
-                ),
-              },
-              {
-                key: "contentHash",
-                label: L("r4.reports.reportContentHash"),
-                children: (
-                  <Text code className="runtime-v3-hash">
-                    {view.report.content_sha256 || L("runtimeV3.run.notAvailable")}
-                  </Text>
-                ),
-              },
-            ]}
-          />
           <div className="runtime-v3-markdown">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>{view.report.markdown}</ReactMarkdown>
           </div>
