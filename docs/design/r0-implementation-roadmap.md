@@ -12,8 +12,9 @@ R4 页面接入已由 `ea7cd8ef4` 回退。R4 主体任务仍保留原编号 V4.
 已确认）。V4.1 开工前的
 [`模块小设计卡`](v4.1-assessment-plan-and-surface-foundation-design.md) 与
 [`Perspective Capability Readiness 审计`](../audit/v4-perspective-capability-readiness.md)
-已完成；V4.1 已按 `docs/audit/v4.1-implementation-audit-2026-12-15.md` 收口 `VERIFIED`，
-V4.2–V4.7 仍为 PARTIAL，基线缺口见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。
+已完成；V4.1 已按 `docs/audit/v4.1-implementation-audit-2026-12-15.md`、V4.2 已按
+`docs/audit/v4.2-implementation-audit-2026-12-20.md` 收口 `VERIFIED`，V4.3–V4.7 仍为
+PARTIAL，基线缺口见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -324,8 +325,9 @@ R4 的能力域、页面与操作逻辑、项目级 read model/API/producer、�
 [`V4.1 模块小设计卡`](v4.1-assessment-plan-and-surface-foundation-design.md) 与
 [`Perspective Capability Readiness 审计`](../audit/v4-perspective-capability-readiness.md)，
 不得以“先看看页面”为由提前接入未就绪视角。当前状态：**设计门已确认；V4.1 已完成实现，
-完整浏览器矩阵与 clean release gate `bfad2b00e` 通过，收口为 VERIFIED；V4.2–V4.7
-尚未开始，保持 PARTIAL**。
+完整浏览器矩阵与 clean release gate `bfad2b00e` 通过，收口为 VERIFIED；V4.2 已完成实现、
+Kali 真实 API/浏览器验收与 clean release gate `383894eb5` 通过，收口为 VERIFIED；
+V4.3–V4.7 尚未开始，保持 PARTIAL**。
 V4.0 同时冻结主生态位：Agent 对话与专业模式保持两个主执行入口；AssessmentPlan、预置方案、
 WorkItem、TriggerRule 是项目业务层支撑，不增加第三个执行模式或顶级入口。
 实现原则同步冻结：模型拥有探索、假设、工具与委派选择；平台拥有 scope/权限/证据/coverage/Judge/
@@ -364,7 +366,7 @@ model→API→UI 链路、T0–T4 合同/负例/并发恢复测试、真实浏�
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
 | V4.1 | Assets & Assessment Surface：资产与测绘工作区、typed perspective registry、attack_surface 首个视角；AssessmentPlan/WorkItem/AssessmentTemplate 与项目总览 quick-start（手动/保存计划/建议式触发，不自动运行）；本地单用户多项目/多会话切换、草稿隔离与项目级并发准入基础；累计资产/覆盖/来源/provenance、真实关系图与默认表格 | D2.4/D2.5/U3.1/V4.0 | 规范化结果投影、perspective/plan/template/并发准入合同测试 + 浏览器空/错误/未知/无 producer/多项目与多会话切换/后台继续/一键启动/保存计划状态 | VERIFIED |
-| V4.2 | Run Analytics & Process：真实 KPI/cache/cost/contract failure、异常卡、Timeline/AgentTree/ContextInspector/DecisionPanel、实时与恢复下钻；WorkItem 状态从 Run/Operation 派生、coverage 缺口下一步建议、有界只读触发/排队、后台多会话 Run 的 queued/blocked/lease/lock/幂等与公平配额 | R1/D2.4/U3.5/V4.1 | 真实 metrics/event/plan/并发状态 fixture + 浏览器；无 producer 显示未采集；触发去重/冷却/预算/审计；同目标写锁与跨项目隔离；不伪造思考 | PARTIAL |
+| V4.2 | Run Analytics & Process：真实 KPI/cache/cost/contract failure、异常卡、Timeline/AgentTree/ContextInspector/DecisionPanel、实时与恢复下钻；WorkItem 状态从 Run/Operation 派生、coverage 缺口下一步建议、有界只读触发/排队、后台多会话 Run 的 queued/blocked/lease/lock/幂等与公平配额 | R1/D2.4/U3.5/V4.1 | 真实 metrics/event/plan/并发状态 fixture + 浏览器；无 producer 显示未采集；触发去重/冷却/预算/审计；同目标写锁与跨项目隔离；不伪造思考；clean gate `383894eb5` + Kali 浏览器矩阵 | VERIFIED |
 | V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、canonical ReportBlock 阅读器、ProofChain/EvidenceViewer/ResultPanel、交付/Evaluator、导出/来源 | D2.4 + runtime reports | report block/proof chain 来源测试 + 浏览器阅读/证据下钻/导出 | PARTIAL |
 | V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵；Provider/资源健康和项目启用状态作为 AssessmentPlan/WorkItem 可运行前提 | H1.2/D2.3/U3.4/V4.1 | 健康/schema/版本/使用/project binding/plan prerequisite 测试 + 浏览器 | PARTIAL |
 | V4.5 | System Settings 清理与真实 readback 验收；并发/预算/触发器/通知配额的全局限额与审计；不做多用户/RBAC 设置 | R2/U3.1/V4.2 | 全局设置/健康/凭据脱敏/并发/触发限额消费者测试；无旧 V2 空壳 | PARTIAL |
@@ -378,7 +380,8 @@ R4 退出条件：每个页面元素都能映射到 producer/read model/API/test
 #### R4 基线对账审计（2026-12-20）
 
 该对账是 V4.1 开工前的基线快照：当时 V4.1–V4.7 均为 `PARTIAL`。后续 V4.1 已按
-`docs/audit/v4.1-implementation-audit-2026-12-15.md` 收口为 `VERIFIED`；V4.2–V4.7
+`docs/audit/v4.1-implementation-audit-2026-12-15.md`、V4.2 已按
+`docs/audit/v4.2-implementation-audit-2026-12-20.md` 收口为 `VERIFIED`；V4.3–V4.7
 仍为 PARTIAL。基线证据与缺口编号见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`：
 
 - V4.1/V4.2/V4.3：后端读模型、harness metrics、dossier/report producer 已有测试，缺口在
@@ -406,8 +409,8 @@ R4 退出条件：每个页面元素都能映射到 producer/read model/API/test
   passed / 2 skipped、guard 42、Runtime V3 R1 gate 306、golden/fault 19/19、前端 typecheck 与
   build 通过。Kali 已同步并实测 `/system/status` 与 `/runtime-config` 均为 SQLite connected，
   `/tool-inventory` 为 `117/117`，`/app/` HTTP 200，设置页与报告页真实浏览器烟测通过。
-- R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1 已完成并收口 VERIFIED，V4.2–V4.7
-  仍为 PARTIAL，后续按各自模块小设计卡推进。
+- R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1、V4.2 已完成并收口 VERIFIED，
+  V4.3–V4.7 仍为 PARTIAL，后续按各自模块小设计卡推进。
 
 ### R5 — 跨领域成熟与发布基线
 

@@ -24,8 +24,9 @@ Readiness 审计已补齐。V4.1 已实现并收口为 **VERIFIED**：评估计�
 覆盖无评估重点、有资产无关系、截断、离线/错误、容量阻塞、多会话后台继续、quick-start
 立即启动、过期提议和单 Run 取消隔离。干净提交 `bfad2b00e59871e7ff5ffd4e8bbbbf36493d366d`
 的完整 release gate 通过：unit `1150 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、
-frontend typecheck/build 通过。V4.2–V4.7 尚未开始实现，保持 PARTIAL；真实外部模型 live
-acceptance 仍按 R5 处理，不拿离线回放冒充 live 成功。
+frontend typecheck/build 通过。V4.2 随后已实现并按本台账下节收口为 **VERIFIED**；
+V4.3–V4.7 尚未开始实现，保持 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
+不拿离线回放冒充 live 成功。
 
 ## 阶段路线归属
 
@@ -57,9 +58,32 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | R4.2 | 模型目录设置、角色搜索与思考强度、项目材料面板、Run provenance、双语与布局产品化 | `docs/design/r4.0-model-and-project-input-foundation.md` §4 | **已收口** |
 | V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `docs/design/v4.0-r4-product-capability-experience-design.md`、`docs/design/v4.1-assessment-plan-and-surface-foundation-design.md`、`docs/audit/v4-perspective-capability-readiness.md` | **设计门已确认；V4.1 前置设计/审计已完成** |
 | V4.1 | Assets & Assessment Surface：评估计划/模板/提议、项目总览、资源型准入、攻击面资产/覆盖/关系与多项目多会话基础 | `docs/design/v4.1-assessment-plan-and-surface-foundation-design.md` | **VERIFIED（clean gate `bfad2b00e` + Kali 真实 API/浏览器矩阵）** |
+| V4.2 | Run Analytics & Process：项目累计 Harness/cache/异常卡、逐 Run 详情、有界触发规则/公平队列/审计/目标锁与标准 Run 启动 | `docs/design/v4.2-run-analytics-and-process-design.md` | **VERIFIED（clean gate `383894eb5` + Kali 真实 API/浏览器矩阵）** |
 
-V4.1–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次债务收口声明内；不会用本次
-基础能力验收替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
+V4.1、V4.2 已完成并收口；V4.3–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次
+债务收口声明内，不会用已收口基础能力替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
+
+## V4.2 Run Analytics & Trigger Queue 收口（2026-12-20）
+
+状态：**VERIFIED**。审计见 `docs/audit/v4.2-implementation-audit-2026-12-20.md`。
+
+- 设计提交：`98fb48615`；实现与修复链：`4ebfdabb6` → `4a16fd155` → `b41fa3fda` →
+  `383894eb5`（clean code/test HEAD）。
+- 已完成：项目累计 `ProjectRunAnalyticsView`、measured/missing telemetry 分离、缺失不写 0、
+  累计/稳态缓存切换、真实 Harness/异常卡、逐 Run 详情与过程下钻；TriggerRule CRUD/启停/
+  归档/幂等/审计、手动/定时/事件触发、冷却/每日/总量/Token 预算、`stop_condition` 真实停用、
+  确认阻塞、租约/公平跨项目出队、同目标写锁续租/终态释放、运行中取消保留锁与启动竞态闭合。
+- 产品 schema `/5 -> /6` additive migration；未改 Kernel/Judge/settlement，不新增领域 workflow。
+- 干净提交 `383894eb5bf6cffe6fef4f99d1bca2aca24f04ef` 的完整 release gate 通过：
+  unit `1174 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、前端 typecheck/build
+  与全部 i18n/格式/打包合同通过。
+- Kali：`/home/kali/netsec` 同步至 `383894eb5bf`；生产 `127.0.0.1:8000` 与隔离
+  `127.0.0.1:18001` 健康启动；隔离库真实从 schema `/5` 升级到 `/6`，四张 trigger/queue/lock
+  表存在。真实浏览器覆盖规则创建/编辑打开/启停/入队/取消/归档、定时确认阻塞、确定性
+  `running -> succeeded` 回填、Analytics 累计/稳态切换、缺测“未采集”、异常卡与下钻、
+  中英文、390px 布局，以及单会话持续轮询 console error=0。
+- 不诚实边界：V4.2 不把真实模型解题成功作为验收；浏览器交互中一次由后台调度器启动并被
+  取消的 `deepseek-flash` Run 只作为真实调度/取消链路观察，不作为 R5 live acceptance。
 
 ## V4.0 设计确认与 V4.1 开工前置
 
