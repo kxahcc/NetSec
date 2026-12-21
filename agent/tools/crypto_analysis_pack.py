@@ -3,9 +3,16 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import json
 import math
+import os
 import re
+import signal
 import string
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any
@@ -16,6 +23,8 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.kernel.arguments import CapabilityArgumentError
+from agent.kernel.errors import ToolTimeoutError
+from agent.kernel.execution_limits import remaining_timeout_seconds
 from agent.tools.capability_pack_support import bounded_int, bounded_text, descriptor
 from agent.tools.capability_packs import CapabilityPack
 
@@ -68,6 +77,160 @@ _CAESAR_TABLES = tuple(
     )
     for shift in range(26)
 )
+
+_SOLVER_WORKER = r"""
+import json
+import sys
+from pathlib import Path
+
+repo_root = Path(sys.argv[1]).resolve()
+for candidate in (repo_root / "packages" / "contracts", repo_root):
+    text = str(candidate)
+    if text not in sys.path:
+        sys.path.insert(0, text)
+result_path = Path(sys.argv[2])
+try:
+    request = json.loads(sys.stdin.read() or "{}")
+    from agent.tools import crypto_analysis_pack as solver
+    kind = str(request.get("kind") or "")
+    if kind == "z3":
+        import z3
+        result = solver._solve_with_z3(
+            z3,
+            smtlib=str(request.get("smtlib") or ""),
+            timeout_ms=int(request.get("timeout_ms") or 2000),
+        )
+    elif kind == "sage":
+        import sage.all as sage_all
+        result = solver._factor_with_sage(
+            sage_all,
+            integer_value=request.get("n"),
+            polynomial=request.get("polynomial"),
+            modulus=request.get("modulus"),
+        )
+    else:
+        raise ValueError("unsupported solver kind")
+    payload = {"ok": True, "result": dict(result)}
+except BaseException as exc:
+    payload = {
+        "ok": False,
+        "error_type": type(exc).__name__,
+        "message": str(exc)[:4000],
+    }
+result_path.write_text(
+    json.dumps(payload, ensure_ascii=False, default=str),
+    encoding="utf-8",
+)
+"""
+
+
+def _terminate_solver_process(process: subprocess.Popen[Any]) -> None:
+    if os.name != "nt":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    try:
+        process.kill()
+    except OSError:
+        pass
+
+
+def _run_bounded_python(
+    worker_code: str,
+    request: Mapping[str, Any],
+    *,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    """Run one fixed Python worker in a killable subprocess."""
+
+    budget = float(timeout_seconds)
+    if budget <= 0:
+        raise ToolTimeoutError("solver execution budget is exhausted")
+    repo_root = Path(__file__).resolve().parents[2]
+    descriptor, result_path = tempfile.mkstemp(
+        prefix="netsec-solver-",
+        suffix=".json",
+    )
+    os.close(descriptor)
+    process: subprocess.Popen[Any] | None = None
+    try:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                worker_code,
+                str(repo_root),
+                result_path,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            cwd=str(repo_root),
+            start_new_session=os.name != "nt",
+        )
+        try:
+            _stdout, stderr = process.communicate(
+                input=json.dumps(dict(request)).encode("utf-8"),
+                timeout=budget,
+            )
+        except subprocess.TimeoutExpired as exc:
+            _terminate_solver_process(process)
+            try:
+                process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            raise ToolTimeoutError(
+                f"solver worker exceeded hard timeout {budget:.3f}s and was terminated"
+            ) from exc
+        try:
+            payload = json.loads(Path(result_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            detail = (
+                stderr.decode("utf-8", errors="replace").strip()[-1200:]
+                if stderr
+                else ""
+            )
+            raise RuntimeError(
+                "solver worker produced no valid result"
+                + (f": {detail}" if detail else "")
+            ) from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError("solver worker returned a non-object result")
+        if payload.get("ok") is not True:
+            error_type = str(payload.get("error_type") or "RuntimeError")
+            message = str(payload.get("message") or "solver worker failed")
+            if error_type in {"ImportError", "ModuleNotFoundError"}:
+                raise RuntimeError(message)
+            raise RuntimeError(f"solver worker failed: {error_type}: {message}")
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            raise RuntimeError("solver worker returned an invalid result payload")
+        return result
+    finally:
+        if process is not None and process.poll() is None:
+            _terminate_solver_process(process)
+            try:
+                process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        try:
+            os.unlink(result_path)
+        except FileNotFoundError:
+            pass
+
+
+def _run_isolated_solver(
+    request: Mapping[str, Any],
+    *,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    return _run_bounded_python(
+        _SOLVER_WORKER,
+        request,
+        timeout_seconds=timeout_seconds,
+    )
 
 
 def _printable_ratio(data: bytes) -> float:
@@ -570,12 +733,22 @@ def build_crypto_analysis_packs() -> tuple[CapabilityPack, ...]:
             minimum=100,
             maximum=10_000,
         )
-        try:
-            import z3
-        except ImportError as exc:
-            raise RuntimeError("z3 Python module is unavailable") from exc
-        solved = dict(_solve_with_z3(z3, smtlib=smtlib, timeout_ms=timeout_ms))
+        hard_timeout_seconds = min(
+            timeout_ms / 1000.0 + 1.0,
+            remaining_timeout_seconds(),
+        )
+        solved = dict(
+            _run_isolated_solver(
+                {
+                    "kind": "z3",
+                    "smtlib": smtlib,
+                    "timeout_ms": timeout_ms,
+                },
+                timeout_seconds=hard_timeout_seconds,
+            )
+        )
         solved["timeout_ms"] = timeout_ms
+        solved["hard_timeout_seconds"] = round(hard_timeout_seconds, 3)
         return {
             "kind": "crypto_z3_result",
             "status": solved.pop("status"),
@@ -626,18 +799,30 @@ def build_crypto_analysis_packs() -> tuple[CapabilityPack, ...]:
                         "modulus must be an integer between 2 and 2^64-1"
                     )
                 modulus = raw_modulus
-        try:
-            import sage.all as sage_all
-        except ImportError as exc:
-            raise RuntimeError("SageMath Python module is unavailable") from exc
+        timeout_seconds = bounded_int(
+            arguments,
+            "timeout_seconds",
+            default=30,
+            minimum=1,
+            maximum=120,
+        )
+        hard_timeout_seconds = min(
+            float(timeout_seconds) + 1.0,
+            remaining_timeout_seconds(),
+        )
         result = dict(
-            _factor_with_sage(
-                sage_all,
-                integer_value=integer_value,
-                polynomial=polynomial,
-                modulus=modulus,
+            _run_isolated_solver(
+                {
+                    "kind": "sage",
+                    "n": integer_value,
+                    "polynomial": polynomial,
+                    "modulus": modulus,
+                },
+                timeout_seconds=hard_timeout_seconds,
             )
         )
+        result["timeout_seconds"] = timeout_seconds
+        result["hard_timeout_seconds"] = round(hard_timeout_seconds, 3)
         result["truncated"] = bool(result.get("truncated")) or len(result["factors"]) > 512
         result["factors"] = result["factors"][:512]
         return {
@@ -740,6 +925,12 @@ def build_crypto_analysis_packs() -> tuple[CapabilityPack, ...]:
                             "n": {"type": "integer", "required": False},
                             "polynomial": {"type": "array", "required": False},
                             "modulus": {"type": "integer", "required": False},
+                            "timeout_seconds": {
+                                "type": "integer",
+                                "required": False,
+                                "minimum": 1,
+                                "maximum": 120,
+                            },
                         },
                     ),
                 ),

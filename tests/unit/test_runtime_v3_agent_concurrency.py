@@ -382,17 +382,20 @@ def test_same_target_mutations_are_serialized_across_agent_instances(
     entered = threading.Event()
     release = threading.Event()
     calls: list[str] = []
+    state = ["baseline"]
 
     def handler(arguments, task, provider):
         del arguments, task, provider
         calls.append("write")
         entered.set()
         assert release.wait(timeout=5)
+        state[0] = "changed" if state[0] == "baseline" else "baseline"
         return {
             "kind": "fixture",
             "status": "ok",
             "target": "https://target.test",
             "summary": "mutation applied",
+            "payload": {"state": state[0]},
         }
 
     def read_handler(arguments, task, provider):
@@ -402,6 +405,7 @@ def test_same_target_mutations_are_serialized_across_agent_instances(
             "status": "ok",
             "target": "https://target.test",
             "summary": "baseline state",
+            "payload": {"state": state[0]},
         }
 
     capabilities = (

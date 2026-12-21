@@ -32,6 +32,49 @@ def _minimum_optional(left: int | float | None, right: int | float | None):
     return min(values) if values else None
 
 
+def _optional_positive_int(value: Mapping[str, object], key: str) -> int:
+    raw = value.get(key)
+    if isinstance(raw, bool):
+        return 0
+    try:
+        parsed = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return parsed if parsed > 0 else 0
+
+
+def _child_model_bindings(
+    parent_bindings: object,
+    *,
+    role: str,
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    if not isinstance(parent_bindings, Mapping):
+        return None, None
+    roles = parent_bindings.get("roles")
+    selected = roles.get(role) if isinstance(roles, Mapping) else None
+    if not isinstance(selected, Mapping):
+        selected = parent_bindings.get(role)
+    if not isinstance(selected, Mapping):
+        selected = parent_bindings.get("planner")
+    if not isinstance(selected, Mapping):
+        return None, None
+    frozen_roles = (
+        {
+            str(key): dict(value) if isinstance(value, Mapping) else value
+            for key, value in roles.items()
+        }
+        if isinstance(roles, Mapping)
+        else {}
+    )
+    child_bindings = {
+        **parent_bindings,
+        "primary_role": role,
+        "planner": {**selected, "role": "planner"},
+        "roles": frozen_roles,
+    }
+    return child_bindings, dict(selected)
+
+
 def _child_allowed_actions(*, delegation_enabled: bool) -> tuple[ActionKind, ...]:
     actions = [
         ActionKind.TOOL,
@@ -216,9 +259,36 @@ class RuntimeV3AgentInstanceResolver:
                 "sustained_operation_id",
                 "operation_id",
                 "cross_run_memory",
+                "context_compaction",
+                "context_compaction_entries",
+                "context_compaction_retain_entries",
             )
             if key in parent_task.metadata
         }
+        child_bindings, child_role_binding = _child_model_bindings(
+            parent_task.metadata.get("model_bindings"),
+            role=resolution.profile.role,
+        )
+        if child_bindings is not None:
+            inherited_scope_metadata["model_bindings"] = child_bindings
+        if child_role_binding is not None:
+            max_context_tokens = _optional_positive_int(
+                child_role_binding,
+                "max_context_tokens",
+            )
+            provider_window_tokens = _optional_positive_int(
+                child_role_binding,
+                "context_window_tokens",
+            )
+            effective_window = (
+                min(max_context_tokens, provider_window_tokens)
+                if max_context_tokens and provider_window_tokens
+                else max_context_tokens or provider_window_tokens
+            )
+            if max_context_tokens:
+                inherited_scope_metadata["max_context_tokens"] = max_context_tokens
+            if effective_window:
+                inherited_scope_metadata["context_window_tokens"] = effective_window
         inherited_scope_metadata["session_scope_id"] = str(
             parent_task.metadata.get("session_scope_id") or parent_task.task_id
         )[:240]
@@ -275,6 +345,12 @@ class RuntimeV3AgentInstanceResolver:
             reasoning_effort=reasoning_effort,
             max_tokens=effective_budget.max_tokens,
             max_cost_usd=effective_budget.max_cost_usd,
+            model_identity=str(
+                (child_role_binding or {}).get("model") or ""
+            ),
+            provider_identity=str(
+                (child_role_binding or {}).get("provider") or ""
+            ),
             metadata={
                 "delegation_step": int(step),
                 "parent_task_id": parent_task.task_id,

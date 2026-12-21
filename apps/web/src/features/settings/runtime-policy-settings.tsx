@@ -318,7 +318,11 @@ export function RuntimePolicySettings({
             </div>
             <div className="runtime-policy-meta">
               <small>{L("r4.policy.updatedAt")}</small>
-              <strong>{formatTimestamp(view.updated_at)}</strong>
+              <strong>
+                {view.source === "runtime_defaults" && view.revision === 0
+                  ? L("r4.policy.updatedAtUnset")
+                  : formatTimestamp(view.updated_at)}
+              </strong>
             </div>
           </div>
 

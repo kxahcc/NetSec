@@ -54,6 +54,67 @@ def _canonical(value: object) -> str:
     )
 
 
+_RESTORATION_FINGERPRINT_FIELD = "restoration_fingerprint"
+_RESTORATION_STATE_FIELDS = (
+    "exists",
+    "sha256",
+    "content_sha256",
+    "size",
+    "bytes",
+    "text",
+    "html",
+    "dom",
+    "value",
+    "state",
+    "messages",
+    "frames",
+    "frame_count",
+    "subprotocol",
+    "close_code",
+    "files",
+    "entries",
+    "resources",
+    "items",
+    "selected",
+    "checked",
+    "visible",
+    "count",
+    "content",
+    "response",
+    "result",
+    "output",
+)
+_NON_STATE_READ_CAPABILITIES = frozenset(
+    {
+        "artifact.read",
+        "capability.search",
+        "skill.search",
+        "mutation.verify_cleanup",
+    }
+)
+
+
+def _state_value(value: Any) -> Any:
+    """Return a deterministic JSON-compatible value for state comparison."""
+
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        raw = bytes(value)
+        return {
+            "bytes_sha256": hashlib.sha256(raw).hexdigest(),
+            "bytes": len(raw),
+        }
+    if isinstance(value, Mapping):
+        return {
+            str(key): _state_value(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_state_value(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
 class ToolRuntime:
     """Provider-neutral tool boundary for policy, effects and evidence capture."""
 
@@ -500,12 +561,15 @@ class ToolRuntime:
         # Evidence and lifecycle bind to the policy-normalized argument target,
         # never to a target string invented by a provider response.
         observation = observation.model_copy(update={"target": observation_target})
+        restoration_fingerprint = self._restoration_fingerprint(observation)
         observation = self._capture_artifact(
             observation,
             target=observation_target,
         )
         payload = dict(observation.payload)
         payload["effect_class"] = effect_class.value
+        if restoration_fingerprint is not None:
+            payload[_RESTORATION_FINGERPRINT_FIELD] = restoration_fingerprint
         if live_decision.applied:
             payload["live_policy"] = live_decision.audit_payload()
         if capability_id == "capability.search" and observation.status == "ok":
@@ -638,7 +702,6 @@ class ToolRuntime:
         step: int,
     ) -> Observation | None:
         del run_id, step
-        excluded = {"artifact.read", "capability.search", "mutation.verify_cleanup"}
         with self._state_lock:
             observations = tuple(self._observations.values())
         for observation in reversed(observations):
@@ -648,11 +711,13 @@ class ToolRuntime:
                 continue
             if observation.error_code is not None:
                 continue
-            if observation.status not in {"ok", "error", "missing"}:
+            if observation.status != "ok":
                 continue
-            if observation.source_capability in excluded:
+            if observation.source_capability in _NON_STATE_READ_CAPABILITIES:
                 continue
             if observation.trust_level == "platform":
+                continue
+            if not self._has_restoration_fingerprint(observation):
                 continue
             return observation
         return None
@@ -665,13 +730,13 @@ class ToolRuntime:
         observation: Observation,
     ) -> Observation:
         del run_id, step
-        if observation.error_code is not None or observation.status not in {
-            "ok",
-            "error",
-            "missing",
-        }:
+        if observation.error_code is not None or observation.status != "ok":
             return observation
         if observation.trust_level == "platform":
+            return observation
+        if observation.source_capability in _NON_STATE_READ_CAPABILITIES:
+            return observation
+        if observation.payload.get("effect_class") != EffectClass.READ_ONLY.value:
             return observation
         candidates: list[tuple[int, MutationRecord, Observation]] = []
         with self._state_lock:
@@ -698,6 +763,14 @@ class ToolRuntime:
                 continue
             if baseline_observation.error_code is not None:
                 continue
+            if mutation_observation.target != mutation.target:
+                continue
+            if rollback_observation.target != mutation.target:
+                continue
+            if not rollback_observation.side_effect_possible:
+                continue
+            if rollback_observation.status != "ok":
+                continue
             baseline_rank = self._observation_rank_of(baseline_observation.observation_id)
             mutation_rank = self._observation_rank_of(mutation_observation.observation_id)
             rollback_rank = self._observation_rank_of(rollback_observation.observation_id)
@@ -711,6 +784,48 @@ class ToolRuntime:
             key=lambda item: item[0],
         )
         mutation_id = selected.mutation_id
+        baseline_fingerprint = self._restoration_fingerprint_from_observation(
+            baseline
+        )
+        readback_fingerprint = self._restoration_fingerprint_from_observation(
+            observation
+        )
+        if not self._restoration_fingerprints_match(
+            baseline_fingerprint,
+            readback_fingerprint,
+        ):
+            if baseline_fingerprint is not None:
+                # A completed readback proved that the compensating action did
+                # not restore the baseline. Re-open the mutation for another
+                # attempt while keeping every failed observation in the audit
+                # chain.
+                with self._state_lock:
+                    current = self._mutations.get(mutation_id)
+                    if current is not None:
+                        self._mutations[mutation_id] = current.model_copy(
+                            update={"rollback_observation_id": ""}
+                        )
+            return observation.model_copy(
+                update={
+                    "payload": {
+                        **observation.payload,
+                        "cleanup_verified": False,
+                        "cleanup_for": mutation_id,
+                        "cleanup_state": "cleanup_unverified",
+                        "cleanup_reason": (
+                            "baseline observation lacks comparable restoration state"
+                            if baseline_fingerprint is None
+                            else "post-rollback readback does not match baseline state"
+                        ),
+                        "baseline_observation_id": baseline.observation_id,
+                        "previous_rollback_observation_id": (
+                            selected.rollback_observation_id
+                        ),
+                        "readback_observation_id": observation.observation_id,
+                        "mutation_state": "cleanup_pending",
+                    }
+                }
+            )
         updated = selected.model_copy(
             update={
                 "state": "cleanup_verified",
@@ -724,6 +839,7 @@ class ToolRuntime:
                 "payload": {
                     **observation.payload,
                     "cleanup_verified": True,
+                    "cleanup_state": "cleanup_verified",
                     "cleanup_for": mutation_id,
                     "baseline_observation_id": baseline.observation_id,
                     "rollback_observation_id": updated.rollback_observation_id,
@@ -871,6 +987,13 @@ class ToolRuntime:
                     update={
                         "rollback_observation_id": observation.observation_id,
                     }
+                )
+            elif (
+                payload.get("cleanup_state") == "cleanup_unverified"
+                and payload.get("readback_observation_id")
+            ):
+                self._mutations[cleanup_for] = existing.model_copy(
+                    update={"rollback_observation_id": ""}
                 )
 
     def execute_batch(
@@ -1070,7 +1193,7 @@ class ToolRuntime:
                 "cleanup evidence targets do not match the mutation target",
             )
         if any(
-            item.status in {"error", "blocked", "unknown"}
+            item.status != "ok"
             for item in (baseline, mutation_observation, rollback, readback)
         ):
             return self._error(
@@ -1079,6 +1202,45 @@ class ToolRuntime:
                 "mutation.verify_cleanup",
                 ActionErrorCode.INVALID_ARGUMENT,
                 "cleanup evidence contains a failed observation",
+            )
+        if (
+            baseline.payload.get("effect_class") != EffectClass.READ_ONLY.value
+            or readback.payload.get("effect_class") != EffectClass.READ_ONLY.value
+        ):
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "baseline and readback must be read-only observations",
+            )
+        if readback.source_capability in _NON_STATE_READ_CAPABILITIES:
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "readback capability cannot prove target restoration",
+            )
+        baseline_fingerprint = self._restoration_fingerprint_from_observation(
+            baseline
+        )
+        readback_fingerprint = self._restoration_fingerprint_from_observation(
+            readback
+        )
+        if not self._restoration_fingerprints_match(
+            baseline_fingerprint,
+            readback_fingerprint,
+        ):
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                (
+                    "readback observation does not establish baseline "
+                    "restoration state"
+                ),
             )
         self.complete_mutation(
             mutation_id,
@@ -1100,12 +1262,115 @@ class ToolRuntime:
                 "mutation_id": mutation_id,
                 "cleanup_for": mutation_id,
                 "cleanup_verified": True,
+                "cleanup_state": "cleanup_verified",
                 "baseline_observation_id": baseline.observation_id,
                 "rollback_observation_id": rollback.observation_id,
                 "readback_observation_id": readback.observation_id,
                 "mutation_state": "cleanup_verified",
             },
         )
+
+    @staticmethod
+    def _restoration_fingerprint_from_observation(
+        observation: Observation,
+    ) -> dict[str, str] | None:
+        raw = observation.payload.get(_RESTORATION_FINGERPRINT_FIELD)
+        if not isinstance(raw, Mapping):
+            return None
+        schema = str(raw.get("schema") or "")
+        digest = str(raw.get("sha256") or "")
+        if not schema or len(digest) != 64:
+            return None
+        return {"schema": schema, "sha256": digest}
+
+    @classmethod
+    def _has_restoration_fingerprint(cls, observation: Observation) -> bool:
+        return cls._restoration_fingerprint_from_observation(observation) is not None
+
+    @staticmethod
+    def _restoration_fingerprints_match(
+        baseline: Mapping[str, str] | None,
+        readback: Mapping[str, str] | None,
+    ) -> bool:
+        return bool(
+            baseline
+            and readback
+            and baseline.get("schema") == readback.get("schema")
+            and baseline.get("sha256") == readback.get("sha256")
+        )
+
+    @staticmethod
+    def _restoration_fingerprint(
+        observation: Observation,
+    ) -> dict[str, str] | None:
+        if observation.status != "ok" or observation.error_code is not None:
+            return None
+        payload = observation.payload
+        explicit_key = next(
+            (
+                key
+                for key in ("restoration_probe", "restoration_state")
+                if key in payload and payload.get(key) is not None
+            ),
+            "",
+        )
+        if explicit_key:
+            schema = str(payload.get("restoration_schema") or explicit_key)
+            canonical = _canonical(
+                {
+                    "schema": schema,
+                    "value": _state_value(payload[explicit_key]),
+                }
+            )
+            return {
+                "schema": f"{observation.kind}:explicit:{schema}",
+                "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            }
+        if payload.get("body_truncated") is True:
+            return None
+        view: dict[str, Any] = {}
+        substantive = False
+        if "body" in payload:
+            raw_body = payload.get("body")
+            if isinstance(raw_body, str):
+                body_bytes = raw_body.encode("utf-8")
+            elif isinstance(raw_body, (bytes, bytearray, memoryview)):
+                body_bytes = bytes(raw_body)
+            elif raw_body is None:
+                body_bytes = b""
+            else:
+                body_bytes = _canonical(raw_body).encode("utf-8")
+            view["body_sha256"] = hashlib.sha256(body_bytes).hexdigest()
+            view["body_bytes"] = len(body_bytes)
+            if body_bytes or observation.kind != "http_response":
+                substantive = True
+        for field in ("stdout", "stderr"):
+            if field in payload:
+                raw_text = str(payload.get(field) or "")
+                if raw_text:
+                    substantive = True
+                view[f"{field}_sha256"] = hashlib.sha256(
+                    raw_text.encode("utf-8")
+                ).hexdigest()
+        for field in _RESTORATION_STATE_FIELDS:
+            if field not in payload:
+                continue
+            value = payload.get(field)
+            if field == "exists":
+                substantive = True
+            elif value not in (None, "", [], {}):
+                substantive = True
+            view[field] = _state_value(value)
+        for field in ("status", "status_code"):
+            if field in payload:
+                view[field] = _state_value(payload[field])
+        if not substantive:
+            return None
+        canonical = _canonical({"schema": observation.kind, "state": view})
+        return {
+            "schema": observation.kind,
+            "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        }
 
     def _capture_artifact(
         self,

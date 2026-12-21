@@ -35,6 +35,7 @@ class RuntimeV3RuntimePolicyService:
         self.product_store = product_store
         self._defaults_provider = defaults_provider or load_runtime_v3_defaults
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._defaults_loaded_at = self._clock()
         self._update_listeners: list[Callable[[], Any]] = []
 
     def add_update_listener(self, callback: Callable[[], Any]) -> None:
@@ -76,7 +77,7 @@ class RuntimeV3RuntimePolicyService:
             document=self.default_document(),
             revision=0,
             source="runtime_defaults",
-            updated_at=self._clock(),
+            updated_at=self._defaults_loaded_at,
             updated_by="runtime_defaults",
         )
 

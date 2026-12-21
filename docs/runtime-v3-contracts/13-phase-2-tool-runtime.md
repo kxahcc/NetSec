@@ -37,8 +37,10 @@ Required components:
   cache entries;
 - mutation identity remains scoped to run/step/action hash for the first actual
   execution, so it cannot collide with a prior durable event key;
-- a mutation cannot be called clean without baseline, rollback and same-path
-  readback observations;
+- a mutation cannot be called clean without baseline, compensating rollback,
+  same-path post-rollback readback and a matching platform restoration
+  fingerprint; HTTP 200, socket close or RPC OK alone never establishes
+  restoration;
 - oversized output is stored as an artifact and represented by a bounded
   summary/pointer;
 - target output is untrusted data regardless of HTTP status, browser text or
@@ -109,13 +111,20 @@ when the basename itself is normally read-only.
 The model never sends mutation ids, baseline ids, cleanup ids or cleanup fields.
 The platform binds the lifecycle from the same-target observation stream:
 
-- the latest successful or definitive read-only observation on the target is
-  the baseline; a side effect without one is blocked with natural-language
-  guidance to inspect first;
+- the latest successful read-only observation on the target that exposes
+  comparable restoration state is the baseline. The platform derives a
+  canonical restoration fingerprint from explicit `restoration_state` /
+  `restoration_probe` payloads or stable state-bearing fields such as content,
+  existence, frames or state values. A side effect without such a baseline is
+  blocked with natural-language guidance to inspect first;
 - while one mutation is pending on a target, the next side-effecting action on
   that target is recorded as its compensating action, not as a second debt;
 - after compensation, a fresh read-only observation on the same target is the
-  post-cleanup readback and closes the mutation;
+  post-cleanup readback. It closes the mutation only when its restoration
+  fingerprint matches the baseline fingerprint;
+- a mismatching readback is recorded as `cleanup_unverified`, leaves the
+  mutation pending and re-opens the compensating-action gate so the model can
+  retry restoration; the failed attempt stays in the observation audit chain;
 - a second side effect is rejected until that readback exists; after cleanup,
   repeating the same action receives a new step-scoped mutation id;
 - every unresolved mutation blocks a successful finish, independent of the

@@ -95,6 +95,16 @@ from .runtime_v3_bundle import (
     validate_adapter_task_contract as _validate_adapter_task_contract,
 )
 from .runtime_v3_model_runtime import OpenAICompatibleModelCall
+from .runtime_v3_model_bindings import (
+    binding_effective_context_window as _binding_effective_context_window,
+    freeze_model_binding as _freeze_model_binding,
+    freeze_role_bindings as _freeze_role_bindings,
+    optional_float as _optional_float,
+    optional_positive_int as _optional_positive_int,
+    primary_model_role as _primary_model_role,
+    role_status as _role_status,
+    status_value as _status_value,
+)
 from .runtime_v3_skill_registry import RuntimeV3SkillRegistryAdapter
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
 from .runtime_v3_budget_policy import (
@@ -125,149 +135,6 @@ class RuntimeV3ExecutionOutcome:
     evidence_count: int
     report_status: str
     answer: str = ""
-
-
-def _status_value(value: Any, key: str, default: str = "") -> str:
-    if isinstance(value, Mapping):
-        return str(value.get(key) or default)
-    return str(getattr(value, key, default) or default)
-
-
-def _optional_positive_int(value: Any, key: str) -> int | None:
-    raw = value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        parsed = int(raw)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return parsed if parsed > 0 else None
-
-
-def _optional_float(value: Any, key: str) -> float | None:
-    raw = value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        parsed = float(raw)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return parsed if parsed >= 0 else None
-
-
-def _freeze_model_binding(
-    value: Any,
-    *,
-    role: str,
-    include_fallback: bool = True,
-) -> dict[str, Any]:
-    configured = (
-        value.get("configured", True)
-        if isinstance(value, Mapping)
-        else getattr(value, "configured", True)
-    )
-    binding = {
-        "role": role,
-        "configured": bool(configured),
-        "provider": _status_value(value, "provider", "configured-provider"),
-        "model": _status_value(value, "model", "configured-model"),
-        "base_url": _status_value(value, "base_url"),
-        "api_path": _status_value(value, "api_path", "/chat/completions"),
-        "auth_env": _status_value(value, "auth_env"),
-        "backend": _status_value(value, "backend", "auto"),
-    }
-    for key in (
-        "max_context_tokens",
-        "context_window_tokens",
-        "max_output_tokens",
-        "per_run_token_budget",
-        "max_tool_calls",
-    ):
-        parsed = _optional_positive_int(value, key)
-        if parsed is not None:
-            binding[key] = parsed
-        elif key == "max_tool_calls":
-            raw = (
-                value.get(key)
-                if isinstance(value, Mapping)
-                else getattr(value, key, None)
-            )
-            if raw == 0:
-                binding[key] = 0
-    temperature = _optional_float(value, "temperature")
-    if temperature is not None:
-        binding["temperature"] = temperature
-    reasoning_effort = _status_value(value, "reasoning_effort").strip()
-    if reasoning_effort:
-        binding["reasoning_effort"] = reasoning_effort
-    if include_fallback:
-        raw_fallbacks = (
-            value.get("fallback_chain")
-            if isinstance(value, Mapping)
-            else getattr(value, "fallback_chain", ())
-        )
-        if isinstance(raw_fallbacks, (list, tuple)):
-            binding["fallback_chain"] = [
-                _freeze_model_binding(
-                    item,
-                    role=f"fallback_{index}",
-                    include_fallback=False,
-                )
-                for index, item in enumerate(raw_fallbacks, start=1)
-                if item is not None
-            ]
-    return binding
-
-
-def _role_status(
-    status_provider: Callable[[str], Any],
-    *roles: str,
-) -> Any:
-    last_error: Exception | None = None
-    for role in roles:
-        try:
-            return status_provider(role)
-        except (KeyError, ValueError) as exc:
-            last_error = exc
-    if last_error is not None:
-        raise last_error
-    return status_provider(roles[-1])
-
-
-def _primary_model_role(task: TaskSpec) -> str:
-    profile = getattr(task, "agent_profile", None)
-    role = str(getattr(profile, "role", "") or "").strip()
-    return role or "main_agent"
-
-
-def _freeze_role_bindings(
-    status_provider: Callable[[str], Any],
-    *,
-    primary_role: str = "main_agent",
-) -> dict[str, dict[str, Any]]:
-    primary = _role_status(status_provider, primary_role, "main_agent")
-    planner = _freeze_model_binding(
-        primary,
-        role="planner",
-    )
-    judge = _freeze_model_binding(
-        _role_status(status_provider, "evidence_judge", "main_agent"),
-        role="judge",
-    )
-    verifier = _freeze_model_binding(
-        _role_status(
-            status_provider,
-            "objective_verifier",
-            "evidence_judge",
-            "main_agent",
-        ),
-        role="objective_verifier",
-    )
-    return {
-        "planner": planner,
-        "judge": judge,
-        "objective_verifier": verifier,
-    }
 
 
 def _allowed_pack_ids(
@@ -543,12 +410,20 @@ class RuntimeV3RunManager:
             if self._extra_pack_factory is not None
             else ()
         )
+        skill_adapter = self._skill_adapter_for_metadata(
+            {"project_id": "catalog"}
+        )
         registry = build_domain_pack_registry(
             workspace=workspace,
             process_runner=process_runner,
             process_provider=process_provider_kind(environment),
             browser_driver=browser_driver,
             extra_packs=extra_packs,
+            skill_search_handler=(
+                skill_adapter.agent_handler()
+                if skill_adapter is not None
+                else None
+            ),
         )
         try:
             task = TaskSpec(
@@ -598,12 +473,35 @@ class RuntimeV3RunManager:
                             scope_type=str(item.get("scope_type") or ""),
                             effect_class=str(item.get("effect_class") or ""),
                             risk=str(item.get("risk") or ""),
+                            provider_chain=tuple(
+                                str(provider)
+                                for provider in item.get("provider_chain") or ()
+                            ),
+                            model_hidden=bool(
+                                (item.get("metadata") or {}).get("model_hidden")
+                            ),
                         )
                         for item in raw_pack.get("capabilities") or ()
                         if isinstance(item, Mapping)
                     ),
                 )
             )
+        builtin_capabilities = tuple(
+            RuntimeV3CatalogCapability(
+                capability_id=item.capability_id,
+                description=item.description,
+                domains=item.domains,
+                output_kinds=item.output_kinds,
+                scope_type=item.scope_type,
+                effect_class=item.effect_class.value,
+                risk=item.risk,
+                provider_chain=tuple(
+                    provider.value for provider in item.provider_chain
+                ),
+                model_hidden=item.metadata.get("model_hidden") is True,
+            )
+            for item in registry.builtin_capability_descriptors
+        )
         surfaces_by_role = {
             surface.profile.role: surface
             for surface in self.domain_agent_registry.surfaces
@@ -696,6 +594,7 @@ class RuntimeV3RunManager:
             task_types=task_types,
             roles=roles,
             presets=presets,
+            builtin_capabilities=builtin_capabilities,
             capability_packs=tuple(pack_rows),
             environments=environments,
             adapters=adapters,
@@ -939,6 +838,11 @@ class RuntimeV3RunManager:
                 self.store.release_lease(lease)
             except Exception:
                 pass
+
+    def validate_request(self, run_id: str, request: RuntimeV3RunRequest) -> None:
+        """Validate a new run request without creating durable state."""
+
+        self._task_for(run_id, request)
 
     def start(
         self,
@@ -1509,9 +1413,24 @@ class RuntimeV3RunManager:
                     )
                 }
             )
+        registered_model_roles = tuple(
+            dict.fromkeys(
+                (
+                    *self.domain_agent_registry.role_names,
+                    "main_agent",
+                    "evidence_judge",
+                    "objective_verifier",
+                )
+            )
+        )
         model_bindings = _freeze_role_bindings(
             self.model_status_provider,
             primary_role=_primary_model_role(task),
+            roles=registered_model_roles,
+        )
+        planner_binding = model_bindings.get("planner")
+        effective_context_window = _binding_effective_context_window(
+            planner_binding
         )
         root_instance_id = str(task.agent_instance_id or f"{run_id}-root")
         execution_budget = freeze_execution_budget_manifest(
@@ -1616,6 +1535,8 @@ class RuntimeV3RunManager:
                     "max_steps": request.max_steps,
                     "task_package": request.task_package,
                     "model_bindings": model_bindings,
+                    "max_context_tokens": effective_context_window,
+                    "context_window_tokens": effective_context_window,
                     "execution_budget": execution_budget,
                     "environment": environment.model_dump(mode="json"),
                     "environment_profile": request.environment_profile,
@@ -1745,6 +1666,21 @@ class RuntimeV3RunManager:
         primary_role = _primary_model_role(task)
         raw_bindings = task.metadata.get("model_bindings")
         bindings = raw_bindings if isinstance(raw_bindings, Mapping) else {}
+        if not isinstance(bindings.get("planner"), Mapping):
+            bindings = _freeze_role_bindings(
+                self.model_status_provider,
+                primary_role=primary_role,
+                roles=tuple(
+                    dict.fromkeys(
+                        (
+                            *self.domain_agent_registry.role_names,
+                            "main_agent",
+                            "evidence_judge",
+                            "objective_verifier",
+                        )
+                    )
+                ),
+            )
         planner_binding = bindings.get("planner")
         if not isinstance(planner_binding, Mapping):
             planner_binding = _freeze_role_bindings(
@@ -1893,13 +1829,26 @@ class RuntimeV3RunManager:
             budget_manifest,
             event_reader=self.store.events,
         )
+
+        def frozen_model_for_role(role: str) -> Any:
+            return self._model_from_frozen_role(
+                bindings,
+                role,
+            )
+
+        def frozen_model_for_instance(spec: Any) -> Any:
+            return self._model_from_frozen_role(
+                bindings,
+                str(getattr(spec, "role", "") or ""),
+                reasoning_effort=str(
+                    getattr(spec, "reasoning_effort", "") or ""
+                ),
+            )
+
         delegation_port = InProcessDelegationPort(
             model=planner_model,
-            model_for_role=lambda role: self._model_for_role(role),
-            model_for_instance=lambda spec: self._model_for_role(
-                spec.role,
-                reasoning_effort=spec.reasoning_effort,
-            ),
+            model_for_role=frozen_model_for_role,
+            model_for_instance=frozen_model_for_instance,
             tools=runtime_tools,
             capabilities=capabilities,
             domain_agents=self.domain_agent_registry,
@@ -1945,6 +1894,69 @@ class RuntimeV3RunManager:
             execution_budget=execution_budget,
         )
 
+    @staticmethod
+    def _frozen_binding_for_role(
+        bindings: Mapping[str, Any],
+        role: str,
+    ) -> dict[str, Any] | None:
+        selected: Any = None
+        roles = bindings.get("roles")
+        if isinstance(roles, Mapping):
+            selected = roles.get(role)
+        if not isinstance(selected, Mapping):
+            selected = bindings.get(role)
+        if not isinstance(selected, Mapping):
+            primary_role = str(bindings.get("primary_role") or "")
+            if role == primary_role:
+                selected = bindings.get("planner")
+        if not isinstance(selected, Mapping):
+            selected = bindings.get("planner")
+        if not isinstance(selected, Mapping):
+            return None
+        frozen = dict(selected)
+        frozen["role"] = role
+        return frozen
+
+    def _model_from_binding(
+        self,
+        binding: Mapping[str, Any],
+        *,
+        reasoning_effort: str = "",
+    ) -> Any:
+        effective = dict(binding)
+        if str(reasoning_effort or "").strip():
+            effective["reasoning_effort"] = str(reasoning_effort).strip()
+        provider, provider_identity, model_identity = self._provider_from_binding(
+            effective,
+            reasoning_effort=str(effective.get("reasoning_effort") or "").strip(),
+        )
+        return ModelProviderAdapter(
+            call=OpenAICompatibleModelCall(
+                provider,
+                provider_identity=provider_identity,
+                model_identity=model_identity,
+                temperature=_optional_float(effective, "temperature"),
+            ),
+            max_attempts=2,
+        )
+
+    def _model_from_frozen_role(
+        self,
+        bindings: Mapping[str, Any],
+        role: str,
+        *,
+        reasoning_effort: str = "",
+    ) -> Any:
+        binding = self._frozen_binding_for_role(bindings, role)
+        if binding is None:
+            raise ValueError(
+                f"run has no frozen model binding for delegated role {role!r}"
+            )
+        return self._model_from_binding(
+            binding,
+            reasoning_effort=reasoning_effort,
+        )
+
     def _model_for_role(self, role: str, *, reasoning_effort: str = "") -> Any:
         status = _role_status(
             self.model_status_provider,
@@ -1952,20 +1964,9 @@ class RuntimeV3RunManager:
             "main_agent",
         )
         binding = _freeze_model_binding(status, role=role)
-        if str(reasoning_effort or "").strip():
-            binding["reasoning_effort"] = str(reasoning_effort).strip()
-        provider, provider_identity, model_identity = self._provider_from_binding(
+        return self._model_from_binding(
             binding,
-            reasoning_effort=str(binding.get("reasoning_effort") or "").strip(),
-        )
-        return ModelProviderAdapter(
-            call=OpenAICompatibleModelCall(
-                provider,
-                provider_identity=provider_identity,
-                model_identity=model_identity,
-                temperature=_optional_float(binding, "temperature"),
-            ),
-            max_attempts=2,
+            reasoning_effort=reasoning_effort,
         )
 
     def _seed_task_package(self, workspace: Path, task: TaskSpec) -> None:

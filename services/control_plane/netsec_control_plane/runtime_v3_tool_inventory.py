@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from netsec_runtime_v3_contracts import is_resident_base_capability
+
 
 def build_platform_tool_inventory(
     *,
@@ -28,6 +30,11 @@ def build_platform_tool_inventory(
     seen_capabilities: set[str] = set()
     for pack in getattr(catalog, "capability_packs", ()) or ():
         pack_id = str(getattr(pack, "pack_id", "") or "")
+        if pack_id == "mcp":
+            # External MCP tools are projected from the connector runtime
+            # below. The synthetic mcp capability pack is an execution adapter,
+            # not a second set of native adapters.
+            continue
         for capability in getattr(pack, "capabilities", ()) or ():
             capability_id = str(getattr(capability, "capability_id", "") or "")
             if not capability_id or capability_id in seen_capabilities:
@@ -36,7 +43,7 @@ def build_platform_tool_inventory(
             domains = tuple(getattr(capability, "domains", ()) or ())
             layer = (
                 "agent_builtin"
-                if capability_id.startswith(("shell.", "python.", "web.browser."))
+                if is_resident_base_capability(capability_id)
                 else "native_adapter"
             )
             description = str(getattr(capability, "description", "") or "")
@@ -82,6 +89,55 @@ def build_platform_tool_inventory(
                     "missing_credentials": [],
                 }
             )
+
+    for capability in getattr(catalog, "builtin_capabilities", ()) or ():
+        capability_id = str(getattr(capability, "capability_id", "") or "")
+        if not capability_id or capability_id in seen_capabilities:
+            continue
+        seen_capabilities.add(capability_id)
+        domains = tuple(getattr(capability, "domains", ()) or ())
+        description = str(getattr(capability, "description", "") or "")
+        preflight = preflight_by_id.get(capability_id)
+        preflight_status = str(
+            getattr(preflight, "status", "available") or "available"
+        )
+        unavailable = preflight_status == "unavailable"
+        availability_reason = str(getattr(preflight, "reason", "") or "")
+        provider = getattr(preflight, "selected_provider", None)
+        if provider is None:
+            providers = tuple(
+                getattr(capability, "provider_chain", ()) or ()
+            )
+            provider = providers[0] if providers else None
+        runtime_provider = str(
+            getattr(provider, "value", provider) or ""
+        ).strip()
+        model_hidden = bool(getattr(capability, "model_hidden", False))
+        items.append(
+            {
+                "item_id": capability_id,
+                "title": capability_id,
+                "layer": "agent_builtin",
+                "source": "runtime_v3_core",
+                "category": domains[0] if domains else "core",
+                "binary": str(getattr(preflight, "binary", "") or "").strip(),
+                "runtime_provider": runtime_provider,
+                "availability": "missing" if unavailable else "available",
+                "enabled": True,
+                "registered": True,
+                "callable": not unavailable,
+                "visible_to_llm": not unavailable and not model_hidden,
+                "resolved_path": None,
+                "tool_ids": [capability_id],
+                "phases": [],
+                "risk_level": str(getattr(capability, "risk", "") or ""),
+                "notes": description,
+                "repair_hint": availability_reason if unavailable else None,
+                "external_mcp_server_id": None,
+                "credential_mode": "",
+                "missing_credentials": [],
+            }
+        )
 
     external_servers = 0
     external_callable = 0

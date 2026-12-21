@@ -230,6 +230,9 @@ def test_runtime_policy_api_saves_reads_back_and_rejects_stale_or_unknown_fields
         initial_payload = initial.json()
         assert initial_payload["source"] == "runtime_defaults"
         assert initial_payload["revision"] == 0
+        second_initial = client.get("/runtime-v3/runtime-policy")
+        assert second_initial.status_code == 200, second_initial.text
+        assert second_initial.json()["updated_at"] == initial_payload["updated_at"]
         assert initial_payload["policy"]["admission"]["max_active_runs_per_session"] == 1
         assert initial_payload["live"]["admission"]["resource_mode"] in {
             "resource_aware",

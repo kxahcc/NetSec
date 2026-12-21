@@ -292,6 +292,7 @@ def test_scope_free_mutation_uses_a_stable_task_target_for_cleanup(
     tmp_path: Path,
 ) -> None:
     calls: list[str] = []
+    state = ["baseline"]
     capabilities = (
         CapabilityDescriptor(
             capability_id="fixture.read",
@@ -314,8 +315,18 @@ def test_scope_free_mutation_uses_a_stable_task_target_for_cleanup(
 
     def handler(arguments, task, provider):
         del task, provider
-        calls.append(str(arguments.get("mode") or "read"))
-        return {"kind": "fixture", "status": "ok", "summary": "observed"}
+        mode = str(arguments.get("mode") or "read")
+        calls.append(mode)
+        if mode == "change":
+            state[0] = "changed"
+        elif mode == "restore":
+            state[0] = "baseline"
+        return {
+            "kind": "fixture",
+            "status": "ok",
+            "summary": "observed",
+            "payload": {"state": state[0]},
+        }
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()

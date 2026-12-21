@@ -2757,6 +2757,124 @@ def test_model_judge_records_prompt_hash_and_identity() -> None:
     assert len(decision.prompt_sha256) == 64
 
 
+def test_judge_and_verifier_meter_the_actual_fallback_route() -> None:
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            return SimpleNamespace(
+                message={
+                    "content": '{"status":"accepted","reason":"fallback route accepted"}'
+                },
+                usage={
+                    "prompt_tokens": 100,
+                    "completion_tokens": 20,
+                    "cached_prompt_tokens": 40,
+                },
+                raw={
+                    "_netsec_llm_route": {
+                        "provider": "fallback-provider",
+                        "model": "fallback-model",
+                        "label": "fallback_1",
+                    }
+                },
+            )
+
+    charged: list[tuple[str, str]] = []
+
+    def estimator(
+        provider: str,
+        model: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        cached_tokens: int,
+    ) -> float:
+        del prompt_tokens, completion_tokens, cached_tokens
+        charged.append((provider, model))
+        return 1.75
+
+    judge = ModelBackedJudge(
+        Provider(),
+        provider_identity="primary-provider",
+        model_identity="primary-model",
+        cost_estimator=estimator,
+    )
+    decision = judge.judge(
+        Claim(
+            claim_id="claim-fallback",
+            run_id="run-fallback",
+            step=1,
+            summary="The fallback response supports the claim.",
+            evidence_refs=("evidence-fallback",),
+        ),
+        ({"evidence_id": "evidence-fallback", "summary": "observed"},),
+    )
+
+    assert decision.status == "accepted"
+    assert decision.model_identity == "fallback-model"
+    assert decision.judge_id == "model:fallback-model"
+    assert judge.last_usage["provider"] == "fallback-provider"
+    assert judge.last_usage["model"] == "fallback-model"
+    assert judge.last_usage["estimated_cost_usd"] == 1.75
+
+    ledger = EvidenceLedger()
+    evidence = EvidenceRef(
+        evidence_id="evidence-fallback",
+        observation_id="obs-fallback",
+        target="https://target.test",
+        kind="http_response",
+        summary="response observed",
+    )
+    ledger.record_observation(
+        Observation(
+            observation_id="obs-fallback",
+            run_id="run-fallback",
+            step=0,
+            kind="http_response",
+            status="ok",
+            target="https://target.test",
+            evidence_refs=(evidence,),
+        )
+    )
+    claim = ledger.submit_claim(
+        run_id="run-fallback",
+        step=1,
+        summary="The response is evidence-bound.",
+        evidence_refs=(evidence.evidence_id,),
+    )
+    ledger.ingest_judge_decision(
+        claim,
+        JudgeDecision(
+            status="accepted",
+            reason="supported",
+            evidence_refs=(evidence.evidence_id,),
+            judge_id="fixture-judge",
+        ),
+    )
+    verifier = ModelBackedOutcomeVerifier(
+        ledger,
+        Provider(),
+        provider_identity="primary-verifier-provider",
+        model_identity="primary-verifier-model",
+        cost_estimator=estimator,
+    )
+    verification = verifier.verify(
+        TaskSpec(task_id="task-fallback", objective="Verify the fallback route."),
+        AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+        (),
+    )
+
+    assert verification.status == "accepted"
+    assert verifier.last_usage["provider"] == "fallback-provider"
+    assert verifier.last_usage["model"] == "fallback-model"
+    assert verifier.last_usage["estimated_cost_usd"] == 1.75
+    assert verifier.last_decision["provider_identity"] == "fallback-provider"
+    assert verifier.last_decision["model_identity"] == "fallback-model"
+    assert charged == [
+        ("fallback-provider", "fallback-model"),
+        ("fallback-provider", "fallback-model"),
+    ]
+
+
 def test_manager_pause_resume_releases_and_reacquires_the_lease(
     tmp_path: Path,
 ) -> None:
@@ -3150,20 +3268,37 @@ def test_manager_approval_decision_is_durable(tmp_path: Path) -> None:
         effect_class=EffectClass.MUTATING,
         risk="high",
     )
-    registry = CapabilityRegistry(
-        (read_capability, capability),
-        {
-            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments,
-            task,
-            provider: Observation(
-                observation_id="obs-write",
-                run_id="placeholder",
-                step=0,
-                kind="mutation",
-                summary="mutation requested",
-                target=task.target,
-            )
-        },
+    registry = CapabilityRegistry((read_capability, capability), {})
+
+    def read_handler(arguments, task, provider):
+        del arguments, provider
+        return {
+            "kind": "fixture_read",
+            "status": "ok",
+            "summary": "baseline read",
+            "target": task.target,
+            "payload": {"state": "baseline"},
+        }
+
+    def write_handler(arguments, task, provider):
+        del arguments, provider
+        return {
+            "kind": "mutation",
+            "status": "ok",
+            "summary": "mutation requested",
+            "target": task.target,
+            "payload": {"state": "changed"},
+        }
+
+    registry.register_handler(
+        "fixture.read",
+        CapabilityProviderKind.PYTHON_RUNTIME,
+        read_handler,
+    )
+    registry.register_handler(
+        "fixture.write",
+        CapabilityProviderKind.PYTHON_RUNTIME,
+        write_handler,
     )
     tool_runtime = ToolRuntime(
         registry=registry,
@@ -3351,25 +3486,23 @@ def test_manager_sustained_operation_resumes_after_durable_approval(
 
     def read_handler(arguments, task, provider):
         del arguments, provider
-        return Observation(
-            observation_id="obs-approval-read",
-            run_id="placeholder",
-            step=0,
-            kind="fixture_read",
-            summary="baseline read",
-            target=task.target,
-        )
+        return {
+            "kind": "fixture_read",
+            "status": "ok",
+            "summary": "baseline read",
+            "target": task.target,
+            "payload": {"state": "baseline"},
+        }
 
     def write_handler(arguments, task, provider):
         del arguments, provider
-        return Observation(
-            observation_id="obs-approval-write",
-            run_id="placeholder",
-            step=0,
-            kind="mutation",
-            summary="mutation requested",
-            target=task.target,
-        )
+        return {
+            "kind": "mutation",
+            "status": "ok",
+            "summary": "mutation requested",
+            "target": task.target,
+            "payload": {"state": "changed"},
+        }
 
     registry.register_handler(
         "fixture.read", CapabilityProviderKind.PYTHON_RUNTIME, read_handler

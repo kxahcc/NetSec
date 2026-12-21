@@ -29,7 +29,6 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     ModelVisibleContext,
-    Observation,
     RunEventType,
     RunStatus,
     TaskSpec,
@@ -53,6 +52,7 @@ class MutationTools:
     def __init__(self) -> None:
         self.calls = 0
         self.read_calls = 0
+        self.state = "baseline"
 
     def execute(
         self,
@@ -60,17 +60,16 @@ class MutationTools:
         step: int,
         action: AgentAction,
         task: TaskSpec,
-    ) -> Observation:
+    ) -> dict[str, object]:
         self.calls += 1
-        return Observation(
-            observation_id=(
-                f"obs-{run_id}-{step}-mutate-{self.calls - 1}"
-            ),
-            run_id=run_id,
-            step=step,
-            kind="mutation",
-            summary="mutation applied",
-        )
+        self.state = "changed" if self.state == "baseline" else "baseline"
+        return {
+            "kind": "mutation",
+            "status": "ok",
+            "target": task.target,
+            "summary": "mutation applied",
+            "payload": {"state": self.state},
+        }
 
 
 def _capabilities() -> tuple[CapabilityDescriptor, ...]:
@@ -111,15 +110,13 @@ def _runtime(
     def read_handler(arguments, task, provider):
         del arguments, provider
         tools.read_calls += 1
-        return Observation(
-            observation_id=f"obs-read-{tools.read_calls}",
-            run_id="pending",
-            step=0,
-            kind="fixture_read",
-            status="ok",
-            summary="baseline observed",
-            target=task.target,
-        )
+        return {
+            "kind": "fixture_read",
+            "status": "ok",
+            "summary": "baseline observed",
+            "target": task.target,
+            "payload": {"state": tools.state},
+        }
 
     registry.register_handler(
         "fixture.read",

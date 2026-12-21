@@ -3,7 +3,9 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import socket
 from collections.abc import Mapping
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urljoin, urlsplit
@@ -73,6 +75,7 @@ def _safe_https_registry_url(
     value: str,
     *,
     require_trailing_slash: bool = True,
+    resolver: Callable[[str, int], Sequence[str]] | None = None,
 ) -> str:
     raw = str(value or "").strip()
     try:
@@ -84,12 +87,45 @@ def _safe_https_registry_url(
         raise CapabilityArgumentError("RDAP registry URL must use HTTPS")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise CapabilityArgumentError("RDAP registry URL must not include credentials or query data")
-    host = parsed.hostname.casefold()
+    host = parsed.hostname.casefold().rstrip(".")
+    if not host:
+        raise CapabilityArgumentError("RDAP registry URL host is invalid")
+    host_for_url = f"[{host}]" if ":" in host else host
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        if host in {"localhost"} or host.endswith(".local"):
+        if (
+            "." not in host
+            or host == "localhost"
+            or host.endswith((".local", ".internal", ".localhost"))
+        ):
             raise CapabilityArgumentError("RDAP registry URL must reference a public registry")
+        resolve = resolver or _resolve_public_host_addresses
+        try:
+            resolved = tuple(
+                str(item).strip()
+                for item in resolve(host, port or 443)
+                if str(item).strip()
+            )
+        except Exception as exc:  # noqa: BLE001 - DNS failure is fail-closed egress denial
+            raise CapabilityArgumentError(
+                "RDAP registry host could not be resolved to public addresses"
+            ) from exc
+        if not resolved:
+            raise CapabilityArgumentError(
+                "RDAP registry host resolved to no public addresses"
+            )
+        for item in resolved:
+            try:
+                resolved_address = ipaddress.ip_address(item)
+            except ValueError as exc:
+                raise CapabilityArgumentError(
+                    "RDAP registry host resolved to an invalid address"
+                ) from exc
+            if not resolved_address.is_global:
+                raise CapabilityArgumentError(
+                    "RDAP registry host must resolve only to public addresses"
+                )
     else:
         if not address.is_global:
             raise CapabilityArgumentError("RDAP registry URL must reference a public registry")
@@ -98,7 +134,24 @@ def _safe_https_registry_url(
     path = parsed.path or "/"
     if require_trailing_slash and not path.endswith("/"):
         path += "/"
-    return f"https://{host}{path}"
+    return f"https://{host_for_url}{path}"
+
+
+def _resolve_public_host_addresses(host: str, port: int) -> tuple[str, ...]:
+    """Resolve a registry host with the platform's ordinary DNS stack."""
+
+    infos = socket.getaddrinfo(
+        host,
+        port,
+        type=socket.SOCK_STREAM,
+    )
+    return tuple(
+        dict.fromkeys(
+            str(info[4][0])
+            for info in infos
+            if isinstance(info, tuple) and len(info) >= 5
+        )
+    )
 
 
 def _rdap_json(
@@ -106,6 +159,7 @@ def _rdap_json(
     url: str,
     *,
     timeout: float,
+    resolver: Callable[[str, int], Sequence[str]] | None = None,
 ) -> tuple[int, Mapping[str, Any]]:
     current = url
     for _ in range(RDAP_REDIRECT_LIMIT + 1):
@@ -124,6 +178,7 @@ def _rdap_json(
             current = _safe_https_registry_url(
                 urljoin(current, location),
                 require_trailing_slash=False,
+                resolver=resolver,
             )
             continue
         if response.body_truncated or len(response.body) > RDAP_RECORD_LIMIT:
@@ -146,6 +201,7 @@ def _bootstrap_base_url(
     resource_kind: str,
     query_value: str,
     timeout: float,
+    resolver: Callable[[str, int], Sequence[str]] | None = None,
 ) -> str:
     bootstrap_key = (
         "ipv4"
@@ -155,7 +211,12 @@ def _bootstrap_base_url(
         else resource_kind
     )
     bootstrap_url = RDAP_BOOTSTRAP_URLS[bootstrap_key]
-    status, document = _rdap_json(http, bootstrap_url, timeout=timeout)
+    status, document = _rdap_json(
+        http,
+        bootstrap_url,
+        timeout=timeout,
+        resolver=resolver,
+    )
     if status != 200:
         raise CapabilityArgumentError(f"RDAP bootstrap lookup returned HTTP {status}")
     services = document.get("services")
@@ -171,7 +232,7 @@ def _bootstrap_base_url(
             continue
         base_url = next(
             (
-                _safe_https_registry_url(item)
+                _safe_https_registry_url(item, resolver=resolver)
                 for item in urls
                 if isinstance(item, str) and item.strip()
             ),
@@ -404,6 +465,7 @@ def build_recon_intel_packs(
     http_adapter: HttpAdapter | None = None,
     process_runner=None,
     process_provider: CapabilityProviderKind = CapabilityProviderKind.NATIVE_PROCESS,
+    dns_resolver: Callable[[str, int], Sequence[str]] | None = None,
 ) -> tuple[CapabilityPack, ...]:
     http = http_adapter or HttpAdapter()
 
@@ -423,9 +485,15 @@ def build_recon_intel_packs(
             resource_kind=object_type,
             query_value=query,
             timeout=timeout,
+            resolver=dns_resolver,
         )
         registry_url = urljoin(base, f"{object_type}/{quote(query, safe=':.')}")
-        status, document = _rdap_json(http, registry_url, timeout=timeout)
+        status, document = _rdap_json(
+            http,
+            registry_url,
+            timeout=timeout,
+            resolver=dns_resolver,
+        )
         if status == 404:
             return {
                 "kind": "recon_rdap_record",
@@ -477,9 +545,15 @@ def build_recon_intel_packs(
             resource_kind="asn",
             query_value=asn,
             timeout=timeout,
+            resolver=dns_resolver,
         )
         registry_url = urljoin(base, f"autnum/{number}")
-        status, document = _rdap_json(http, registry_url, timeout=timeout)
+        status, document = _rdap_json(
+            http,
+            registry_url,
+            timeout=timeout,
+            resolver=dns_resolver,
+        )
         if status == 404:
             return {
                 "kind": "recon_asn_record",

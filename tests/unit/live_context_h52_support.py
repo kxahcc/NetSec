@@ -143,15 +143,21 @@ def _capabilities() -> tuple[CapabilityDescriptor, ...]:
 class CountingHandlers:
     def __init__(self) -> None:
         self.calls: dict[str, int] = {}
+        self.state = "baseline"
 
     def handler(self, capability_id: str):
         def run(arguments, task, provider):
             del arguments, task, provider
             self.calls[capability_id] = self.calls.get(capability_id, 0) + 1
+            if capability_id == "fixture.write":
+                self.state = "changed"
+            elif capability_id == "fixture.rollback":
+                self.state = "baseline"
             return {
                 "kind": "fixture_ok",
                 "status": "ok",
                 "summary": f"{capability_id} completed",
+                "payload": {"state": self.state},
             }
 
         return run

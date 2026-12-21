@@ -287,3 +287,45 @@ def test_v3_execution_binds_domain_judge_verifier_and_delegated_role_models(tmp_
     manager._model_for_role("web_security_analyst", reasoning_effort="high")
     assert observed[-1]["reasoning_effort"] == "high"
     manager.store.close()
+
+
+def test_delegated_role_model_uses_the_run_frozen_binding(tmp_path: Path) -> None:
+    statuses = {
+        "main_agent": _status("provider-main", "model-main"),
+        "web_security_analyst": _status("provider-web", "model-web"),
+        "cryptography_analyst": _status("provider-crypto", "model-crypto-old"),
+        "evidence_judge": _status("provider-judge", "model-judge"),
+        "objective_verifier": _status("provider-verifier", "model-verifier"),
+    }
+    observed: list[dict[str, object]] = []
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda role: statuses[role],
+        secret_provider=lambda: {},
+        provider_factory=lambda status: observed.append(dict(status))
+        or SimpleNamespace(),
+    )
+    request = RuntimeV3RunRequest(
+        objective="Keep delegated models frozen after configuration changes.",
+        target="https://target.test",
+        task_type="web",
+        scope_targets=("https://target.test",),
+    )
+    task = manager._task_for("run-frozen-delegation", request)
+    bundle = manager._production_bundle(task, request)
+    statuses["cryptography_analyst"].provider = "provider-crypto"
+    statuses["cryptography_analyst"].model = "model-crypto-new"
+
+    bundle.delegation_port.model_for_role("cryptography_analyst")
+
+    selected = observed[-1]
+    assert selected["provider"] == "provider-crypto"
+    assert selected["model"] == "model-crypto-old"
+    assert selected["role"] == "cryptography_analyst"
+    assert (
+        task.metadata["model_bindings"]["roles"]["cryptography_analyst"]["model"]
+        == "model-crypto-old"
+    )
+    manager.store.close()

@@ -395,6 +395,7 @@ def build_domain_pack_registry(
     extra_packs: tuple[CapabilityPack, ...] = (),
     allowed_pack_ids: tuple[str, ...] | None = None,
     skill_search_handler=None,
+    dns_resolver=None,
 ) -> CapabilityPackRegistry:
     web_http_adapter = HttpAdapter(transport=http_transport)
     browser = _browser_handler(browser_driver)
@@ -1235,6 +1236,7 @@ def build_domain_pack_registry(
             http_adapter=web_http_adapter,
             process_runner=active_process_runner,
             process_provider=active_process_provider,
+            dns_resolver=dns_resolver,
         )
     )
     packs.append(build_osint_registry_pack(workspace=workspace))

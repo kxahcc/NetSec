@@ -150,13 +150,6 @@ class RuntimeV3WorkSessionRuntimeMixin:
                 for item in material_manifest.get("materials", [])
                 if isinstance(item, dict) and str(item.get("material_id") or "")
             ]
-        admission = getattr(self, "admission_service", None)
-        if admission is not None:
-            admission.ensure_can_start(
-                project_id=project_id,
-                work_session_id=work_session_id,
-                environment_profile=request.environment_profile or (contract.environment_profile if contract is not None else ""),
-            )
         launched = self._start_run(
             project_id=project_id,
             objective=objective,

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .model_pricing import load_model_pricing
+from .model_config import litellm_available
 from .runtime_status import build_runtime_metadata, database_runtime_status
 from .runtime_v3_tool_inventory import build_platform_tool_inventory
 
@@ -34,6 +35,15 @@ def register_platform_status_routes(
     def system_status(refresh: bool = False) -> dict[str, Any]:
         del refresh
         model_status = active_model_config_store.get_status()
+        try:
+            role_statuses = tuple(active_model_config_store.list_role_statuses())
+        except Exception:  # noqa: BLE001 - status must remain readable
+            role_statuses = ()
+        fallback_active = any(
+            str(getattr(item, "selected_route", "primary") or "primary")
+            != "primary"
+            for item in role_statuses
+        )
         try:
             knowledge_entries = active_knowledge_catalog_store.list_catalog()
         except Exception:  # noqa: BLE001 - status must remain readable
@@ -86,8 +96,8 @@ def register_platform_status_routes(
                 "configured": bool(model_status.configured),
                 "provider": model_status.provider,
                 "model": model_status.model,
-                "fallback_active": False,
-                "litellm_available": True,
+                "fallback_active": fallback_active,
+                "litellm_available": litellm_available(),
             },
             "knowledge": {
                 "source_count": len(tuple(knowledge_entries)),

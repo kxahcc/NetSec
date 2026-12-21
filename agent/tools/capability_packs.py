@@ -12,6 +12,7 @@ from netsec_runtime_v3_contracts import (
     CapabilitySearchResult,
     Observation,
     TaskSpec,
+    is_resident_base_capability,
 )
 
 from agent.tools.capabilities import CapabilityHandler, CapabilityRegistry
@@ -249,6 +250,23 @@ class CapabilityPackRegistry(CapabilityRegistry):
     @property
     def resident_capability_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._resident_capability_ids))
+
+    @property
+    def builtin_capability_descriptors(self) -> tuple[CapabilityDescriptor, ...]:
+        """Return Runtime V3 resident base and core capability descriptors."""
+
+        with self._lock:
+            return tuple(
+                sorted(
+                    (
+                        item
+                        for item in self._capabilities.values()
+                        if "core" in item.domains
+                        or is_resident_base_capability(item)
+                    ),
+                    key=lambda item: item.capability_id,
+                )
+            )
 
     @property
     def installed_pack_ids(self) -> tuple[str, ...]:

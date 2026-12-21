@@ -73,7 +73,17 @@ def _capabilities() -> tuple[CapabilityDescriptor, ...]:
     )
 
 
-def _handler(arguments: Mapping[str, Any], calls: list[str]):
+_BASELINE_BODY = b"large target body" * 100
+_MUTATED_BODY = b"mutated target body"
+
+
+def _handler(
+    arguments: Mapping[str, Any],
+    calls: list[str],
+    *,
+    state: dict[str, bytes] | None = None,
+    mutate: bool = False,
+):
     mode = str(arguments.get("mode") or "ok")
     calls.append(mode)
     if mode == "fail":
@@ -89,13 +99,18 @@ def _handler(arguments: Mapping[str, Any], calls: list[str]):
                 "stderr": "diagnostic stderr",
             },
         }
+    if mutate and state is not None:
+        state["body"] = (
+            _MUTATED_BODY if state["body"] == _BASELINE_BODY else _BASELINE_BODY
+        )
+    body = state["body"] if state is not None else _BASELINE_BODY
     return {
         "kind": "fixture",
         "status": "ok",
         "target": str(arguments.get("target") or "https://target.test"),
         "summary": "fixture result",
         "payload": {
-            "body": b"large target body" * 100,
+            "body": body,
             "stdout": "bounded stdout",
         },
     }
@@ -129,13 +144,24 @@ def _runtime(
     *,
     capture_limit: int = 8 * 1024 * 1024,
 ) -> ToolRuntime:
+    state = {"body": _BASELINE_BODY}
     registry = CapabilityRegistry(
         _capabilities(),
         {
             CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: _handler(
-                arguments, calls
+                arguments, calls, state=state
             )
         },
+    )
+    registry.register_handler(
+        "fixture.write",
+        CapabilityProviderKind.PYTHON_RUNTIME,
+        lambda arguments, task, provider: _handler(
+            arguments,
+            calls,
+            state=state,
+            mutate=True,
+        ),
     )
     return ToolRuntime(
         registry=registry,
@@ -646,11 +672,14 @@ def test_browser_cookie_values_never_enter_observation_or_artifact(
 
 
 def test_mutation_cleanup_requires_ordered_bound_observations(tmp_path: Path) -> None:
-    marker = ["present"]
+    marker = ["absent"]
 
     def transport(method, url, **kwargs):
-        if method == "POST" and "restore=1" in str(kwargs.get("body") or ""):
+        body = str(kwargs.get("body") or "")
+        if method == "POST" and "restore=1" in body:
             marker[0] = "absent"
+        elif method == "POST" and "value=" in body:
+            marker[0] = "present"
         return {
             "status": 200,
             "headers": {},
@@ -738,6 +767,239 @@ def test_mutation_cleanup_requires_ordered_bound_observations(tmp_path: Path) ->
     )["pending"]
     assert len(pending) == 1
     assert unconfirmed_readback.payload.get("cleanup_verified") is not True
+
+
+def test_fake_rollback_does_not_verify_cleanup_and_allows_retry(
+    tmp_path: Path,
+) -> None:
+    state = ["state=0"]
+
+    def receive(arguments, task, provider):
+        del task, provider
+        del arguments
+        return {
+            "kind": "api_websocket_transcript",
+            "status": "ok",
+            "target": "https://target.test",
+            "summary": "received state frame",
+            "payload": {
+                "frames": [{"type": "text", "text": state[0]}],
+                "frame_count": 1,
+            },
+        }
+
+    def exchange(arguments, task, provider):
+        del task, provider
+        state[0] = str(arguments["value"])
+        return {
+            "kind": "api_websocket_transcript",
+            "status": "ok",
+            "target": "https://target.test",
+            "summary": "sent state frame",
+            "payload": {
+                "frames": [{"type": "text", "text": state[0]}],
+                "frame_count": 1,
+            },
+        }
+
+    capabilities = (
+        CapabilityDescriptor(
+            capability_id="api.websocket.receive",
+            domains=("api", "websocket"),
+            description="Receive a bounded state frame.",
+            input_schema={"target": {"type": "string", "required": True}},
+            provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            scope_type="network",
+            effect_class=EffectClass.READ_ONLY,
+        ),
+        CapabilityDescriptor(
+            capability_id="api.websocket.exchange",
+            domains=("api", "websocket"),
+            description="Send a state-changing frame.",
+            input_schema={
+                "target": {"type": "string", "required": True},
+                "value": {"type": "string", "required": True},
+            },
+            provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            scope_type="network",
+            effect_class=EffectClass.MUTATING,
+            supports_cleanup=True,
+            risk="high",
+        ),
+    )
+    registry = CapabilityRegistry(
+        capabilities,
+        {CapabilityProviderKind.PYTHON_RUNTIME: exchange},
+    )
+    registry.register_handler(
+        "api.websocket.receive",
+        CapabilityProviderKind.PYTHON_RUNTIME,
+        receive,
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-fake-rollback",
+        objective="Prove cleanup state, not just a second side effect.",
+        task_type="api",
+        target="https://target.test",
+    )
+    baseline = runtime.execute(
+        run_id="run-fake-rollback",
+        step=0,
+        task=task,
+        capability_id="api.websocket.receive",
+        arguments={"target": task.target},
+    )
+    changed = runtime.execute(
+        run_id="run-fake-rollback",
+        step=1,
+        task=task,
+        capability_id="api.websocket.exchange",
+        arguments={"target": task.target, "value": "state=1"},
+    )
+    fake_rollback = runtime.execute(
+        run_id="run-fake-rollback",
+        step=2,
+        task=task,
+        capability_id="api.websocket.exchange",
+        arguments={"target": task.target, "value": "state=2"},
+    )
+    mismatch = runtime.execute(
+        run_id="run-fake-rollback",
+        step=3,
+        task=task,
+        capability_id="api.websocket.receive",
+        arguments={"target": task.target},
+    )
+    restored_runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "restored-artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    restored_runtime.restore_state(
+        (),
+        (baseline, changed, fake_rollback, mismatch),
+    )
+    restored_pending = restored_runtime.pending_mutations()
+    recovery = restored_runtime.execute(
+        run_id="run-fake-rollback",
+        step=4,
+        task=task,
+        capability_id="api.websocket.exchange",
+        arguments={"target": task.target, "value": "state=0"},
+    )
+    verified = restored_runtime.execute(
+        run_id="run-fake-rollback",
+        step=5,
+        task=task,
+        capability_id="api.websocket.receive",
+        arguments={"target": task.target},
+    )
+
+    assert baseline.status == "ok"
+    assert changed.payload["mutation_state"] == "cleanup_pending"
+    assert fake_rollback.payload["cleanup_for"] == changed.payload["mutation_id"]
+    assert mismatch.payload["cleanup_verified"] is False
+    assert mismatch.payload["cleanup_state"] == "cleanup_unverified"
+    assert len(restored_pending) == 1
+    assert restored_pending[0].rollback_observation_id == ""
+    assert recovery.status == "ok"
+    assert recovery.payload["cleanup_for"] == changed.payload["mutation_id"]
+    assert verified.payload["cleanup_verified"] is True
+    assert verified.payload["cleanup_state"] == "cleanup_verified"
+    assert restored_runtime.pending_mutations() == ()
+
+
+def test_unobservable_readback_blocks_mutation_for_missing_state_proof(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+    capabilities = (
+        CapabilityDescriptor(
+            capability_id="fixture.read",
+            domains=("fixture",),
+            description="Return an opaque success response.",
+            provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            scope_type="network",
+            effect_class=EffectClass.READ_ONLY,
+        ),
+        CapabilityDescriptor(
+            capability_id="fixture.write",
+            domains=("fixture",),
+            description="Change an opaque target.",
+            provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            scope_type="network",
+            effect_class=EffectClass.MUTATING,
+            supports_cleanup=True,
+            risk="high",
+        ),
+    )
+
+    def handler(arguments, task, provider):
+        del arguments, task, provider
+        calls.append("call")
+        return {
+            "kind": "opaque",
+            "status": "ok",
+            "target": "https://target.test",
+            "summary": "HTTP 200 without observable state",
+        }
+
+    registry = CapabilityRegistry(
+        capabilities,
+        {CapabilityProviderKind.PYTHON_RUNTIME: handler},
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-opaque-state",
+        objective="Refuse cleanup without observable state.",
+        task_type="web",
+        target="https://target.test",
+    )
+
+    baseline = runtime.execute(
+        run_id="run-opaque-state",
+        step=0,
+        task=task,
+        capability_id="fixture.read",
+        arguments={"target": task.target},
+    )
+    mutation = runtime.execute(
+        run_id="run-opaque-state",
+        step=1,
+        task=task,
+        capability_id="fixture.write",
+        arguments={"target": task.target},
+    )
+
+    assert baseline.status == "ok"
+    assert "restoration_fingerprint" not in baseline.payload
+    assert mutation.status == "blocked"
+    assert mutation.kind == "baseline_required"
+    assert calls == ["call"]
 
 
 def test_session_management_operation_is_bound_to_the_task_scope(

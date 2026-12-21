@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 import threading
+import time
 from concurrent import futures
 from pathlib import Path
 
@@ -15,6 +16,7 @@ sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "web_intel"))
 
 import agent.tools.crypto_analysis_pack as crypto_pack  # noqa: E402
+from agent.kernel.errors import ToolTimeoutError  # noqa: E402
 from agent.runtime import (  # noqa: E402
     ArtifactStore,
     InMemoryApprovalGate,
@@ -221,7 +223,7 @@ def test_websocket_exchange_sends_messages_behind_mutation_gate(
     assert normalized.signals[0].details["sent_count"] == 1
 
 
-def test_grpc_invoke_uses_workspace_descriptor_and_mutation_gate(
+def test_grpc_invoke_fails_closed_without_probe_and_converts_protobuf(
     tmp_path: Path,
 ) -> None:
     grpc = pytest.importorskip("grpc")
@@ -320,10 +322,26 @@ def test_grpc_invoke_uses_workspace_descriptor_and_mutation_gate(
             arguments={"target": target, "timeout": 3},
         )
         assert baseline.status == "ok"
-        invoked = runtime.execute(
+        assert "restoration_fingerprint" not in baseline.payload
+        blocked_after_health = runtime.execute(
             run_id="run-grpc-invoke",
             step=2,
             task=task,
+            capability_id="api.grpc.invoke",
+            arguments={
+                "target": target,
+                "descriptor_path": "echo.pb",
+                "method": "example.v1.Echo/Echo",
+                "request": {"text": "hello"},
+                "timeout": 3,
+            },
+        )
+        assert blocked_after_health.kind == "baseline_required"
+        invoked = runtime.registry.execute(
+            run_id="run-grpc-invoke",
+            step=3,
+            task=task,
+            environment=runtime.environment,
             capability_id="api.grpc.invoke",
             arguments={
                 "target": target,
@@ -649,6 +667,17 @@ def test_z3_and_sage_solver_contracts_and_python_dependency_preflight(tmp_path: 
         assert item.status == expected, (capability_id, item.reason)
 
 
+def test_isolated_solver_worker_is_terminated_at_hard_timeout() -> None:
+    started = time.monotonic()
+    with pytest.raises(ToolTimeoutError, match="hard timeout"):
+        crypto_pack._run_bounded_python(
+            "import time; time.sleep(30)",
+            {"kind": "blocking-test"},
+            timeout_seconds=0.2,
+        )
+    assert time.monotonic() - started < 5.0
+
+
 def test_new_wave_a_kinds_have_bilingual_frontend_labels() -> None:
     source = (ROOT / "apps" / "web" / "src" / "locales" / "runtimeV3Kinds.ts").read_text(
         encoding="utf-8"
@@ -693,3 +722,49 @@ def test_new_wave_a_kinds_have_bilingual_frontend_labels() -> None:
         assert source.count(f'"runtimeV3.observationKind.{kind}"') == 2, kind
     for capability in capabilities:
         assert source.count(f'"runtimeV3.capability.{capability}"') == 2, capability
+
+
+def test_all_capability_output_kinds_have_bilingual_frontend_labels(
+    tmp_path: Path,
+) -> None:
+    from agent.tools.capability_outputs import CAPABILITY_OUTPUT_KINDS
+    from agent.runtime import build_domain_pack_registry
+
+    source = (ROOT / "apps" / "web" / "src" / "locales" / "runtimeV3Kinds.ts").read_text(
+        encoding="utf-8"
+    )
+    zh_part, en_part = source.split("export const RUNTIME_V3_KINDS_EN", 1)
+    output_kinds = sorted(
+        {
+            kind
+            for values in CAPABILITY_OUTPUT_KINDS.values()
+            for kind in values
+        }
+    )
+    assert [
+        kind
+        for kind in output_kinds
+        if f'"runtimeV3.observationKind.{kind}"' not in zh_part
+    ] == []
+    assert [
+        kind
+        for kind in output_kinds
+        if f'"runtimeV3.observationKind.{kind}"' not in en_part
+    ] == []
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    capability_ids = sorted(
+        item.capability_id for item in registry._capabilities.values()
+    )
+    assert [
+        capability_id
+        for capability_id in capability_ids
+        if f'"runtimeV3.capability.{capability_id}"' not in zh_part
+    ] == []
+    assert [
+        capability_id
+        for capability_id in capability_ids
+        if f'"runtimeV3.capability.{capability_id}"' not in en_part
+    ] == []

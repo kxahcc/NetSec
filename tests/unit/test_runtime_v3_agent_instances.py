@@ -21,6 +21,7 @@ from agent.runtime import (  # noqa: E402
     native_action_tools,
 )
 from agent.kernel import kernel as kernel_module  # noqa: E402
+from agent.harness.context_compaction import context_window_tokens  # noqa: E402
 from agent.tools.model_tools import (  # noqa: E402
     ProviderToolInvocation,
 )
@@ -200,6 +201,87 @@ def test_child_resolution_fails_closed_outside_parent_policy() -> None:
         budget=budget,
     )
     assert bounded.spec.max_steps == 3
+
+
+def test_child_inherits_frozen_role_binding_and_context_window() -> None:
+    registry = default_runtime_v3_harness_registry()
+    parent = _parent_task(registry)
+    bindings = {
+        "primary_role": "web_security_analyst",
+        "planner": {
+            "role": "planner",
+            "provider": "provider-web",
+            "model": "model-web",
+            "max_context_tokens": 900_000,
+            "context_window_tokens": 1_000_000,
+        },
+        "judge": {
+            "role": "judge",
+            "provider": "provider-judge",
+            "model": "model-judge",
+        },
+        "objective_verifier": {
+            "role": "objective_verifier",
+            "provider": "provider-verifier",
+            "model": "model-verifier",
+        },
+        "roles": {
+            "web_security_analyst": {
+                "role": "web_security_analyst",
+                "provider": "provider-web",
+                "model": "model-web",
+                "max_context_tokens": 900_000,
+                "context_window_tokens": 1_000_000,
+            },
+            "cryptography_analyst": {
+                "role": "cryptography_analyst",
+                "provider": "provider-crypto",
+                "model": "model-crypto",
+                "max_context_tokens": 400_000,
+                "context_window_tokens": 500_000,
+            },
+        },
+    }
+    compaction = {"trigger_entries": 48, "retain_entries": 24}
+    parent = parent.model_copy(
+        update={
+            "metadata": {
+                **parent.metadata,
+                "model_bindings": bindings,
+                "max_context_tokens": 900_000,
+                "context_window_tokens": 900_000,
+                "context_compaction": compaction,
+            }
+        }
+    )
+    resolver = RuntimeV3AgentInstanceResolver(registry)
+    child = resolver.resolve_child(
+        parent_task=parent,
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Analyze the frozen cryptographic context.",
+            preset_id="assessment",
+        ),
+        run_id="run-1",
+        step=1,
+        depth=1,
+        budget=DelegationBudget(max_steps=8, remaining_parent_steps=4),
+    )
+
+    assert child.spec.provider_identity == "provider-crypto"
+    assert child.spec.model_identity == "model-crypto"
+    assert child.task.metadata["model_bindings"]["planner"]["model"] == "model-crypto"
+    assert (
+        child.task.metadata["model_bindings"]["roles"]["cryptography_analyst"][
+            "provider"
+        ]
+        == "provider-crypto"
+    )
+    assert child.task.metadata["max_context_tokens"] == 400_000
+    assert child.task.metadata["context_window_tokens"] == 400_000
+    assert child.task.metadata["context_compaction"] == compaction
+    assert context_window_tokens(parent) == 900_000
+    assert context_window_tokens(child.task) == 400_000
 
 
 def test_in_process_delegation_returns_frozen_provenance_and_truthful_gaps() -> None:

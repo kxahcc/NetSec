@@ -7,6 +7,7 @@ from typing import Any
 
 from agent.runtime import EvidenceLedger
 from agent.kernel.outcomes import outcome_contract_for_task
+from agent.providers.llm.fallback import llm_route_metadata
 from netsec_runtime_v3_contracts import (
     AgentAction,
     Claim,
@@ -17,6 +18,19 @@ from netsec_runtime_v3_contracts import (
 
 from .costing import estimate_llm_cost
 from .runtime_v3_model_runtime import CostEstimator, metered_usage, parse_json_object
+
+
+def _actual_route_identity(
+    result: Any,
+    *,
+    provider_identity: str,
+    model_identity: str,
+) -> tuple[str, str]:
+    route = llm_route_metadata(result)
+    return (
+        str(route.get("provider") or provider_identity),
+        str(route.get("model") or model_identity),
+    )
 
 
 class ModelBackedJudge:
@@ -65,10 +79,15 @@ class ModelBackedJudge:
                 temperature=self.temperature,
                 response_format={"type": "json_object"},
             )
-            self.last_usage = metered_usage(
-                getattr(result, "usage", {}),
+            actual_provider, actual_model = _actual_route_identity(
+                result,
                 provider_identity=self.provider_identity,
                 model_identity=self.model_identity,
+            )
+            self.last_usage = metered_usage(
+                getattr(result, "usage", {}),
+                provider_identity=actual_provider,
+                model_identity=actual_model,
                 cost_estimator=self.cost_estimator,
             )
             prompt_sha256 = hashlib.sha256(
@@ -82,8 +101,8 @@ class ModelBackedJudge:
                 status=status,
                 reason=str(parsed.get("reason") or "model judge decision")[:4000],
                 evidence_refs=tuple(claim.evidence_refs),
-                judge_id=f"model:{self.model_identity}",
-                model_identity=self.model_identity,
+                judge_id=f"model:{actual_model}",
+                model_identity=actual_model,
                 prompt_sha256=prompt_sha256,
             )
         except Exception as exc:  # noqa: BLE001 - judge failure is conservative
@@ -236,10 +255,15 @@ class ModelBackedOutcomeVerifier:
                 temperature=self.temperature,
                 response_format={"type": "json_object"},
             )
-            self.last_usage = metered_usage(
-                getattr(result, "usage", {}),
+            actual_provider, actual_model = _actual_route_identity(
+                result,
                 provider_identity=self.provider_identity,
                 model_identity=self.model_identity,
+            )
+            self.last_usage = metered_usage(
+                getattr(result, "usage", {}),
+                provider_identity=actual_provider,
+                model_identity=actual_model,
                 cost_estimator=self.cost_estimator,
             )
             parsed = parse_json_object(str((result.message or {}).get("content") or ""))
@@ -255,7 +279,8 @@ class ModelBackedOutcomeVerifier:
             self.last_decision = {
                 "status": status,
                 "reason": reason,
-                "model_identity": self.model_identity,
+                "provider_identity": actual_provider,
+                "model_identity": actual_model,
                 "prompt_sha256": hashlib.sha256(
                     (system + "\n" + payload).encode("utf-8")
                 ).hexdigest(),

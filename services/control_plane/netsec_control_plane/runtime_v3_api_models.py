@@ -77,6 +77,8 @@ class RuntimeV3CatalogCapability(BaseModel):
     scope_type: str = ""
     effect_class: str = ""
     risk: str = ""
+    provider_chain: tuple[str, ...] = ()
+    model_hidden: bool = False
 
 
 class RuntimeV3CatalogPack(BaseModel):
@@ -149,6 +151,7 @@ class RuntimeV3CatalogResponse(BaseModel):
     task_types: tuple[str, ...]
     roles: tuple[RuntimeV3CatalogRole, ...]
     presets: tuple[RuntimeV3CatalogPreset, ...] = ()
+    builtin_capabilities: tuple[RuntimeV3CatalogCapability, ...] = ()
     capability_packs: tuple[RuntimeV3CatalogPack, ...]
     environments: tuple[RuntimeV3CatalogEnvironment, ...]
     adapters: tuple[RuntimeV3CatalogAdapter, ...]

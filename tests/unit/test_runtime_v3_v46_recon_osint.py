@@ -4,13 +4,17 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "web_intel"))
 
-from agent.providers.providers import ProcessResult  # noqa: E402
+import agent.tools.recon_intel_pack as recon_pack  # noqa: E402
+from agent.kernel.arguments import CapabilityArgumentError  # noqa: E402
+from agent.providers.providers import HttpAdapter, ProcessResult  # noqa: E402
 from agent.runtime import (  # noqa: E402
     ArtifactStore,
     InMemoryApprovalGate,
@@ -146,13 +150,21 @@ def _rdap_transport(method: str, url: str, **kwargs):
     return {"status": 404, "headers": {}, "body": b"{}", "url": url}
 
 
-def _runtime(tmp_path: Path, *, runner=None, transport=_rdap_transport):
+def _runtime(
+    tmp_path: Path,
+    *,
+    runner=None,
+    transport=_rdap_transport,
+    dns_resolver=None,
+):
     workspace = tmp_path / "workspace"
     workspace.mkdir(exist_ok=True)
     registry = build_domain_pack_registry(
         workspace=workspace,
         http_transport=transport,
         process_runner=runner or RecordingRunner(),
+        dns_resolver=dns_resolver
+        or (lambda host, port: ("93.184.216.34",)),
     )
     runtime = ToolRuntime(
         registry=registry,
@@ -281,6 +293,45 @@ def test_recon_scope_is_enforced_before_provider_execution(tmp_path: Path) -> No
         arguments={"target": "asn:AS64999"},
     )
     assert denied_asn.error_code == ActionErrorCode.SCOPE_DENIED
+
+
+def test_rdap_registry_urls_reject_private_dns_resolution_and_redirects() -> None:
+    with pytest.raises(CapabilityArgumentError, match="public addresses"):
+        recon_pack._safe_https_registry_url(
+            "https://rdap.example.test/registry/",
+            resolver=lambda _host, _port: ("10.0.0.7",),
+        )
+    with pytest.raises(CapabilityArgumentError, match="public addresses"):
+        recon_pack._safe_https_registry_url(
+            "https://rdap.example.test/registry/",
+            resolver=lambda _host, _port: ("93.184.216.34", "127.0.0.1"),
+        )
+    assert recon_pack._safe_https_registry_url(
+        "https://rdap.example.test/registry",
+        resolver=lambda _host, _port: ("93.184.216.34",),
+    ) == "https://rdap.example.test/registry/"
+
+    def redirect_transport(method: str, url: str, **kwargs):
+        del method, kwargs
+        return {
+            "status": 302,
+            "headers": {"Location": "https://rebind.example.test/registry/"},
+            "body": b"",
+            "url": url,
+        }
+
+    http = HttpAdapter(transport=redirect_transport)
+    with pytest.raises(CapabilityArgumentError, match="public addresses"):
+        recon_pack._rdap_json(
+            http,
+            "https://registry.example.test/registry/",
+            timeout=2,
+            resolver=lambda host, _port: (
+                ("127.0.0.1",)
+                if host == "rebind.example.test"
+                else ("93.184.216.34",)
+            ),
+        )
 
 
 def test_recon_and_osint_capabilities_run_through_same_agent_kernel(

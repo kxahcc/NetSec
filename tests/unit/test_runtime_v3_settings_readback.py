@@ -12,7 +12,11 @@ sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 from netsec_control_plane.runtime_v3_tool_inventory import (  # noqa: E402
     build_platform_tool_inventory,
 )
-from netsec_runtime_v3_contracts import CapabilityProviderKind  # noqa: E402
+from netsec_control_plane.model_config import litellm_available  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    RESIDENT_BASE_CAPABILITY_IDS,
+    CapabilityProviderKind,
+)
 from tests.unit.runtime_v3_control_plane_support import runtime_v3_client  # noqa: E402
 
 
@@ -31,6 +35,8 @@ def test_runtime_config_reports_live_sqlite_connection(tmp_path: Path) -> None:
     assert system_status["runtime"]["database_connected"] is True
     assert system_status["runtime"]["database_mode"] == "sqlite"
     assert "worker_pool_role" not in system_status["runtime"]["agent_execution"]
+    assert system_status["model"]["litellm_available"] is litellm_available()
+    assert isinstance(system_status["model"]["fallback_active"], bool)
 
 
 def test_runtime_config_reports_the_effective_runtime_policy_admission(
@@ -138,6 +144,170 @@ def test_tool_inventory_counts_callable_mcp_tools_without_double_counting() -> N
     assert items["mcp.tool.server-ok.alpha"]["callable"] is True
     assert items["mcp.tool.server-ok.beta"]["callable"] is False
     assert items["mcp.tool.server-pending.gamma"]["callable"] is False
+
+
+def test_tool_inventory_projects_mcp_once_and_separates_builtins() -> None:
+    connectors = (
+        SimpleNamespace(
+            server_id="server-ok",
+            enabled=True,
+            approval_status="approved",
+            availability="configured",
+            risk_level="low",
+            notes="",
+        ),
+    )
+    tool_schemas = (
+        SimpleNamespace(
+            server_id="server-ok",
+            tool_name="alpha",
+            title="alpha",
+            description="",
+            availability="available_with_server",
+        ),
+    )
+    store = SimpleNamespace(
+        response=lambda: SimpleNamespace(
+            connectors=connectors,
+            tool_schemas=tool_schemas,
+        )
+    )
+    catalog = SimpleNamespace(
+        capability_packs=(
+            SimpleNamespace(
+                pack_id="mcp",
+                capabilities=(
+                    SimpleNamespace(
+                        capability_id="mcp.server-ok.alpha",
+                        domains=("mcp",),
+                        description="MCP adapter copy",
+                        risk="medium",
+                        metadata={},
+                        provider_chain=(
+                            CapabilityProviderKind.REMOTE_MCP,
+                        ),
+                    ),
+                ),
+            ),
+            SimpleNamespace(
+                pack_id="native-test",
+                capabilities=(
+                    SimpleNamespace(
+                        capability_id="web.http.request",
+                        domains=("web",),
+                        description="resident HTTP",
+                        risk="low",
+                        metadata={},
+                        provider_chain=(
+                            CapabilityProviderKind.PYTHON_RUNTIME,
+                        ),
+                    ),
+                    SimpleNamespace(
+                        capability_id="recon.dns.resolve",
+                        domains=("recon",),
+                        description="specialist adapter",
+                        risk="low",
+                        metadata={},
+                        provider_chain=(
+                            CapabilityProviderKind.PYTHON_RUNTIME,
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        builtin_capabilities=(
+            SimpleNamespace(
+                capability_id="capability.search",
+                domains=("core",),
+                description="search packs",
+                risk="low",
+                model_hidden=False,
+                provider_chain=("internal_service",),
+            ),
+            SimpleNamespace(
+                capability_id="mutation.verify_cleanup",
+                domains=("core", "mutation"),
+                description="verify cleanup",
+                risk="low",
+                model_hidden=True,
+                provider_chain=("internal_service",),
+            ),
+        ),
+    )
+
+    inventory = build_platform_tool_inventory(
+        catalog_provider=lambda: catalog,
+        mcp_config_store=store,
+    )
+    items = {item["item_id"]: item for item in inventory["items"]}
+
+    assert "mcp.server-ok.alpha" not in items
+    assert items["mcp.tool.server-ok.alpha"]["layer"] == "external_mcp"
+    assert items["web.http.request"]["layer"] == "agent_builtin"
+    assert items["recon.dns.resolve"]["layer"] == "native_adapter"
+    assert items["capability.search"]["layer"] == "agent_builtin"
+    assert items["capability.search"]["visible_to_llm"] is True
+    assert items["mutation.verify_cleanup"]["visible_to_llm"] is False
+    assert inventory["metrics"]["builtin_total"] == 3
+    assert inventory["metrics"]["adapter_total"] == 1
+    assert inventory["metrics"]["external_mcp_total"] == 1
+    item_ids = [item["item_id"] for item in inventory["items"]]
+    assert len(item_ids) == len(set(item_ids))
+
+
+def test_production_tool_inventory_exposes_all_builtin_core_capabilities(
+    tmp_path: Path,
+) -> None:
+    client = runtime_v3_client(tmp_path)
+    try:
+        created = client.post(
+            "/runtime-v3/projects",
+            json={
+                "project_id": "tool-inventory-project",
+                "title": "Tool inventory",
+                "targets": ["example.test"],
+                "risk_mode": "manual_review",
+            },
+        )
+        assert created.status_code == 201, created.text
+        catalog = client.get(
+            "/runtime-v3/projects/tool-inventory-project/catalog"
+        ).json()
+        inventory = client.get("/tool-inventory").json()
+    finally:
+        client.close()
+
+    expected_builtins = set(RESIDENT_BASE_CAPABILITY_IDS) | {
+        "mutation.verify_cleanup"
+    }
+    catalog_builtins = {
+        item["capability_id"] for item in catalog["builtin_capabilities"]
+    }
+    items = {item["item_id"]: item for item in inventory["items"]}
+    builtin_ids = {
+        item["item_id"]
+        for item in inventory["items"]
+        if item["layer"] == "agent_builtin"
+    }
+
+    assert catalog_builtins == expected_builtins
+    assert builtin_ids == expected_builtins
+    assert inventory["metrics"]["builtin_total"] == len(expected_builtins)
+    for capability_id in (
+        "capability.search",
+        "artifact.read",
+        "skill.search",
+    ):
+        assert items[capability_id]["layer"] == "agent_builtin"
+        assert items[capability_id]["visible_to_llm"] is True
+    assert items["mutation.verify_cleanup"]["layer"] == "agent_builtin"
+    assert items["mutation.verify_cleanup"]["visible_to_llm"] is False
+    assert items["web.http.request"]["layer"] == "agent_builtin"
+    assert not any(
+        item["layer"] == "native_adapter" and item["source"] == "mcp"
+        for item in inventory["items"]
+    )
+    assert len(items) == len(inventory["items"])
 
 
 def test_tool_inventory_reflects_capability_dependency_preflight() -> None:

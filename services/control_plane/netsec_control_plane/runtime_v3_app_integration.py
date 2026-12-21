@@ -346,6 +346,7 @@ def install_runtime_v3_product_surface(
             task_package=task_package,
             max_steps=max_steps,
         )
+        manager.validate_request(run_id, run_request)
         with service.admission_service.hold_start():
             service.admission_service.ensure_can_start(
                 project_id=project_id,

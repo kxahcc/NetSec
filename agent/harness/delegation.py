@@ -219,6 +219,7 @@ class InProcessDelegationPort:
             max_steps=resolved.budget.max_steps,
             provider_retry_limit=self.max_provider_retries,
             control_check=child_control_check,
+            delegation_port=self,
             execution_budget=self.execution_budget,
         )
         result = child.run(child_task, run_id=child_spec.agent_instance_id)
