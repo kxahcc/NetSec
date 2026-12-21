@@ -4,6 +4,7 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -20,6 +21,9 @@ from netsec_control_plane.runtime_v3_assessment_models import (  # noqa: E402
     PlanProposalIntent,
     PlanProposalRecord,
     PlanProposalStatus,
+)
+from netsec_control_plane.runtime_v3_project_scope import (  # noqa: E402
+    normalize_task_resource_scope_targets,
 )
 from netsec_control_plane.runtime_v3_product_models import utc_now  # noqa: E402
 from netsec_control_plane.runtime_v3_product_store import RuntimeV3ProductStore  # noqa: E402
@@ -264,6 +268,89 @@ def test_assessment_plan_and_work_item_api_persist_without_starting_runs(
         json={"title": "Missing"},
     )
     assert missing.status_code == 404
+
+
+def test_work_item_resource_scope_accepts_namespaced_resources_and_freezes_run_scope(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    _create_project(client)
+
+    denied = client.post(
+        "/runtime-v3/projects/proj-v41-api/work-items",
+        json={
+            "title": "Out of scope",
+            "objective": "Must fail closed.",
+            "resource_scope_targets": ["outside.test"],
+        },
+    )
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["detail"]["code"] == "scope_denied"
+
+    created = client.post(
+        "/runtime-v3/projects/proj-v41-api/work-items",
+        json={
+            "title": "Cloud and supply review",
+            "objective": "Use explicit resource scopes.",
+            "assessment_focus": ["cloud", "supply_chain"],
+            "resource_scope_targets": [
+                "aws:account:123456789012",
+                "supply:org/repo",
+                "example.test",
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    item = created.json()["item"]
+    assert item["resource_scope_targets"] == [
+        "aws:account:123456789012",
+        "supply:org/repo",
+        "example.test",
+    ]
+
+    launched = client.post(
+        f"/runtime-v3/work-items/{item['work_item_id']}:launch",
+        json={},
+    )
+    assert launched.status_code == 202, launched.text
+    runtime_store = (
+        client.app.state.runtime_v3_product_surface
+        .product_service
+        .runtime_store
+    )
+    task = runtime_store.task(launched.json()["run_id"])
+    assert task.target == "example.test"
+    assert task.resource_scope_targets == (
+        "aws:account:123456789012",
+        "supply:org/repo",
+        "example.test",
+    )
+
+
+def test_task_resource_scope_normalization_keeps_namespaces_and_network_scope_separate() -> None:
+    assert normalize_task_resource_scope_targets(
+        ("example.test",),
+        (
+            "aws:account:123456789012",
+            "cloud://account-1/",
+            "supply:org/repo",
+            "asn:AS64500",
+            "example.test",
+            "example.test:443/path",
+        ),
+    ) == (
+        "aws:account:123456789012",
+        "cloud://account-1",
+        "supply:org/repo",
+        "asn:AS64500",
+        "example.test",
+        "example.test:443/path",
+    )
+
+    for invalid in ("outside.test", "aws:", "aws:account:bad value"):
+        with pytest.raises(ValueError):
+            normalize_task_resource_scope_targets(("example.test",), (invalid,))
 
 
 def test_plan_proposal_accept_and_reject_routes_are_idempotent(

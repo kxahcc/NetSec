@@ -25,6 +25,11 @@ const { Text, Paragraph } = Typography;
 
 const NEW_PLAN = "__new_plan__";
 const NO_PLAN = "__no_plan__";
+const RESOURCE_SCOPE_TEMPLATES = new Set(["cloud", "supply_chain"]);
+
+function lines(value: string): string[] {
+  return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+}
 
 export function AssessmentQuickStartDrawer({
   open,
@@ -49,6 +54,7 @@ export function AssessmentQuickStartDrawer({
   const roots = project?.config_snapshot.scope_snapshot.allowed_roots || [];
   const [title, setTitle] = useState("");
   const [objective, setObjective] = useState("");
+  const [resourceScopeTargets, setResourceScopeTargets] = useState("");
   const [planChoice, setPlanChoice] = useState(NO_PLAN);
   const [planTitle, setPlanTitle] = useState("");
   const [agentProfileId, setAgentProfileId] = useState("");
@@ -72,6 +78,7 @@ export function AssessmentQuickStartDrawer({
     if (!open || !template) return;
     setTitle(L(template.title_key));
     setObjective(L(template.description_key));
+    setResourceScopeTargets("");
     setPlanChoice(plans[0]?.plan.plan_id || NEW_PLAN);
     setPlanTitle(L(template.title_key));
     setAgentProfileId(template.suggested_agent_profile_ids[0] || "");
@@ -79,6 +86,9 @@ export function AssessmentQuickStartDrawer({
     setPersistedWorkItemId("");
     setError("");
   }, [L, open, plans, template]);
+  const needsResourceScope = Boolean(
+    template?.default_assessment_focus.some((focus) => RESOURCE_SCOPE_TEMPLATES.has(focus)),
+  );
 
   const roleOptions = useMemo(() => {
     const roles = catalogQuery.data?.roles || [];
@@ -115,6 +125,11 @@ export function AssessmentQuickStartDrawer({
       setError(L("r4.quickStart.failed"));
       return;
     }
+    const resourceScopes = lines(resourceScopeTargets);
+    if (needsResourceScope && !resourceScopes.length) {
+      setError(L("r4.quickStart.resourceScopeRequired"));
+      return;
+    }
     setSubmitting(launch ? "launch" : "save");
     setError("");
     try {
@@ -141,7 +156,7 @@ export function AssessmentQuickStartDrawer({
           origin: "template",
           agent_profile_id: agentProfileId || template.suggested_agent_profile_ids[0] || "",
           delivery_contract: template.default_delivery_contract,
-          resource_scope_targets: roots,
+          resource_scope_targets: resourceScopes,
           max_steps: 96,
           metadata: { template_id: template.template_id },
         });
@@ -235,6 +250,17 @@ export function AssessmentQuickStartDrawer({
         <label>
           <span>{L("r4.quickStart.objective")}</span>
           <Input.TextArea value={objective} onChange={(event) => setObjective(event.target.value)} autoSize={{ minRows: 3, maxRows: 7 }} disabled={savedPendingLaunch} />
+        </label>
+        <label>
+          <span>{L("r4.quickStart.resourceScope")}{needsResourceScope ? " *" : ""}</span>
+          <Input.TextArea
+            value={resourceScopeTargets}
+            onChange={(event) => setResourceScopeTargets(event.target.value)}
+            autoSize={{ minRows: 2, maxRows: 5 }}
+            placeholder={L("r4.quickStart.resourceScopePlaceholder")}
+            disabled={savedPendingLaunch}
+          />
+          <Text type="secondary">{L("r4.quickStart.resourceScopeHint")}</Text>
         </label>
         <label>
           <span>{L("r4.quickStart.plan")}</span>

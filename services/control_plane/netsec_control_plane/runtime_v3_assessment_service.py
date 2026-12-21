@@ -76,7 +76,7 @@ from .runtime_v3_product_service import RuntimeV3ProductService
 from .runtime_v3_product_utils import canonical_sha256, stable_id
 from .runtime_v3_project_relations import build_project_relation_projection
 from .runtime_v3_project_runtime_views import build_project_run_briefs
-from .runtime_v3_project_scope import expand_project_scope_roots
+from .runtime_v3_project_scope import normalize_task_resource_scope_targets
 
 
 _ACTIVE_RUN_STATUSES = frozenset({"running", "paused"})
@@ -301,17 +301,17 @@ class RuntimeV3AssessmentService:
     ) -> None:
         if not targets:
             return
-        roots = expand_project_scope_roots(tuple(project.scope_snapshot.allowed_roots))
-        from agent.runtime.scope import ScopeEnvelope
-
-        envelope = ScopeEnvelope(roots)
-        for target in targets:
-            if not envelope.authorize(target).allowed:
-                raise AssessmentOperationError(
-                    "scope_denied",
-                    f"requested target is outside project scope: {target}",
-                    status_code=403,
-                )
+        try:
+            normalize_task_resource_scope_targets(
+                project.scope_snapshot.allowed_roots,
+                targets,
+            )
+        except ValueError as exc:
+            raise AssessmentOperationError(
+                "scope_denied",
+                str(exc),
+                status_code=403,
+            ) from exc
 
     @staticmethod
     def _coverage_projection(
@@ -1664,7 +1664,6 @@ class RuntimeV3AssessmentService:
                 work_session_id="",
                 environment_profile=contract.environment_profile,
             )
-            target = item.resource_scope_targets[0] if item.resource_scope_targets else ""
             coverage_metadata = coverage_run_metadata(
                 coverage_blueprint_refs=item.coverage_blueprint_refs,
                 read_model=self.product_service.project_read_model(
@@ -1697,7 +1696,7 @@ class RuntimeV3AssessmentService:
                     project_id=item.project_id,
                     objective=item.objective or item.title,
                     task_type=contract.task_type,
-                    target=target,
+                    target="",
                     resource_scope_targets=item.resource_scope_targets,
                     capability_packs=contract.capability_packs,
                     environment_profile=contract.environment_profile,

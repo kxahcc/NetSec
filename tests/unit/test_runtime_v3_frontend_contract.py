@@ -555,6 +555,8 @@ def test_v4_1_quick_start_and_capacity_are_shared_across_product_entries() -> No
     drawer = _read("features/projects/AssessmentQuickStartDrawer.tsx")
     launcher = _read("features/projects/AgentQuickStartLauncher.tsx")
     picker = _read("features/professional/ProfessionalTemplatePicker.tsx")
+    draft = _read("features/professional/professional-draft.ts")
+    assessment_locales = _read("locales/r4Assessment.ts")
 
     assert "AssessmentQuickStartDrawer" in overview
     assert "AssessmentQuickStartDrawer" in launcher
@@ -566,6 +568,17 @@ def test_v4_1_quick_start_and_capacity_are_shared_across_product_entries() -> No
     assert "AgentQuickStartLauncher" in agent_chat
     assert "ProfessionalTemplatePicker" in professional
     assert "draftFromAssessmentTemplate" in picker
+    assert "resource_scope_targets: roots" not in draft
+    assert "resource_scope_targets: []" in draft
+    assert "resource_scope_targets: resourceScopes" in drawer
+    assert "r4.quickStart.resourceScopeRequired" in drawer
+    for key in (
+        "r4.quickStart.resourceScope",
+        "r4.quickStart.resourceScopeHint",
+        "r4.quickStart.resourceScopePlaceholder",
+        "r4.quickStart.resourceScopeRequired",
+    ):
+        assert assessment_locales.count(f'"{key}"') == 2, key
     assert "AssessmentAdmissionBanner" in overview
     assert "AssessmentAdmissionBanner" in agent_chat
     assert "AssessmentAdmissionBanner" in professional

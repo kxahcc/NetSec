@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 from collections.abc import Sequence
+from agent.runtime.scope import ScopeEnvelope
 from netsec_web_intel_service import (
     is_asn as _is_asn,
     is_bare_ip as _is_bare_ip,
@@ -96,4 +98,67 @@ def expand_project_scope_roots(roots: Sequence[str]) -> tuple[str, ...]:
                 continue
         expanded.append(value)
     return tuple(dict.fromkeys(expanded))
+
+
+_RESOURCE_SCOPE_NAMESPACE = re.compile(r"^[a-z][a-z0-9+_-]*:", re.IGNORECASE)
+
+
+def _looks_like_network_scope_target(value: str) -> bool:
+    raw = value.strip()
+    lower = raw.casefold()
+    if "://" in raw:
+        return lower.startswith(("http://", "https://"))
+    if re.fullmatch(r"as\d+", lower):
+        return True
+    try:
+        ipaddress.ip_network(raw, strict=False)
+        return True
+    except ValueError:
+        pass
+    if ":" not in raw:
+        return True
+    host, _, remainder = raw.partition(":")
+    port = remainder.split("/", 1)[0]
+    return bool(host and port.isdigit())
+
+
+def normalize_task_resource_scope_targets(
+    allowed_roots: Sequence[str],
+    targets: Sequence[str],
+) -> tuple[str, ...]:
+    """Validate explicit task resource scopes without confusing them with network scope.
+
+    Resource namespaces (``aws:account:...``, ``supply:org/repo``, ``s3://bucket``)
+    are operator-declared task scope and are frozen into the Run. Network-shaped
+    values remain validated against the project's authorized roots for backward
+    compatibility with existing task contracts.
+    """
+
+    requested = tuple(
+        str(item or "").strip()
+        for item in targets
+        if str(item or "").strip()
+    )
+    if not requested:
+        return ()
+    network_envelope = ScopeEnvelope(expand_project_scope_roots(tuple(allowed_roots)))
+    normalized: list[str] = []
+    for value in requested:
+        if _looks_like_network_scope_target(value):
+            decision = network_envelope.authorize(value)
+            if not decision.allowed:
+                raise ValueError(f"requested target is outside project scope: {value}")
+            normalized.append(decision.normalized_target)
+            continue
+        _namespace, separator, remainder = value.partition(":")
+        if (
+            not separator
+            or not remainder.strip("/")
+            or len(value) > 1024
+            or not _RESOURCE_SCOPE_NAMESPACE.match(value)
+            or any(char.isspace() or ord(char) < 32 for char in value)
+        ):
+            raise ValueError(f"resource scope target is invalid: {value}")
+        normalized.append(value.rstrip("/"))
+    return tuple(dict.fromkeys(normalized))
 

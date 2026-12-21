@@ -60,6 +60,6 @@ export function draftFromAssessmentTemplate(
     task_package: contract?.task_package || "",
     max_steps: 96,
     target: roots[0] || "",
-    resource_scope_targets: roots,
+    resource_scope_targets: [],
   };
 }

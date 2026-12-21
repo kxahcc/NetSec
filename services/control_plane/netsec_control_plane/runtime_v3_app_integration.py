@@ -12,6 +12,7 @@ from fastapi import HTTPException, Request
 
 from .control_plane_errors import ControlPlaneContractError
 from .runtime_v3_product_scope import authorize_product_scope
+from .runtime_v3_project_scope import normalize_task_resource_scope_targets
 from .route_runtime_v3 import register_runtime_v3_routes
 
 
@@ -278,6 +279,13 @@ def install_runtime_v3_product_surface(
             project=project,
             requested_targets=scope_targets or ((target,) if target else ()),
         )
+        try:
+            resource_scope_targets = normalize_task_resource_scope_targets(
+                project.scope_snapshot.allowed_roots,
+                resource_scope_targets,
+            )
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
         live_policy = None
         if target_context == "live":
             from .runtime_v3_live_policy import live_context_policy_from_project
