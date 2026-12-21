@@ -447,10 +447,6 @@
     grid-template-columns: 1fr;
   }
 
-  .v44-resource-meta-grid {
-    grid-template-columns: 1fr;
-  }
-
   .v44-retrieval-panel,
   .v44-catalog-head,
   .v44-matrix-head {

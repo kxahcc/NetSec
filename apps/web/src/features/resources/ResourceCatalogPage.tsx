@@ -80,9 +80,14 @@ export function ResourceCatalogPage({
       reason: "operator probed external MCP server from Resource Catalog",
     }) as Promise<MCPConnectorProbeResponse>,
     onSuccess: async (result, serverId) => {
+      const probeStatus = result.status === "ok"
+        ? "ok"
+        : result.status === "blocked"
+          ? "blocked"
+          : "failed";
       message.success(L("v44.resources.card.probeSuccess", {
         id: serverId,
-        status: localizeKnown(L, `v44.resources.health.${result.status === "ok" ? "available" : result.status === "blocked" ? "blocked" : "degraded"}`),
+        status: localizeKnown(L, `v44.resources.card.probeStatus.${probeStatus}`),
         count: result.tool_count,
       }));
       await Promise.all([
