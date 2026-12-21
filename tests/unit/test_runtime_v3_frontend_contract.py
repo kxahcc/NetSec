@@ -749,6 +749,7 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
     registry = build_domain_pack_registry(workspace=ROOT / "runtime" / "tmp")
 
     assert "runtimeV3CapabilityLabel(L, item.item_id)" in tool_settings
+    assert "runtimeV3.capabilityDescription." in tool_settings
     assert "toolCategoryLabel(item.category, locale, L)" in tool_settings
     assert "toolRuntimeLabel(item, L)" in tool_settings
     assert "runtimeV3ProviderLabel(L, item.runtime_provider)" in tool_settings
@@ -769,6 +770,13 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
                 categories.add(category)
     for capability_id in sorted(capability_ids):
         key = f"runtimeV3.capability.{capability_id}"
+        assert kinds.count(f'"{key}"') == 2, key
+    from netsec_runtime_v3_contracts import RESIDENT_BASE_CAPABILITY_IDS
+
+    for capability_id in sorted(
+        set(RESIDENT_BASE_CAPABILITY_IDS) | {"mutation.verify_cleanup"}
+    ):
+        key = f"runtimeV3.capabilityDescription.{capability_id}"
         assert kinds.count(f'"{key}"') == 2, key
     for category in sorted(categories):
         key = f"settings.tools.category.{category}"

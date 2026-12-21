@@ -273,7 +273,14 @@ function toolDisplayDetails(
   if (locale === "en-US" && item.notes) return item.notes;
   if (item.layer === "external_mcp") return L("settings.tools.details.externalMcp");
   if (item.layer === "native_adapter") return L("settings.tools.details.nativeAdapter");
-  return item.notes || L("settings.tools.details.builtin");
+  if (item.layer === "agent_builtin") {
+    const descriptionKey = `runtimeV3.capabilityDescription.${item.item_id}`;
+    const localized = L(descriptionKey);
+    if (localized !== descriptionKey) return localized;
+  }
+  return locale === "en-US"
+    ? item.notes || L("settings.tools.details.builtin")
+    : L("settings.tools.details.builtin");
 }
 
 function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: SettingsPageProps["L"] }) {
