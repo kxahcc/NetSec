@@ -10,7 +10,8 @@
 > `docs/audit/v4.2-implementation-audit-2026-12-20.md`、`docs/audit/v4.3-implementation-audit-2026-12-20.md`、
 > `docs/audit/v4.4-implementation-audit-2026-12-21.md` 完成实现、浏览器矩阵与 clean gate 收口并为
 > VERIFIED；V4.5 已按 `docs/audit/v4.5-implementation-audit-2026-12-21.md` 收口为
-> VERIFIED；V4.6–V4.7 仍保持 PARTIAL，以路线图和闭口台账的当前状态为准。
+> VERIFIED；V4.6 已按 `docs/audit/v4.6-implementation-audit-2026-12-21.md` 收口为
+> VERIFIED，仅 V4.7 仍保持 PARTIAL，以路线图和闭口台账的当前状态为准。
 > 2026-12-21 的独立交叉复核及补口记录见
 > [`docs/audit/v4.1-v4.4-closure-recheck-2026-12-21.md`](v4.1-v4.4-closure-recheck-2026-12-21.md)。
 
@@ -64,7 +65,7 @@ producer、合同与 deterministic 测试，但产品页面、readback、全局�
 | V4.3 Reports & Evidence | VERIFIED（基线时 PARTIAL） | `RuntimeV3RunPanel` 已有 findings、timeline、evidence、artifacts、report markdown 与客户端 Markdown 下载；后端 `/projects/{id}/reports`、`/dossier`、delivery outcomes 与 `test_runtime_v3_project_read_model.py` 存在 | **V4.3-01（已关闭）**：`ReportsPage.tsx` 只展示 Run 汇总与 `RuntimeV3RunsPanel`；未调用 `/projects/{id}/reports` 或 `/dossier`；缺 Project Dossier + Run Report 双视图、项目级导出、显式 ProofChain 来源视图；报告 `source_sha256`/`content_sha256` 未在产品页展示 |
 | V4.4 MCP / Skills / Knowledge 目录与项目矩阵 | VERIFIED（基线时 PARTIAL） | `ProjectResourcePolicyDrawer` 提供 capability_packs/environment_profiles/skills/mcp_connectors/knowledge_collections 五类项目启用矩阵；`runtime_v3_resource_inventory.py` 与 resource-policy 测试验证 allowlist/显式 opt-in；Skills/Knowledge 有独立全局页面；MCP 设置支持 connector 探针、schema hash 与工具目录 | **V4.4-01（已关闭）**：`09148cf98`、`e49b8b416`、`a18a96e6b` 已补齐统一资源目录工作区、跨 MCP/Skills/Knowledge health/version/usage/project binding 读模型、项目只读启用矩阵、资源健康/项目策略 Assessment/WorkItem 前提与 Kali 全矩阵浏览器验收；clean gate 见 V4.4 审计 |
 | V4.5 System Settings 清理与真实 readback | PARTIAL（有真实缺陷） | Settings 的 model/roles/MCP/data/tools/credentials/connection 七域已接真实 API、`check` 端点与测试；模型、角色、R4.2 材料设置经过浏览器验收 | **V4.5-01**：`runtime_config_view.py:28` 调用 `database_runtime_status()` 未传 live engine，SQLite 配置因此返回 `active.database.connected=false`，与 `/system/status` 的 `database_connected=true` 冲突；`SettingsPage.tsx:119` 的 `runtimeDatabase?.connected ?? ...` 会把 `databaseReady/dataReady` 误判为 false。**V4.5-02**：`runtime_v3_tool_inventory.py:71,118` 同时把可调用 MCP server 与 tool schemas 累加到 `external_mcp_callable`；Kali 实测 `external_mcp_total=117`、`external_mcp_callable=120`，Settings 页面实际显示 `324/321`。**V4.5-03**：`settings-action-codes.ts` 134 条旧映射及 `i18n.tsx` 的 `cockpit.*`(129)、`governance.*`(50)、`settings.preflight.*`(39)、`settings.remediation.*`(89)、`settings.readiness.*`(40) 等旧键无 producer 使用；`locales/generated.ts` 仍含 engagement/V2/worker-pool 文案；`route_platform_status.py:76` 仍返回 `worker_pool_role: "retired"` |
-| V4.6 能力域 Wave A（Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark） | PARTIAL | 19 个领域 Role 与 40 个 capability pack、87 个唯一 capability 已在注册表；Recon/OSINT/Web/API/Crypto/Host-AD/CTF 均有真实 handler 与 deterministic fixture/工具路径测试；`configs/runtime-v3/domain-agents.yaml` 的 19 Role 与 pack 映射无悬空引用 | **V4.6-01**：按 `28-unified-capability-matrix.md` 仍为部分域深度不足：Recon 缺持久资产图/ASN 扩展/主动 scanner 深度与 holdout；OSINT 缺 reputation/专属 source registry；Web/API 缺 WebSocket/gRPC 实时 transport 深度；Crypto 缺 Z3/Sage provider 与域 holdout；Host/AD 缺 live Kerberos/SMB/WinRM 协议 provider。`configs/runtime-v3/adapters.yaml` 的 `adapters: []` 说明当前没有注册的生产 Benchmark/CTF adapter（Adapter/Evaluator 合同与 fixture 测试已存在，但官方平台 live 仍属 R5/T5） |
+| V4.6 能力域 Wave A（Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark） | VERIFIED（基线时 PARTIAL） | 19 个领域 Role、47 个 capability pack、104 个 pack-declared capability（108 个 ID）已在注册表；新增 RDAP/ASN/受限 Nmap、OSINT registry、WebSocket/gRPC 传输、Crypto 分析/Z3/Sage、LDAP/SMB/Kerberos/WinRM 与 declarative CTF adapter/evaluator 合同均有真实 handler、preflight、normalizer、fixture 与同一 AgentKernel 路径测试 | **V4.6-01（已关闭）**：`926e9c74a` 至 `9f2a0b09a` 已补持久项目资产/关系投影、ASN/source registry、WebSocket/gRPC 实时传输、Z3/Sage provider、SMB/Kerberos/WinRM/LDAP provider、真实 preflight 与双语工具目录；clean gate `9f2a0b09a`、Kali readback 和中英文浏览器矩阵通过。`adapters.yaml` 仍不伪造生产官方 endpoint；官方平台 live 仍属 R5/T5 |
 | V4.7 能力域 Wave B（Whitebox/Vuln/Repair、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc） | PARTIAL | 40 个 pack 中有真实 handler、结构化解码与 bounded/redacted evidence 路径；`test_runtime_v3_cross_domain_holdout.py`、`real_domain_holdout.py`、`capability_depth_wave3–7.py`、`capability_depth_agent_path.py` 等覆盖 deterministic 路径与证据进入模型的过程；无固定 workflow 分支 | **V4.7-01**：按 28 号矩阵仍缺领域深度：Whitebox/Vuln 缺跨语言 taint/fuzz/build graph；Reverse 缺 JADX/Ghidra decompiler provider；Pwn 缺 heap/exploit reliability；Cloud 缺 live inventory graph/read-only 分类；Adversarial 缺 C2/tunnel/检测遥测 connector；Exploitation/Pentesting/E2E 缺 exploit-session、identity/pivot/attack-chain provider；Repair 缺更深构建回归 holdout；Forensics 缺 live memory acquisition/binary hive 深度。上述缺口需按域补 fixture/holdout 与矩阵状态，不能用“有 shell”替代支持声明 |
 
 ### 3.1 当前实现中值得保留的正确基线
@@ -130,8 +131,8 @@ producer、合同与 deterministic 测试，但产品页面、readback、全局�
   `Verdict/Claim/Evidence/Artifact`，console error=0；截图见
   `output/playwright/r3.5-pre-v4.0-{agent,settings,reports}.png`。
 - **状态不夸大（历史基线）**：该基线记录时 R4.0–R4.2 基础保持 VERIFIED，V4.1–V4.7 仍为
-  PARTIAL；截至 2026-12-21，V4.1–V4.5 已按各自审计与 clean full gate 收口为 VERIFIED，
-  V4.6–V4.7 仍为 PARTIAL，领域深度缺口仍按 28 号矩阵执行。真实外部模型 live acceptance
+  PARTIAL；截至 2026-12-21，V4.1–V4.6 已按各自审计与 clean full gate 收口为 VERIFIED，
+  仅 V4.7 仍为 PARTIAL，领域深度缺口仍按 28 号矩阵执行。真实外部模型 live acceptance
   仍未执行，仍属 R5/T5。
 
 ## 7. V4.5 收口补记（2026-12-21，取代上文 V4.5 初始基线状态）

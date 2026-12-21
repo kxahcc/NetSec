@@ -26,8 +26,9 @@ Readiness 审计已补齐。V4.1 已实现并收口为 **VERIFIED**：评估计�
 的完整 release gate 通过：unit `1150 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、
 frontend typecheck/build 通过。V4.2 随后已实现并按本台账下节收口为 **VERIFIED**；
 V4.3 已按 V4.3 审计收口为 **VERIFIED**；V4.4 已按 V4.4 审计收口为 **VERIFIED**；
-V4.5 已按 V4.5 审计、clean gate 与 Kali 浏览器矩阵收口为 **VERIFIED**；V4.6–V4.7
-仍保持 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
+V4.5 已按 V4.5 审计、clean gate 与 Kali 浏览器矩阵收口为 **VERIFIED**；V4.6 已按 V4.6
+审计、clean gate `9f2a0b09a` 与 Kali API/浏览器矩阵收口为 **VERIFIED**；仅 V4.7 仍保持
+PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
 不拿离线回放冒充 live 成功。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
@@ -50,7 +51,7 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
   前端 V2 语料与旧设置字段已在 `b6257ab4c`、`1649674a4` 清零，机械检查与完整门禁通过；
 - 该次对账是 V4.1 开工前的基线快照；其中 V4.1 的缺口已按
   `docs/audit/v4.1-implementation-audit-2026-12-15.md` 收口为 VERIFIED；后续 V4.2、V4.3、
-  V4.4、V4.5 已另行收口，V4.6–V4.7 仍为 PARTIAL。
+  V4.4、V4.5、V4.6 已另行收口，仅 V4.7 仍为 PARTIAL。
 
 ## 阶段状态
 
@@ -71,9 +72,10 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | V4.3 | Reports & Evidence：Dossier/Run 双视图、canonical ReportBlock、ProofChain、Evidence/Artifact、Evaluator 与同源导出 | `docs/design/v4.3-reports-and-evidence-design.md` | **VERIFIED（clean gate `274a19cb0` + Kali 真实 API/浏览器矩阵）** |
 | V4.4 | Unified Resource Catalog：MCP/Skills/Knowledge 全局目录、项目五类启用矩阵、资源健康与 Assessment/WorkItem 前提 | `docs/design/v4.4-unified-resource-catalog-design.md` | **VERIFIED（clean gate `a18a96e6b` + Kali 真实 API/浏览器矩阵）** |
 | V4.5 | System Settings、通用执行预算账本、资源型准入动态策略、触发器全局限额、本地通知出站、真实来源/回读与双语设置页 | `docs/design/v4.5-system-settings-and-global-policy-design.md` | **VERIFIED（clean gate `6c1656f80` + Kali 真实 API/浏览器矩阵）** |
+| V4.6 | Wave A 能力域扩展：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark adapter/evaluator、真实 preflight 与双语工具目录 | `docs/design/v4.6-wave-a-capability-design.md` | **VERIFIED（clean gate `9f2a0b09a` + Kali 真实 API/浏览器矩阵）** |
 
-V4.1–V4.5 已完成并收口；V4.6–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次
-债务收口声明内，不会用已收口基础能力替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
+V4.1–V4.6 已完成并收口；仅 V4.7 的 Wave B 领域深度与成果页面扩展保持 PARTIAL，R5 成熟化
+仍另行处理；不会用已收口基础能力替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
 
 ## V4.2 Run Analytics & Trigger Queue 收口（2026-12-20）
 
@@ -174,6 +176,38 @@ V4.1–V4.5 已完成并收口；V4.6–V4.7 的领域深度与成果页面扩�
   policy revision 0、通知 0，`/runtime-config` admission 与 policy 一致。隔离浏览器覆盖
   策略保存/回读/审计、通知空/有/已读、双语与 390px 无横向溢出。
 - 不诚实边界：未做外部 Webhook/邮件通道，未用离线门禁冒充真实模型 T5 live acceptance。
+
+## V4.6 Wave A 能力域扩展收口（2026-12-21）
+
+状态：**VERIFIED**。审计见 `docs/audit/v4.6-implementation-audit-2026-12-21.md`。
+
+- 实现链：`926e9c74a` → `7f7a0063c` → `4665d2e09` → `c814148de` → `ea2b46a3c` →
+  `13b52b969` → `4ec337e09` → `f08e6c27f` → 最终 clean code/test 提交
+  `9f2a0b09a737a2606dfecb00818d668ed836de50`。
+- 生产注册表达到 47 packs / 104 pack-declared / 108 capability IDs；新增 7 packs、17
+  capabilities：RDAP/ASN/受限 Nmap、OSINT source registry、WebSocket receive/exchange、
+  gRPC health/invoke、hash/classical/XOR 分析与 Z3/Sage 适配器、LDAP/LDIF、SMB negotiate、
+  Kerberos preflight 和 WinRM identify。全部使用同一 Kernel、ToolRuntime、Policy、
+  EvidenceLedger、normalizer 和 ViewModel；没有领域 workflow 或前端领域分支。
+- WebSocket exchange 与 gRPC invoke 为 `external_side_effect`，必须通过 baseline、审批、
+  compensating rollback 与同路径 readback；Z3/Sage/ldap3/checksec/QuickJS 缺失时 preflight
+  诚实 `unavailable`，不进入项目可见工具计数。
+- 工具目录补齐 104 个能力标题、24 个类别、provider 与缺失原因双语；运行依赖列展示真实
+  binary/provider（如 `nmap`、`Python 运行时`）；1440px 下五列完整，长标题在单元格内省略、
+  状态标签不跨列，390px 页面无横向溢出。中文页、英文页和 mobile 真实截图见 V4.6 审计。
+- clean full gate（`9f2a0b09a`）通过：unit `1232 passed, 2 skipped`、guard `42`、R1 `316`、
+  golden/fault `19/19`、frontend typecheck/build 与全部合同通过，`dirty=false`、`failures=[]`。
+  中间一次夹具失败暴露零 evidence 假绿与 3 秒本地 SMB 夹具超时，已由 `f08e6c27f` 收紧
+  verifier 为无证据拒绝并提高到合同允许的 10 秒，未放宽任何产品断言或 guard。
+- Kali `/home/kali/netsec` 对齐 `9f2a0b09a`，`/health` 为 `status=ok`、
+  `build_revision=9f2a0b09a`；`/system/status` 为 SQLite connected、DeepSeek Flash、LiteLLM、
+  builtins `5/5`、adapters `212/217`、external MCP `117/117`、missing `5`、skills `136`、
+  projects `0`。`/tool-inventory` 中 17 个 Wave A capability 全部存在，5 个诚实缺失项为
+  `binary.security`、`crypto.z3.solve`、`crypto.sage.factor`、`quickjs.execute`、
+  `ad.ldap.query`。
+- 不诚实边界：本轮未执行真实外部模型 T5 live acceptance；`configs/runtime-v3/adapters.yaml`
+  不写假官方平台 endpoint，CTF/Benchmark 仅验证 declarative adapter + 本地 official-evaluator
+  fixture。真实平台 live 接入留 R5。
 
 ## V4.0 设计确认与 V4.1 开工前置
 

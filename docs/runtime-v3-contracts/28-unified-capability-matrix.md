@@ -117,6 +117,9 @@ unavailability honestly through preflight. WebSocket exchange and gRPC unary
 invoke are declared external-side-effect capabilities and require explicit
 approval, baseline, compensating rollback and same-path readback; socket/RPC
 success alone never proves restoration.
+Wave 8 closed as **VERIFIED** on clean commit `9f2a0b09a` with Kali readback and
+bilingual browser acceptance; exact tests, dependency states and remaining R5
+live boundaries are recorded in `docs/audit/v4.6-implementation-audit-2026-12-21.md`.
 
 Wave 5-7 audit closure adds the shared evidence-redaction corpus and fail-first
 tests for structural cap propagation, source/projected count consistency,

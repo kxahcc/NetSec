@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-19T20:56:00+08:00",
+  "updated_at": "2026-12-21T22:55:00+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -3607,6 +3607,48 @@
       ],
       "blocking": false,
       "notes": "Project Management exposes uploads, Git import, provenance metrics and archive actions; model selection is catalog-driven with context/price/cache/reasoning hints and free-form fallback; role settings include searchable roles and visible reasoning effort; Run provenance shows the frozen project materials. Frontend build and contract checks cover the added surfaces.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-R46-WAVE-A-CAPABILITY-DEPTH",
+      "phase": "4.6",
+      "owner": "runtime-capabilities-and-web-ui",
+      "status": "verified",
+      "design_section": "docs/design/v4.6-wave-a-capability-design.md; docs/runtime-v3-contracts/28-unified-capability-matrix.md Wave 8; docs/design/r0-implementation-roadmap.md V4.6",
+      "tests": [
+        "tests/unit/test_runtime_v3_v46_recon_osint.py",
+        "tests/unit/test_runtime_v3_v46_api_crypto.py",
+        "tests/unit/test_runtime_v3_v46_host_ad_adapters.py",
+        "tests/unit/test_runtime_v3_settings_readback.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/unit/test_runtime_v3_fast_gate.py"
+      ],
+      "evidence": [
+        "agent/tools/recon_intel_pack.py",
+        "agent/tools/osint_registry_pack.py",
+        "agent/tools/api_transport_pack.py",
+        "agent/tools/crypto_analysis_pack.py",
+        "agent/tools/host_ad_protocol_pack.py",
+        "agent/tools/domain_packs.py",
+        "agent/tools/capabilities.py",
+        "services/web_intel/netsec_web_intel_service/recon_registry_results.py",
+        "services/web_intel/netsec_web_intel_service/osint_registry_results.py",
+        "services/web_intel/netsec_web_intel_service/web_transport_results.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_capability_result_dispatch.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_capability_results_protocols.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_capability_results_crypto.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_tool_inventory.py",
+        "apps/web/src/features/settings/tool-runtime-settings.tsx",
+        "apps/web/src/locales/runtimeV3Kinds.ts",
+        "apps/web/src/i18n.tsx",
+        "apps/web/src/styles/settings.css",
+        "tests/unit/runtime_v3_v46_support.py",
+        "docs/design/v4.6-wave-a-capability-design.md",
+        "docs/audit/v4.6-implementation-audit-2026-12-21.md",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "V4.6 Wave A adds 7 packs and 17 capabilities across Recon/OSINT, Web/API transports, Cryptography, Host/AD protocols and declarative CTF/Benchmark adapter/evaluator coverage. Production registry is 47 packs / 104 pack-declared / 108 capability IDs. All paths use the same AgentKernel, ToolRuntime, Policy, EvidenceLedger, normalizer and ViewModel; optional dependencies are checked by truthful preflight and never silently emulated. Tool inventory and Settings expose 104 bilingual capability labels, real binary/provider readback, localized missing reasons and non-overlapping 1440/390 layouts. Clean gate passed on 9f2a0b09a; T5 live acceptance and real official-platform endpoints remain R5 work.",
       "verification_scope": "product"
     }
   ]

@@ -16,7 +16,8 @@ R4 页面接入已由 `ea7cd8ef4` 回退。R4 主体任务仍保留原编号 V4.
 `docs/audit/v4.2-implementation-audit-2026-12-20.md`、V4.3 已按
 `docs/audit/v4.3-implementation-audit-2026-12-20.md`、V4.4 已按
 `docs/audit/v4.4-implementation-audit-2026-12-21.md` 收口 `VERIFIED`，V4.5 已按
-`docs/audit/v4.5-implementation-audit-2026-12-21.md` 收口 `VERIFIED`，V4.6–V4.7 仍为
+`docs/audit/v4.5-implementation-audit-2026-12-21.md`、V4.6 已按
+`docs/audit/v4.6-implementation-audit-2026-12-21.md` 收口 `VERIFIED`，仅 V4.7 仍为
 PARTIAL，基线缺口见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。2026-12-21 的
 [`V4.1–V4.4 收口交叉复核`](../audit/v4.1-v4.4-closure-recheck-2026-12-21.md) 已确认四个
 阶段无未闭合功能/证据链缺口，复核补口 clean gate 为 `11c083df9`。
@@ -336,7 +337,9 @@ Kali 真实 API/浏览器验收与 clean release gate `383894eb5` 通过，收�
 `274a19cb0` 通过并收口为 VERIFIED；V4.4 已完成统一资源目录、项目五类启用矩阵、
 资源健康/项目策略前提与 Kali 浏览器验收，clean gate `a18a96e6b` 通过并收口为 VERIFIED；
 V4.5 已完成通用执行预算、动态准入/触发/通知全局策略、真实设置 readback 与 Kali 浏览器
-验收，clean gate `6c1656f80` 通过并收口为 VERIFIED；V4.6–V4.7 仍为 PARTIAL**。
+验收，clean gate `6c1656f80` 通过并收口为 VERIFIED；V4.6 已完成 Recon/OSINT、Web/API、
+Crypto、Host/AD 与 CTF/Benchmark 适配器深度，clean gate `9f2a0b09a`、Kali readback 与中英文
+浏览器矩阵通过并收口为 VERIFIED；仅 V4.7 仍为 PARTIAL**。
 2026-12-21 独立交叉复核补口提交 `11c083df9` 通过完整 clean
 release gate（unit `1190 passed, 2 skipped`、guard `42`、R1 gate `310`、golden/fault
 `19/19`），V4.1–V4.4 均继续为 VERIFIED。
@@ -382,7 +385,7 @@ model→API→UI 链路、T0–T4 合同/负例/并发恢复测试、真实浏�
 | V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、canonical ReportBlock 阅读器、ProofChain/EvidenceViewer/ResultPanel、交付/Evaluator、导出/来源 | D2.4 + runtime reports | report block/proof chain 来源测试 + Kali 浏览器阅读/证据下钻/导出；clean gate `274a19cb0` | VERIFIED |
 | V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵；Provider/资源健康和项目启用状态作为 AssessmentPlan/WorkItem 可运行前提 | H1.2/D2.3/U3.4/V4.1 | 健康/schema/版本/使用/project binding/plan prerequisite 测试 + 浏览器；clean gate `a18a96e6b` + Kali 浏览器矩阵 | VERIFIED |
 | V4.5 | System Settings 清理与真实 readback 验收；并发/预算/触发器/通知配额的全局限额与审计；不做多用户/RBAC 设置 | R2/U3.1/V4.2 | 全局设置/健康/凭据脱敏/并发/触发限额消费者测试；无旧 V2 空壳；clean gate `6c1656f80` + Kali 真实 API/浏览器矩阵 | VERIFIED |
-| V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 每域 T0–T3；真实 fixture/离线 evaluator；更新矩阵 | PARTIAL |
+| V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 47 packs / 104 pack capabilities / 108 IDs；17 个新增 capability 的真实 handler、provider/preflight、结果归一化、跨 Run 资产关系投影、fixture/Agent 路径和双语展示；clean gate `9f2a0b09a` + Kali API/浏览器矩阵 | VERIFIED |
 | V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Supply Chain、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 每域 T0–T3/T4；云/供应链等视角的 producer 与 result schema 优先，缺口明确列项，不允许“有 shell 就算支持” | PARTIAL |
 
 R4 退出条件：每个页面元素都能映射到 producer/read model/API/test；项目报告不重新判定 Finding；
@@ -395,8 +398,9 @@ R4 退出条件：每个页面元素都能映射到 producer/read model/API/test
 `docs/audit/v4.1-implementation-audit-2026-12-15.md`、V4.2 已按
 `docs/audit/v4.2-implementation-audit-2026-12-20.md`、V4.3 已按
 `docs/audit/v4.3-implementation-audit-2026-12-20.md`、V4.4 已按
-`docs/audit/v4.4-implementation-audit-2026-12-21.md`、`docs/audit/v4.5-implementation-audit-2026-12-21.md` 收口为 `VERIFIED`；V4.6–V4.7
-仍为 PARTIAL。基线证据与缺口编号见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`：
+`docs/audit/v4.4-implementation-audit-2026-12-21.md`、`docs/audit/v4.5-implementation-audit-2026-12-21.md`、
+`docs/audit/v4.6-implementation-audit-2026-12-21.md` 收口为 `VERIFIED`；仅 V4.7 仍为
+PARTIAL。基线证据与缺口编号见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`：
 
 - V4.1/V4.2/V4.3：后端读模型、harness metrics、dossier/report producer 已有测试，缺口在
   前端页面尚未完整消费这些项目级读模型/字段；
@@ -404,9 +408,9 @@ R4 退出条件：每个页面元素都能映射到 producer/read model/API/test
   `a18a96e6b` 收口，缺口 V4.4-01 已关闭；
 - V4.5：发现 SQLite `connected=false` readback 偏差、MCP callable 指标重复计数以及旧 V2
   设置 action/i18n 死文案残留，必须先清理再验收；
-- V4.6/V4.7：真实 capability handler、schema、deterministic fixture/holdout 已有较大基础，
-  但各域深度、部分域 provider、生产 adapter 配置与 holdout 仍需按能力矩阵补齐；详细状态
-  以 28 号能力矩阵和本次审计为准。
+- V4.6：Wave A 的 7 个 pack / 17 个 capability 已按审计收口，证据边界与诚实缺失项见 V4.6
+  审计；V4.7 的真实 capability handler、schema、deterministic fixture/holdout 已有较大基础，
+  但各域深度、部分域 provider、生产 adapter 配置与 holdout 仍需按能力矩阵补齐。
 
 #### R3.5–R4.2 债务清零与 V4.0 前置补记
 
@@ -423,8 +427,8 @@ R4 退出条件：每个页面元素都能映射到 producer/read model/API/test
   passed / 2 skipped、guard 42、Runtime V3 R1 gate 306、golden/fault 19/19、前端 typecheck 与
   build 通过。Kali 已同步并实测 `/system/status` 与 `/runtime-config` 均为 SQLite connected，
   `/tool-inventory` 为 `117/117`，`/app/` HTTP 200，设置页与报告页真实浏览器烟测通过。
-- R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1–V4.5 已完成并收口 VERIFIED，
-  V4.6–V4.7 仍为 PARTIAL，后续按各自模块小设计卡推进。
+- R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1–V4.6 已完成并收口 VERIFIED，
+  仅 V4.7 保持 PARTIAL，后续按模块小设计卡推进。
 
 ### R5 — 跨领域成熟与发布基线
 
