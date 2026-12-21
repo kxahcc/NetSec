@@ -3610,6 +3610,40 @@
       "verification_scope": "product"
     },
     {
+      "requirement_id": "V3-R45-GLOBAL-POLICY-AND-SETTINGS",
+      "phase": "4.5",
+      "owner": "control-plane-and-web-ui",
+      "status": "verified",
+      "design_section": "docs/design/v4.5-system-settings-and-global-policy-design.md; docs/design/r0-implementation-roadmap.md V4.5",
+      "tests": [
+        "tests/unit/test_runtime_v3_v45_runtime_policy.py",
+        "tests/unit/test_runtime_v3_v45_model_settings.py",
+        "tests/unit/test_runtime_v3_execution_budget.py",
+        "tests/unit/test_runtime_v3_settings_readback.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_context_compaction.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "services/control_plane/netsec_control_plane/runtime_v3_runtime_policy_models.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_runtime_policy_store.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_runtime_policy_service.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_admission.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_notification_service.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_budget_policy.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_model_bindings.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_verification.py",
+        "services/control_plane/netsec_control_plane/route_platform_status.py",
+        "apps/web/src/features/settings/runtime-policy-settings.tsx",
+        "apps/web/src/locales/r4RuntimePolicy.ts",
+        "docs/design/v4.5-system-settings-and-global-policy-design.md",
+        "docs/audit/v4.5-implementation-audit-2026-12-21.md"
+      ],
+      "blocking": true,
+      "notes": "V4.5 closes global runtime policy, resource-aware admission, trigger quotas, local notifications, frozen execution budgets, role/model bindings, truthful settings readback and bilingual Settings UI. Independent re-audit fixed mutation restoration fingerprints, delegated role context/model freezing, Judge/Verifier actual fallback-route metering, stable default policy timestamps, real /system/status provider state and request validation before admission. Final clean gate passed on 4a61f95c2; Kali API and Edge browser readback passed; T5 external-model live acceptance remains R5.",
+      "verification_scope": "product"
+    },
+    {
       "requirement_id": "V3-R46-WAVE-A-CAPABILITY-DEPTH",
       "phase": "4.6",
       "owner": "runtime-capabilities-and-web-ui",
@@ -3620,6 +3654,10 @@
         "tests/unit/test_runtime_v3_v46_api_crypto.py",
         "tests/unit/test_runtime_v3_v46_host_ad_adapters.py",
         "tests/unit/test_runtime_v3_settings_readback.py",
+        "tests/unit/test_runtime_v3_tool_runtime.py",
+        "tests/unit/test_runtime_v3_agent_concurrency.py",
+        "tests/unit/test_runtime_v3_agent_instances.py",
+        "tests/unit/test_runtime_v3_model_roles.py",
         "tests/unit/test_runtime_v3_frontend_contract.py",
         "tests/unit/test_runtime_v3_fast_gate.py"
       ],
@@ -3629,6 +3667,7 @@
         "agent/tools/api_transport_pack.py",
         "agent/tools/crypto_analysis_pack.py",
         "agent/tools/host_ad_protocol_pack.py",
+        "agent/tools/tool_runtime.py",
         "agent/tools/domain_packs.py",
         "agent/tools/capabilities.py",
         "services/web_intel/netsec_web_intel_service/recon_registry_results.py",
@@ -3637,6 +3676,7 @@
         "services/control_plane/netsec_control_plane/runtime_v3_capability_result_dispatch.py",
         "services/control_plane/netsec_control_plane/runtime_v3_capability_results_protocols.py",
         "services/control_plane/netsec_control_plane/runtime_v3_capability_results_crypto.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_model_bindings.py",
         "services/control_plane/netsec_control_plane/runtime_v3_tool_inventory.py",
         "apps/web/src/features/settings/tool-runtime-settings.tsx",
         "apps/web/src/locales/runtimeV3Kinds.ts",
@@ -3648,7 +3688,7 @@
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
-      "notes": "V4.6 Wave A adds 7 packs and 17 capabilities across Recon/OSINT, Web/API transports, Cryptography, Host/AD protocols and declarative CTF/Benchmark adapter/evaluator coverage. Production registry is 47 packs / 104 pack-declared / 108 capability IDs. All paths use the same AgentKernel, ToolRuntime, Policy, EvidenceLedger, normalizer and ViewModel; optional dependencies are checked by truthful preflight and never silently emulated. Tool inventory and Settings expose 104 bilingual capability labels, real binary/provider readback, localized missing reasons and non-overlapping 1440/390 layouts. Clean gate passed on 9f2a0b09a; T5 live acceptance and real official-platform endpoints remain R5 work.",
+      "notes": "V4.6 Wave A adds 7 packs and 17 capabilities across Recon/OSINT, Web/API transports, Cryptography, Host/AD protocols and declarative CTF/Benchmark adapter/evaluator coverage. Production registry is 47 packs / 104 pack-declared / 108 capability IDs. All paths use the same AgentKernel, ToolRuntime, Policy, EvidenceLedger, normalizer and ViewModel; optional dependencies are checked by truthful preflight and never silently emulated. Independent re-audit tightened mutation cleanup restoration fingerprints and fail-closed gRPC/WebSocket semantics, removed MCP double counting, classified 17 builtins/92 native adapters/117 external MCP tools, isolated Z3/Sage in killable workers, blocked RDAP private DNS/redirect targets, and completed bilingual labels for 95 output kinds, 108 capabilities and 17 builtin descriptions. Final clean gate passed on 4a61f95c2 with Kali API/Edge readback; T5 live acceptance and real official-platform endpoints remain R5 work.",
       "verification_scope": "product"
     }
   ]

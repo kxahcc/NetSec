@@ -26,8 +26,9 @@ Readiness 审计已补齐。V4.1 已实现并收口为 **VERIFIED**：评估计�
 的完整 release gate 通过：unit `1150 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、
 frontend typecheck/build 通过。V4.2 随后已实现并按本台账下节收口为 **VERIFIED**；
 V4.3 已按 V4.3 审计收口为 **VERIFIED**；V4.4 已按 V4.4 审计收口为 **VERIFIED**；
-V4.5 已按 V4.5 审计、clean gate 与 Kali 浏览器矩阵收口为 **VERIFIED**；V4.6 已按 V4.6
-审计、clean gate `9f2a0b09a` 与 Kali API/浏览器矩阵收口为 **VERIFIED**；仅 V4.7 仍保持
+V4.5 已按 V4.5 审计、独立复核修订、clean gate 与 Kali 浏览器矩阵收口为 **VERIFIED**；
+V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali API/浏览器矩阵收口为
+**VERIFIED**；仅 V4.7 仍保持
 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
 不拿离线回放冒充 live 成功。
 
@@ -71,8 +72,8 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | V4.2 | Run Analytics & Process：项目累计 Harness/cache/异常卡、逐 Run 详情、有界触发规则/公平队列/审计/目标锁与标准 Run 启动 | `docs/design/v4.2-run-analytics-and-process-design.md` | **VERIFIED（clean gate `383894eb5` + Kali 真实 API/浏览器矩阵）** |
 | V4.3 | Reports & Evidence：Dossier/Run 双视图、canonical ReportBlock、ProofChain、Evidence/Artifact、Evaluator 与同源导出 | `docs/design/v4.3-reports-and-evidence-design.md` | **VERIFIED（clean gate `274a19cb0` + Kali 真实 API/浏览器矩阵）** |
 | V4.4 | Unified Resource Catalog：MCP/Skills/Knowledge 全局目录、项目五类启用矩阵、资源健康与 Assessment/WorkItem 前提 | `docs/design/v4.4-unified-resource-catalog-design.md` | **VERIFIED（clean gate `a18a96e6b` + Kali 真实 API/浏览器矩阵）** |
-| V4.5 | System Settings、通用执行预算账本、资源型准入动态策略、触发器全局限额、本地通知出站、真实来源/回读与双语设置页 | `docs/design/v4.5-system-settings-and-global-policy-design.md` | **VERIFIED（clean gate `6c1656f80` + Kali 真实 API/浏览器矩阵）** |
-| V4.6 | Wave A 能力域扩展：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark adapter/evaluator、真实 preflight 与双语工具目录 | `docs/design/v4.6-wave-a-capability-design.md` | **VERIFIED（clean gate `9f2a0b09a` + Kali 真实 API/浏览器矩阵）** |
+| V4.5 | System Settings、通用执行预算账本、资源型准入动态策略、触发器全局限额、本地通知出站、真实来源/回读与双语设置页 | `docs/design/v4.5-system-settings-and-global-policy-design.md` | **VERIFIED（独立复核后 clean gate `4a61f95c2` + Kali 真实 API/浏览器矩阵）** |
+| V4.6 | Wave A 能力域扩展：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark adapter/evaluator、真实 preflight 与双语工具目录 | `docs/design/v4.6-wave-a-capability-design.md` | **VERIFIED（独立复核后 clean gate `4a61f95c2` + Kali 真实 API/浏览器矩阵）** |
 
 V4.1–V4.6 已完成并收口；仅 V4.7 的 Wave B 领域深度与成果页面扩展保持 PARTIAL，R5 成熟化
 仍另行处理；不会用已收口基础能力替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
@@ -160,6 +161,12 @@ V4.1–V4.6 已完成并收口；仅 V4.7 的 Wave B 领域深度与成果页面
 
 - 设计/实现链：`b4670e0eb` → `b4a005411` → 最终 code/test 提交
   `6c1656f80b89ef0fd5289bc6711fb6ff69328537`。
+- 2026-12-21 独立复核修订：修复 mutation cleanup 假闭环与 restoration fingerprint、委派 Role
+  模型/上下文冻结、Judge/Verifier fallback 实际路由计量、默认 policy 时间戳、`/system/status`
+  真实状态和资源准入前请求校验；最终 clean gate 在 `4a61f95c2` 上通过（unit `1242/2`、
+  guard `42`、R1 `320`、golden/fault `19/19`、frontend build 通过、`dirty=false`、
+  `failures=[]`），证据为 `output/audit-v45-v46-closure-gate-final.json`；Kali 与浏览器
+  readback 见 V4.5 审计 §7。
 - 完成通用 Kernel 预算账本（Run + AgentInstance 双层、跨子 Agent/工具/Judge/Verifier 汇总、
   durable event 恢复）、模型配置冻结与预算停机；资源型准入动态读取 policy；全局触发器
   日次数/活跃数/Token 配额；终端通知本地出站、去重、保留裁剪与已读 API；产品 schema
@@ -184,6 +191,13 @@ V4.1–V4.6 已完成并收口；仅 V4.7 的 Wave B 领域深度与成果页面
 - 实现链：`926e9c74a` → `7f7a0063c` → `4665d2e09` → `c814148de` → `ea2b46a3c` →
   `13b52b969` → `4ec337e09` → `f08e6c27f` → 最终 clean code/test 提交
   `9f2a0b09a737a2606dfecb00818d668ed836de50`。
+- 2026-12-21 独立复核修订：收紧 WebSocket/gRPC mutation cleanup 语义并保持无 restoration
+  probe 时 fail-closed；修复工具目录 MCP 双计与 builtin/core 归层；Z3/Sage 改为可强制终止
+  worker 子进程；RDAP registry URL 拒绝解析到私网/混合地址及私网重定向；补齐 95 个 output
+  kind、108 个 capability 与 17 个内置能力说明的双语。最终 clean gate 在 `4a61f95c2` 上通过
+  （unit `1242/2`、guard `42`、R1 `320`、golden/fault `19/19`、frontend build 通过、
+  `dirty=false`、`failures=[]`）；Kali 工具读回为内置 `16/17`、原生适配器 `88/92`、外部 MCP
+  `117/117`、`missing=5`。
 - 生产注册表达到 47 packs / 104 pack-declared / 108 capability IDs；新增 7 packs、17
   capabilities：RDAP/ASN/受限 Nmap、OSINT source registry、WebSocket receive/exchange、
   gRPC health/invoke、hash/classical/XOR 分析与 Z3/Sage 适配器、LDAP/LDIF、SMB negotiate、
