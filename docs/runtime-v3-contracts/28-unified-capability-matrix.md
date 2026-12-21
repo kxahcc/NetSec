@@ -134,6 +134,9 @@ Source graph, SARIF/OSV, binary/pwn/forensics and adversarial telemetry outputs
 also project through the same normalizer and project read model; `ProjectAsset`
 and `ProjectRelationRecord` carry `result_kinds` so the shared Assets view can
 switch typed perspectives without frontend domain branches.
+Wave 9 closed as **VERIFIED** on clean commit `104725093` with the full release gate,
+Kali API readback and bilingual browser matrix; exact evidence and remaining R5 live
+boundaries are recorded in `docs/audit/v4.7-implementation-audit-2026-12-22.md`.
 
 Wave 5-7 audit closure adds the shared evidence-redaction corpus and fail-first
 tests for structural cap propagation, source/projected count consistency,

@@ -28,8 +28,8 @@ frontend typecheck/build 通过。V4.2 随后已实现并按本台账下节收�
 V4.3 已按 V4.3 审计收口为 **VERIFIED**；V4.4 已按 V4.4 审计收口为 **VERIFIED**；
 V4.5 已按 V4.5 审计、独立复核修订、clean gate 与 Kali 浏览器矩阵收口为 **VERIFIED**；
 V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali API/浏览器矩阵收口为
-**VERIFIED**；仅 V4.7 仍保持
-PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
+**VERIFIED**；V4.7 已按 V4.7 审计、clean gate `104725093` 与 Kali API/浏览器矩阵收口为
+**VERIFIED**；R4 主体任务 V4.1–V4.7 已全部收口。真实外部模型 live acceptance 仍按 R5 处理，
 不拿离线回放冒充 live 成功。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
@@ -52,7 +52,7 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
   前端 V2 语料与旧设置字段已在 `b6257ab4c`、`1649674a4` 清零，机械检查与完整门禁通过；
 - 该次对账是 V4.1 开工前的基线快照；其中 V4.1 的缺口已按
   `docs/audit/v4.1-implementation-audit-2026-12-15.md` 收口为 VERIFIED；后续 V4.2、V4.3、
-  V4.4、V4.5、V4.6 已另行收口，仅 V4.7 仍为 PARTIAL。
+  V4.4、V4.5、V4.6、V4.7 均已另行收口，R4 主体任务全部为 VERIFIED。
 
 ## 阶段状态
 
@@ -74,9 +74,10 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | V4.4 | Unified Resource Catalog：MCP/Skills/Knowledge 全局目录、项目五类启用矩阵、资源健康与 Assessment/WorkItem 前提 | `docs/design/v4.4-unified-resource-catalog-design.md` | **VERIFIED（clean gate `a18a96e6b` + Kali 真实 API/浏览器矩阵）** |
 | V4.5 | System Settings、通用执行预算账本、资源型准入动态策略、触发器全局限额、本地通知出站、真实来源/回读与双语设置页 | `docs/design/v4.5-system-settings-and-global-policy-design.md` | **VERIFIED（独立复核后 clean gate `4a61f95c2` + Kali 真实 API/浏览器矩阵）** |
 | V4.6 | Wave A 能力域扩展：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark adapter/evaluator、真实 preflight 与双语工具目录 | `docs/design/v4.6-wave-a-capability-design.md` | **VERIFIED（独立复核后 clean gate `4a61f95c2` + Kali 真实 API/浏览器矩阵）** |
+| V4.7 | Wave B 能力域扩展：Cloud/Supply Chain 图 producer、Whitebox/Source、SARIF/OSV、Binary/Pwn/Forensics、Adversarial、Host/AD 视角与通用 `result_kinds` 项目投影 | `docs/design/v4.7-wave-b-capability-design.md` | **VERIFIED（clean gate `104725093` + Kali API/真实浏览器矩阵）** |
 
-V4.1–V4.6 已完成并收口；仅 V4.7 的 Wave B 领域深度与成果页面扩展保持 PARTIAL，R5 成熟化
-仍另行处理；不会用已收口基础能力替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
+V4.1–V4.7 已完成并收口；R4 主体任务全部完成。R5 成熟化仍另行处理；不会用当前离线/fixture
+收口替代真实外部模型 live acceptance、真实云账户连接器或官方平台 live 门禁。
 
 ## V4.2 Run Analytics & Trigger Queue 收口（2026-12-20）
 
@@ -222,6 +223,60 @@ V4.1–V4.6 已完成并收口；仅 V4.7 的 Wave B 领域深度与成果页面
 - 不诚实边界：本轮未执行真实外部模型 T5 live acceptance；`configs/runtime-v3/adapters.yaml`
   不写假官方平台 endpoint，CTF/Benchmark 仅验证 declarative adapter + 本地 official-evaluator
   fixture。真实平台 live 接入留 R5。
+
+## V4.7 Wave B 能力域扩展与 R4 收口（2026-12-22）
+
+状态：**VERIFIED**。设计与验收记录见
+`docs/design/v4.7-wave-b-capability-design.md`、
+`docs/audit/v4.7-implementation-audit-2026-12-22.md` 和
+`docs/runtime-v3-contracts/28-unified-capability-matrix.md`。
+
+- 实现链：`b139d89bc`（Wave B producer/normalizer/产品投影）→ `bbaff05cd`（测试隔离）→
+  `ba13cd05c`（视角读回/字段双语）→ 最终 clean code/test 提交
+  `104725093b90bb29dde01bd68001ed88609f0309`。
+- 生产注册表达到 **47 packs / 110 pack-declared capabilities / 114 capability IDs**，
+  新增 `cloud.readonly.inventory`、`cloud.iam.relationship.analyze`、`cloud.exposure.graph`、
+  `supply_chain.entity.project`、`supply_chain.relation.dependsOn`、
+  `supply_chain.build.provenance`；它们均使用同一 Kernel、ToolRuntime、Policy、EvidenceLedger、
+  normalizer 和 ViewModel，没有新增领域 workflow 或 Kernel/settlement 分支。
+- Cloud/Supply Chain：真实只读 AWS/Azure/GCP inventory、IAM relationship、AWS/Azure/GCP ingress
+  exposure graph、SBOM/lockfile 实体与依赖关系、in-toto SLSA 构建溯源。外部不可解析边、
+  wildcard 和截断均保留为 signal，不凭空生成可信边；tag value/secret 不进入模型或 UI。
+- Whitebox/Source/Repair/Vuln：Python AST / JavaScript lexical source graph 投影为
+  repository/file/module/symbol 资产与 `contains`/`imports`/`calls` 关系；修复 Python absolute
+  import 解析偏差；SARIF result 与 OSV advisory/package 投影为 typed asset/relation；repair
+  patch/JUnit/project graph 继续沿用既有 evidence 合同。
+- Reverse/Pwn/Forensics/Adversarial/Host-AD：binary/PE/Mach-O/pwn/core/forensics 输出增加
+  typed artifact 投影；AD LDIF 输出增加真实 `member`/`memberOf` 身份关系；adversarial JSONL
+  输出增加 telemetry-source 与 notable-event signal；`host_ad.v1` 和 `source_code.v1`
+  覆盖蓝图及对应模板启用。
+- 产品读模型：`ProjectAsset` 与 `ProjectRelationRecord` 增加 additive `result_kinds`；
+  统一资产工作区按 overview perspective 切片资产、覆盖、关系和指标，不再固定读取
+  `attack_surface`。图组件改为类型注册表驱动并保留未知类型的可读图例；字段标签和
+  `ProductResultPanel` fallback 全部中文化，避免裸 enum。
+- 最终 clean full gate（`104725093`，证据 `output/audit-v47-4-gate.json`）通过：
+  unit `1254 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 gate `320 passed`、
+  golden/fault `19/19`、frontend typecheck/build/bundle-budget 与全部 i18n/格式合同通过，
+  `dirty=false`、`failures=[]`。
+- Kali 阶段依赖已安装并回读：`ldap3 2.9.1`、`z3-solver 5.5.0.0`、`checksec 2.6.0`、
+  `qjs 2025-04-26`、`aws-cli 1.46.3`、`azure-cli 2.94.1`、`Google Cloud SDK 596.0.1`、
+  `kubectl 1.33.4`；`check-tooling.sh --json` 返回 `ok`、`required_missing=0`。
+  `cloud.cli.run` 现在按 provider executable 做真实 preflight；`quickjs.execute` 在 Kali 环境
+  通过 `qjs` binary 检查。
+- Kali `104725093` 生产回读：`/health` 为 `status=ok`、`build_revision=104725093`；
+  `/system/status` 为 SQLite connected、DeepSeek Flash、LiteLLM、builtins `17/17`、native
+  adapters `97/98`、external MCP `117/117`、`missing_count=1`；唯一诚实缺失为
+  `crypto.sage.factor`（Kali 包源无可用 SageMath 安装项，未伪装为已安装）。
+- 隔离生产实例回读：`proj-v47-browser` 的 5 个 perspective 全部为 `available`，
+  `attack_surface_baseline`/`cloud_readonly_review`/`supply_chain_review`/`source_code_review`/
+  `host_ad_review` 均 `ready`；项目读模型为 26 assets / 11 coverage / 26 relations /
+  `unclassified=0`（cloud `10/11`，supply chain `6/5` 且覆盖 3/3，source `9/10`）。
+  真实浏览器验证云、供应链、源码视角切换、图例、关系图、抽屉字段双语和 0 console error；
+  证据截图：`output/playwright/v47-cloud-final-viewport.png`、
+  `output/playwright/v47-supply-final-viewport.png`、`output/playwright/v47-source-final-viewport.png`。
+- 诚实边界：真实云账户连接器/凭据 live、SageMath 重型环境、JavaScript 全语法 parser、
+  Exploitation/Pentest/E2E 深层 session/pivot provider 及真实外部模型 T5 live acceptance
+  均不属于本轮离线收口，已在能力矩阵保留 `partial`/环境前置说明，转入 R5；`skills/` 未改动。
 
 ## V4.0 设计确认与 V4.1 开工前置
 

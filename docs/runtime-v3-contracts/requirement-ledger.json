@@ -3690,6 +3690,50 @@
       "blocking": true,
       "notes": "V4.6 Wave A adds 7 packs and 17 capabilities across Recon/OSINT, Web/API transports, Cryptography, Host/AD protocols and declarative CTF/Benchmark adapter/evaluator coverage. Production registry is 47 packs / 104 pack-declared / 108 capability IDs. All paths use the same AgentKernel, ToolRuntime, Policy, EvidenceLedger, normalizer and ViewModel; optional dependencies are checked by truthful preflight and never silently emulated. Independent re-audit tightened mutation cleanup restoration fingerprints and fail-closed gRPC/WebSocket semantics, removed MCP double counting, classified 17 builtins/92 native adapters/117 external MCP tools, isolated Z3/Sage in killable workers, blocked RDAP private DNS/redirect targets, and completed bilingual labels for 95 output kinds, 108 capabilities and 17 builtin descriptions. Final clean gate passed on 4a61f95c2 with Kali API/Edge readback; T5 live acceptance and real official-platform endpoints remain R5 work.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-R47-WAVE-B-CAPABILITY-DEPTH",
+      "phase": "4.7",
+      "owner": "runtime-capabilities-and-web-ui",
+      "status": "verified",
+      "design_section": "docs/design/v4.7-wave-b-capability-design.md; docs/runtime-v3-contracts/28-unified-capability-matrix.md Wave 9; docs/design/r0-implementation-roadmap.md V4.7",
+      "tests": [
+        "tests/unit/test_runtime_v3_v47_cloud_supply_chain.py",
+        "tests/unit/test_runtime_v3_v47_wave_b_graph.py",
+        "tests/unit/test_runtime_v3_assessment_api.py",
+        "tests/unit/test_runtime_v3_assessment_foundation.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py",
+        "tests/unit/test_runtime_v3_capability_depth_agent_path.py",
+        "tests/unit/test_runtime_v3_cross_domain_holdout.py",
+        "tests/unit/test_runtime_v3_real_domain_holdout.py"
+      ],
+      "evidence": [
+        "agent/tools/cloud_graph_pack.py",
+        "agent/tools/supply_chain_graph_pack.py",
+        "agent/tools/extended_security_packs.py",
+        "agent/tools/dependency_lock_pack.py",
+        "agent/tools/capabilities.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_capability_results_cloud_supply.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_capability_results_host.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_capability_results_source.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_capability_results_technical.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_assessment_registry.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_project_read_model.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_project_relations.py",
+        "apps/web/src/features/assets/AssetsPage.tsx",
+        "apps/web/src/components/product-relation-panel.tsx",
+        "apps/web/src/components/product-result-panel.tsx",
+        "apps/web/src/locales/r4Assessment.ts",
+        "apps/web/src/locales/runtimeV3Kinds.ts",
+        "docs/design/v4.7-wave-b-capability-design.md",
+        "docs/audit/v4.7-implementation-audit-2026-12-22.md",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md",
+        "docs/audit/runtime-v3-closure-ledger.md"
+      ],
+      "blocking": true,
+      "notes": "V4.7 Wave B adds cloud inventory/IAM/exposure graph producers and supply-chain entity/dependency/provenance producers, plus source graph, SARIF/OSV, binary/pwn/forensics and adversarial result projection through the same Kernel, ToolRuntime, EvidenceLedger, coverage blueprints and project read model. Production registry is 47 packs / 110 pack-declared / 114 capability IDs. Project assets/relations carry additive result_kinds and the shared Assets UI switches five active perspectives without domain-specific frontend workflows. Final clean gate passed on 104725093 with unit 1254/2 skipped, guard 42, R1 320, golden/fault 19/19 and full frontend build; Kali API and Edge browser readback passed, with SageMath and real-model/account live acceptance explicitly left to R5.",
+      "verification_scope": "product"
     }
   ]
 }
