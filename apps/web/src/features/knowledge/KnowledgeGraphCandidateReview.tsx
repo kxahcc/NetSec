@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type {
   KnowledgeGraphCandidateListResponse,
@@ -12,6 +13,7 @@ import type {
   KnowledgeGraphCandidateReviewResponse,
   KnowledgeGraphCandidateStatus,
 } from "../../types";
+import { knowledgeRelationLabel, knowledgeValidationLabel } from "./knowledge-labels";
 
 type ReviewDecision = "confirmed" | "rejected";
 
@@ -45,7 +47,7 @@ export function KnowledgeGraphCandidateReview({ sourceId }: { sourceId?: string 
       ]);
       void message.success(t("knowledge.graphCandidates.reviewSaved"));
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.graphCandidates.reviewFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.graphCandidates.reviewFailed"))),
   });
   const columns = useMemo(
     () => [
@@ -55,10 +57,10 @@ export function KnowledgeGraphCandidateReview({ sourceId }: { sourceId?: string 
         render: (_: unknown, item: KnowledgeGraphCandidateRecord) => (
           <div className="knowledge-graph-candidate-summary">
             <Space size={6} wrap>
-              <strong>{candidateTitle(item)}</strong>
+              <strong>{candidateTitle(item, t)}</strong>
               <Tag>{t(`knowledge.graphCandidates.kind.${item.candidate_kind}`)}</Tag>
             </Space>
-            <span>{candidateSubtitle(item)}</span>
+            <span>{candidateSubtitle(item, t)}</span>
           </div>
         ),
       },
@@ -164,7 +166,7 @@ export function KnowledgeGraphCandidateReview({ sourceId }: { sourceId?: string 
           reviewMutation.mutate({ candidateId: reviewTarget.candidate_id, nextStatus: decision, reviewReason: reason.trim() });
         }}
       >
-        <p>{reviewTarget ? candidateTitle(reviewTarget) : ""}</p>
+        <p>{reviewTarget ? candidateTitle(reviewTarget, t) : ""}</p>
         <Input.TextArea
           value={reason}
           rows={4}
@@ -178,12 +180,16 @@ export function KnowledgeGraphCandidateReview({ sourceId }: { sourceId?: string 
   );
 }
 
-function candidateTitle(item: KnowledgeGraphCandidateRecord): string {
+function candidateTitle(item: KnowledgeGraphCandidateRecord, t: (key: string, params?: Record<string, string | number | boolean>) => string): string {
   if (item.candidate_kind === "entity") return String(item.payload.name || item.payload.entity_id || item.candidate_id);
-  return `${String(item.payload.subject_key || item.payload.subject_entity_id || "?")} ${String(item.payload.predicate || "related_to")} ${String(item.payload.object_key || item.payload.object_entity_id || "?")}`;
+  const subject = String(item.payload.subject_key || item.payload.subject_entity_id || "-");
+  const object = String(item.payload.object_key || item.payload.object_entity_id || "-");
+  return `${subject} ${knowledgeRelationLabel(String(item.payload.predicate || "related_to"), t)} ${object}`;
 }
 
-function candidateSubtitle(item: KnowledgeGraphCandidateRecord): string {
+function candidateSubtitle(item: KnowledgeGraphCandidateRecord, t: (key: string, params?: Record<string, string | number | boolean>) => string): string {
   const span = String(item.payload.span_text || "");
-  return span || item.validation_errors.join("; ") || item.model;
+  if (span) return span;
+  if (item.validation_errors.length) return item.validation_errors.map((error) => knowledgeValidationLabel(error, t)).join("；");
+  return item.model;
 }

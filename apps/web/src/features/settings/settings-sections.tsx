@@ -25,15 +25,12 @@ import type {
   RoleModelProviderStatus,
 } from "../../types";
 import {
-  PRODUCT_PROVIDER_PRESETS,
   configSourceLabel,
   providerFamilyLabel,
   roleProfileTone,
   routeSelectionLabel,
   settingsActionLabel,
   storageBackendLabel,
-  type ApiProviderPreset,
-  type ProductProviderPreset,
 } from "./settings-support";
 import type {
   L10n,
@@ -222,7 +219,7 @@ export function ControlPlaneSettings({
                 ),
               },
               {
-                label: "Knowledge / RAG",
+                label: L("settings.connection.knowledgeRag"),
                 ok: Boolean(systemStatus?.knowledge),
                 detail: `${
                   systemStatus?.knowledge?.embedding_configured

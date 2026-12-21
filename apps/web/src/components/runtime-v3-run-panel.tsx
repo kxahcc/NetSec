@@ -39,12 +39,16 @@ import {
   formatRuntimeV3Cost,
   runtimeV3ApprovalStatusLabel,
   runtimeV3ApprovalTone,
+  runtimeV3ActionKindLabel,
+  runtimeV3ActionStatusLabel,
   runtimeV3CachePercent,
   runtimeV3EvaluatorStatusLabel,
   runtimeV3EvaluatorTone,
   runtimeV3EventLabel,
   runtimeV3MediaTypeLabel,
   runtimeV3ObservationKindLabel,
+  runtimeV3ObservationStatusLabel,
+  runtimeV3ObservationStatusTone,
   runtimeV3ObservationSummary,
   runtimeV3ObservationTrustLabel,
   runtimeV3ReportStatusLabel,
@@ -52,6 +56,7 @@ import {
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
   runtimeV3TaskTypeLabel,
+  runtimeV3VerdictStatusLabel,
 } from "./runtime-v3-format";
 
 const { Paragraph, Text } = Typography;
@@ -176,7 +181,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   view.verdicts.forEach((verdict) => {
     if (!verdict.canonical_finding_id) return;
     const rows = verdictsByFinding.get(verdict.canonical_finding_id) || [];
-    rows.push(`${verdict.status}:${verdict.verdict_id}`);
+    rows.push(`${runtimeV3VerdictStatusLabel(L, verdict.status)} · ${verdict.verdict_id}`);
     verdictsByFinding.set(verdict.canonical_finding_id, rows);
   });
 
@@ -312,7 +317,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               <article className="runtime-v3-record-card" key={item.evidence_id}>
                 <div className="runtime-v3-record-head">
                   <div>
-                    <Text strong>{item.kind || item.evidence_id}</Text>
+                    <Text strong>{item.kind ? runtimeV3ObservationKindLabel(L, item.kind) : item.evidence_id}</Text>
                     <Text type="secondary" className="runtime-v3-record-id">{item.evidence_id}</Text>
                   </div>
                   <Text type="secondary">{formatTimestamp(item.observed_at)}</Text>
@@ -363,7 +368,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                   meta={formatTimestamp(item.occurred_at)}
                   tone={item.status === "accepted" ? "success" : "error"}
                 />
-                <Text type="secondary">{item.kind} · {item.action_id}</Text>
+                <Text type="secondary">{runtimeV3ActionKindLabel(L, item.kind)} · {runtimeV3ActionStatusLabel(L, item.status)} · {item.action_id}</Text>
               </div>
             )) : <EmptyBlock title={L("runtimeV3.run.noActions")} />}
           </section>
@@ -378,10 +383,10 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                     || L("runtimeV3.run.observationLabel", { id: item.observation_id })
                   }
                   meta={item.target || formatTimestamp(item.occurred_at)}
-                  tone={item.status === "ok" ? "success" : "warning"}
+                  tone={runtimeV3ObservationStatusTone(item.status)}
                 />
                 <Text type="secondary">
-                  {runtimeV3ObservationKindLabel(L, item.kind)} · {runtimeV3ObservationTrustLabel(L, item.trust_level)}
+                  {runtimeV3ObservationKindLabel(L, item.kind)} · {runtimeV3ObservationStatusLabel(L, item.status)} · {runtimeV3ObservationTrustLabel(L, item.trust_level)}
                 </Text>
               </div>
             )) : <EmptyBlock title={L("runtimeV3.run.noObservations")} />}
@@ -403,7 +408,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             {view.verdicts.length ? view.verdicts.map((item) => (
               <div className="runtime-v3-mini-card" key={item.verdict_id}>
                 <SpaceHeader
-                  title={L("runtimeV3.run.verdictLabel") + ` ${item.verdict_id}`}
+                  title={`${runtimeV3VerdictStatusLabel(L, item.status)} · ${L("runtimeV3.run.verdictLabel")} ${item.verdict_id}`}
                   meta={formatTimestamp(item.created_at)}
                   tone={item.status === "accepted" ? "success" : item.status === "rejected" ? "error" : "warning"}
                 />

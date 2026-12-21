@@ -7,6 +7,7 @@ import type { ProductRunBrief } from "../types/product-v3";
 import {
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
+  runtimeV3PresetLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
@@ -15,11 +16,6 @@ import {
 } from "./runtime-v3-format";
 
 const { Text } = Typography;
-
-function translatedOr(L: (key: string) => string, key: string, fallback: string): string {
-  const label = L(key);
-  return label === key ? fallback : label;
-}
 
 export function ProductRunCard({
   run,
@@ -41,7 +37,7 @@ export function ProductRunCard({
         ? L("r3.tasks.unknownSource")
         : "";
   const preset = run.preset_id
-    ? translatedOr(L, `r3.professional.preset.${run.preset_id}`, run.preset_id)
+    ? runtimeV3PresetLabel(L, run.preset_id)
     : "";
   const role = run.agent_role ? runtimeV3RoleLabel(L, run.agent_role) : "";
   const source = [sourceKind, preset, role].filter(Boolean).join(" · ");

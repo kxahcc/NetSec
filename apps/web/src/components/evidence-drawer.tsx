@@ -3,7 +3,12 @@ import { Button, Drawer, Empty, Tag, Typography } from "antd";
 
 import { useI18n } from "../i18n";
 import type { RunReportDetailView } from "../types/product-v3";
-import { formatRuntimeV3Bytes } from "./runtime-v3-format";
+import {
+  formatRuntimeV3Bytes,
+  runtimeV3MediaTypeLabel,
+  runtimeV3ObservationKindLabel,
+  runtimeV3ObservationStatusLabel,
+} from "./runtime-v3-format";
 
 const { Text } = Typography;
 
@@ -48,15 +53,15 @@ export function EvidenceDrawer({
           <section className="v43-evidence-card">
             <div className="v43-card-top">
               <div>
-                <strong>{evidence.summary || evidence.kind || evidence.evidence_id}</strong>
+                <strong>{evidence.summary || (evidence.kind ? runtimeV3ObservationKindLabel(L, evidence.kind) : evidence.evidence_id)}</strong>
                 <Text code>{evidence.evidence_id}</Text>
               </div>
-              {evidence.kind ? <Tag color="blue">{evidence.kind}</Tag> : null}
+              {evidence.kind ? <Tag color="blue">{runtimeV3ObservationKindLabel(L, evidence.kind)}</Tag> : null}
             </div>
             <div className="v43-evidence-grid">
               <div>
                 <span>{L("v43.reports.evidence.kind")}</span>
-                <strong>{evidence.kind || L("v43.reports.delivery.notAvailable")}</strong>
+                <strong>{evidence.kind ? runtimeV3ObservationKindLabel(L, evidence.kind) : L("v43.reports.delivery.notAvailable")}</strong>
               </div>
               <div>
                 <span>{L("v43.reports.evidence.observation")}</span>
@@ -74,18 +79,18 @@ export function EvidenceDrawer({
               <div className="v43-evidence-grid">
                 <div>
                   <span>{L("v43.reports.evidence.kind")}</span>
-                  <strong>{observation.kind || L("v43.reports.delivery.notAvailable")}</strong>
+                  <strong>{observation.kind ? runtimeV3ObservationKindLabel(L, observation.kind) : L("v43.reports.delivery.notAvailable")}</strong>
                 </div>
                 <div>
                   <span>{L("v43.reports.run.status")}</span>
-                  <strong>{observation.status || L("v43.reports.delivery.notAvailable")}</strong>
+                  <strong>{observation.status ? runtimeV3ObservationStatusLabel(L, observation.status) : L("v43.reports.delivery.notAvailable")}</strong>
                 </div>
                 <div className="v43-evidence-wide">
                   <span>{L("v43.reports.findings.evidence")}</span>
                   <Text>{observation.summary || L("v43.reports.delivery.notAvailable")}</Text>
                 </div>
                 <div className="v43-evidence-wide">
-                  <span>Observation</span>
+                  <span>{L("v43.reports.evidence.observation")}</span>
                   <Text code>{observation.observation_id}</Text>
                 </div>
               </div>
@@ -100,7 +105,7 @@ export function EvidenceDrawer({
                     <strong>{artifact.summary || artifact.artifact_id}</strong>
                     <Text code>{artifact.artifact_id}</Text>
                   </div>
-                  <Tag>{artifact.media_type || L("v43.reports.delivery.notAvailable")}</Tag>
+                  <Tag>{runtimeV3MediaTypeLabel(L, artifact.media_type)}</Tag>
                 </div>
                 <div className="v43-evidence-grid">
                   <div>

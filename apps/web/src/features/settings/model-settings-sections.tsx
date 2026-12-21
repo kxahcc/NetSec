@@ -10,7 +10,7 @@ import {
 } from "../../components/runtime-v3-format";
 import { providerLabel } from "../../product/model-route";
 import { ModelRouteFields, applyProviderSelection, productProviderOptions } from "./model-route-fields";
-import { PRODUCT_PROVIDER_PRESETS, configSourceLabel, providerFamilyLabel, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
+import { configSourceLabel, providerDescriptionKey, providerFamilyLabel, providerRegionKey, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
 import { ModelProviderCheckSummary, RoleProfileSummary, getBackendOptions, getProviderPresetMap } from "./settings-detail-panels";
 import type { SettingsPageProps } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
@@ -45,20 +45,11 @@ export function ModelProviderSettings({
   const backendOptions = getBackendOptions(modelProviderCapabilities);
   const capability = modelProviderCapabilities?.active_provider;
   const apiPreset = providerPresetById.get(modelForm.provider);
-  const currentProviderProduct = PRODUCT_PROVIDER_PRESETS.find((preset) => preset.provider === modelForm.provider) || {
-    provider: modelForm.provider,
-    label: apiPreset?.label || modelForm.provider,
-    region: apiPreset?.family === "local" ? "Local" : apiPreset?.family === "domestic_cloud" ? "CN" : "Global",
-    backend: apiPreset?.backend || modelForm.backend || "litellm",
-    defaultModel: modelForm.model,
-    modelOptions: [],
-    defaultBaseUrl: apiPreset?.default_base_url || "",
-    defaultApiPath: apiPreset?.default_api_path || "",
-    defaultAuthEnv: apiPreset?.default_auth_env || "",
-    descriptionKey: `settings.provider.${modelForm.provider}.description`,
-  };
-  const translatedProviderDescription = t(currentProviderProduct.descriptionKey);
-  const providerDescription = translatedProviderDescription !== currentProviderProduct.descriptionKey
+  const currentProviderLabel = apiPreset?.label || providerLabel(modelForm.provider) || modelForm.provider;
+  const currentProviderRegion = providerRegionKey(apiPreset);
+  const descriptionKey = providerDescriptionKey(modelForm.provider);
+  const translatedProviderDescription = t(descriptionKey);
+  const providerDescription = translatedProviderDescription !== descriptionKey
     ? translatedProviderDescription
     : apiPreset?.notes || "";
   const litellmBackendSelected = (modelProvider?.backend || modelForm.backend) === "litellm";
@@ -78,7 +69,7 @@ export function ModelProviderSettings({
       : litellmBackendSelected
         ? t("settings.model.litellmSelectedUnavailable")
         : t("settings.model.litellmFallback");
-  const providerOptions = productProviderOptions(modelProviderCapabilities);
+  const providerOptions = productProviderOptions(modelProviderCapabilities, modelForm.provider);
 
   return (
     <Panel id="settings-model" title={t("settings.model.panelTitle")} eyebrow={t("settings.model.panelEyebrow")} span="span-12">
@@ -89,8 +80,8 @@ export function ModelProviderSettings({
               <p className="eyebrow">{t("settings.model.provider")}</p>
               <h3>{t("settings.model.chooseDefaultRoute")}</h3>
             </div>
-            <Badge tone={currentProviderProduct.region === "CN" ? "ok" : currentProviderProduct.region === "Local" ? "neutral" : "warn"}>
-              {providerRegionLabel(currentProviderProduct.region, t)}
+            <Badge tone={currentProviderRegion === "cn" ? "ok" : currentProviderRegion === "local" || currentProviderRegion === "custom" ? "neutral" : "warn"}>
+              {providerRegionLabel(currentProviderRegion, t)}
             </Badge>
           </div>
           <Select
@@ -103,11 +94,11 @@ export function ModelProviderSettings({
             onChange={(value) => setModelForm((current) => applyProviderSelection(current, value, providerPresetById.get(value)))}
           />
           <div className="provider-selected-summary">
-            <strong>{currentProviderProduct.label}</strong>
+            <strong>{currentProviderLabel}</strong>
             <span>{providerDescription}</span>
             <div className="provider-card-meta">
-              <Badge tone="neutral">{providerFamilyLabel(providerPresetById.get(currentProviderProduct.provider)?.family || currentProviderProduct.backend, t)}</Badge>
-              <small>{modelForm.model || currentProviderProduct.defaultModel}</small>
+              <Badge tone="neutral">{providerFamilyLabel(apiPreset?.family || modelForm.backend, t)}</Badge>
+              <small>{modelForm.model || t("settings.model.noModelSelected")}</small>
             </div>
           </div>
           {capability && litellmBackendSelected && capability.resolved_backend !== "litellm" ? (
@@ -130,7 +121,7 @@ export function ModelProviderSettings({
               <h3>
                 {modelProvider?.model
                   ? `${providerLabel(modelProvider.provider)} · ${modelProvider.model}`
-                  : currentProviderProduct?.label || modelForm.provider}
+                  : currentProviderLabel}
               </h3>
             </div>
             <Badge tone={modelProvider?.configured ? "ok" : "warn"}>{modelProvider?.configured ? t("settings.model.saved") : t("settings.model.notConfigured")}</Badge>
@@ -294,7 +285,7 @@ export function RoleModelSettings({
 >) {
   const providerPresetById = getProviderPresetMap(modelProviderCapabilities);
   const backendOptions = getBackendOptions(modelProviderCapabilities);
-  const providerOptions = productProviderOptions(modelProviderCapabilities);
+  const providerOptions = productProviderOptions(modelProviderCapabilities, roleModelForm.provider);
   const [roleQuery, setRoleQuery] = useState("");
   const filteredRoles = useMemo(() => {
     const query = roleQuery.trim().toLowerCase();

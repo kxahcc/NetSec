@@ -22,6 +22,7 @@ import {
 } from "@ant-design/icons";
 
 import { api } from "../../api";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type {
   RuntimeConfigurationCheckResponse,
@@ -269,7 +270,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      if (!runtimeConfig) throw new Error("Runtime configuration has not loaded");
+      if (!runtimeConfig) throw new Error(L("generated.runtimeConfigurationHasNotLoadedYet"));
       const searchValues = section === "search_index"
         ? await searchForm.validateFields()
         : ({ ...searchDefaults, ...runtimeConfig.saved.search_index } as SearchFormValues);
@@ -304,7 +305,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
       await invalidateRuntime();
       message.success(L("settings.knowledgeBackends.saved"));
     },
-    onError: (error) => message.error(error instanceof Error ? error.message : String(error)),
+    onError: (error) => message.error(userFacingErrorMessage(error, L)),
   });
 
   const checkMutation = useMutation({
@@ -331,7 +332,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
       });
     },
     onSuccess: (result) => setCheck(result as RuntimeConfigurationCheckResponse),
-    onError: (error) => message.error(error instanceof Error ? error.message : String(error)),
+    onError: (error) => message.error(userFacingErrorMessage(error, L)),
   });
 
   const searchProvider = Form.useWatch("provider", searchForm) || runtimeConfig?.saved.search_index.provider || "disabled";

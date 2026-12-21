@@ -11,6 +11,7 @@ import type { KnowledgeIndexRunListResponse } from "../../types";
 import { KnowledgeDocumentWorkspace } from "./KnowledgeDocumentWorkspace";
 import { KnowledgeGraphWorkspace } from "./KnowledgeGraphWorkspace";
 import { KnowledgeRetrievalWorkspace } from "./KnowledgeRetrievalWorkspace";
+import { knowledgeValueLabel } from "./knowledge-labels";
 import "./knowledge.css";
 
 const INDEX_RUN_PAGE_SIZE = 50;
@@ -74,7 +75,7 @@ export function KnowledgePage() {
             {visibleIndexRuns.slice(0, 8).map((run) => (
               <div className="knowledge-index-run-card" key={run.index_id}>
                 <div className="knowledge-index-run-card-head">
-                  <span className="knowledge-index-run-backend">{run.backend}</span>
+                  <span className="knowledge-index-run-backend">{knowledgeValueLabel(run.backend, t)}</span>
                   <span className="knowledge-index-run-time">
                     {run.created_at ? formatTimestamp(run.created_at) : "-"}
                   </span>

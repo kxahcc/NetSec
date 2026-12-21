@@ -5,12 +5,10 @@ import { AdvancedSection } from "../../components/product-workspace";
 import { api } from "../../api";
 import type { ModelCatalogResponse, ModelProviderCapabilityCatalog } from "../../types";
 import type { Locale } from "../../i18n";
+import { providerLabel } from "../../product/model-route";
 import {
-  PRODUCT_PROVIDER_PRESETS,
-  modelOptionsForProvider,
   providerFamilyLabel,
   type ApiProviderPreset,
-  type ProductProviderPreset,
 } from "./settings-support";
 import type { ModelForm, RoleModelForm, Translator } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
@@ -37,32 +35,31 @@ export type ModelRouteProviderOption = {
 
 export function productProviderOptions(
   capabilities?: ModelProviderCapabilityCatalog | null,
+  currentProvider?: string,
 ): ModelRouteProviderOption[] {
   const options = new Map<string, ModelRouteProviderOption>();
-  PRODUCT_PROVIDER_PRESETS.forEach((preset) => {
+  (capabilities?.presets || []).forEach((preset) => {
     options.set(preset.provider, { value: preset.provider, label: preset.label });
   });
-  (capabilities?.presets || []).forEach((preset) => {
-    if (!options.has(preset.provider)) {
-      options.set(preset.provider, { value: preset.provider, label: preset.label });
-    }
-  });
+  const selected = String(currentProvider || "").trim();
+  if (selected && !options.has(selected)) {
+    options.set(selected, { value: selected, label: providerLabel(selected) || selected });
+  }
   return [...options.values()];
 }
 
 export function applyModelProviderPreset<T extends ModelRouteDraft>(
   current: T,
-  preset: ProductProviderPreset,
-  apiPreset?: ApiProviderPreset,
+  apiPreset: ApiProviderPreset,
 ): T {
   return {
     ...current,
-    provider: preset.provider,
-    backend: apiPreset?.backend || preset.backend || current.backend || "auto",
-    model: preset.defaultModel,
-    baseUrl: apiPreset?.default_base_url ?? preset.defaultBaseUrl ?? "",
-    apiPath: apiPreset?.default_api_path ?? preset.defaultApiPath ?? "",
-    authEnv: apiPreset?.default_auth_env ?? preset.defaultAuthEnv ?? "",
+    provider: apiPreset.provider,
+    backend: apiPreset.backend || current.backend || "auto",
+    model: "",
+    baseUrl: apiPreset.default_base_url || "",
+    apiPath: apiPreset.default_api_path || "",
+    authEnv: apiPreset.default_auth_env || "",
     apiKey: "",
   };
 }
@@ -72,18 +69,17 @@ export function applyProviderSelection<T extends ModelRouteDraft>(
   provider: string,
   apiPreset?: ApiProviderPreset,
 ): T {
-  const preset = PRODUCT_PROVIDER_PRESETS.find((item) => item.provider === provider);
-  if (preset) {
-    return applyModelProviderPreset(current, preset, apiPreset);
+  if (apiPreset) {
+    return applyModelProviderPreset(current, apiPreset);
   }
   return {
     ...current,
     provider,
-    backend: apiPreset?.backend || "litellm",
+    backend: current.backend || "auto",
     model: "",
-    baseUrl: apiPreset?.default_base_url || "",
-    apiPath: apiPreset?.default_api_path || "",
-    authEnv: apiPreset?.default_auth_env || "",
+    baseUrl: "",
+    apiPath: "",
+    authEnv: "",
     apiKey: "",
   };
 }
@@ -130,11 +126,10 @@ export function ModelRouteFields<T extends ModelRouteDraft>({
     || null;
   const mergedModels = [
     // Live LiteLLM-backed catalog first, then the currently selected model so
-    // an existing route never loses its value. Static presets remain only as an
-    // offline fallback when the catalog API is unavailable.
+    // an existing route never loses its value. No frontend copy of model IDs
+    // is allowed to become a second catalog.
     ...catalogModels.map((entry) => entry.model),
     value.model || "",
-    ...(catalogQuery.isError ? modelOptionsForProvider(value.provider, value.model) : []),
   ].filter((model, index, all) => Boolean(model) && all.indexOf(model) === index);
   const modelOptions = mergedModels.map((model) => ({ value: model, label: model }));
   const requiresApiKey = !["ollama", "recorded_replay"].includes(value.backend)
@@ -208,7 +203,7 @@ export function ModelRouteFields<T extends ModelRouteDraft>({
           </AutoComplete>
         </Form.Item>
         {requiresApiKey ? (
-          <Form.Item className="span-field" label="API Key">
+          <Form.Item className="span-field" label={t("generated.apiKey")}>
             <Input.Password
               disabled={routeFieldsDisabled}
               autoComplete="new-password"

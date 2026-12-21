@@ -42,6 +42,7 @@ import remarkGfm from "remark-gfm";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { netsecQueryKeys } from "../../product/query-keys";
 import { usePaging } from "../../product/table-paging";
 import { formatTimestamp } from "../../product/time-format";
@@ -61,6 +62,12 @@ import type {
   KnowledgeObjectGarbageCollectionPreview,
   KnowledgeObjectGarbageCollectionResponse,
 } from "../../types";
+import {
+  knowledgeMetadataValue,
+  knowledgeReplicationLaneLabel,
+  knowledgeReplicationStatusLabel,
+  knowledgeValueLabel,
+} from "./knowledge-labels";
 
 type UrlForm = {
   url: string;
@@ -277,7 +284,7 @@ export function KnowledgeDocumentWorkspace() {
             : t("knowledge.documents.uploaded"),
       );
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.uploadFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.uploadFailed"))),
   });
   const urlMutation = useMutation({
     mutationFn: (values: UrlForm) =>
@@ -300,7 +307,7 @@ export function KnowledgeDocumentWorkspace() {
           : t("knowledge.documents.urlImported"),
       );
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.urlImportFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.urlImportFailed"))),
   });
   const statusMutation = useMutation({
     mutationFn: ({ documentId, status }: { documentId: string; status: "active" | "disabled" }) =>
@@ -314,7 +321,7 @@ export function KnowledgeDocumentWorkspace() {
       refreshKnowledgeInBackground(document.document_id);
       void message.success(t(statusLabelKey(document.status)));
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.statusFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.statusFailed"))),
   });
   const rollbackMutation = useMutation({
     mutationFn: ({ documentId, version }: { documentId: string; version: number }) =>
@@ -329,7 +336,7 @@ export function KnowledgeDocumentWorkspace() {
       refreshKnowledgeInBackground(result.document.document_id);
       void message.success(t("knowledge.documents.rollbackPublished"));
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.rollbackFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.rollbackFailed"))),
   });
   const retryMutation = useMutation({
     mutationFn: ({ documentId, version }: { documentId: string; version: number }) =>
@@ -350,7 +357,7 @@ export function KnowledgeDocumentWorkspace() {
         void message.success(t("knowledge.documents.retryCompleted"));
       }
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.retryFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.retryFailed"))),
   });
   const reprocessMutation = useMutation({
     mutationFn: (documentId: string) =>
@@ -378,7 +385,7 @@ export function KnowledgeDocumentWorkspace() {
         ));
       }
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.reprocessFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.reprocessFailed"))),
   });
   const cleanupFailedMutation = useMutation({
     mutationFn: ({ documentId, version }: { documentId: string; version: number }) =>
@@ -399,7 +406,7 @@ export function KnowledgeDocumentWorkspace() {
       refreshKnowledgeInBackground(result.document.document_id);
       void message.success(t("knowledge.documents.cleanFailedCompleted"));
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.cleanFailedFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.cleanFailedFailed"))),
   });
   const adoptMutation = useMutation({
     mutationFn: (sourceId: string) =>
@@ -415,7 +422,7 @@ export function KnowledgeDocumentWorkspace() {
       void reconciliationQuery.refetch();
       void message.success(t("knowledge.documents.adoptCompleted"));
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.adoptFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.adoptFailed"))),
   });
   const purgeMutation = useMutation({
     mutationFn: (target: PurgeTarget) =>
@@ -447,7 +454,7 @@ export function KnowledgeDocumentWorkspace() {
         t(result.replica_cleanup_pending ? "knowledge.documents.purgeReplicaPending" : "knowledge.documents.purgeCompleted"),
       );
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.purgeFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.purgeFailed"))),
   });
   const refreshNowMutation = useMutation({
     mutationFn: (documentId: string) =>
@@ -461,7 +468,7 @@ export function KnowledgeDocumentWorkspace() {
           : t("knowledge.documents.refreshUpdated"),
       );
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.refreshFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.refreshFailed"))),
   });
   const refreshControlMutation = useMutation({
     mutationFn: ({ documentId, paused }: { documentId: string; paused: boolean }) =>
@@ -479,7 +486,7 @@ export function KnowledgeDocumentWorkspace() {
           : t("knowledge.documents.refreshResumed"),
       );
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.refreshControlFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.refreshControlFailed"))),
   });
   const objectGcMutation = useMutation({
     mutationFn: () => api.collectKnowledgeObjectGarbage({
@@ -499,7 +506,7 @@ export function KnowledgeDocumentWorkspace() {
         bytes: formatBytes(result.deleted_bytes),
       }));
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.gcFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.documents.gcFailed"))),
   });
 
   const uploadRequest: NonNullable<UploadProps["customRequest"]> = async ({ file, onError, onSuccess }) => {
@@ -753,7 +760,7 @@ export function KnowledgeDocumentWorkspace() {
           type="error"
           showIcon
           title={t("knowledge.documents.reconciliationFailed")}
-          description={String(reconciliationQuery.error)}
+          description={userFacingErrorMessage(reconciliationQuery.error, t)}
         />
       ) : null}
       {reconciliationQuery.data?.orphan_sources.length ? (
@@ -833,7 +840,7 @@ export function KnowledgeDocumentWorkspace() {
       ) : null}
 
       {documentsQuery.isError ? (
-        <Alert type="error" showIcon title={t("knowledge.documents.loadFailed")} description={String(documentsQuery.error)} />
+        <Alert type="error" showIcon title={t("knowledge.documents.loadFailed")} description={userFacingErrorMessage(documentsQuery.error, t)} />
       ) : null}
       {documentsQuery.hasNextPage ? (
         <Button
@@ -919,7 +926,7 @@ export function KnowledgeDocumentWorkspace() {
             type="error"
             showIcon
             title={t("knowledge.documents.gcPreviewFailed")}
-            description={String(objectGcPreviewQuery.error)}
+            description={userFacingErrorMessage(objectGcPreviewQuery.error, t)}
           />
         ) : null}
         <Descriptions column={{ xs: 1, sm: 2, lg: 4 }} size="small" className="knowledge-gc-summary">
@@ -966,7 +973,7 @@ export function KnowledgeDocumentWorkspace() {
           <Form.Item label={t("knowledge.documents.gcConfirmLabel")} required>
             <Input
               value={gcConfirmation}
-              placeholder="DELETE UNUSED OBJECTS"
+              placeholder={t("knowledge.documents.gcConfirmPhrase")}
               onChange={(event) => setGcConfirmation(event.target.value)}
             />
           </Form.Item>
@@ -1017,7 +1024,7 @@ export function KnowledgeDocumentWorkspace() {
         }
       >
         {detailQuery.isError ? (
-          <Alert type="error" showIcon title={t("knowledge.documents.detailFailed")} description={String(detailQuery.error)} />
+          <Alert type="error" showIcon title={t("knowledge.documents.detailFailed")} description={userFacingErrorMessage(detailQuery.error, t)} />
         ) : detail ? (
           <Tabs items={drawerTabs} destroyOnHidden />
         ) : null}
@@ -1034,13 +1041,13 @@ export function KnowledgeDocumentWorkspace() {
       >
         <Form form={urlForm} layout="vertical" requiredMark={false}>
           <Form.Item name="url" label={t("knowledge.documents.url")} rules={[{ required: true }, { type: "url" }]}>
-            <Input placeholder="https://example.com/security-guide" />
+            <Input placeholder={t("knowledge.documents.urlPlaceholder")} />
           </Form.Item>
           <Form.Item name="title" label={t("knowledge.documents.optionalTitle")}>
             <Input />
           </Form.Item>
           <Form.Item name="tags" label={t("knowledge.documents.tags")}>
-            <Input placeholder="nginx, web, validation" />
+            <Input placeholder={t("knowledge.documents.tagsPlaceholder")} />
           </Form.Item>
           <Alert type="info" showIcon title={t("knowledge.documents.networkTrustNotice")} />
         </Form>
@@ -1072,11 +1079,11 @@ export function KnowledgeDocumentWorkspace() {
           <Form.Item name="title" label={t("knowledge.documents.optionalTitle")} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="body" label="Markdown" rules={[{ required: true }]}>
-            <Input.TextArea rows={14} placeholder="# Security note" />
+          <Form.Item name="body" label={t("knowledge.documents.markdownLabel")} rules={[{ required: true }]}>
+            <Input.TextArea rows={14} placeholder={t("knowledge.documents.markdownPlaceholder")} />
           </Form.Item>
           <Form.Item name="tags" label={t("knowledge.documents.tags")}>
-            <Input placeholder="web, validation, evidence" />
+            <Input placeholder={t("knowledge.documents.tagsPlaceholder")} />
           </Form.Item>
         </Form>
       </Modal>
@@ -1226,20 +1233,20 @@ function DocumentMetadata({
     <>
       <Descriptions column={1} size="small" bordered>
         <Descriptions.Item label={t("knowledge.documents.sourceId")}>{document.source_id}</Descriptions.Item>
-        <Descriptions.Item label={t("knowledge.documents.trust")}>{document.trust_level}</Descriptions.Item>
+        <Descriptions.Item label={t("knowledge.documents.trust")}>{knowledgeValueLabel(document.trust_level, t)}</Descriptions.Item>
         <Descriptions.Item label={t("knowledge.documents.objectHash")}>{version?.object_sha256 || "-"}</Descriptions.Item>
         <Descriptions.Item label={t("knowledge.documents.contentType")}>{version?.content_type || "-"}</Descriptions.Item>
         <Descriptions.Item label={t("knowledge.documents.pages")}>{version?.page_count || 0}</Descriptions.Item>
         <Descriptions.Item label={t("knowledge.documents.objectUri")}>{version?.object_uri || "-"}</Descriptions.Item>
-        <Descriptions.Item label={t("knowledge.documents.nextRefresh")}>{formatMetadataValue(document.metadata.next_refresh_at)}</Descriptions.Item>
-        <Descriptions.Item label={t("knowledge.documents.refreshState")}>{formatMetadataValue(document.metadata.refresh_state)}</Descriptions.Item>
-        <Descriptions.Item label={t("knowledge.documents.refreshFailures")}>{formatMetadataValue(document.metadata.refresh_failure_count)}</Descriptions.Item>
-        <Descriptions.Item label={t("knowledge.documents.lastRefreshError")}>{formatMetadataValue(document.metadata.last_refresh_error)}</Descriptions.Item>
+        <Descriptions.Item label={t("knowledge.documents.nextRefresh")}>{knowledgeMetadataValue(document.metadata.next_refresh_at, t)}</Descriptions.Item>
+        <Descriptions.Item label={t("knowledge.documents.refreshState")}>{knowledgeMetadataValue(document.metadata.refresh_state, t)}</Descriptions.Item>
+        <Descriptions.Item label={t("knowledge.documents.refreshFailures")}>{knowledgeMetadataValue(document.metadata.refresh_failure_count, t)}</Descriptions.Item>
+        <Descriptions.Item label={t("knowledge.documents.lastRefreshError")}>{knowledgeMetadataValue(document.metadata.last_refresh_error, t)}</Descriptions.Item>
         <Descriptions.Item label={t("knowledge.documents.replication")}>
           <Space size={[4, 4]} wrap>
             {replicationLaneStatus(version).map(({ lane, status }) => (
               <Tag key={lane} color={replicationLaneTagColor(status)}>
-                {lane}: {status}
+                {knowledgeReplicationLaneLabel(lane, t)}: {knowledgeReplicationStatusLabel(status, t)}
               </Tag>
             ))}
           </Space>
@@ -1315,12 +1322,6 @@ function replicationLaneTagColor(status: string): string {
   if (status === "pending" || status === "building") return "blue";
   if (status === "disabled") return "default";
   return "default";
-}
-
-function formatMetadataValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "-";
-  if (typeof value === "boolean") return value ? "true" : "false";
-  return String(value);
 }
 
 function selectedVersionRecord(detail: KnowledgeDocumentDetailResponse, version?: number) {

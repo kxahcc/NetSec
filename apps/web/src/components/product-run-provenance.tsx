@@ -6,8 +6,11 @@ import type { RuntimeV3RunSummary } from "../types/runtime-v3";
 import {
   runtimeV3EnvironmentKindLabel,
   runtimeV3EnvironmentProfileLabel,
+  runtimeV3ContinuityModeLabel,
   runtimeV3PackLabel,
+  runtimeV3PresetLabel,
   runtimeV3RoleLabel,
+  runtimeV3TargetContextLabel,
   runtimeV3TerminalReasonLabel,
 } from "./runtime-v3-format";
 
@@ -56,8 +59,14 @@ export function ProductRunProvenance({ summary }: { summary: RuntimeV3RunSummary
           <Field label={L("runtimeV3.run.role")}>
             {summary.agent_role ? runtimeV3RoleLabel(L, summary.agent_role) : L("runtimeV3.run.notAvailable")}
           </Field>
+          <Field label={L("runtimeV3.run.preset")}>
+            {summary.preset_id ? runtimeV3PresetLabel(L, summary.preset_id) : L("runtimeV3.run.notAvailable")}
+          </Field>
           <Field label={L("runtimeV3.run.profile")}>
             {summary.agent_profile_id || L("runtimeV3.run.notAvailable")}
+          </Field>
+          <Field label={L("runtimeV3.run.context")}>
+            {runtimeV3TargetContextLabel(L, summary.target_context)} · {runtimeV3ContinuityModeLabel(L, summary.continuity_mode)}
           </Field>
           <Field label={L("runtimeV3.run.environmentProfile")}>{environment}</Field>
           <Field label={L("runtimeV3.run.environmentId")}>

@@ -6,8 +6,10 @@ import { ProductEvaluatorTrace } from "../../components/product-evaluator-trace"
 import { ProductRunCard } from "../../components/product-run-card";
 import { RuntimeV3RunPanel } from "../../components/runtime-v3-run-panel";
 import {
+  runtimeV3PackLabel,
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
+  runtimeV3TerminalReasonLabel,
   runtimeV3ToneColor,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
@@ -66,7 +68,7 @@ export function ProfessionalTaskTracking({
       </div>
       <Paragraph>{sessionView.session.objective}</Paragraph>
       <div className="r3-tag-list">
-        {sessionView.session.delivery_contract?.capability_packs.slice(0, 8).map((pack) => <Tag key={pack}>{pack}</Tag>)}
+        {sessionView.session.delivery_contract?.capability_packs.slice(0, 8).map((pack) => <Tag key={pack}>{runtimeV3PackLabel(L, pack)}</Tag>)}
         {(sessionView.session.delivery_contract?.capability_packs.length || 0) > 8 ? (
           <Tag>+{sessionView.session.delivery_contract!.capability_packs.length - 8}</Tag>
         ) : null}
@@ -93,7 +95,7 @@ export function ProfessionalTaskTracking({
           <Text type="secondary">
             {L("r3.professional.operationCurrentRun", { runId: activeRun.run_id })}
             {runView?.summary.terminal_reason
-              ? ` · ${L("r3.professional.operationWaitReason")}: ${runView.summary.terminal_reason}`
+              ? ` · ${L("r3.professional.operationWaitReason")}: ${runtimeV3TerminalReasonLabel(L, runView.summary.terminal_reason)}`
               : ""}
           </Text>
         </section>

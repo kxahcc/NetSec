@@ -2,12 +2,7 @@ import { Alert, Button, Col, Collapse, Form, Input, InputNumber, Row, Select, Sp
 import { useEffect, useMemo } from "react";
 
 import { useI18n } from "../../i18n";
-import {
-  runtimeV3PackLabel,
-  runtimeV3RoleDescription,
-  runtimeV3RoleLabel,
-  runtimeV3TaskTypeLabel,
-} from "../../components/runtime-v3-format";
+import { runtimeV3EnvironmentKindLabel, runtimeV3EnvironmentProfileLabel, runtimeV3PackLabel, runtimeV3RoleDescription, runtimeV3RoleLabel, runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
 import type { ProfessionalDraft } from "../../product/handoff";
 import type {
   ProductResourceOptions,
@@ -321,7 +316,7 @@ export function ProfessionalTaskForm({
                     <Select
                       options={environmentOptions.map((item) => ({
                         value: item.profile_id,
-                        label: `${item.profile_id} · ${item.kind}`,
+                        label: `${runtimeV3EnvironmentProfileLabel(L, item.profile_id)} · ${runtimeV3EnvironmentKindLabel(L, item.kind)}`,
                       }))}
                     />
                   </Form.Item>

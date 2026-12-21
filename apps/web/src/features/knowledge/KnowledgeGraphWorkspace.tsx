@@ -6,9 +6,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type { KnowledgeDocumentListResponse, KnowledgeGraphViewResponse } from "../../types";
 import { KnowledgeGraphCandidateReview } from "./KnowledgeGraphCandidateReview";
+import { knowledgeNodeTypeLabel, knowledgeRelationLabel } from "./knowledge-labels";
 
 export function KnowledgeGraphWorkspace() {
   const DOCUMENT_PAGE_SIZE = 50;
@@ -70,12 +72,12 @@ export function KnowledgeGraphWorkspace() {
           id: edge.edge_id,
           source: edge.source_node_id,
           target: edge.target_node_id,
-          label: edge.predicate,
+          label: knowledgeRelationLabel(edge.predicate, t),
           confidence: edge.confidence,
         },
       })),
     ],
-    [graphQuery.data],
+    [graphQuery.data, t],
   );
 
   useEffect(() => {
@@ -196,7 +198,7 @@ export function KnowledgeGraphWorkspace() {
             children: (
               <>
                 {graphQuery.isError ? (
-                  <Alert type="error" showIcon title={t("knowledge.graph.loadFailed")} description={String(graphQuery.error)} />
+                  <Alert type="error" showIcon title={t("knowledge.graph.loadFailed")} description={userFacingErrorMessage(graphQuery.error, t)} />
                 ) : null}
                 <div className="knowledge-graph-layout">
                   <div className="knowledge-graph-canvas" ref={containerRef}>
@@ -233,7 +235,7 @@ export function KnowledgeGraphWorkspace() {
                           <Descriptions.Item label={t("knowledge.graph.aliases")}>
                             {selectedNode.aliases.join(", ") || "-"}
                           </Descriptions.Item>
-                          <Descriptions.Item label="ID">{selectedNode.node_id}</Descriptions.Item>
+                          <Descriptions.Item label={t("knowledge.graph.nodeId")}>{selectedNode.node_id}</Descriptions.Item>
                         </Descriptions>
                       </>
                     ) : (
@@ -254,16 +256,4 @@ export function KnowledgeGraphWorkspace() {
       />
     </section>
   );
-}
-
-function knowledgeNodeTypeLabel(value: string | null | undefined, t: (key: string) => string): string {
-  const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, string> = {
-    knowledge_source: "knowledge.graph.nodeType.knowledgeSource",
-    technology: "knowledge.graph.nodeType.technology",
-    service: "knowledge.graph.nodeType.service",
-    vulnerability_family: "knowledge.graph.nodeType.vulnerabilityFamily",
-    tool: "knowledge.graph.nodeType.tool",
-  };
-  return labels[normalized] ? t(labels[normalized]) : normalized.replace(/_/g, " ") || t("knowledge.graph.nodeType.unknown");
 }

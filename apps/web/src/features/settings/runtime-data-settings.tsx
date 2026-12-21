@@ -20,6 +20,7 @@ import { CheckCircleOutlined, DatabaseOutlined, ReloadOutlined, SearchOutlined }
 
 import { api } from "../../api";
 import { Panel } from "../../components/ui";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type {
   RuntimeConfigurationCheckResponse,
@@ -177,7 +178,7 @@ export function RuntimeDataSettings({
   const [databaseCheck, setDatabaseCheck] = useState<RuntimeConfigurationCheckResponse | null>(null);
   const [embeddingCheck, setEmbeddingCheck] = useState<RuntimeConfigurationCheckResponse | null>(null);
   const showMutationError = (error: unknown) => {
-    message.error(error instanceof Error ? error.message : String(error));
+    message.error(userFacingErrorMessage(error, L));
   };
 
   const runtimeConfigQuery = useQuery({
@@ -334,7 +335,7 @@ export function RuntimeDataSettings({
                 <Form.Item name="port" label={L("generated.port")} rules={[{ required: true }]}><InputNumber min={1} max={65535} style={{ width: "100%" }} /></Form.Item>
                 <Form.Item name="database" label={L("generated.database")} rules={[{ required: true }]}><Input /></Form.Item>
                 <Form.Item name="username" label={L("generated.username")} rules={[{ required: true }]}><Input /></Form.Item>
-                <Form.Item name="sslmode" label="SSL mode"><Select options={["disable", "allow", "prefer", "require", "verify-ca", "verify-full"].map((value) => ({ value, label: value }))} /></Form.Item>
+                <Form.Item name="sslmode" label={L("generated.sslMode")}><Select options={["disable", "allow", "prefer", "require", "verify-ca", "verify-full"].map((value) => ({ value, label: value }))} /></Form.Item>
                 <Form.Item name="password_env" label={L("generated.passwordSecretName")} tooltip={L("generated.aLocalSecretIdentifierTheWebWritesThePasswordToTheProtected")}><Input /></Form.Item>
               </div>
               <Form.Item name="database_password" label={savedDatabase?.password_configured ? L("generated.replaceDatabasePassword") : L("generated.databasePassword")}>
@@ -389,7 +390,7 @@ export function RuntimeDataSettings({
           <Form.Item name="provider" label={L("generated.embeddingProvider")} rules={[{ required: true }]}>
             <Select options={[
               { value: "ollama", label: L("generated.ollamaRecommendedLocalBgeM3") },
-              { value: "openai_compatible", label: "OpenAI-compatible" },
+              { value: "openai_compatible", label: L("generated.openaiCompatible") },
               { value: "hash", label: L("generated.hashOfflineDevelopmentFallback") },
               { value: "disabled", label: L("generated.disabledLexicalRetrievalOnly") },
             ]} />
@@ -399,7 +400,7 @@ export function RuntimeDataSettings({
               <div className="settings-form-two-column">
                 <Form.Item name="model" label={L("generated.model")} rules={[{ required: true }]}><Input placeholder="bge-m3" /></Form.Item>
                 <Form.Item name="dimension" label={L("generated.vectorDimension")} rules={[{ required: true }]}><InputNumber min={8} max={8192} style={{ width: "100%" }} /></Form.Item>
-                <Form.Item name="base_url" label="Base URL" rules={[{ required: true }]}><Input placeholder="http://127.0.0.1:11434" /></Form.Item>
+                <Form.Item name="base_url" label={L("generated.baseUrl")} rules={[{ required: true }]}><Input placeholder="http://127.0.0.1:11434" /></Form.Item>
                 <Form.Item name="api_path" label={L("generated.apiPathOptional")}><Input placeholder={embeddingProvider === "ollama" ? "/api/embed" : "/v1/embeddings"} /></Form.Item>
                 <Form.Item name="batch_size" label={L("generated.batchSize")}><InputNumber min={1} max={256} style={{ width: "100%" }} /></Form.Item>
                 <Form.Item name="timeout_seconds" label={L("generated.timeoutSeconds")}><InputNumber min={1} max={300} style={{ width: "100%" }} /></Form.Item>
@@ -407,7 +408,7 @@ export function RuntimeDataSettings({
               {embeddingProvider === "openai_compatible" ? (
                 <>
                   <Form.Item name="auth_env" label={L("generated.apiKeySecretName")}><Input placeholder="NETSEC_EMBEDDING_API_KEY" /></Form.Item>
-                  <Form.Item name="embedding_api_key" label={runtimeConfig?.saved.embedding.api_key_configured ? L("generated.replaceApiKey") : "API Key"}><Input.Password autoComplete="new-password" /></Form.Item>
+                  <Form.Item name="embedding_api_key" label={runtimeConfig?.saved.embedding.api_key_configured ? L("generated.replaceApiKey") : L("generated.apiKey")}><Input.Password autoComplete="new-password" /></Form.Item>
                   <Form.Item name="clear_embedding_api_key" valuePropName="checked"><Switch /> <span className="settings-inline-label">{L("generated.clearSavedApiKey")}</span></Form.Item>
                 </>
               ) : null}
@@ -469,7 +470,7 @@ export function RuntimeDataSettings({
         className="settings-card"
         bordered={false}
         title={L("settings.knowledgeRetrieval.title")}
-        extra={<Tag color={retrievalStrategy === "bm25" ? "green" : "blue"}>{retrievalStrategy.toUpperCase()}</Tag>}
+        extra={<Tag color={retrievalStrategy === "bm25" ? "green" : "blue"}>{retrievalStrategy === "bm25" ? L("settings.knowledgeRetrieval.bm25") : L("settings.knowledgeRetrieval.hybrid")}</Tag>}
       >
         <p className="muted">{L("settings.knowledgeRetrieval.description")}</p>
         <Form form={retrievalForm} layout="vertical" initialValues={retrievalDefaults} requiredMark={false}>
@@ -481,10 +482,9 @@ export function RuntimeDataSettings({
               ]}
             />
           </Form.Item>
-          <Form.Item name="graph_expansion_enabled" valuePropName="checked">
+          <Form.Item name="graph_expansion_enabled" label={L("settings.knowledgeRetrieval.graph")} valuePropName="checked">
             <Switch />
           </Form.Item>
-          <div className="settings-inline-label">{L("settings.knowledgeRetrieval.graph")}</div>
           <p className="muted">{L("settings.knowledgeRetrieval.graphHint")}</p>
         </Form>
         <Alert
@@ -522,6 +522,16 @@ export function RuntimeDataSettings({
       </Card>
     </div>
   );
+
+  const pendingRestartLabels = (runtimeConfig?.pending_sections || [])
+    .map((section) => section === "database"
+      ? L("generated.database")
+      : section === "embedding"
+        ? L("generated.embeddingRag")
+        : section === "retrieval"
+          ? L("settings.knowledgeRetrieval.tab")
+          : section)
+    .join(locale === "zh-CN" ? "、" : ", ");
 
   return (
     <Panel id="settings-data" title={L("generated.dataKnowledge")} eyebrow={L("generated.persistenceRag")} span="span-12">
@@ -564,14 +574,14 @@ export function RuntimeDataSettings({
           </span>
         </div>
       ) : null}
-      {runtimeConfigQuery.isError ? <Alert type="error" showIcon title={L("generated.unableToLoadRuntimeConfiguration")} description={String(runtimeConfigQuery.error)} /> : null}
+      {runtimeConfigQuery.isError ? <Alert type="error" showIcon title={L("generated.unableToLoadRuntimeConfiguration")} description={userFacingErrorMessage(runtimeConfigQuery.error, L)} /> : null}
       {runtimeConfig?.pending_restart ? (
         <Alert
           className="settings-runtime-banner"
           type="warning"
           showIcon
           title={L("generated.savedConfigurationIsPending")}
-          description={L("generated.restartTheControlPlaneAfterActiveMissionsAreSafelyStoppedPending", { value1: runtimeConfig.pending_sections.map((section) => section === "database" ? "数据库" : section === "embedding" ? "Embedding" : section === "retrieval" ? "检索策略" : section).join("、"), value2: runtimeConfig.pending_sections.join(", ") })}
+          description={L("generated.restartTheControlPlaneAfterActiveMissionsAreSafelyStoppedPending", { value1: pendingRestartLabels, value2: pendingRestartLabels })}
         />
       ) : null}
       <Tabs
@@ -581,7 +591,7 @@ export function RuntimeDataSettings({
         items={[
           { key: "database", label: <span><DatabaseOutlined /> {L("generated.database")}</span>, children: databaseTab },
           { key: "retrieval", label: <span><SearchOutlined /> {L("settings.knowledgeRetrieval.tab")}</span>, children: retrievalTab },
-          { key: "embedding", label: <span><SearchOutlined /> Embedding / RAG</span>, children: embeddingTab },
+          { key: "embedding", label: <span><SearchOutlined /> {L("generated.embeddingRag")}</span>, children: embeddingTab },
           {
             key: "vector_reranker",
             label: <span>{runtimeVectorRerankerIcon} {L("settings.knowledgeBackends.vectorReranker")}</span>,

@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { SkillBoardPanel } from "../../components/skill-board";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { useActionFeedback } from "../../product/feedback";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type { SkillSummary } from "../../types";
@@ -35,7 +36,7 @@ export function SkillsPage() {
         await action();
       } catch (error) {
         feedback.error(
-          error instanceof Error ? error.message : label || L("generated.actionFailed"),
+          userFacingErrorMessage(error, L, label || L("generated.actionFailed")),
         );
       } finally {
         release();

@@ -12,6 +12,8 @@ import { RuntimeV3RunPanel } from "../../components/runtime-v3-run-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import {
   runtimeV3EnvironmentProfileLabel,
+  runtimeV3DeliveryModeLabel,
+  runtimeV3PresetLabel,
   runtimeV3ReportStatusLabel,
   runtimeV3TerminalReasonLabel,
   runtimeV3RoleLabel,
@@ -41,16 +43,11 @@ const STATUS_OPTIONS = ["planned", "running", "paused", "succeeded", "partial", 
 const PAGE_SIZE = 50;
 
 function deliveryLabel(L: (key: string) => string, mode: string): string {
-  const key = `r3.professional.delivery.${mode}`;
-  const label = L(key);
-  return label === key ? mode : label;
+  return runtimeV3DeliveryModeLabel(L, mode);
 }
 
 function presetLabel(L: (key: string) => string, presetId: string): string {
-  if (!presetId) return "";
-  const key = `r3.professional.preset.${presetId}`;
-  const label = L(key);
-  return label === key ? presetId : label;
+  return presetId ? runtimeV3PresetLabel(L, presetId) : "";
 }
 
 function sourceLabel(L: (key: string) => string, sourceKind: string): string {

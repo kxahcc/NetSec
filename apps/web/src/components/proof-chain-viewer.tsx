@@ -1,7 +1,12 @@
 import { Button, Empty, Tag, Typography } from "antd";
 
 import { useI18n } from "../i18n";
-import { formatRuntimeV3Bytes } from "./runtime-v3-format";
+import {
+  formatRuntimeV3Bytes,
+  runtimeV3MediaTypeLabel,
+  runtimeV3ObservationKindLabel,
+  runtimeV3VerdictStatusLabel,
+} from "./runtime-v3-format";
 import type { ProofChainView } from "../types/product-v3";
 
 const { Text } = Typography;
@@ -90,7 +95,7 @@ export function ProofChainViewer({
                 <span>{L("v43.reports.proof.nodeEvidence")}</span>
                 {chain.evidence.map((item) => (
                   <div className="v43-proof-item" key={item.evidence_id}>
-                    <strong>{item.summary || item.kind || item.evidence_id}</strong>
+                    <strong>{item.summary || (item.kind ? runtimeV3ObservationKindLabel(L, item.kind) : item.evidence_id)}</strong>
                     <Text type="secondary">{item.target || L("v43.reports.delivery.notAvailable")}</Text>
                     <Text code>{item.evidence_id}</Text>
                     {onOpenEvidence ? (
@@ -118,7 +123,7 @@ export function ProofChainViewer({
                 <span>{L("v43.reports.proof.nodeArtifact")}</span>
                 {chain.artifacts.map((item) => (
                   <div className="v43-proof-item" key={item.artifact_id}>
-                    <strong>{item.summary || item.media_type || item.artifact_id}</strong>
+                    <strong>{item.summary || (item.media_type ? runtimeV3MediaTypeLabel(L, item.media_type) : item.artifact_id)}</strong>
                     <Text type="secondary">{formatRuntimeV3Bytes(item.size)}</Text>
                     <Text code title={item.sha256}>
                       {item.sha256 ? `${item.sha256.slice(0, 12)}…` : item.artifact_id}
@@ -141,7 +146,7 @@ export function ProofChainViewer({
                   <div className="v43-proof-item" key={verdict.verdict_id}>
                     <div className="v43-tag-row">
                       <Tag color={verdictTone(verdict.status)}>
-                        {L(`v43.reports.proof.verdictStatus.${verdict.status}`)}
+                        {runtimeV3VerdictStatusLabel(L, verdict.status)}
                       </Tag>
                       {verdict.verifier_id ? <Text code>{verdict.verifier_id}</Text> : null}
                     </div>

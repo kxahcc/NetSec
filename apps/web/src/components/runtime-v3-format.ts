@@ -20,7 +20,10 @@ export function runtimeV3StatusTone(status: string): RuntimeV3Tone {
 }
 
 export function runtimeV3StatusLabel(L: Localizer, status: string): string {
-  return L(`runtimeV3.status.${status || "unknown"}`);
+  const normalized = String(status || "unknown").trim().toLowerCase();
+  const key = `runtimeV3.status.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.status.unknown") : label;
 }
 
 export function runtimeV3ReportStatusTone(status: string): RuntimeV3Tone {
@@ -31,16 +34,24 @@ export function runtimeV3ReportStatusTone(status: string): RuntimeV3Tone {
 }
 
 export function runtimeV3ReportStatusLabel(L: Localizer, status: string): string {
-  return L(`runtimeV3.reportStatus.${status || "not_started"}`);
+  const normalized = String(status || "not_started").trim().toLowerCase();
+  const key = `runtimeV3.reportStatus.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.reportStatus.unknown") : label;
 }
 
 export function runtimeV3TaskTypeLabel(L: Localizer, taskType: string): string {
-  return L(`runtimeV3.taskType.${taskType || "general"}`);
+  const normalized = String(taskType || "general").trim().toLowerCase();
+  const key = `runtimeV3.taskType.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.taskType.unknown", { taskType: normalized }) : label;
 }
 
 export function runtimeV3DeliveryModeLabel(L: Localizer, mode: string | null | undefined): string {
   const normalized = String(mode || "report").trim() || "report";
-  return L(`r3.professional.delivery.${normalized}`);
+  const key = `r3.professional.delivery.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.option.unknown", { value: normalized }) : label;
 }
 
 export function runtimeV3RoleLabel(L: Localizer, role: string): string {
@@ -167,12 +178,68 @@ export function runtimeV3ObservationKindLabel(L: Localizer, kind: string): strin
   return label === key ? L("runtimeV3.observationKind.unknown", { kind: normalized }) : label;
 }
 
+export function runtimeV3ActionKindLabel(L: Localizer, actionKind: string): string {
+  const normalized = String(actionKind || "").trim().replace(/\./g, "_");
+  if (!normalized) return L("runtimeV3.run.notAvailable");
+  const key = `runtimeV3.action.${normalized}`;
+  const label = L(key);
+  return label === key ? runtimeV3EventLabel(L, actionKind) : label;
+}
+
+export function runtimeV3ActionStatusLabel(L: Localizer, status: string): string {
+  const normalized = String(status || "").trim().toLowerCase();
+  if (!normalized) return L("runtimeV3.actionStatus.unknown");
+  const key = `runtimeV3.actionStatus.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.actionStatus.unknown") : label;
+}
+
+export function runtimeV3PresetLabel(L: Localizer, presetId: string | null | undefined): string {
+  const raw = String(presetId || "").trim();
+  if (!raw) return L("runtimeV3.run.notAvailable");
+  const key = `r3.professional.preset.${raw}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.preset.unknown", { preset: raw }) : label;
+}
+
+export function runtimeV3TargetContextLabel(L: Localizer, value: string | null | undefined): string {
+  const raw = String(value || "").trim();
+  if (!raw) return L("runtimeV3.run.notAvailable");
+  const key = `r3.professional.targetContext.${raw}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.option.unknown", { value: raw }) : label;
+}
+
+export function runtimeV3ContinuityModeLabel(L: Localizer, value: string | null | undefined): string {
+  const raw = String(value || "").trim();
+  if (!raw) return L("runtimeV3.run.notAvailable");
+  const key = `r3.professional.continuity.${raw}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.option.unknown", { value: raw }) : label;
+}
+
+export function runtimeV3VerdictStatusLabel(L: Localizer, status: string): string {
+  const normalized = String(status || "").trim().toLowerCase();
+  if (!normalized) return L("runtimeV3.verdictStatus.unknown", { status: L("runtimeV3.run.notAvailable") });
+  const key = `runtimeV3.verdictStatus.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.verdictStatus.unknown", { status: normalized }) : label;
+}
+
 export function runtimeV3ObservationStatusLabel(L: Localizer, status: string): string {
   const normalized = String(status || "").trim();
   if (!normalized) return L("runtimeV3.observationStatus.unknown", { status: L("runtimeV3.run.notAvailable") });
   const key = `runtimeV3.observationStatus.${normalized}`;
   const label = L(key);
   return label === key ? L("runtimeV3.observationStatus.unknown", { status: normalized }) : label;
+}
+
+export function runtimeV3ObservationStatusTone(status: string): "success" | "warning" | "error" | undefined {
+  const normalized = String(status || "").trim().toLowerCase();
+  if (normalized === "ok" || normalized === "completed") return "success";
+  if (normalized === "error" || normalized === "blocked") return "error";
+  if (normalized === "partial" || normalized === "pending" || normalized === "unknown") return "warning";
+  return undefined;
 }
 
 const MEDIA_TYPE_LABEL_KEYS: Record<string, string> = {
@@ -255,7 +322,10 @@ export function runtimeV3ApprovalTone(status: string): RuntimeV3Tone {
 }
 
 export function runtimeV3ApprovalStatusLabel(L: Localizer, status: string): string {
-  return L(`runtimeV3.approvalStatus.${status || "not_required"}`);
+  const normalized = String(status || "not_required").trim().toLowerCase();
+  const key = `runtimeV3.approvalStatus.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.status.unknown") : label;
 }
 
 export function runtimeV3EvaluatorTone(status: string): RuntimeV3Tone {
@@ -267,7 +337,10 @@ export function runtimeV3EvaluatorTone(status: string): RuntimeV3Tone {
 }
 
 export function runtimeV3EvaluatorStatusLabel(L: Localizer, status: string): string {
-  return L(`runtimeV3.evaluatorStatus.${status || "unknown"}`);
+  const normalized = String(status || "unknown").trim().toLowerCase();
+  const key = `runtimeV3.evaluatorStatus.${normalized}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.evaluatorStatus.unknown") : label;
 }
 
 export function runtimeV3CachePercent(

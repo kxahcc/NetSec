@@ -599,6 +599,104 @@ def test_runtime_machine_enums_have_bilingual_labels() -> None:
     assert "runtimeV3ReasoningEffortLabel(t, effort)" in settings
 
 
+def test_r4_visible_configuration_copy_uses_shared_bilingual_labels() -> None:
+    formats = _read("components/runtime-v3-format.ts")
+    evidence = _read("components/evidence-drawer.tsx")
+    run_panel = _read("components/runtime-v3-run-panel.tsx")
+    proof_chain = _read("components/proof-chain-viewer.tsx")
+    provenance = _read("components/product-run-provenance.tsx")
+    professional = _read("features/professional/ProfessionalTaskForm.tsx")
+    professional_tracking = _read("features/professional/ProfessionalTaskTracking.tsx")
+    settings_support = _read("features/settings/settings-support.ts")
+    model_route_fields = _read("features/settings/model-route-fields.tsx")
+    knowledge_helpers = _read("features/knowledge/knowledge-labels.ts")
+    runtime_labels = _read("locales/runtimeV3Kinds.ts")
+    knowledge_labels = _read("locales/runtimeKnowledge.ts")
+    generated = _read("locales/generated.ts")
+    i18n = _read("i18n.tsx")
+    guard = (ROOT / "apps" / "web" / "scripts" / "check-runtime-v3-labels.mjs").read_text(
+        encoding="utf-8"
+    )
+
+    assert "runtimeV3ActionKindLabel" in formats
+    assert "runtimeV3ActionKindLabel(L, item.kind)" in run_panel
+    assert "runtimeV3ActionStatusLabel(L, item.status)" in run_panel
+    assert "runtimeV3ObservationStatusLabel(L, item.status)" in run_panel
+    assert "runtimeV3VerdictStatusLabel(L, verdict.status)" in run_panel
+    assert "runtimeV3ObservationKindLabel(L" in evidence
+    assert "runtimeV3ObservationStatusLabel(L" in evidence
+    assert "runtimeV3MediaTypeLabel(L" in evidence
+    assert ">Observation<" not in evidence
+    assert "runtimeV3ObservationKindLabel(L" in proof_chain
+    assert "runtimeV3VerdictStatusLabel(L" in proof_chain
+    assert "runtimeV3MediaTypeLabel(L" in proof_chain
+    assert "runtimeV3EnvironmentKindLabel(L, item.kind)" in professional
+    assert "runtimeV3EnvironmentProfileLabel(L, item.profile_id)" in professional
+    assert "runtimeV3PackLabel(L, pack)" in professional_tracking
+    assert "runtimeV3TerminalReasonLabel(L" in professional_tracking
+    assert "summary.preset_id" in provenance
+    assert "runtimeV3PresetLabel(L" in provenance
+    assert 'L("runtimeV3.run.context")' in provenance
+    assert "PRODUCT_PROVIDER_PRESETS" not in settings_support
+    assert "modelOptionsForProvider" not in model_route_fields
+    assert "capabilities?.presets" in model_route_fields
+    for helper in (
+        "knowledgeValueLabel",
+        "knowledgeNodeTypeLabel",
+        "knowledgeRelationLabel",
+        "knowledgeReplicationLaneLabel",
+        "knowledgeReplicationStatusLabel",
+        "knowledgeNoteLabel",
+        "knowledgeValidationLabel",
+    ):
+        assert f"export function {helper}(" in knowledge_helpers
+    for key in (
+        "runtimeV3.action.tool",
+        "runtimeV3.action.observation",
+        "runtimeV3.action.reflect",
+        "runtimeV3.action.delegate",
+        "runtimeV3.action.submit_solution",
+        "runtimeV3.action.finish",
+        "runtimeV3.action.ask",
+        "runtimeV3.actionStatus.accepted",
+        "runtimeV3.verdictStatus.accepted",
+        "runtimeV3.observationStatus.ok",
+        "runtimeV3.preset.unknown",
+    ):
+        assert runtime_labels.count(f'"{key}"') == 2, key
+    for key in ("runtimeV3.trust.model", "runtimeV3.trust.capability"):
+        assert i18n.count(f'"{key}"') == 2, key
+    for key in (
+        "knowledge.evaluation.mrr",
+        "knowledge.evaluation.p95Latency",
+        "knowledge.evaluation.recallAtK",
+        "knowledge.evaluation.ndcgAtK",
+        "knowledge.documents.markdownLabel",
+        "knowledge.documents.tagsPlaceholder",
+        "knowledge.graph.nodeId",
+        "knowledge.graph.nodeType.unknown",
+        "knowledge.graph.nodeType.technology",
+        "knowledge.graph.nodeType.vulnerability_family",
+        "knowledge.graph.relation.related_to",
+        "knowledge.graph.relation.describes",
+        "knowledge.documents.replicationLane.vector_index",
+        "knowledge.documents.replicationStatus.synced",
+        "knowledge.note.rank_bm25_unavailable_using_tfidf_lexical_fallback",
+        "knowledge.note.unknown",
+        "knowledge.graphCandidates.validation.span_not_found_in_chunk",
+        "knowledge.graphCandidates.validation.unknown",
+    ):
+        assert knowledge_labels.count(f'"{key}"') == 2, key
+    for key in (
+        "generated.apiKey",
+        "generated.temperature",
+        "generated.sslMode",
+        "generated.openaiCompatible",
+    ):
+        assert generated.count(f'"{key}"') == 2, key
+    assert "untranslated user-facing literal" in guard
+
+
 def test_runtime_role_catalog_has_bilingual_labels_and_descriptions() -> None:
     config = (
         ROOT / "configs" / "runtime-v3" / "domain-agents.yaml"

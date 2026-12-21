@@ -18,6 +18,7 @@ import { CheckCircleOutlined, DeploymentUnitOutlined, ReloadOutlined } from "@an
 
 import { api } from "../../api";
 import type { Localizer } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type {
   RuntimeConfigurationCheckResponse,
@@ -162,7 +163,7 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
 
   const saveVectorMutation = useMutation({
     mutationFn: async () => {
-      if (!runtimeConfig) throw new Error("Runtime configuration has not loaded");
+      if (!runtimeConfig) throw new Error(L("generated.runtimeConfigurationHasNotLoadedYet"));
       const values = await vectorForm.validateFields();
       return api.updateRuntimeConfig({
         database: databasePayload(runtimeConfig.saved.database),
@@ -175,12 +176,12 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
       await invalidate();
       message.success(L("settings.knowledgeBackends.saved"));
     },
-    onError: (error) => message.error(error instanceof Error ? error.message : String(error)),
+    onError: (error) => message.error(userFacingErrorMessage(error, L)),
   });
 
   const migrateMutation = useMutation({
     mutationFn: async () => {
-      if (!runtimeConfig) throw new Error("Runtime configuration has not loaded");
+      if (!runtimeConfig) throw new Error(L("generated.runtimeConfigurationHasNotLoadedYet"));
       const vector = await vectorForm.validateFields();
       return api.migrateRuntimeDatabase({
         database: databasePayload(runtimeConfig.saved.database),
@@ -196,12 +197,12 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
       setVectorCheck(result);
       await invalidate();
     },
-    onError: (error) => message.error(error instanceof Error ? error.message : String(error)),
+    onError: (error) => message.error(userFacingErrorMessage(error, L)),
   });
 
   const saveRerankerMutation = useMutation({
     mutationFn: async () => {
-      if (!runtimeConfig) throw new Error("Runtime configuration has not loaded");
+      if (!runtimeConfig) throw new Error(L("generated.runtimeConfigurationHasNotLoadedYet"));
       const values = await rerankerForm.validateFields();
       return api.updateRuntimeConfig({
         database: databasePayload(runtimeConfig.saved.database),
@@ -217,7 +218,7 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
       await invalidate();
       message.success(L("settings.knowledgeBackends.saved"));
     },
-    onError: (error) => message.error(error instanceof Error ? error.message : String(error)),
+    onError: (error) => message.error(userFacingErrorMessage(error, L)),
   });
 
   const checkRerankerMutation = useMutation({
@@ -229,7 +230,7 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
       }) as Promise<RuntimeConfigurationCheckResponse>;
     },
     onSuccess: setRerankerCheck,
-    onError: (error) => message.error(error instanceof Error ? error.message : String(error)),
+    onError: (error) => message.error(userFacingErrorMessage(error, L)),
   });
 
   if (!runtimeConfig) return <Card loading className="settings-card" bordered={false} />;

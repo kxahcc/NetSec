@@ -12,6 +12,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   openai: "OpenAI",
   anthropic: "Anthropic Claude",
   gemini: "Google Gemini",
+  google_gemini: "Google Gemini",
   dashscope: "Qwen / DashScope",
   moonshot: "Kimi / Moonshot",
   zhipu: "Zhipu GLM",
@@ -22,6 +23,9 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   mistral: "Mistral",
   xai: "xAI / Grok",
   perplexity: "Perplexity",
+  together: "Together AI",
+  vllm: "vLLM",
+  recorded_replay: "Record / Replay",
   ollama: "Ollama",
   openai_compatible: "OpenAI-compatible",
 };

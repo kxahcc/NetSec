@@ -9,19 +9,17 @@ import { productQueryKeys } from "../product/product-query-keys";
 import type { RunAgentTree } from "../types/product-v3";
 import {
   runtimeV3ReasoningEffortLabel,
+  runtimeV3ContinuityModeLabel,
+  runtimeV3PresetLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
   runtimeV3TaskTypeLabel,
+  runtimeV3TargetContextLabel,
   runtimeV3ToneColor,
 } from "./runtime-v3-format";
 
 const { Text } = Typography;
-
-function translatedOr(L: (key: string) => string, key: string, fallback: string): string {
-  const label = L(key);
-  return label === key ? fallback : label;
-}
 
 export function ProductAgentTree({ runId }: { runId: string }) {
   const { L } = useI18n();
@@ -75,8 +73,8 @@ export function ProductAgentTree({ runId }: { runId: string }) {
             <div className="r3-agent-node-head">
               <ApartmentOutlined aria-hidden />
               <strong>{runtimeV3RoleLabel(L, node.role) || L("r3.tasks.agent.root")}</strong>
-              {node.preset_id ? <Tag>{translatedOr(L, `r3.professional.preset.${node.preset_id}`, node.preset_id)}</Tag> : null}
-              {node.target_context ? <Tag>{translatedOr(L, `r3.professional.targetContext.${node.target_context}`, node.target_context)}</Tag> : null}
+              {node.preset_id ? <Tag>{runtimeV3PresetLabel(L, node.preset_id)}</Tag> : null}
+              {node.target_context ? <Tag>{runtimeV3TargetContextLabel(L, node.target_context)}</Tag> : null}
               <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(node.status))}>{runtimeV3StatusLabel(L, node.status)}</Tag>
               <Tag color="blue">{node.evidence_count} {L("r3.tasks.evidence")}</Tag>
             </div>
@@ -84,7 +82,7 @@ export function ProductAgentTree({ runId }: { runId: string }) {
             <div className="r3-agent-node-meta">
               {node.task_type ? <span>{runtimeV3TaskTypeLabel(L, node.task_type)}</span> : null}
               {node.max_steps > 0 ? <span>{L("r3.tasks.agent.maxSteps")}: {node.max_steps}</span> : null}
-              {node.continuity_mode ? <span>{translatedOr(L, `r3.professional.continuity.${node.continuity_mode}`, node.continuity_mode)}</span> : null}
+              {node.continuity_mode ? <span>{runtimeV3ContinuityModeLabel(L, node.continuity_mode)}</span> : null}
               {node.reasoning_effort ? <span>{L("r3.tasks.agent.reasoningEffort")}: {runtimeV3ReasoningEffortLabel(L, node.reasoning_effort)}</span> : null}
             </div>
             {node.result_summary ? (

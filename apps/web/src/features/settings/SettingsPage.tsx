@@ -7,6 +7,7 @@ import type { MenuProps } from "antd";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Panel } from "../../components/ui";
 import { Badge } from "../../components/ui";
@@ -42,7 +43,7 @@ export function SettingsPage() {
       try {
         await action();
       } catch (error) {
-        feedback.error(error instanceof Error ? error.message : label || L("generated.actionFailed"));
+        feedback.error(userFacingErrorMessage(error, L, label || L("generated.actionFailed")));
       } finally {
         release();
       }

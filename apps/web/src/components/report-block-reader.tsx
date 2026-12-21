@@ -10,12 +10,15 @@ import { DeliveryOutcomeCard } from "./delivery-outcome-card";
 import { ProofChainViewer } from "./proof-chain-viewer";
 import {
   runtimeV3DeliveryModeLabel,
+  runtimeV3ContinuityModeLabel,
   runtimeV3EnvironmentProfileLabel,
   runtimeV3EvaluatorStatusLabel,
+  runtimeV3PresetLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
   runtimeV3TaskTypeLabel,
   runtimeV3TerminalReasonLabel,
+  runtimeV3TargetContextLabel,
 } from "./runtime-v3-format";
 
 const { Text } = Typography;
@@ -51,16 +54,6 @@ export function ReportBlockReader({
     const key = `v43.reports.reason.${reason}`;
     const value = L(key);
     return value === key ? L("v43.reports.reason.unknown") : value;
-  };
-  const targetContextLabel = (value: string) => {
-    const key = `r3.professional.targetContext.${value}`;
-    const label = L(key);
-    return label === key ? (value || L("runtimeV3.run.notAvailable")) : label;
-  };
-  const continuityLabel = (value: string) => {
-    const key = `r3.professional.continuity.${value}`;
-    const label = L(key);
-    return label === key ? (value || L("runtimeV3.run.notAvailable")) : label;
   };
   const riskLabel = (value: string) => {
     const key = `riskMode.${value}`;
@@ -205,11 +198,11 @@ export function ReportBlockReader({
             </div>
             <div>
               <span>{L("v43.reports.run.role")}</span>
-              <strong>{runtimeV3RoleLabel(L, block.agent_role)} · {block.preset_id || L("runtimeV3.run.notAvailable")}</strong>
+              <strong>{runtimeV3RoleLabel(L, block.agent_role)} · {block.preset_id ? runtimeV3PresetLabel(L, block.preset_id) : L("runtimeV3.run.notAvailable")}</strong>
             </div>
             <div>
               <span>{L("v43.reports.run.context")}</span>
-              <strong>{targetContextLabel(block.target_context)} · {continuityLabel(block.continuity_mode)}</strong>
+              <strong>{runtimeV3TargetContextLabel(L, block.target_context)} · {runtimeV3ContinuityModeLabel(L, block.continuity_mode)}</strong>
             </div>
             <div>
               <span>{L("v43.reports.run.environment")}</span>

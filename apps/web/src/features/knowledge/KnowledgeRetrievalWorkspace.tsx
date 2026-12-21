@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { netsecQueryKeys } from "../../product/query-keys";
 import { formatTimestamp } from "../../product/time-format";
 import type {
@@ -16,6 +17,11 @@ import type {
   KnowledgeSearchHit,
   KnowledgeSearchResponse,
 } from "../../types";
+import {
+  knowledgeNoteLabel,
+  knowledgeRankingReasonLabel,
+  knowledgeValueLabel,
+} from "./knowledge-labels";
 
 type SearchForm = {
   query: string;
@@ -90,7 +96,7 @@ export function KnowledgeRetrievalWorkspace({
       setCorpusChanged(false);
       setSelectedRelevantKeys([]);
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.retrieval.searchFailed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.retrieval.searchFailed"))),
   });
   const evaluationMutation = useMutation({
     mutationFn: async () => {
@@ -105,7 +111,7 @@ export function KnowledgeRetrievalWorkspace({
       await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.knowledgeEvaluations });
       message.success(t("knowledge.evaluation.completed"));
     },
-    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.evaluation.failed")),
+    onError: (error) => void message.error(userFacingErrorMessage(error, t, t("knowledge.evaluation.failed"))),
   });
   const addEvaluationCase = () => {
     if (!result || selectedRelevantKeys.length === 0) {
@@ -161,7 +167,7 @@ export function KnowledgeRetrievalWorkspace({
       render: (_: unknown, hit: KnowledgeSearchHit) => (
         <div className="knowledge-retrieval-ranking">
           <span>RRF {hit.ranking?.rrf_score?.toFixed(4) || "-"}</span>
-          <small>{Object.entries(hit.ranking?.channel_ranks || {}).map(([name, rank]) => `${knowledgeValueLabel(name, t)} #${rank}`).join(" · ") || hit.reasons.join(" · ")}</small>
+          <small>{Object.entries(hit.ranking?.channel_ranks || {}).map(([name, rank]) => `${knowledgeValueLabel(name, t)} #${rank}`).join(" · ") || hit.reasons.map((reason) => knowledgeRankingReasonLabel(reason, t)).join(" · ")}</small>
         </div>
       ),
     },
@@ -177,7 +183,7 @@ export function KnowledgeRetrievalWorkspace({
     <section className="panel span-12 knowledge-retrieval-workspace">
       <div className="product-toolbar">
         <div>
-          <p className="eyebrow">RAG</p>
+          <p className="eyebrow">{t("knowledge.retrieval.eyebrow")}</p>
           <h2>{t("knowledge.retrieval.title")}</h2>
         </div>
       </div>
@@ -244,7 +250,7 @@ export function KnowledgeRetrievalWorkspace({
             <Descriptions.Item label={t("knowledge.retrieval.rewriteVariants")} span={2}>{result.query.query_variants?.join(" | ") || "-"}</Descriptions.Item>
             <Descriptions.Item label={t("knowledge.retrieval.contextExpansion")} span={2}>{formatRecord(result.retrieval.context_expansion, t)}</Descriptions.Item>
           </Descriptions>
-          {result.retrieval.notes.length ? <Alert type="info" showIcon title={result.retrieval.notes.join("; ")} /> : null}
+          {result.retrieval.notes.length ? <Alert type="info" showIcon title={result.retrieval.notes.map((note) => knowledgeNoteLabel(note, t)).filter(Boolean).join("；")} /> : null}
           <Table<KnowledgeSearchHit>
             rowKey={hitKey}
             dataSource={result.hits}
@@ -367,7 +373,6 @@ export function KnowledgeRetrievalWorkspace({
     </section>
   );
 }
-
 function EvaluationSummary({
   record,
   t,
@@ -377,12 +382,12 @@ function EvaluationSummary({
 }) {
   return (
     <Descriptions size="small" bordered column={{ xs: 1, sm: 2, lg: 4 }}>
-      <Descriptions.Item label="MRR">{formatMetric(record.mrr)}</Descriptions.Item>
+      <Descriptions.Item label={t("knowledge.evaluation.mrr")}>{formatMetric(record.mrr)}</Descriptions.Item>
       <Descriptions.Item label={t("knowledge.evaluation.citationCorrectness")}>{formatMetric(record.citation_correctness)}</Descriptions.Item>
       <Descriptions.Item label={t("knowledge.evaluation.averageTokens")}>{Math.round(record.average_context_tokens)}</Descriptions.Item>
-      <Descriptions.Item label="P95">{formatMilliseconds(record.latency_ms.p95)}</Descriptions.Item>
-      <Descriptions.Item label="Recall@K" span={2}>{formatMetrics(record.recall_at_k)}</Descriptions.Item>
-      <Descriptions.Item label="nDCG@K" span={2}>{formatMetrics(record.ndcg_at_k)}</Descriptions.Item>
+      <Descriptions.Item label={t("knowledge.evaluation.p95Latency")}>{formatMilliseconds(record.latency_ms.p95)}</Descriptions.Item>
+      <Descriptions.Item label={t("knowledge.evaluation.recallAtK")} span={2}>{formatMetrics(record.recall_at_k)}</Descriptions.Item>
+      <Descriptions.Item label={t("knowledge.evaluation.ndcgAtK")} span={2}>{formatMetrics(record.ndcg_at_k)}</Descriptions.Item>
     </Descriptions>
   );
 }
@@ -391,15 +396,15 @@ function evaluationColumns(t: (key: string) => string) {
   return [
     { title: t("knowledge.evaluation.datasetId"), dataIndex: "dataset_id", width: 180 },
     { title: t("knowledge.evaluation.queryCount"), dataIndex: "query_count", width: 90 },
-    { title: "MRR", dataIndex: "mrr", width: 90, render: (value: number) => formatMetric(value) },
+    { title: t("knowledge.evaluation.mrr"), dataIndex: "mrr", width: 140, render: (value: number) => formatMetric(value) },
     {
       title: t("knowledge.evaluation.citationCorrectness"),
       dataIndex: "citation_correctness",
       width: 120,
       render: (value: number) => formatMetric(value),
     },
-    { title: "Recall@K", dataIndex: "recall_at_k", width: 220, render: formatMetrics },
-    { title: "P95", dataIndex: ["latency_ms", "p95"], width: 100, render: formatMilliseconds },
+    { title: t("knowledge.evaluation.recallAtK"), dataIndex: "recall_at_k", width: 240, render: formatMetrics },
+    { title: t("knowledge.evaluation.p95Latency"), dataIndex: ["latency_ms", "p95"], width: 130, render: formatMilliseconds },
     {
       title: t("knowledge.evaluation.createdAt"),
       dataIndex: "created_at",
@@ -427,10 +432,4 @@ function formatMilliseconds(value: number): string {
 
 function formatRecord(value: Record<string, unknown>, t: (key: string) => string): string {
   return Object.entries(value).map(([key, item]) => `${knowledgeValueLabel(key, t)}: ${String(item)}`).join(" · ") || "-";
-}
-
-function knowledgeValueLabel(value: string, t: (key: string) => string): string {
-  const key = `knowledge.value.${value}`;
-  const translated = t(key);
-  return translated === key ? value : translated;
 }

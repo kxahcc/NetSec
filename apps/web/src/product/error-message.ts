@@ -16,9 +16,13 @@ const TIMEOUT_ERROR_PATTERNS = [
   /aborterror/i,
 ];
 
-export function userFacingErrorMessage(error: unknown, L: Localizer): string {
+export function userFacingErrorMessage(
+  error: unknown,
+  L: Localizer,
+  fallback?: string,
+): string {
   const raw = error instanceof Error ? error.message : String(error || "").trim();
-  if (!raw) return L("r3.state.unknownError");
+  if (!raw) return fallback || L("r3.state.unknownError");
   if (NETWORK_ERROR_PATTERNS.some((pattern) => pattern.test(raw))) {
     return L("r3.state.networkError");
   }

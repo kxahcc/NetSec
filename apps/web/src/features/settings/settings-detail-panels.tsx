@@ -108,7 +108,7 @@ export function RoleAdvancedFields({
             onChange={(event) => setRoleModelForm({ ...roleModelForm, authEnv: event.target.value })}
           />
         </Form.Item>
-        <NumberField label="Temperature" value={roleModelForm.temperature} min={0} max={2} step={0.05} onChange={(value) => setRoleModelForm({ ...roleModelForm, temperature: value })} />
+        <NumberField label={L("generated.temperature")} value={roleModelForm.temperature} min={0} max={2} step={0.05} onChange={(value) => setRoleModelForm({ ...roleModelForm, temperature: value })} />
         <NumberField label={L("generated.maxContextTokens")} value={roleModelForm.maxContextTokens} min={1024} onChange={(value) => setRoleModelForm({ ...roleModelForm, maxContextTokens: value })} />
         <NumberField label={L("generated.maxOutputTokens")} value={roleModelForm.maxOutputTokens} min={128} onChange={(value) => setRoleModelForm({ ...roleModelForm, maxOutputTokens: value })} />
         <NumberField label={L("generated.perRunTokenBudget")} value={roleModelForm.perRunTokenBudget} min={1024} onChange={(value) => setRoleModelForm({ ...roleModelForm, perRunTokenBudget: value })} />
