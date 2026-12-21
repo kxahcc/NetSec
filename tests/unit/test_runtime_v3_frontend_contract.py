@@ -749,6 +749,8 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
 
     assert "runtimeV3CapabilityLabel(L, item.item_id)" in tool_settings
     assert "toolCategoryLabel(item.category, locale, L)" in tool_settings
+    assert "toolRuntimeLabel(item, L)" in tool_settings
+    assert "runtimeV3ProviderLabel(L, item.runtime_provider)" in tool_settings
     assert "toolRepairHint(item, locale, L)" in tool_settings
 
     capability_ids: set[str] = set()
@@ -774,5 +776,16 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
         "settings.tools.hint.capabilityMissing",
         "settings.tools.hint.environmentUnsupported",
         "settings.tools.hint.unavailable",
+        "settings.tools.runtime.reviewedAdapter",
     ):
         assert i18n.count(f'"{key}"') == 2, key
+    for provider in (
+        "native_process",
+        "container_process",
+        "platform_api",
+        "remote_mcp",
+        "quickjs_runtime",
+        "internal_service",
+    ):
+        key = f"runtimeV3.provider.{provider}"
+        assert kinds.count(f'"{key}"') == 2, key

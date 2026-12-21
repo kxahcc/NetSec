@@ -115,6 +115,7 @@ export interface PlatformToolInventoryItem {
   source: string;
   category: string;
   binary: string;
+  runtime_provider?: string | null;
   availability: string;
   enabled: boolean;
   registered: boolean;

@@ -5,7 +5,10 @@ import type { TableColumnsType } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
-import { runtimeV3CapabilityLabel } from "../../components/runtime-v3-format";
+import {
+  runtimeV3CapabilityLabel,
+  runtimeV3ProviderLabel,
+} from "../../components/runtime-v3-format";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type { PlatformToolInventoryItem, PlatformToolInventoryResponse } from "../../types";
 import type { SettingsPageProps } from "./settings-types";
@@ -44,7 +47,7 @@ export function ToolRuntimeSettings({
       title: L("settings.tools.columns.capability"),
       dataIndex: "title",
       key: "title",
-      width: 250,
+      width: 210,
       render: (_, item) => (
         <Space orientation="vertical" size={0}>
           <Text strong ellipsis={{ tooltip: toolDisplayTitle(item, locale, L) }}>
@@ -57,16 +60,16 @@ export function ToolRuntimeSettings({
     {
       title: L("settings.tools.columns.status"),
       key: "status",
-      width: 150,
+      width: 104,
       render: (_, item) => <ToolStatusTag item={item} L={L} />,
     },
     {
       title: L("settings.tools.columns.runtime"),
       key: "runtime",
-      width: 220,
+      width: 136,
       render: (_, item) => (
         <Space orientation="vertical" size={0}>
-          <Text>{item.binary || L("settings.tools.internal")}</Text>
+          <Text>{toolRuntimeLabel(item, L)}</Text>
           {item.resolved_path ? (
             <Tooltip title={item.resolved_path}>
               <Text type="secondary" ellipsis>{item.resolved_path}</Text>
@@ -78,7 +81,7 @@ export function ToolRuntimeSettings({
     {
       title: L("settings.tools.columns.scope"),
       key: "scope",
-      width: 260,
+      width: 168,
       render: (_, item) => (
         <Space wrap size={[4, 4]}>
           <Tag>{toolCategoryLabel(item.category, locale, L)}</Tag>
@@ -89,7 +92,7 @@ export function ToolRuntimeSettings({
     {
       title: L("settings.tools.columns.details"),
       key: "details",
-      width: 320,
+      width: 256,
       render: (_, item) => {
         const details = toolDisplayDetails(item, locale, L);
         return (
@@ -113,7 +116,7 @@ export function ToolRuntimeSettings({
       size="middle"
       tableLayout="fixed"
       pagination={{ pageSize: 10, showSizeChanger: false, showLessItems: true }}
-      scroll={{ x: 1120 }}
+      scroll={{ x: 874 }}
       className="tool-inventory-table"
     />
   ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("settings.tools.empty")} />;
@@ -213,6 +216,17 @@ function toolCategoryLabel(
   const label = L(key);
   if (label !== key) return label;
   return locale === "en-US" ? category || L("settings.tools.category.other") : L("settings.tools.category.other");
+}
+
+function toolRuntimeLabel(
+  item: PlatformToolInventoryItem,
+  L: SettingsPageProps["L"],
+): string {
+  if (item.binary) return item.binary;
+  if (item.runtime_provider) return runtimeV3ProviderLabel(L, item.runtime_provider);
+  if (item.layer === "external_mcp") return L("settings.tools.externalMcp");
+  if (item.layer === "agent_builtin") return L("settings.tools.internal");
+  return L("settings.tools.runtime.reviewedAdapter");
 }
 
 function toolRepairHint(

@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 from netsec_control_plane.runtime_v3_tool_inventory import (  # noqa: E402
     build_platform_tool_inventory,
 )
+from netsec_runtime_v3_contracts import CapabilityProviderKind  # noqa: E402
 from tests.unit.runtime_v3_control_plane_support import runtime_v3_client  # noqa: E402
 
 
@@ -150,18 +151,24 @@ def test_tool_inventory_reflects_capability_dependency_preflight() -> None:
                         domains=("fixture",),
                         description="available fixture",
                         risk="low",
+                        metadata={"binary": "nmap"},
+                        provider_chain=(CapabilityProviderKind.NATIVE_PROCESS,),
                     ),
                     SimpleNamespace(
                         capability_id="fixture.unverified",
                         domains=("fixture",),
                         description="unverified fixture",
                         risk="low",
+                        metadata={},
+                        provider_chain=(CapabilityProviderKind.CONTAINER_PROCESS,),
                     ),
                     SimpleNamespace(
                         capability_id="fixture.unavailable",
                         domains=("fixture",),
                         description="unavailable fixture",
                         risk="low",
+                        metadata={},
+                        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
                     ),
                 ),
             ),
@@ -172,16 +179,22 @@ def test_tool_inventory_reflects_capability_dependency_preflight() -> None:
             capability_id="fixture.available",
             status="available",
             reason="",
+            selected_provider=CapabilityProviderKind.NATIVE_PROCESS,
+            binary="nmap",
         ),
         SimpleNamespace(
             capability_id="fixture.unverified",
             status="unverified",
             reason="binary availability is verified by the container provider",
+            selected_provider=CapabilityProviderKind.CONTAINER_PROCESS,
+            binary="tool",
         ),
         SimpleNamespace(
             capability_id="fixture.unavailable",
             status="unavailable",
             reason="required Python module is not installed: z3",
+            selected_provider=CapabilityProviderKind.PYTHON_RUNTIME,
+            binary="",
         ),
     )
     inventory = build_platform_tool_inventory(
@@ -195,6 +208,12 @@ def test_tool_inventory_reflects_capability_dependency_preflight() -> None:
     assert items["fixture.unavailable"]["visible_to_llm"] is False
     assert items["fixture.unavailable"]["availability"] == "missing"
     assert "z3" in items["fixture.unavailable"]["repair_hint"]
+    assert items["fixture.available"]["binary"] == "nmap"
+    assert items["fixture.available"]["runtime_provider"] == "native_process"
+    assert items["fixture.unverified"]["binary"] == "tool"
+    assert items["fixture.unverified"]["runtime_provider"] == "container_process"
+    assert items["fixture.unavailable"]["binary"] == ""
+    assert items["fixture.unavailable"]["runtime_provider"] == "python_runtime"
     metrics = inventory["metrics"]
     assert metrics["adapter_total"] == 3
     assert metrics["adapter_callable"] == 2

@@ -46,6 +46,17 @@ def build_platform_tool_inventory(
             )
             unavailable = preflight_status == "unavailable"
             availability_reason = str(getattr(preflight, "reason", "") or "")
+            metadata = getattr(capability, "metadata", {}) or {}
+            binary = str(getattr(preflight, "binary", "") or "").strip()
+            if not binary and isinstance(metadata, dict):
+                binary = str(metadata.get("binary") or "").strip()
+            provider = getattr(preflight, "selected_provider", None)
+            if provider is None:
+                providers = tuple(getattr(capability, "provider_chain", ()) or ())
+                provider = providers[0] if providers else None
+            runtime_provider = str(
+                getattr(provider, "value", provider) or ""
+            ).strip()
             items.append(
                 {
                     "item_id": capability_id,
@@ -53,7 +64,8 @@ def build_platform_tool_inventory(
                     "layer": layer,
                     "source": pack_id,
                     "category": domains[0] if domains else "capability",
-                    "binary": "",
+                    "binary": binary,
+                    "runtime_provider": runtime_provider,
                     "availability": "missing" if unavailable else "available",
                     "enabled": True,
                     "registered": True,
@@ -93,6 +105,7 @@ def build_platform_tool_inventory(
                 "source": "runtime/config/mcp-connectors.yaml",
                 "category": "mcp",
                 "binary": "",
+                "runtime_provider": "remote_mcp",
                 "availability": (
                     "available"
                     if callable_now
@@ -148,6 +161,7 @@ def build_platform_tool_inventory(
                 "source": server_id,
                 "category": "mcp",
                 "binary": "",
+                "runtime_provider": "remote_mcp",
                 "availability": "available" if callable_now else "disabled",
                 "enabled": enabled,
                 "registered": True,
