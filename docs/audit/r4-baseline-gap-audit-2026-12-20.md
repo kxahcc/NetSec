@@ -9,7 +9,8 @@
 > `docs/audit/v4.1-implementation-audit-2026-12-15.md` 与
 > `docs/audit/v4.2-implementation-audit-2026-12-20.md`、`docs/audit/v4.3-implementation-audit-2026-12-20.md`、
 > `docs/audit/v4.4-implementation-audit-2026-12-21.md` 完成实现、浏览器矩阵与 clean gate 收口并为
-> VERIFIED；V4.5–V4.7 仍保持 PARTIAL，以路线图和闭口台账的当前状态为准。
+> VERIFIED；V4.5 已按 `docs/audit/v4.5-implementation-audit-2026-12-21.md` 收口为
+> VERIFIED；V4.6–V4.7 仍保持 PARTIAL，以路线图和闭口台账的当前状态为准。
 > 2026-12-21 的独立交叉复核及补口记录见
 > [`docs/audit/v4.1-v4.4-closure-recheck-2026-12-21.md`](v4.1-v4.4-closure-recheck-2026-12-21.md)。
 
@@ -129,6 +130,23 @@ producer、合同与 deterministic 测试，但产品页面、readback、全局�
   `Verdict/Claim/Evidence/Artifact`，console error=0；截图见
   `output/playwright/r3.5-pre-v4.0-{agent,settings,reports}.png`。
 - **状态不夸大（历史基线）**：该基线记录时 R4.0–R4.2 基础保持 VERIFIED，V4.1–V4.7 仍为
-  PARTIAL；截至 2026-12-21，V4.1–V4.4 已按各自审计与 clean full gate 收口为 VERIFIED，
-  V4.5–V4.7 仍为 PARTIAL，领域深度缺口仍按 28 号矩阵执行。真实外部模型 live acceptance
+  PARTIAL；截至 2026-12-21，V4.1–V4.5 已按各自审计与 clean full gate 收口为 VERIFIED，
+  V4.6–V4.7 仍为 PARTIAL，领域深度缺口仍按 28 号矩阵执行。真实外部模型 live acceptance
   仍未执行，仍属 R5/T5。
+
+## 7. V4.5 收口补记（2026-12-21，取代上文 V4.5 初始基线状态）
+
+上文 V4.5 行为 2026-12-20 的开工前历史缺口；V4.5 已按
+`docs/design/v4.5-system-settings-and-global-policy-design.md` 和
+`docs/audit/v4.5-implementation-audit-2026-12-21.md` 完成并收口为 **VERIFIED**：
+
+- 原 V4.5-01/02/03（SQLite readback、MCP 双计、旧 V2 设置空壳）已关闭，并继续由回归与
+  机械检查保护；
+- 新增真实消费者：通用 Kernel 执行预算账本、动态资源型准入、触发器全局配额、本地通知
+  出站与保留、策略审计；
+- 修复角色模型配置中的假配置：全局预算继承、reasoning effort/temperature/max output、
+  role fallback chain、预算上限与实际模型调用完整贯通；
+- Settings 增加“运行与配额”域、模型/角色/Data 合同条、全局预算回填与工具调用预算；
+- clean full gate 提交 `6c1656f80b89ef0fd5289bc6711fb6ff69328537` 通过（unit 1209 passed /
+  2 skipped、guard 42、R1 316、golden/fault 19/19、前端 build），Kali 生产与隔离浏览器验证
+  通过，390px 无横向溢出。

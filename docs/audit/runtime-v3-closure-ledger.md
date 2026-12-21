@@ -26,7 +26,8 @@ Readiness 审计已补齐。V4.1 已实现并收口为 **VERIFIED**：评估计�
 的完整 release gate 通过：unit `1150 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、
 frontend typecheck/build 通过。V4.2 随后已实现并按本台账下节收口为 **VERIFIED**；
 V4.3 已按 V4.3 审计收口为 **VERIFIED**；V4.4 已按 V4.4 审计收口为 **VERIFIED**；
-V4.5–V4.7 仍保持 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
+V4.5 已按 V4.5 审计、clean gate 与 Kali 浏览器矩阵收口为 **VERIFIED**；V4.6–V4.7
+仍保持 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
 不拿离线回放冒充 live 成功。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
@@ -49,7 +50,7 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
   前端 V2 语料与旧设置字段已在 `b6257ab4c`、`1649674a4` 清零，机械检查与完整门禁通过；
 - 该次对账是 V4.1 开工前的基线快照；其中 V4.1 的缺口已按
   `docs/audit/v4.1-implementation-audit-2026-12-15.md` 收口为 VERIFIED；后续 V4.2、V4.3、
-  V4.4 已另行收口，V4.5–V4.7 仍为 PARTIAL。
+  V4.4、V4.5 已另行收口，V4.6–V4.7 仍为 PARTIAL。
 
 ## 阶段状态
 
@@ -69,8 +70,9 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | V4.2 | Run Analytics & Process：项目累计 Harness/cache/异常卡、逐 Run 详情、有界触发规则/公平队列/审计/目标锁与标准 Run 启动 | `docs/design/v4.2-run-analytics-and-process-design.md` | **VERIFIED（clean gate `383894eb5` + Kali 真实 API/浏览器矩阵）** |
 | V4.3 | Reports & Evidence：Dossier/Run 双视图、canonical ReportBlock、ProofChain、Evidence/Artifact、Evaluator 与同源导出 | `docs/design/v4.3-reports-and-evidence-design.md` | **VERIFIED（clean gate `274a19cb0` + Kali 真实 API/浏览器矩阵）** |
 | V4.4 | Unified Resource Catalog：MCP/Skills/Knowledge 全局目录、项目五类启用矩阵、资源健康与 Assessment/WorkItem 前提 | `docs/design/v4.4-unified-resource-catalog-design.md` | **VERIFIED（clean gate `a18a96e6b` + Kali 真实 API/浏览器矩阵）** |
+| V4.5 | System Settings、通用执行预算账本、资源型准入动态策略、触发器全局限额、本地通知出站、真实来源/回读与双语设置页 | `docs/design/v4.5-system-settings-and-global-policy-design.md` | **VERIFIED（clean gate `6c1656f80` + Kali 真实 API/浏览器矩阵）** |
 
-V4.1–V4.4 已完成并收口；V4.5–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次
+V4.1–V4.5 已完成并收口；V4.6–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次
 债务收口声明内，不会用已收口基础能力替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
 
 ## V4.2 Run Analytics & Trigger Queue 收口（2026-12-20）
@@ -149,6 +151,29 @@ V4.1–V4.4 已完成并收口；V4.5–V4.7 的领域深度与成果页面扩�
 - 干净 full release gate（`11c083df9`）通过：unit `1190 passed, 2 skipped`、guard `42`、
   R1 gate `310`、golden/fault `19/19`、前端 typecheck/build 与全部合同检查通过，
   `dirty=false`、`failures=[]`；Kali 生产与隔离实例健康，生产项目库仍为空。
+
+## V4.5 System Settings 与全局运行策略收口（2026-12-21）
+
+状态：**VERIFIED**。审计见 `docs/audit/v4.5-implementation-audit-2026-12-21.md`。
+
+- 设计/实现链：`b4670e0eb` → `b4a005411` → 最终 code/test 提交
+  `6c1656f80b89ef0fd5289bc6711fb6ff69328537`。
+- 完成通用 Kernel 预算账本（Run + AgentInstance 双层、跨子 Agent/工具/Judge/Verifier 汇总、
+  durable event 恢复）、模型配置冻结与预算停机；资源型准入动态读取 policy；全局触发器
+  日次数/活跃数/Token 配额；终端通知本地出站、去重、保留裁剪与已读 API；产品 schema
+  `/6 -> /7` additive migration 与策略审计。
+- 清理真实假配置：角色思考强度/温度/最大输出/预算/fallback chain 均接入真实调用；
+  修复角色状态未继承全局预算、`global_tool_call_budget=null`、`ModelProviderStatus.source`
+  误报；Settings 增加“运行与配额”域及模型/角色/数据域合同条，中英文与 390px 验证通过。
+- 干净完整 gate（`6c1656f80`）通过：unit `1209 passed, 2 skipped`、guard `42`、R1 `316`、
+  golden/fault `19/19`、前端 typecheck/build 与全部合同检查通过，`dirty=false`、
+  `failures=[]`。
+- Kali `/home/kali/netsec` 对齐 `6c1656f80b89`，`/health` 为 `status=ok`、22 个 V3 Role、
+  `deepseek-flash`、`model_source=runtime_config`、全局 budgets `1000000/1.5/2000`；旧 V2
+  `runtime/config/model-provider.json` 已归档到 `/home/kali/backups/` 并重建 V3 配置；生产
+  policy revision 0、通知 0，`/runtime-config` admission 与 policy 一致。隔离浏览器覆盖
+  策略保存/回读/审计、通知空/有/已读、双语与 390px 无横向溢出。
+- 不诚实边界：未做外部 Webhook/邮件通道，未用离线门禁冒充真实模型 T5 live acceptance。
 
 ## V4.0 设计确认与 V4.1 开工前置
 
@@ -399,9 +424,9 @@ unit 1066、guard 42、R1 304、golden/fault 19。该变更只针对已退场的
 - 最终工作树 clean；`skills/` 未改动。R3.6 历史基线在 `a60e7f6f8` 上为 unit 1079 /
   guard 42 / R1 305 / golden-fault 19/19，保留为历史证据，不再代表当前最新代码规模。
 
-## Kali 远端验证
+## Kali 远端验证（R4.0 历史基线；V4.5 当前状态见上节）
 
-Kali：`kali@10.134.86.80`，仓库 `/home/kali/netsec`。代码树已同步到本轮最终分支 HEAD
+历史基线 Kali：`kali@10.134.86.80`，仓库 `/home/kali/netsec`。代码树当时已同步到该轮最终分支 HEAD
 （包含本台账；运行时代码等价于干净提交 `69dc87a76`），工作树 clean。当前控制面使用文档
 规定的 SQLite 本机形态，默认模型仍为 `deepseek_official / deepseek-flash`，默认 Knowledge
 检索使用本地 SQL BM25 + SQL graph。
