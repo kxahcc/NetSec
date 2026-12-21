@@ -12,7 +12,7 @@ export function runtimeV3ToneColor(tone: RuntimeV3Tone): string {
 }
 
 export function runtimeV3StatusTone(status: string): RuntimeV3Tone {
-  if (status === "succeeded") return "success";
+  if (status === "succeeded" || status === "completed") return "success";
   if (status === "running" || status === "planned") return "processing";
   if (status === "paused" || status === "partial") return "warning";
   if (status === "failed" || status === "cancelled") return "error";

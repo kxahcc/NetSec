@@ -4,7 +4,12 @@ import { useI18n } from "../i18n";
 import { providerLabel } from "../product/model-route";
 import { formatCount } from "../product/number-format";
 import type { RuntimeV3RunViewModel } from "../types/runtime-v3";
-import { runtimeV3CachePercent, runtimeV3EnvironmentKindLabel, runtimeV3PackLabel } from "./runtime-v3-format";
+import {
+  runtimeV3CachePercent,
+  runtimeV3EnvironmentKindLabel,
+  runtimeV3EnvironmentProfileLabel,
+  runtimeV3PackLabel,
+} from "./runtime-v3-format";
 
 const { Text } = Typography;
 
@@ -66,8 +71,11 @@ export function ProductContextInspector({ view }: { view: RuntimeV3RunViewModel 
           ) : <Text type="secondary">{L("r3.common.notAvailable")}</Text>}
         </Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextEnvironment")}>
-          {summary.environment_id || L("r3.common.notAvailable")}
-          {summary.environment_kind ? ` · ${runtimeV3EnvironmentKindLabel(L, summary.environment_kind)}` : ""}
+          {summary.environment_profile
+            ? runtimeV3EnvironmentProfileLabel(L, summary.environment_profile)
+            : summary.environment_kind
+              ? runtimeV3EnvironmentKindLabel(L, summary.environment_kind)
+              : L("r3.common.notAvailable")}
         </Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextObservations")}>{formatCount(summary.observation_count || 0)}</Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextEvidence")}>{formatCount(summary.evidence_count || 0)}</Descriptions.Item>

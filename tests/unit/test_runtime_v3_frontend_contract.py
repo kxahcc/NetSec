@@ -963,6 +963,7 @@ def test_r4_browser_polish_keeps_english_locales_and_runtime_labels_human_readab
     assert "compact(currentProject.title" in shell
     assert "providerLabel(summary.provider_identity)" in inspector
     assert 'L("r3.agent.contextActiveToolsValue"' in inspector
+    assert "runtimeV3EnvironmentProfileLabel(L, summary.environment_profile)" in inspector
     assert "providerLabel(summary.provider_identity)" in provenance
     assert "providerLabel(block.provider_identity)" in report_reader
     assert "credentialKeyLabel(L, key.name)" in credentials
@@ -972,6 +973,8 @@ def test_r4_browser_polish_keeps_english_locales_and_runtime_labels_human_readab
     assert r3_locale.count('"r3.agent.contextActiveToolsValue"') == 2
     assert r44_locale.count('"v44.resources.tag.builtin"') == 2
     assert r44_locale.count('"v44.resources.tag.repository"') == 2
+    assert i18n.count('"runtimeV3.status.completed"') == 2
+    assert 'status === "completed"' in _read("components/runtime-v3-format.ts")
     assert runtime_knowledge.count('"knowledge.note.sql_fallback_candidates_bounded"') == 2
     for key in (
         "settings.mcp.credentialName.nvdApiKey",
