@@ -1,6 +1,9 @@
 export const productQueryKeys = {
   projects: ["product-v3", "projects"] as const,
+  resourceCatalog: ["product-v3", "resource-catalog"] as const,
   project: (projectId: string) => ["product-v3", "project", projectId] as const,
+  projectResourceMatrix: (projectId: string) =>
+    ["product-v3", "project-resource-matrix", projectId] as const,
   resourceOptions: (projectId: string) =>
     ["product-v3", "resource-options", projectId] as const,
   configSnapshots: (projectId: string) =>

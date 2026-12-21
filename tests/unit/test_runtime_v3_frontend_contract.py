@@ -28,6 +28,7 @@ def test_product_navigation_is_project_and_v3_workspace_scoped() -> None:
         "assets",
         "analytics",
         "reports",
+        "resources",
         "knowledge",
         "skills",
         "settings",
@@ -227,6 +228,7 @@ def test_react_spa_static_files_class_is_callable_and_owns_client_routes() -> No
         "assets",
         "analytics",
         "reports",
+        "resources",
         "knowledge",
         "skills",
         "settings",
@@ -249,7 +251,10 @@ def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
         "features/projects/ProjectManagementPage.tsx": 480,
         "features/projects/ProjectFormDrawer.tsx": 250,
         "features/projects/ProjectResourcePolicyDrawer.tsx": 190,
+        "features/projects/ProjectResourceMatrixPanel.tsx": 230,
         "features/projects/ProjectMaterialsPanel.tsx": 320,
+        "features/resources/ResourceCatalogPage.tsx": 330,
+        "features/resources/ResourceCatalogCard.tsx": 180,
         "features/project-tasks/ProjectTasksPage.tsx": 360,
         "components/product-project-context-bar.tsx": 120,
         "components/product-run-card.tsx": 100,
@@ -305,6 +310,9 @@ def test_runtime_v3_workspaces_have_complete_i18n_and_structure() -> None:
         "features/projects/ProjectManagementPage.tsx",
         "features/projects/ProjectFormDrawer.tsx",
         "features/projects/ProjectResourcePolicyDrawer.tsx",
+        "features/projects/ProjectResourceMatrixPanel.tsx",
+        "features/resources/ResourceCatalogPage.tsx",
+        "features/resources/ResourceCatalogCard.tsx",
         "features/project-tasks/ProjectTasksPage.tsx",
         "features/reports/ReportsPage.tsx",
         "features/analytics/RuntimeV3AnalyticsPage.tsx",
@@ -578,3 +586,53 @@ def test_product_errors_translate_network_failures_without_dropping_context() ->
     assert "userFacingErrorMessage" in _read("features/projects/ProjectManagementPage.tsx")
     assert "userFacingErrorMessage" in _read("features/projects/ProjectOverviewPanel.tsx")
     assert "userFacingErrorMessage" in _read("features/assets/AssetsPage.tsx")
+
+
+def test_v4_4_resource_catalog_and_project_matrix_use_typed_readbacks() -> None:
+    resources = _read("features/resources/ResourceCatalogPage.tsx")
+    card = _read("features/resources/ResourceCatalogCard.tsx")
+    matrix = _read("features/projects/ProjectResourceMatrixPanel.tsx")
+    project_page = _read("features/projects/ProjectManagementPage.tsx")
+    product_api = _read("product/product-api.ts")
+    console_static = (CONTROL / "console_static.py").read_text(encoding="utf-8")
+    locales = _read("locales/v44Resources.ts")
+    styles = _read("styles/v44-resources.css")
+
+    assert "productApi.getResourceCatalog(" in resources
+    assert "api.probeMcpConnector(" in resources
+    assert "persist_discovered_tools: true" in resources
+    assert "approveMcpConnector" not in resources
+    assert "productApi.updateResourcePolicy(" not in resources
+    assert "onOpenWorkspace?.(\"settings\")" in resources
+    assert "onOpenWorkspace?.(\"skills\")" in resources
+    assert "onOpenWorkspace?.(\"knowledge\")" in resources
+    assert "ResourceCatalogCard" in resources
+    assert "data-resource-kind" in card and "data-health" in card
+    assert "item.issue_codes" in card
+    assert "productApi.getProjectResourceMatrix(" in matrix
+    assert "productApi.updateResourcePolicy(" not in matrix
+    assert "v44.matrix.readOnly" in matrix
+    assert "ProjectResourceMatrixPanel" in project_page
+    assert "ProjectResourcePolicyDrawer" in project_page
+    assert "/runtime-v3/resources/catalog" in product_api
+    assert "/resource-matrix" in product_api
+    assert '"resources"' in console_static
+    assert "V44_RESOURCES_ZH" in _read("i18n.tsx")
+    assert "V44_RESOURCES_EN" in _read("i18n.tsx")
+    for key in (
+        "nav.resources",
+        "v44.resources.health.available",
+        "v44.resources.health.degraded",
+        "v44.resources.health.pending_approval",
+        "v44.resources.health.disabled",
+        "v44.resources.health.blocked",
+        "v44.resources.card.probe",
+        "v44.matrix.readOnly",
+        "v44.matrix.mode.allowlist",
+        "assessment.template.reason.missingResource",
+    ):
+        assert locales.count(f'"{key}"') == 2, key
+    assert ".v44-resource-grid" in styles
+    assert ".v44-matrix-grid" in styles
+    assert "@media (max-width: 760px)" in styles
+    assert "min-width: 0" in styles

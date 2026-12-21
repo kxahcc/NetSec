@@ -15,6 +15,7 @@ import type {
   ProductConfigSnapshot,
   ProductCreateRequest,
   ProductReadModel,
+  ProjectResourceMatrixView,
   ProductResourceOptions,
   ProductResourcePolicy,
   ProjectRunLaunchResponse,
@@ -29,6 +30,7 @@ import type {
   ReportExportView,
   RunAgentTree,
   RunReportDetailView,
+  UnifiedResourceCatalogView,
   WorkSessionCreateRequest,
   WorkSessionDeliveryContract,
   WorkSessionKind,
@@ -51,6 +53,14 @@ function queryString(values: Record<string, string | number | undefined>): strin
 
 export const productApi = {
   listProjects: () => requestJson<ProductView[]>("/runtime-v3/projects"),
+
+  getResourceCatalog: () =>
+    requestJson<UnifiedResourceCatalogView>("/runtime-v3/resources/catalog"),
+
+  getProjectResourceMatrix: (projectId: string) =>
+    requestJson<ProjectResourceMatrixView>(
+      `/runtime-v3/projects/${enc(projectId)}/resource-matrix`,
+    ),
 
   getProject: (projectId: string) =>
     requestJson<ProductView>(`/runtime-v3/projects/${enc(projectId)}`),

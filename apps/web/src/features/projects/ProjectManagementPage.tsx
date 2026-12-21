@@ -8,7 +8,6 @@ import {
   RadarChartOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
-  SettingOutlined,
 } from "@ant-design/icons";
 import { Alert, App as AntApp, Button, Empty, Input, Space, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,7 +22,6 @@ import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
-import { projectResourceLabel } from "../../product/resource-labels";
 import { rememberSelectedRun } from "../../product/handoff";
 import { formatCount } from "../../product/number-format";
 import { formatTimestamp } from "../../product/time-format";
@@ -33,18 +31,11 @@ import type { ProductResourcePolicy, ProductView } from "../../types/product-v3"
 import { ProjectFormDrawer, type ProjectFormSubmission } from "./ProjectFormDrawer";
 import { ProjectMaterialsPanel } from "./ProjectMaterialsPanel";
 import { ProjectOverviewPanel } from "./ProjectOverviewPanel";
+import { ProjectResourceMatrixPanel } from "./ProjectResourceMatrixPanel";
 import { ProjectResourcePolicyDrawer } from "./ProjectResourcePolicyDrawer";
 import { configReasonLabel } from "./project-config-reasons";
 
 const { Text, Paragraph } = Typography;
-
-function resourceModeLabel(L: (key: string) => string, policy: ProductResourcePolicy, category: keyof ProductResourcePolicy): string {
-  if (category === "schema_version") return "";
-  const selection = policy[category];
-  if (selection.mode === "none") return L("r3.projects.resourceNone");
-  if (selection.mode === "all_installed") return L("r3.projects.resourceAllInstalled");
-  return `${L("r3.projects.resourceAllowlist")} (${selection.ids.length})`;
-}
 
 export function ProjectManagementPage({
   currentProjectId,
@@ -101,6 +92,8 @@ export function ProjectManagementPage({
       queryClient.invalidateQueries({ queryKey: productQueryKeys.projects }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.readModel(projectId) }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.resourceOptions(projectId) }),
+      queryClient.invalidateQueries({ queryKey: productQueryKeys.projectResourceMatrix(projectId) }),
+      queryClient.invalidateQueries({ queryKey: productQueryKeys.resourceCatalog }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.configSnapshots(projectId) }),
     ]);
   };
@@ -316,51 +309,13 @@ export function ProjectManagementPage({
                   onOpenWorkspace={onOpenWorkspace}
                 />
 
-                <section className="panel r3-project-resource-card">
-                  <div className="panel-head">
-                    <div>
-                      <p className="eyebrow">{L("r3.projects.resourceTitle")}</p>
-                      <h2>{L("r3.projects.resourceTitle")}</h2>
-                    </div>
-                    <Button icon={<SettingOutlined />} onClick={() => { setFormError(""); setPolicyOpen(true); }} loading={resourceOptionsQuery.isFetching}>
-                      {L("r3.projects.editResources")}
-                    </Button>
-                  </div>
-                  <Paragraph type="secondary">{L("r3.projects.resourceHint")}</Paragraph>
-                  {resourceOptionsQuery.isError ? (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      message={L("r3.projects.resourceLoadFailed")}
-                      description={userFacingErrorMessage(resourceOptionsQuery.error, L)}
-                      action={<Button size="small" onClick={() => void resourceOptionsQuery.refetch()}>{L("r3.common.retry")}</Button>}
-                    />
-                  ) : (
-                    <div className="r3-resource-grid">
-                      {(["capability_packs", "environment_profiles", "skills", "mcp_connectors", "knowledge_collections"] as const).map((category) => {
-                        const selection = selected.config_snapshot.resource_policy[category];
-                        return (
-                          <div className="r3-resource-row" key={category}>
-                            <div>
-                              <strong>{L(`r3.projects.resource.category.${category}`)}</strong>
-                              <Text type="secondary">{resourceModeLabel(L, selected.config_snapshot.resource_policy, category)}</Text>
-                            </div>
-                            <div className="r3-tag-list">
-                              {selection.mode === "all_installed"
-                                ? <Tag>{L("r3.projects.resourceAllInstalled")}</Tag>
-                                : selection.ids.slice(0, 6).map((id) => (
-                                  <Tag key={id} title={id}>{projectResourceLabel(L, category, id)}</Tag>
-                                ))}
-                              {selection.ids.length > 6 ? (
-                                <Tag title={selection.ids.slice(6).join(", ")}>+{selection.ids.length - 6}</Tag>
-                              ) : null}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
+                <ProjectResourceMatrixPanel
+                  projectId={selected.project_id}
+                  onEditPolicy={() => {
+                    setFormError("");
+                    setPolicyOpen(true);
+                  }}
+                />
 
                 <ProjectMaterialsPanel projectId={selected.project_id} />
 

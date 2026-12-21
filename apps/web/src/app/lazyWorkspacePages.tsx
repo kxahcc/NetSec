@@ -36,6 +36,12 @@ export const SkillsPage = lazy(() =>
   import("../features/skills/SkillsPage").then((module) => ({ default: module.SkillsPage })),
 );
 
+export const ResourceCatalogPage = lazy(() =>
+  import("../features/resources/ResourceCatalogPage").then((module) => ({
+    default: module.ResourceCatalogPage,
+  })),
+);
+
 export const RuntimeV3AnalyticsPage = lazy(() =>
   import("../features/analytics/RuntimeV3AnalyticsPage").then((module) => ({
     default: module.RuntimeV3AnalyticsPage,

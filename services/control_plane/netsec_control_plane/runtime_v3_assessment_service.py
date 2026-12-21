@@ -170,6 +170,18 @@ class RuntimeV3AssessmentService:
             for role in (getattr(catalog, "roles", ()) or ())
             if str(getattr(role, "profile_id", "") or "")
         }
+        enabled_skills = self._selected_ids(
+            policy.skills,
+            inventory.skills,
+        )
+        enabled_mcp_connectors = self._selected_ids(
+            policy.mcp_connectors,
+            inventory.mcp_connectors,
+        )
+        enabled_knowledge_collections = self._selected_ids(
+            policy.knowledge_collections,
+            inventory.knowledge_collections,
+        )
         return {
             "project": _project,
             "config": config,
@@ -179,7 +191,96 @@ class RuntimeV3AssessmentService:
             "enabled_capabilities": enabled_capabilities,
             "catalog_has_capabilities": any(pack_capabilities.values()),
             "profiles": profiles,
+            "enabled_skills": enabled_skills,
+            "enabled_mcp_connectors": enabled_mcp_connectors,
+            "enabled_knowledge_collections": enabled_knowledge_collections,
         }
+
+    def _template_resource_requirements(
+        self,
+        definition: AssessmentTemplateDefinition,
+        *,
+        context: Mapping[str, Any],
+    ) -> tuple[str, ...]:
+        required_groups = (
+            (
+                "mcp_connectors",
+                definition.required_mcp_connector_ids,
+                "enabled_mcp_connectors",
+                "mcp_connector",
+            ),
+            (
+                "skills",
+                definition.required_skill_ids,
+                "enabled_skills",
+                "skill",
+            ),
+            (
+                "knowledge_collections",
+                definition.required_knowledge_collection_ids,
+                "enabled_knowledge_collections",
+                "knowledge_collection",
+            ),
+        )
+        missing: list[str] = []
+        health_candidates: list[tuple[str, str, str]] = []
+        for category, ids, allowed_key, resource_kind in required_groups:
+            allowed = set(context.get(allowed_key) or ())
+            for resource_id in ids:
+                token = f"{category}:{resource_id}"
+                if resource_id not in allowed:
+                    missing.append(token)
+                else:
+                    health_candidates.append(
+                        (resource_kind, resource_id, token)
+                    )
+        if not health_candidates:
+            return tuple(dict.fromkeys(missing))
+        project_id = str(
+            getattr(context.get("project"), "project_id", "") or ""
+        )
+        catalog = self.product_service.unified_resource_catalog(
+            project_ids=(project_id,) if project_id else (),
+        )
+        health = {
+            (item.resource_kind, item.resource_id): item.health
+            for item in (
+                *catalog.mcp_connectors,
+                *catalog.skills,
+                *catalog.knowledge_collections,
+            )
+        }
+        for resource_kind, resource_id, token in health_candidates:
+            if health.get((resource_kind, resource_id)) != "available":
+                missing.append(token)
+        return tuple(dict.fromkeys(missing))
+
+    def _validate_template_resources_for_item(
+        self,
+        item: WorkItemRecord,
+        *,
+        context: Mapping[str, Any],
+    ) -> None:
+        template_id = str(item.metadata.get("template_id") or "").strip()
+        if not template_id:
+            return
+        definition = ASSESSMENT_TEMPLATES.get(template_id)
+        if definition is None:
+            raise AssessmentConflictError(
+                "template_unavailable",
+                "work item references an unknown assessment template",
+            )
+        missing_resources = self._template_resource_requirements(
+            definition,
+            context=context,
+        )
+        if missing_resources:
+            raise AssessmentConflictError(
+                "resource_unavailable",
+                "required resources are unavailable: "
+                + ", ".join(missing_resources),
+                details={"requirements": list(missing_resources)},
+            )
 
     def _validate_focus(self, values: tuple[str, ...]) -> tuple[str, ...]:
         try:
@@ -372,13 +473,29 @@ class RuntimeV3AssessmentService:
             for item in definition.required_capability_ids
             if requires_catalog_caps and item not in enabled_capabilities
         )
-        blocked = bool(definition.static_blocked_reason_key or missing_capabilities)
+        missing_resources = self._template_resource_requirements(
+            definition,
+            context=context,
+        )
+        blocked = bool(
+            definition.static_blocked_reason_key
+            or missing_capabilities
+            or missing_resources
+        )
         requirements = tuple(
-            dict.fromkeys((*missing_capabilities, *definition.required_provider_kinds))
+            dict.fromkeys(
+                (
+                    *missing_capabilities,
+                    *definition.required_provider_kinds,
+                    *missing_resources,
+                )
+            )
         )
         reason_key = definition.static_blocked_reason_key
-        if not blocked and missing_capabilities:
+        if not reason_key and missing_capabilities:
             reason_key = "assessment.template.reason.missingCapability"
+        if not reason_key and missing_resources:
+            reason_key = "assessment.template.reason.missingResource"
         if not blocked and definition.default_delivery_contract is not None:
             try:
                 self.product_service._validate_delivery_contract(
@@ -409,6 +526,11 @@ class RuntimeV3AssessmentService:
             default_environment_profile=definition.default_environment_profile,
             required_capability_ids=definition.required_capability_ids,
             required_provider_kinds=definition.required_provider_kinds,
+            required_mcp_connector_ids=definition.required_mcp_connector_ids,
+            required_skill_ids=definition.required_skill_ids,
+            required_knowledge_collection_ids=(
+                definition.required_knowledge_collection_ids
+            ),
             availability="blocked" if blocked else "ready",
             requirements=requirements,
             blocked_reason_key=reason_key if blocked else "",
@@ -652,6 +774,7 @@ class RuntimeV3AssessmentService:
 
     def _validate_work_item(self, item: WorkItemRecord) -> WorkItemRecord:
         context = self._capability_context(item.project_id)
+        self._validate_template_resources_for_item(item, context=context)
         self._validate_scope_targets(
             context["project"],
             item.resource_scope_targets,
@@ -1448,6 +1571,7 @@ class RuntimeV3AssessmentService:
                 "archived work item cannot be launched",
             )
         context = self._capability_context(item.project_id)
+        self._validate_template_resources_for_item(item, context=context)
         self._validate_scope_targets(
             context["project"],
             item.resource_scope_targets,

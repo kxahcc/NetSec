@@ -394,6 +394,7 @@ def register_runtime_v3_product_routes(
         router,
         service=service,
         project_authorizer=project_authorizer,
+        project_lister=project_lister,
         run_authorizer=run_authorizer,
     )
 

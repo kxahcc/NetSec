@@ -2,6 +2,7 @@ import { useAuth } from "../features/auth/auth-context";
 import {
   ApartmentOutlined,
   AppstoreOutlined,
+  ClusterOutlined,
   DatabaseOutlined,
   DashboardOutlined,
   DeploymentUnitOutlined,
@@ -47,6 +48,7 @@ const WORKSPACE_ICON: Record<string, ReactNode> = {
   ThunderboltOutlined: <ThunderboltOutlined />,
   SettingOutlined: <SettingOutlined />,
   RadarChartOutlined: <RadarChartOutlined />,
+  ClusterOutlined: <ClusterOutlined />,
 };
 
 export function ProductAppShell({

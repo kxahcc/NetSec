@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +38,18 @@ from .runtime_v3_report_projection import (
     render_report_export,
 )
 from .runtime_v3_project_operations import RuntimeV3ProjectOperationsMixin
-from .runtime_v3_resource_inventory import ResourceInventory
+from .runtime_v3_resource_catalog import (
+    build_project_resource_matrix,
+    collect_unified_resource_catalog,
+)
+from .runtime_v3_resource_catalog_models import (
+    ProjectResourceMatrixView,
+    UnifiedResourceCatalogView,
+)
+from .runtime_v3_resource_inventory import (
+    ResourceInventory,
+    default_project_resource_policy,
+)
 from .runtime_v3_work_session_validation import (
     validate_work_session_delivery_contract,
 )
@@ -62,6 +73,9 @@ class RuntimeV3ProductService(
         product_store: RuntimeV3ProductStore,
         model_catalog_provider: Callable[[], Any],
         inventory_provider: Callable[[], ResourceInventory] | None = None,
+        mcp_config_store: Any | None = None,
+        skill_registry: Any | None = None,
+        knowledge_catalog_store: Any | None = None,
         project_material_service: Any | None = None,
         admission_service: RuntimeV3AdmissionService | None = None,
         workspace_directory: str | Path | None = None,
@@ -70,6 +84,9 @@ class RuntimeV3ProductService(
         self.product_store = product_store
         self.model_catalog_provider = model_catalog_provider
         self._inventory_provider = inventory_provider
+        self.mcp_config_store = mcp_config_store
+        self.skill_registry = skill_registry
+        self.knowledge_catalog_store = knowledge_catalog_store
         self.project_material_service = project_material_service
         admission_defaults = load_runtime_v3_defaults().admission
         self.admission_service = admission_service or RuntimeV3AdmissionService(
@@ -108,6 +125,53 @@ class RuntimeV3ProductService(
         if self._inventory_provider is not None:
             return self._inventory_provider()
         return ResourceInventory.from_catalog(self.model_catalog_provider())
+
+    def unified_resource_catalog(
+        self,
+        *,
+        project_ids: Iterable[str] | None = None,
+    ) -> UnifiedResourceCatalogView:
+        allowed = set(project_ids) if project_ids is not None else None
+        inventory = self.inventory()
+        default_policy = default_project_resource_policy(inventory)
+        latest_snapshot = getattr(
+            self.product_store,
+            "latest_config_snapshot",
+            None,
+        )
+        project_pairs: list[tuple[Any, Any]] = []
+        for record in self.product_store.list_projects():
+            if allowed is not None and record.project_id not in allowed:
+                continue
+            snapshot = (
+                latest_snapshot(record.project_id)
+                if callable(latest_snapshot)
+                else None
+            )
+            policy = (
+                snapshot.resource_policy
+                if snapshot is not None
+                else default_policy
+            )
+            project_pairs.append((record, policy))
+        return collect_unified_resource_catalog(
+            mcp_config_store=self.mcp_config_store,
+            skill_registry=self.skill_registry,
+            knowledge_catalog_store=self.knowledge_catalog_store,
+            projects=project_pairs,
+        )
+
+    def project_resource_matrix(
+        self,
+        project_id: str,
+    ) -> ProjectResourceMatrixView:
+        project, config = self.ensure_project(project_id)
+        return build_project_resource_matrix(
+            project_id,
+            project.title or project.scope_snapshot.title,
+            config,
+            self.inventory(),
+        )
 
     def create_work_session(
         self,

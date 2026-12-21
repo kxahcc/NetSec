@@ -477,6 +477,9 @@ def install_runtime_v3_product_surface(
         product_store=product_store,
         model_catalog_provider=manager.catalog,
         inventory_provider=installed_inventory,
+        mcp_config_store=mcp_config_store,
+        skill_registry=skill_registry,
+        knowledge_catalog_store=knowledge_catalog_store,
         project_material_service=project_material_service,
         workspace_directory=active_settings.runtime_v3_workspace_directory,
     )

@@ -355,6 +355,9 @@ class AssessmentTemplateView(ProductModel):
     default_environment_profile: str = ""
     required_capability_ids: tuple[str, ...] = Field(default_factory=tuple)
     required_provider_kinds: tuple[str, ...] = Field(default_factory=tuple)
+    required_mcp_connector_ids: tuple[str, ...] = Field(default_factory=tuple)
+    required_skill_ids: tuple[str, ...] = Field(default_factory=tuple)
+    required_knowledge_collection_ids: tuple[str, ...] = Field(default_factory=tuple)
     availability: Literal["ready", "blocked"] = "ready"
     requirements: tuple[str, ...] = Field(default_factory=tuple)
     blocked_reason_key: str = ""

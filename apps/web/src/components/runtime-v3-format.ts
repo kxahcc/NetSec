@@ -125,6 +125,12 @@ export function runtimeV3ProviderLabel(L: Localizer, providerId: string): string
 export function runtimeV3RequirementLabel(L: Localizer, value: string): string {
   const raw = String(value || "").trim();
   if (!raw) return L("runtimeV3.run.notAvailable");
+  for (const category of ["skills", "mcp_connectors", "knowledge_collections"] as const) {
+    const prefix = `${category}:`;
+    if (raw.startsWith(prefix)) {
+      return L(`runtimeV3.requirement.${category}`, { id: raw.slice(prefix.length) });
+    }
+  }
   const capabilityKey = `runtimeV3.capability.${raw}`;
   const capability = L(capabilityKey);
   if (capability !== capabilityKey) return capability;

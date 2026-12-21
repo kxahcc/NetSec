@@ -12,6 +12,10 @@ from .runtime_v3_report_models import (
     ReportExportView,
     RunReportDetailView,
 )
+from .runtime_v3_resource_catalog_models import (
+    ProjectResourceMatrixView,
+    UnifiedResourceCatalogView,
+)
 from .runtime_v3_product_service import RuntimeV3ProductService
 
 
@@ -30,10 +34,39 @@ def register_runtime_v3_product_read_routes(
     *,
     service: RuntimeV3ProductService,
     project_authorizer: Callable[[Request, str], None],
+    project_lister: Callable[[Request], tuple[str, ...]],
     run_authorizer: Callable[[Request, str], None],
 ) -> None:
     def require_project(http_request: Request, project_id: str) -> None:
         project_authorizer(http_request, project_id)
+
+    @router.get(
+        "/resources/catalog",
+        response_model=UnifiedResourceCatalogView,
+    )
+    def get_unified_resource_catalog(
+        http_request: Request,
+    ) -> UnifiedResourceCatalogView:
+        return service.unified_resource_catalog(
+            project_ids=project_lister(http_request),
+        )
+
+    @router.get(
+        "/projects/{project_id}/resource-matrix",
+        response_model=ProjectResourceMatrixView,
+    )
+    def get_project_resource_matrix(
+        project_id: str,
+        http_request: Request,
+    ) -> ProjectResourceMatrixView:
+        require_project(http_request, project_id)
+        try:
+            return service.project_resource_matrix(project_id)
+        except KeyError:
+            raise HTTPException(
+                status_code=404,
+                detail="project not found",
+            ) from None
 
     @router.get("/projects/{project_id}/assets")
     def list_project_assets(

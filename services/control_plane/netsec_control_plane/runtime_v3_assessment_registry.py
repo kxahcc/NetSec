@@ -21,6 +21,9 @@ class PerspectiveDefinition:
     required_packs: tuple[str, ...] = ()
     optional_packs: tuple[str, ...] = ()
     required_capability_ids: tuple[str, ...] = ()
+    required_mcp_connector_ids: tuple[str, ...] = ()
+    required_skill_ids: tuple[str, ...] = ()
+    required_knowledge_collection_ids: tuple[str, ...] = ()
     missing_capabilities: tuple[str, ...] = ()
     missing_providers: tuple[str, ...] = ()
     coverage_blueprint_id: str = ""
@@ -43,6 +46,9 @@ class AssessmentTemplateDefinition:
     default_environment_profile: str = ""
     required_capability_ids: tuple[str, ...] = ()
     required_provider_kinds: tuple[str, ...] = ()
+    required_mcp_connector_ids: tuple[str, ...] = ()
+    required_skill_ids: tuple[str, ...] = ()
+    required_knowledge_collection_ids: tuple[str, ...] = ()
     static_blocked_reason_key: str = ""
 
 

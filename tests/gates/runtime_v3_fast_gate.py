@@ -118,6 +118,8 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_agent_collaboration.py",
             "tests/unit/test_runtime_v3_product_store.py",
             "tests/unit/test_runtime_v3_resource_policy.py",
+            "tests/unit/test_runtime_v3_v44_resources.py",
+            "tests/unit/test_runtime_v3_v44_resources_api.py",
             "tests/unit/test_runtime_v3_policy_enforcement.py",
             "tests/unit/test_runtime_v3_capability_results.py",
             "tests/unit/test_runtime_v3_project_read_model.py",
@@ -286,6 +288,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/control_plane/netsec_control_plane/runtime_v3_api_models.py",
             "services/control_plane/netsec_control_plane/server.py",
             "services/control_plane/netsec_control_plane/app.py",
+            "services/control_plane/netsec_control_plane/console_static.py",
             "apps/web/src/api.ts",
             "apps/web/src/app/",
             "apps/web/src/components/runtime-v3-run-panel.tsx",
@@ -298,6 +301,10 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_frontend_contract.py",
             "tests/unit/test_docs_layout.py",
         ),
+    ),
+    (
+        ("apps/web/src/",),
+        ("tests/unit/test_runtime_v3_frontend_contract.py",),
     ),
     (
         (

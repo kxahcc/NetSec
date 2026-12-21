@@ -485,6 +485,9 @@ export interface AssessmentTemplateView {
   default_environment_profile: string;
   required_capability_ids: string[];
   required_provider_kinds: string[];
+  required_mcp_connector_ids: string[];
+  required_skill_ids: string[];
+  required_knowledge_collection_ids: string[];
   availability: "ready" | "blocked";
   requirements: string[];
   blocked_reason_key: string;
@@ -1106,4 +1109,86 @@ export interface ReportExportView {
   content_sha256: string;
   generated_at: string;
   source_projection_sha256: string;
+}
+
+export type ResourceCatalogKind = "mcp_connector" | "skill" | "knowledge_collection";
+export type ResourceCatalogHealth = "available" | "degraded" | "pending_approval" | "disabled" | "blocked";
+export type ProjectResourceMatrixCategoryId =
+  | "capability_packs"
+  | "environment_profiles"
+  | "skills"
+  | "mcp_connectors"
+  | "knowledge_collections";
+
+export interface ResourceCatalogItem {
+  resource_kind: ResourceCatalogKind;
+  resource_id: string;
+  title: string;
+  description: string;
+  version: string;
+  source: string;
+  status: string;
+  health: ResourceCatalogHealth;
+  enabled: boolean;
+  capability_summary: string;
+  tags: string[];
+  tools: string[];
+  issue_codes: string[];
+  project_ids: string[];
+  project_usage_count: number;
+  last_updated_at: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface ResourceCatalogMetrics {
+  mcp_connectors: number;
+  skills: number;
+  knowledge_collections: number;
+  healthy_items: number;
+  attention_items: number;
+  project_count: number;
+}
+
+export interface KnowledgeRetrievalSummary {
+  strategy: "bm25" | "hybrid" | "unavailable";
+  graph_expansion_enabled: boolean;
+  default_requires_embeddings: boolean;
+  semantic_provider_available: boolean;
+  reranker_available: boolean;
+  issue_codes: string[];
+}
+
+export interface UnifiedResourceCatalogView {
+  schema_version: string;
+  generated_at: string;
+  metrics: ResourceCatalogMetrics;
+  knowledge_retrieval: KnowledgeRetrievalSummary;
+  mcp_connectors: ResourceCatalogItem[];
+  skills: ResourceCatalogItem[];
+  knowledge_collections: ResourceCatalogItem[];
+  projection_sha256: string;
+}
+
+export interface ProjectResourceMatrixCategory {
+  category: ProjectResourceMatrixCategoryId;
+  mode: "all_installed" | "allowlist" | "none";
+  selected_ids: string[];
+  installed_ids: string[];
+  effective_ids: string[];
+  disabled_ids: string[];
+  missing_ids: string[];
+}
+
+export interface ProjectResourceMatrixView {
+  schema_version: string;
+  project_id: string;
+  project_title: string;
+  config_snapshot_id: string;
+  config_version: number;
+  policy_sha256: string;
+  generated_at: string;
+  categories: ProjectResourceMatrixCategory[];
+  read_only: boolean;
+  edit_workspace: "projects";
+  projection_sha256: string;
 }

@@ -9,6 +9,7 @@ export type WorkspaceRouteElements = {
   assets: ReactNode;
   analytics: ReactNode;
   reports: ReactNode;
+  resources: ReactNode;
   knowledge: ReactNode;
   skills: ReactNode;
   settings: ReactNode;
@@ -25,6 +26,7 @@ export function WorkspaceRouter({ elements }: { elements: WorkspaceRouteElements
       <Route path="/assets" element={elements.assets} />
       <Route path="/analytics" element={elements.analytics} />
       <Route path="/reports" element={elements.reports} />
+      <Route path="/resources" element={elements.resources} />
       <Route path="/knowledge" element={elements.knowledge} />
       <Route path="/skills" element={elements.skills} />
       <Route path="/settings" element={elements.settings} />

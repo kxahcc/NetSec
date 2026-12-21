@@ -142,6 +142,7 @@ export function AssessmentQuickStartDrawer({
           delivery_contract: template.default_delivery_contract,
           resource_scope_targets: roots,
           max_steps: 96,
+          metadata: { template_id: template.template_id },
         });
         workItemId = createdItem.item.work_item_id;
         setPersistedWorkItemId(workItemId);
