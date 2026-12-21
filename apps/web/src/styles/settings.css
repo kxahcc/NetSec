@@ -73,6 +73,13 @@
   white-space: normal;
 }
 
+.tool-inventory-table .ant-table-cell .ant-space,
+.tool-inventory-table .ant-table-cell .ant-space-item,
+.tool-inventory-table .ant-table-cell .ant-typography {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .tool-inventory-table .ant-table-content {
   overscroll-behavior-inline: contain;
 }

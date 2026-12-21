@@ -755,6 +755,8 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
     assert "toolRepairHint(item, locale, L)" in tool_settings
     assert ".tool-inventory-table .ant-table-cell .ant-tag" in settings_styles
     assert "white-space: normal" in settings_styles
+    assert ".tool-inventory-table .ant-table-cell .ant-space-item" in settings_styles
+    assert "min-width: 0" in settings_styles
 
     capability_ids: set[str] = set()
     categories: set[str] = set()

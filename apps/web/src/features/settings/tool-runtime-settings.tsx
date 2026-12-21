@@ -47,7 +47,7 @@ export function ToolRuntimeSettings({
       title: L("settings.tools.columns.capability"),
       dataIndex: "title",
       key: "title",
-      width: 194,
+      width: 214,
       render: (_, item) => (
         <Space orientation="vertical" size={0}>
           <Text strong ellipsis={{ tooltip: toolDisplayTitle(item, locale, L) }}>
@@ -81,7 +81,7 @@ export function ToolRuntimeSettings({
     {
       title: L("settings.tools.columns.scope"),
       key: "scope",
-      width: 168,
+      width: 160,
       render: (_, item) => (
         <Space wrap size={[4, 4]}>
           <Tag>{toolCategoryLabel(item.category, locale, L)}</Tag>
@@ -92,7 +92,7 @@ export function ToolRuntimeSettings({
     {
       title: L("settings.tools.columns.details"),
       key: "details",
-      width: 224,
+      width: 212,
       render: (_, item) => {
         const details = toolDisplayDetails(item, locale, L);
         return (
