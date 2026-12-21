@@ -933,3 +933,49 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
     ):
         key = f"runtimeV3.provider.{provider}"
         assert kinds.count(f'"{key}"') == 2, key
+
+
+def test_r4_browser_polish_keeps_english_locales_and_runtime_labels_human_readable() -> None:
+    i18n = _read("i18n.tsx")
+    _, english = i18n.split('  "en-US": {', 1)
+    assert not re.search(r"[\u4e00-\u9fff]", english)
+    for path in sorted((ROOT / "apps" / "web" / "src" / "locales").glob("*.ts")):
+        source = path.read_text(encoding="utf-8")
+        for block in re.split(r"(?=export const )", source):
+            if not re.match(r"export const [A-Z0-9_]+_EN", block):
+                continue
+            assert not re.search(r"[\u4e00-\u9fff]", block), path.name
+
+    shell = _read("product/app-shell.tsx")
+    inspector = _read("components/product-context-inspector.tsx")
+    provenance = _read("components/product-run-provenance.tsx")
+    report_reader = _read("components/report-block-reader.tsx")
+    credentials = _read("features/settings/CredentialProvidersPanel.tsx")
+    credential_details = _read("features/settings/settings-detail-panels.tsx")
+    resource_card = _read("features/resources/ResourceCatalogCard.tsx")
+    resource_display = _read("features/resources/resource-catalog-display.ts")
+    runtime_knowledge = _read("locales/runtimeKnowledge.ts")
+    r3_locale = _read("locales/r3Product.ts")
+    r44_locale = _read("locales/v44Resources.ts")
+
+    assert "useProductProjects" in shell
+    assert "currentProject?.title" in shell
+    assert "compact(currentProject.title" in shell
+    assert "providerLabel(summary.provider_identity)" in inspector
+    assert 'L("r3.agent.contextActiveToolsValue"' in inspector
+    assert "providerLabel(summary.provider_identity)" in provenance
+    assert "providerLabel(block.provider_identity)" in report_reader
+    assert "credentialKeyLabel(L, key.name)" in credentials
+    assert "credentialKeyLabel(L, name)" in credential_details
+    assert "resourceTagLabel(L, tag)" in resource_card
+    assert 'L("v44.resources.tag.builtin")' in resource_display
+    assert r3_locale.count('"r3.agent.contextActiveToolsValue"') == 2
+    assert r44_locale.count('"v44.resources.tag.builtin"') == 2
+    assert r44_locale.count('"v44.resources.tag.repository"') == 2
+    assert runtime_knowledge.count('"knowledge.note.sql_fallback_candidates_bounded"') == 2
+    for key in (
+        "settings.mcp.credentialName.nvdApiKey",
+        "settings.mcp.credentialName.githubToken",
+        "settings.mcp.credentialName.censysApiSecret",
+    ):
+        assert i18n.count(f'"{key}"') == 2, key

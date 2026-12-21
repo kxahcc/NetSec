@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
+import re
 import sys
 import urllib.request
 import uuid
@@ -63,6 +64,73 @@ def source_id_for(path: Path) -> str:
     return ".".join(part for part in stem.replace("-", ".").replace("_", ".").split(".") if part)
 
 
+def _clean_scalar(value: str) -> str:
+    cleaned = value.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {"'", '"'}:
+        cleaned = cleaned[1:-1]
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        items = [item.strip().strip("'\"") for item in cleaned[1:-1].split(",")]
+        cleaned = ",".join(item for item in items if item)
+    return cleaned
+
+
+def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    """Parse the flat YAML metadata used by repository knowledge sources."""
+
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+    closing = next(
+        (index for index in range(1, len(lines)) if lines[index].strip() in {"---", "..."}),
+        None,
+    )
+    if closing is None:
+        return {}, text
+    metadata: dict[str, str] = {}
+    for line in lines[1:closing]:
+        if not line.strip() or line[:1].isspace() or line.lstrip().startswith("#"):
+            continue
+        if ":" not in line:
+            continue
+        key, raw_value = line.split(":", 1)
+        value = _clean_scalar(raw_value)
+        if key.strip() and value:
+            metadata[key.strip().lower()] = value
+    return metadata, "".join(lines[closing + 1 :])
+
+
+def _fallback_title(body: str, path: Path) -> str:
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#") and stripped.lstrip("#").strip():
+            return stripped.lstrip("#").strip()
+    return path.stem.replace("-", " ").replace("_", " ").strip().capitalize()
+
+
+def _fallback_summary(body: str) -> str:
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "```", "---", "- ", "* ", ">")):
+            continue
+        summary = re.sub(r"[*_`]+", "", stripped).strip()
+        if summary:
+            return summary[:320]
+    return "Repository knowledge source, ingested at deploy time."
+
+
+def document_metadata(path: Path) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    frontmatter, body = parse_frontmatter(text)
+    return {
+        "source_id": frontmatter.get("source_id") or source_id_for(path),
+        "title": frontmatter.get("title") or _fallback_title(body, path),
+        "summary": frontmatter.get("summary") or _fallback_summary(body),
+        "tags": frontmatter.get("tags") or "builtin,repository",
+        "source_type": frontmatter.get("source_type") or "builtin",
+        "trust_level": frontmatter.get("trust_level") or "builtin_reviewed",
+    }
+
+
 def plan_sync(
     files: Iterable[Path],
     catalog: Sequence[Mapping[str, Any]],
@@ -76,6 +144,7 @@ def plan_sync(
 
     by_id: dict[str, Mapping[str, Any]] = {}
     by_filename: dict[str, Mapping[str, Any]] = {}
+    direct_paths: set[str] = set()
     shas: set[str] = set()
     for entry in catalog:
         source = entry.get("source") if isinstance(entry, Mapping) else None
@@ -88,6 +157,12 @@ def plan_sync(
         filename = _original_filename(source)
         if filename:
             by_filename.setdefault(filename, source)
+        source_path = str(source.get("path") or "").strip()
+        if source_path:
+            try:
+                direct_paths.add(str(Path(source_path).resolve()))
+            except OSError:
+                pass
         # The file's own hash, not the extracted markdown's.  ``content_sha256`` is the
         # hash of the *derived* markdown (the parser's output), so comparing a repository
         # file against it never matches -- measured 2026-09-19: the first version of this
@@ -99,9 +174,14 @@ def plan_sync(
     for path in files:
         data = path.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
-        source_id = source_id_for(path)
+        metadata = document_metadata(path)
+        source_id = metadata["source_id"]
         incumbent = by_filename.get(path.name)
-        if digest in shas:
+        try:
+            resolved = str(path.resolve())
+        except OSError:
+            resolved = str(path)
+        if digest in shas or resolved in direct_paths:
             action, why = "skip", "already in the library (same content)"
         elif incumbent is not None:
             # The library already holds *this file*, under whatever id it was first
@@ -208,16 +288,17 @@ def main(argv: Sequence[str]) -> int:
             print(f"  would-{row['action']} {row['path'].name}  ({row['why']})")
             continue
         data = row["path"].read_bytes()
+        metadata = document_metadata(row["path"])
         try:
             _post_multipart(
                 f"{BASE}/knowledge/documents:upload",
                 {
                     "source_id": row["source_id"],
-                    "title": row["path"].stem.replace("-", " ").strip().capitalize(),
-                    "summary": "Repository knowledge source, ingested at deploy time.",
-                    "tags": "builtin,repository",
-                    "source_type": "builtin",
-                    "trust_level": "builtin_reviewed",
+                    "title": metadata["title"],
+                    "summary": metadata["summary"],
+                    "tags": metadata["tags"],
+                    "source_type": metadata["source_type"],
+                    "trust_level": metadata["trust_level"],
                     "actor_id": "deploy",
                 },
                 row["path"],

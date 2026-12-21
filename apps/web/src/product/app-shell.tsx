@@ -24,6 +24,7 @@ import { useI18n } from "../i18n";
 import type { HealthStatus } from "../types";
 import { compact } from "../ui-format";
 import { PRODUCT_WORKSPACES, type WorkspaceId } from "./workspaces";
+import { useProductProjects } from "./use-product-projects";
 
 type ShellWorkspace = {
   id: WorkspaceId;
@@ -80,7 +81,15 @@ export function ProductAppShell({
   const workspaces = PRODUCT_WORKSPACES.filter((workspace) => workspace.id !== "settings");
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const apiOk = health?.status === "ok";
-  const projectLabel = currentProjectId ? t("r3.context.currentProject") : "";
+  const { projects } = useProductProjects();
+  const currentProject = currentProjectId
+    ? projects.find((project) => project.project_id === currentProjectId)
+    : undefined;
+  const projectLabel = currentProject?.title
+    ? compact(currentProject.title, 24)
+    : currentProjectId
+      ? t("r3.context.currentProject")
+      : "";
   const workspaceLabel = t(activeWorkspaceItem.labelKey);
   const selectedWorkspaceKeys = useMemo(() => [activeWorkspace], [activeWorkspace]);
   const menuItems = useMemo<NonNullable<MenuProps["items"]>>(() => {

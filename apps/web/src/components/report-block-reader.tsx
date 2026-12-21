@@ -3,6 +3,7 @@ import { Button, Empty, Space, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
 
 import { useI18n } from "../i18n";
+import { providerLabel } from "../product/model-route";
 import { formatCount } from "../product/number-format";
 import { formatTimestamp } from "../product/time-format";
 import type { ReportBlock } from "../types/product-v3";
@@ -210,7 +211,12 @@ export function ReportBlockReader({
             </div>
             <div>
               <span>{L("v43.reports.run.model")}</span>
-              <strong>{[block.provider_identity, block.model_identity].filter(Boolean).join(" / ") || L("runtimeV3.run.notAvailable")}</strong>
+              <strong title={[block.provider_identity, block.model_identity].filter(Boolean).join(" / ")}>
+                {[
+                  block.provider_identity ? providerLabel(block.provider_identity) : "",
+                  block.model_identity,
+                ].filter(Boolean).join(" / ") || L("runtimeV3.run.notAvailable")}
+              </strong>
             </div>
             <div>
               <span>{L("v43.reports.generatedAt")}</span>

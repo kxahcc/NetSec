@@ -8,6 +8,7 @@ import { providerLabel } from "../../product/model-route";
 import type { Locale } from "../../i18n";
 import type { ModelProviderCapabilityCatalog, ModelProviderCheckResponse, RoleModelProviderStatus } from "../../types";
 import { providerFamilyLabel, shortStatusLabel, type ApiProviderPreset } from "./settings-support";
+import { credentialKeyLabel } from "./credential-labels";
 import type { L10n, McpConnectorForm, RoleModelForm, RunAction, SettingsPageProps } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
 
@@ -417,7 +418,9 @@ export function McpServiceCatalog({
           ) : null}
           {service.missing_keys?.length ? (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {L("settings.mcp.serviceMissingKeys", { keys: service.missing_keys.join(", ") })}
+              {L("settings.mcp.serviceMissingKeys", {
+                keys: service.missing_keys.map((name) => credentialKeyLabel(L, name)).join("、"),
+              })}
             </Typography.Text>
           ) : null}
         </div>

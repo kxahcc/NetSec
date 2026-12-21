@@ -2,6 +2,7 @@ import { Space, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
 
 import { useI18n } from "../i18n";
+import { providerLabel } from "../product/model-route";
 import type { RuntimeV3RunSummary } from "../types/runtime-v3";
 import {
   runtimeV3EnvironmentKindLabel,
@@ -76,7 +77,11 @@ export function ProductRunProvenance({ summary }: { summary: RuntimeV3RunSummary
             {summary.adapter_id || L("runtimeV3.run.notAvailable")}
           </Field>
           <Field label={L("runtimeV3.run.provider")}>
-            {summary.provider_identity || L("runtimeV3.run.notAvailable")}
+            <span title={summary.provider_identity || undefined}>
+              {summary.provider_identity
+                ? providerLabel(summary.provider_identity)
+                : L("runtimeV3.run.notAvailable")}
+            </span>
           </Field>
           <Field label={L("runtimeV3.run.model")}>
             {summary.model_identity || L("runtimeV3.run.notAvailable")}

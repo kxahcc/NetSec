@@ -53,3 +53,10 @@ export function localizeKnown(L: Localizer, key: string): string {
   const value = L(key);
   return value === key ? L("runtimeV3.status.unknown") : value;
 }
+
+export function resourceTagLabel(L: Localizer, tag: string): string {
+  const normalized = String(tag || "").trim().toLowerCase();
+  if (normalized === "builtin") return L("v44.resources.tag.builtin");
+  if (normalized === "repository") return L("v44.resources.tag.repository");
+  return tag;
+}

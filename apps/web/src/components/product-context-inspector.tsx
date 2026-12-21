@@ -1,6 +1,7 @@
 import { Alert, Descriptions, Empty, Space, Tag, Typography } from "antd";
 
 import { useI18n } from "../i18n";
+import { providerLabel } from "../product/model-route";
 import { formatCount } from "../product/number-format";
 import type { RuntimeV3RunViewModel } from "../types/runtime-v3";
 import { runtimeV3CachePercent, runtimeV3EnvironmentKindLabel, runtimeV3PackLabel } from "./runtime-v3-format";
@@ -35,7 +36,10 @@ export function ProductContextInspector({ view }: { view: RuntimeV3RunViewModel 
     : Number(summary.prompt_tokens || 0) > 0;
   const steadySamples = metrics?.cache?.steady_state_samples || 0;
   const steadyRate = metrics?.cache?.steady_state_cache_hit_rate;
-  const modelIdentity = [summary.provider_identity, summary.model_identity].filter(Boolean).join(" / ");
+  const modelIdentity = [
+    summary.provider_identity ? providerLabel(summary.provider_identity) : "",
+    summary.model_identity,
+  ].filter(Boolean).join(" / ");
   const capabilityPacks = summary.capability_packs || [];
   return (
     <div className="r3-context-inspector">
@@ -78,7 +82,10 @@ export function ProductContextInspector({ view }: { view: RuntimeV3RunViewModel 
         </Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextActiveTools")}>
           {activeTools?.samples
-            ? `${activeTools.mean_active_tools ?? 0} / max ${activeTools.max_active_tools ?? 0}`
+            ? L("r3.agent.contextActiveToolsValue", {
+              mean: activeTools.mean_active_tools ?? 0,
+              max: activeTools.max_active_tools ?? 0,
+            })
             : notCollected}
         </Descriptions.Item>
         <Descriptions.Item label={L("r3.agent.contextStablePrefix")}>

@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { api } from "../../api";
 import { Empty } from "../../components/ui";
+import { credentialKeyLabel } from "./credential-labels";
 import type { SettingsPageProps } from "./settings-types";
 
 type ProviderKey = { name: string; configured: boolean; required: boolean };
@@ -133,7 +134,8 @@ export function CredentialProvidersPanel({
                 <Input
                   style={{ width: 190 }}
                   disabled
-                  value={`${key.name}${key.required ? "" : ` (${t("settings.mcp.credentialOptional")})`}`}
+                  title={key.name}
+                  value={`${credentialKeyLabel(L, key.name)}${key.required ? "" : ` (${t("settings.mcp.credentialOptional")})`}`}
                 />
                 <Input.Password
                   value={draft[key.name] || ""}
@@ -142,6 +144,8 @@ export function CredentialProvidersPanel({
                 />
                 <Button
                   type="primary"
+                  title={`${t("settings.mcp.credentialSave")} ${credentialKeyLabel(L, key.name)}`}
+                  aria-label={`${t("settings.mcp.credentialSave")} ${credentialKeyLabel(L, key.name)}`}
                   disabled={!String(draft[key.name] || "").trim()}
                   loading={busy === `save:${key.name}`}
                   onClick={() =>

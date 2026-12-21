@@ -12,7 +12,7 @@ import { useI18n } from "../../i18n";
 import { formatTimestamp } from "../../product/time-format";
 import type { WorkspaceId } from "../../product/workspaces";
 import type { ResourceCatalogItem, ResourceCatalogKind } from "../../types";
-import { healthColor, issueColor, localizeKnown } from "./resource-catalog-display";
+import { healthColor, issueColor, localizeKnown, resourceTagLabel } from "./resource-catalog-display";
 
 const { Paragraph, Text } = Typography;
 
@@ -94,7 +94,7 @@ export function ResourceCatalogCard({
           </>
         ) : null}
         {item.resource_kind !== "mcp_connector"
-          ? item.tags.slice(0, 5).map((tag) => <Tag key={tag}>{tag}</Tag>)
+          ? item.tags.slice(0, 5).map((tag) => <Tag key={tag}>{resourceTagLabel(L, tag)}</Tag>)
           : null}
         {item.resource_kind === "knowledge_collection" && chunkCount !== null ? (
           <Tag color={chunkCount > 0 ? "blue" : "default"}>

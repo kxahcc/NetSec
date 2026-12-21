@@ -109,6 +109,62 @@ def test_a_hand_chosen_id_is_kept_instead_of_minting_a_second_source(tmp_path: P
     assert plan[0]["source_id"] == "cwe.top25.2023", plan
 
 
+def test_frontmatter_controls_upload_identity_and_readable_metadata(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "knowledge" / "cwe-top25.md",
+        "---\n"
+        "source_id: cwe.top25.2023\n"
+        "title: CWE Top 25 (2023)\n"
+        "summary: Curated weakness testing guidance.\n"
+        "tags: [cwe, top25, testing]\n"
+        "---\n"
+        "# CWE Top 25\n\nTesting guidance.\n",
+    )
+
+    plan = sync.plan_sync((path,), ())
+    metadata = sync.document_metadata(path)
+
+    assert plan[0]["action"] == "new", plan
+    assert plan[0]["source_id"] == "cwe.top25.2023", plan
+    assert metadata["title"] == "CWE Top 25 (2023)"
+    assert metadata["summary"] == "Curated weakness testing guidance."
+    assert metadata["tags"] == "cwe,top25,testing", metadata
+
+
+def test_direct_repository_source_is_not_uploaded_as_a_duplicate(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "knowledge" / "cwe-top25.md",
+        "---\nsource_id: cwe.top25.2023\ntitle: CWE Top 25 (2023)\n---\n# CWE\n",
+    )
+    catalog = (
+        {
+            "source": {
+                "source_id": "cwe.top25.2023",
+                "status": "active",
+                "path": str(path.resolve()),
+                "content_sha256": "f" * 64,
+            }
+        },
+    )
+
+    plan = sync.plan_sync((path,), catalog)
+
+    assert plan[0]["action"] == "skip", plan
+
+
+def test_frontmatter_less_markdown_gets_a_human_title_and_summary(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "knowledge" / "default-credentials.md",
+        "# Default and weak credentials\n\n"
+        "Generic, target-neutral material for authorised testing.\n",
+    )
+
+    metadata = sync.document_metadata(path)
+
+    assert metadata["title"] == "Default and weak credentials", metadata
+    assert metadata["summary"] == "Generic, target-neutral material for authorised testing.", metadata
+
+
 def test_a_file_under_an_excluded_directory_is_not_a_source(tmp_path: Path) -> None:
     _write(tmp_path / "knowledge" / "objects" / "derived" / "copy.md", "archive copy\n")
     kept = _write(tmp_path / "knowledge" / "cwe-top25.md", "weaknesses\n")

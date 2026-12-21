@@ -52,6 +52,18 @@ for (const [file, source] of localeSources) {
   }
 }
 
+const cjkPattern = /[\u4e00-\u9fff]/u;
+for (const [file, source] of localeSources) {
+  const label = path.relative(srcRoot, file);
+  for (const match of source.matchAll(/export const ([A-Z0-9_]+_EN)[^=]*= \{/g)) {
+    for (const [key, value] of dictionaryEntries(source, match[1])) {
+      if (cjkPattern.test(value)) {
+        failures.push(`${label}: English value contains Chinese for ${key}`);
+      }
+    }
+  }
+}
+
 /**
  * Retired V2 product vocabulary must not survive in shipped locale sources.
  * These are exact historical terms from removed cockpit/worker/engagement
@@ -130,6 +142,11 @@ function literalEntries(block) {
 
 const inlineZh = literalEntries(inlineDictionaryBlock(i18nSource, "zh-CN", "en-US"));
 const inlineEn = literalEntries(inlineDictionaryBlock(i18nSource, "en-US", null));
+for (const [key, value] of inlineEn) {
+  if (cjkPattern.test(JSON.parse(`"${value}"`))) {
+    failures.push(`i18n.tsx: English value contains Chinese for ${key}`);
+  }
+}
 /** The catalogues the inline dictionary overrides, read as the two locale blocks they are. */
 function generatedBlocks() {
   const file = path.join(localesRoot, "generated.ts");
@@ -184,6 +201,15 @@ function dictionaryBlock(source, name) {
 function exportedDictionaries(source) {
   const names = [...source.matchAll(/export const ([A-Z0-9_]+_(?:ZH|EN))[^=]*= \{/g)].map((match) => match[1]);
   return new Map(names.map((name) => [name, dictionaryBlock(source, name)]));
+}
+
+function dictionaryEntries(source, name) {
+  const block = source.match(new RegExp(`export const ${name}[^=]*= \\{([\\s\\S]*?)\\n\\};`))?.[1] || "";
+  const entries = new Map();
+  for (const match of block.matchAll(/^\s*"((?:\\.|[^"\\])+)"\s*:\s*"((?:\\.|[^"\\])*)"/gm)) {
+    entries.set(JSON.parse(`"${match[1]}"`), JSON.parse(`"${match[2]}"`));
+  }
+  return entries;
 }
 
 function* walk(root) {
