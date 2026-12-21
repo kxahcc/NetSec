@@ -170,6 +170,17 @@ export function runtimeV3StructuredFieldLabel(L: Localizer, field: string): stri
   return label === key ? L("runtimeV3.field.unknown") : label;
 }
 
+export function runtimeV3CoverageSurfaceLabel(
+  L: Localizer,
+  surface: string | null | undefined,
+): string {
+  const normalized = String(surface || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!normalized) return L("v43.reports.surface.unknown");
+  const key = `v43.reports.surface.${normalized}`;
+  const label = L(key);
+  return label === key ? L("v43.reports.surface.unknown") : label;
+}
+
 export function runtimeV3ObservationKindLabel(L: Localizer, kind: string): string {
   const normalized = String(kind || "").trim();
   if (!normalized) return L("runtimeV3.run.notAvailable");

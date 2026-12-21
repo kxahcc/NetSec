@@ -617,6 +617,9 @@ def test_r4_visible_configuration_copy_uses_shared_bilingual_labels() -> None:
     evidence = _read("components/evidence-drawer.tsx")
     run_panel = _read("components/runtime-v3-run-panel.tsx")
     proof_chain = _read("components/proof-chain-viewer.tsx")
+    report_reader = _read("components/report-block-reader.tsx")
+    coverage_matrix = _read("components/product-coverage-matrix.tsx")
+    assets_page = _read("features/assets/AssetsPage.tsx")
     provenance = _read("components/product-run-provenance.tsx")
     professional = _read("features/professional/ProfessionalTaskForm.tsx")
     professional_tracking = _read("features/professional/ProfessionalTaskTracking.tsx")
@@ -625,6 +628,7 @@ def test_r4_visible_configuration_copy_uses_shared_bilingual_labels() -> None:
     knowledge_helpers = _read("features/knowledge/knowledge-labels.ts")
     runtime_labels = _read("locales/runtimeV3Kinds.ts")
     knowledge_labels = _read("locales/runtimeKnowledge.ts")
+    report_labels = _read("locales/v43Reports.ts")
     generated = _read("locales/generated.ts")
     i18n = _read("i18n.tsx")
     guard = (ROOT / "apps" / "web" / "scripts" / "check-runtime-v3-labels.mjs").read_text(
@@ -632,6 +636,7 @@ def test_r4_visible_configuration_copy_uses_shared_bilingual_labels() -> None:
     )
 
     assert "runtimeV3ActionKindLabel" in formats
+    assert "runtimeV3CoverageSurfaceLabel" in formats
     assert "runtimeV3ActionKindLabel(L, item.kind)" in run_panel
     assert "runtimeV3ActionStatusLabel(L, item.status)" in run_panel
     assert "runtimeV3ObservationStatusLabel(L, item.status)" in run_panel
@@ -643,6 +648,9 @@ def test_r4_visible_configuration_copy_uses_shared_bilingual_labels() -> None:
     assert "runtimeV3ObservationKindLabel(L" in proof_chain
     assert "runtimeV3VerdictStatusLabel(L" in proof_chain
     assert "runtimeV3MediaTypeLabel(L" in proof_chain
+    assert "runtimeV3CoverageSurfaceLabel(L" in report_reader
+    assert "runtimeV3CoverageSurfaceLabel(L" in coverage_matrix
+    assert "runtimeV3CoverageSurfaceLabel(L" in assets_page
     assert "runtimeV3EnvironmentKindLabel(L, item.kind)" in professional
     assert "runtimeV3EnvironmentProfileLabel(L, item.profile_id)" in professional
     assert "runtimeV3PackLabel(L, pack)" in professional_tracking
@@ -707,6 +715,12 @@ def test_r4_visible_configuration_copy_uses_shared_bilingual_labels() -> None:
         "generated.openaiCompatible",
     ):
         assert generated.count(f'"{key}"') == 2, key
+    for key in (
+        "v43.reports.surface.cloud_inventory",
+        "v43.reports.surface.source_graph",
+        "v43.reports.surface.supply_chain_entities",
+    ):
+        assert report_labels.count(f'"{key}"') == 2, key
     assert "untranslated user-facing literal" in guard
 
 

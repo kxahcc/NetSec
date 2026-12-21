@@ -41,6 +41,7 @@ for (const name of [
   "runtimeV3PresetLabel",
   "runtimeV3TargetContextLabel",
   "runtimeV3ContinuityModeLabel",
+  "runtimeV3CoverageSurfaceLabel",
 ]) {
   if (!new RegExp(`export function ${name}\\(`).test(format)) {
     failures.push(`runtime-v3-format.ts: ${name}() is missing`);
@@ -74,6 +75,15 @@ if (!professionalForm.includes("runtimeV3EnvironmentProfileLabel(L, item.profile
 const proofChain = source("src/components/proof-chain-viewer.tsx");
 if (!proofChain.includes("runtimeV3ObservationKindLabel(L") || !proofChain.includes("runtimeV3VerdictStatusLabel(L") || !proofChain.includes("runtimeV3MediaTypeLabel(L")) {
   failures.push("proof-chain-viewer.tsx: proof nodes must use shared Runtime V3 label formatters");
+}
+for (const relative of [
+  "src/components/report-block-reader.tsx",
+  "src/components/product-coverage-matrix.tsx",
+  "src/features/assets/AssetsPage.tsx",
+]) {
+  if (!source(relative).includes("runtimeV3CoverageSurfaceLabel(L")) {
+    failures.push(`${relative}: coverage surfaces must use the shared bilingual formatter`);
+  }
 }
 const professionalTracking = source("src/features/professional/ProfessionalTaskTracking.tsx");
 if (!professionalTracking.includes("runtimeV3PackLabel(L, pack)") || !professionalTracking.includes("runtimeV3TerminalReasonLabel(L")) {

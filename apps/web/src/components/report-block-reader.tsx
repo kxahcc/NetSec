@@ -11,6 +11,7 @@ import { ProofChainViewer } from "./proof-chain-viewer";
 import {
   runtimeV3DeliveryModeLabel,
   runtimeV3ContinuityModeLabel,
+  runtimeV3CoverageSurfaceLabel,
   runtimeV3EnvironmentProfileLabel,
   runtimeV3EvaluatorStatusLabel,
   runtimeV3PresetLabel,
@@ -59,11 +60,6 @@ export function ReportBlockReader({
     const key = `riskMode.${value}`;
     const label = L(key);
     return label === key ? (value || L("v43.reports.scope.none")) : label;
-  };
-  const surfaceLabel = (surface: string) => {
-    const key = `v43.reports.surface.${surface}`;
-    const label = L(key);
-    return label === key ? (surface || L("v43.reports.scope.none")) : label;
   };
   const blockSummary = (block: ReportBlock) => {
     if (block.block_kind === "coverage") {
@@ -137,7 +133,7 @@ export function ReportBlockReader({
             </div>
             {block.surfaces.length ? (
               <div className="v43-tag-row">
-                {block.surfaces.map((surface) => <Tag key={surface}>{surfaceLabel(surface)}</Tag>)}
+                {block.surfaces.map((surface) => <Tag key={surface}>{runtimeV3CoverageSurfaceLabel(L, surface)}</Tag>)}
               </div>
             ) : null}
           </>

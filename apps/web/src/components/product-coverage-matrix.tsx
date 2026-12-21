@@ -1,5 +1,6 @@
 import { Progress, Table, Tag, Typography } from "antd";
 
+import { runtimeV3CoverageSurfaceLabel } from "./runtime-v3-format";
 import { useI18n } from "../i18n";
 import { formatCount } from "../product/number-format";
 import type { AssessmentCoverageDimensionSummary } from "../types/product-v3";
@@ -60,7 +61,7 @@ export function ProductCoverageMatrix({
           render: (_value, record) => (
             <div className="r4-coverage-dimension-cell">
               <strong>{L(record.label_key)}</strong>
-              <Text type="secondary">{record.coverage_surfaces.join(" · ")}</Text>
+              <Text type="secondary">{record.coverage_surfaces.map((surface) => runtimeV3CoverageSurfaceLabel(L, surface)).join(" · ")}</Text>
             </div>
           ),
         },

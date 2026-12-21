@@ -14,6 +14,7 @@ import { WorkspaceOverview } from "../../components/product-workspace";
 import {
   runtimeV3AssetTypeLabel,
   runtimeV3CapabilityLabel,
+  runtimeV3CoverageSurfaceLabel,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
@@ -498,7 +499,7 @@ export function AssetsPage({
                         dataSource={filteredCoverage}
                         scroll={{ x: 1120 }}
                         columns={[
-                          { title: L("r4.assets.columnSurface"), dataIndex: "surface", width: 150 },
+                          { title: L("r4.assets.columnSurface"), dataIndex: "surface", width: 150, render: (value: string) => runtimeV3CoverageSurfaceLabel(L, value) },
                           { title: L("r4.assets.columnSubject"), dataIndex: "subject", width: 180 },
                           {
                             title: L("r4.assets.columnState"),
