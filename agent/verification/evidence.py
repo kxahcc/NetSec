@@ -6,6 +6,7 @@ from threading import RLock
 
 from netsec_runtime_v3_contracts import (
     Claim,
+    EvidenceRef,
     EvidenceRecord,
     Finding,
     JudgeDecision,
@@ -37,6 +38,9 @@ class EvidenceLedger:
         with self._lock:
             for evidence in observation.evidence_refs:
                 existing = self._evidence.get(evidence.evidence_id)
+                artifact = evidence.artifact or (
+                    existing.artifact if existing is not None else None
+                )
                 record = EvidenceRecord(
                     evidence_id=evidence.evidence_id,
                     observation_id=(
@@ -45,7 +49,7 @@ class EvidenceLedger:
                     target=evidence.target or observation.target,
                     kind=evidence.kind or observation.kind,
                     summary=_redact(evidence.summary or observation.summary),
-                    artifact=evidence.artifact,
+                    artifact=artifact,
                     observed_at=evidence.observed_at or observation.observed_at,
                     target_provenance=(
                         existing.target_provenance
@@ -124,6 +128,43 @@ class EvidenceLedger:
                 records.append(record)
         return tuple(records)
 
+    def bind_evidence(self, evidence: EvidenceRef) -> EvidenceRecord:
+        """Merge an explicit evidence.bound event without weakening identity checks."""
+
+        with self._lock:
+            existing = self._evidence.get(evidence.evidence_id)
+            if existing is None:
+                record = EvidenceRecord(
+                    evidence_id=evidence.evidence_id,
+                    observation_id=evidence.observation_id,
+                    target=evidence.target,
+                    kind=evidence.kind,
+                    summary=_redact(evidence.summary),
+                    artifact=evidence.artifact,
+                    observed_at=evidence.observed_at,
+                    target_provenance=(
+                        (evidence.observation_id,)
+                        if evidence.observation_id
+                        else ()
+                    ),
+                )
+                self._evidence[evidence.evidence_id] = record
+                return record
+            if (
+                evidence.artifact is not None
+                and existing.artifact is not None
+                and existing.artifact != evidence.artifact
+            ):
+                raise ValueError(
+                    f"evidence identity conflict: {evidence.evidence_id}"
+                )
+            artifact = existing.artifact or evidence.artifact
+            if artifact == existing.artifact:
+                return existing
+            updated = existing.model_copy(update={"artifact": artifact})
+            self._evidence[evidence.evidence_id] = updated
+            return updated
+
     def restore_from_events(self, events: tuple[RunEvent, ...]) -> None:
         with self._lock:
             self._evidence.clear()
@@ -140,6 +181,12 @@ class EvidenceLedger:
                 else:
                     raise ValueError(
                         "observation.recorded is missing its durable observation"
+                    )
+            elif event.event_type == RunEventType.EVIDENCE_BOUND:
+                raw_evidence = event.payload.get("evidence")
+                if isinstance(raw_evidence, dict):
+                    self.bind_evidence(
+                        EvidenceRef.model_validate(raw_evidence)
                     )
             elif event.event_type == RunEventType.CLAIM_SUBMITTED:
                 raw_claim = event.payload.get("claim")

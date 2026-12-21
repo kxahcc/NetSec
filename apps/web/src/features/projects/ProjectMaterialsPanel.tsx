@@ -40,7 +40,7 @@ export function ProjectMaterialsPanel({ projectId }: { projectId: string }) {
       message.success(L("r3.projects.materials.uploaded", { name: record.name }));
       await queryClient.invalidateQueries({ queryKey });
     },
-    onError: (error) => message.error(error instanceof Error ? error.message : L("r3.projects.materials.uploadFailed")),
+    onError: (error) => message.error(userFacingErrorMessage(error, L)),
   });
   const gitMutation = useMutation({
     mutationFn: (payload: { repository_url: string; ref: string; name: string }) =>
@@ -55,7 +55,7 @@ export function ProjectMaterialsPanel({ projectId }: { projectId: string }) {
       await queryClient.invalidateQueries({ queryKey });
     },
     onError: (error) => {
-      const detail = error instanceof Error ? error.message : L("r3.projects.materials.importFailed");
+      const detail = userFacingErrorMessage(error, L);
       setGitError(detail);
       message.error(detail);
     },
@@ -66,7 +66,7 @@ export function ProjectMaterialsPanel({ projectId }: { projectId: string }) {
       message.success(L("r3.projects.materials.archived", { name: record.name }));
       await queryClient.invalidateQueries({ queryKey });
     },
-    onError: (error) => message.error(error instanceof Error ? error.message : L("r3.projects.materials.archiveFailed")),
+    onError: (error) => message.error(userFacingErrorMessage(error, L)),
   });
 
   const materials = materialsQuery.data?.materials || [];

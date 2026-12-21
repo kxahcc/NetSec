@@ -10,6 +10,7 @@ import {
   runtimeV3TaskTypeLabel,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { rememberSelectedRun } from "../../product/handoff";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
@@ -160,7 +161,7 @@ export function AssessmentQuickStartDrawer({
       onClose();
       onLaunched(launched.run_id);
     } catch (caught) {
-      setError((caught as Error).message || L("r4.quickStart.failed"));
+      setError(userFacingErrorMessage(caught, L));
     } finally {
       setSubmitting("");
     }

@@ -291,12 +291,16 @@ def test_project_read_model_rebuilds_assets_coverage_findings_and_dossier(tmp_pa
     assert all("secret-freeform" not in item.value for item in first.assets)
     dns_asset = next(item for item in first.assets if item.asset_type == "domain")
     assert "ev-dns" in dns_asset.evidence_ids
+    assert dns_asset.artifact_ids == ("art-dns_records",)
     assert first.coverage
     assert {item.surface for item in first.coverage} >= {"dns", "http"}
+    dns_coverage = next(item for item in first.coverage if item.surface == "dns")
+    assert "art-dns_records" in dns_coverage.artifact_ids
     assert len(first.findings) == 1
     assert first.findings[0].finding_id == "finding-1"
     assert first.findings[0].run_id == "run-1"
     assert first.findings[0].evidence_ids == ("ev-dns",)
+    assert first.findings[0].artifact_ids == ("art-dns_records",)
     assert first.dossier.status == "complete"
     assert first.dossier.observed_surface_count >= 2
 

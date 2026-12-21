@@ -1,7 +1,7 @@
 import { ApartmentOutlined, FolderOpenOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Descriptions, Drawer, Empty, Select, Space, Table, Tabs, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { AssessmentAdmissionBanner } from "../../components/assessment-admission-banner";
 import { AssetsSurfaceSummary } from "../../components/assets-surface-summary";
@@ -17,6 +17,7 @@ import {
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
+import { rememberSelectedRun } from "../../product/handoff";
 import { formatCount, formatPercent } from "../../product/number-format";
 import { observedText } from "../../product/observed-value";
 import { productApi } from "../../product/product-api";
@@ -64,9 +65,17 @@ export function AssetsPage({
   const projectId = project?.project_id || "";
   const [assetType, setAssetType] = useState("");
   const [runId, setRunId] = useState("");
+  const [capability, setCapability] = useState("");
+  const [evidenceFilter, setEvidenceFilter] = useState<"all" | "with" | "without">("all");
+  const [coverageState, setCoverageState] = useState("");
   const [selectedAsset, setSelectedAsset] = useState<ProductAsset | null>(null);
   const [selectedRelation, setSelectedRelation] = useState<ProjectRelationRecord | null>(null);
   const assetPaging = usePaging(20, undefined, { showSizeChanger: false });
+  const coveragePaging = usePaging(20, undefined, { showSizeChanger: false });
+  const findingsPaging = usePaging(20, undefined, { showSizeChanger: false });
+  const { clampTo: clampAssetPaging } = assetPaging;
+  const { clampTo: clampCoveragePaging } = coveragePaging;
+  const { clampTo: clampFindingsPaging } = findingsPaging;
 
   const overviewQuery = useQuery({
     queryKey: productQueryKeys.overview(projectId),
@@ -106,12 +115,40 @@ export function AssetsPage({
     ),
     [readModel?.runs],
   );
+  const capabilities = useMemo(
+    () => [...new Set(assets.flatMap((item) => item.capabilities))].sort(),
+    [assets],
+  );
   const filteredAssets = useMemo(
-    () => assets.filter((item) => (!assetType || item.asset_type === assetType) && (!runId || item.run_ids.includes(runId))),
-    [assetType, assets, runId],
+    () => assets.filter((item) => (
+      (!assetType || item.asset_type === assetType)
+      && (!runId || item.run_ids.includes(runId))
+      && (!capability || item.capabilities.includes(capability))
+      && (evidenceFilter === "all"
+        || (evidenceFilter === "with" ? item.evidence_ids.length > 0 : item.evidence_ids.length === 0))
+    )),
+    [assetType, assets, capability, evidenceFilter, runId],
+  );
+  const filteredCoverage = useMemo(
+    () => coverage.filter((item) => !coverageState || item.state === coverageState),
+    [coverage, coverageState],
   );
   const roots = project?.config_snapshot.scope_snapshot.allowed_roots || [];
-  const hasAnyData = assets.length + coverage.length + findings.length + relations.length > 0;
+  const unclassifiedCount = readModel?.unclassified_observation_count || 0;
+  const hasAnyData = assets.length + coverage.length + findings.length + relations.length + unclassifiedCount > 0;
+
+  useEffect(() => {
+    clampAssetPaging(filteredAssets.length);
+    clampCoveragePaging(filteredCoverage.length);
+    clampFindingsPaging(findings.length);
+  }, [
+    clampAssetPaging,
+    clampCoveragePaging,
+    clampFindingsPaging,
+    filteredAssets.length,
+    filteredCoverage.length,
+    findings.length,
+  ]);
 
   if (!projectId) {
     return (
@@ -176,7 +213,7 @@ export function AssetsPage({
           type="warning"
           showIcon
           message={L("r3.state.failedTitle")}
-          description={((overviewQuery.error || readModelQuery.error) as Error)?.message}
+          description={userFacingErrorMessage(overviewQuery.error || readModelQuery.error, L)}
           action={<Button size="small" onClick={() => { void overviewQuery.refetch(); void readModelQuery.refetch(); }}>{L("r3.common.retry")}</Button>}
         />
       ) : null}
@@ -236,6 +273,29 @@ export function AssetsPage({
                         optionFilterProp="label"
                         options={assetRuns.map((value) => ({ value, label: runLabels.get(value) || value }))}
                         onChange={(value) => { setRunId(value || ""); assetPaging.reset(); }}
+                      />
+                      <Select
+                        allowClear
+                        value={capability || undefined}
+                        placeholder={L("r4.assets.filterCapability")}
+                        options={capabilities.map((value) => ({
+                          value,
+                          label: runtimeV3CapabilityLabel(L, value),
+                        }))}
+                        onChange={(value) => { setCapability(value || ""); assetPaging.reset(); }}
+                      />
+                      <Select
+                        value={evidenceFilter}
+                        placeholder={L("r4.assets.filterEvidence")}
+                        options={[
+                          { value: "all", label: L("r4.assets.evidenceAll") },
+                          { value: "with", label: L("r4.assets.evidenceWith") },
+                          { value: "without", label: L("r4.assets.evidenceWithout") },
+                        ]}
+                        onChange={(value) => {
+                          setEvidenceFilter(value as "all" | "with" | "without");
+                          assetPaging.reset();
+                        }}
                       />
                     </div>
                     <Text type="secondary" className="r4-surface-hint">
@@ -322,27 +382,68 @@ export function AssetsPage({
                 children: (
                   <div className="r4-coverage-surface">
                     <ProductCoverageMatrix dimensions={attackPerspective?.dimensions || []} />
-                    {coverage.length ? (
+                    <div className="r4-surface-toolbar">
+                      <Select
+                        allowClear
+                        value={coverageState || undefined}
+                        placeholder={L("r4.assets.filterCoverageState")}
+                        options={[
+                          ...["observed", "observed_negative", "unknown", "blocked", "unavailable"].map((value) => ({
+                            value,
+                            label: L(`r4.coverage.state.${value}`),
+                          })),
+                        ]}
+                        onChange={(value) => {
+                          setCoverageState(value || "");
+                          coveragePaging.reset();
+                        }}
+                      />
+                    </div>
+                    {filteredCoverage.length ? (
                       <Table<ProductCoverageRecord>
                         rowKey="coverage_key"
                         size="small"
-                        pagination={false}
-                        dataSource={coverage.slice(0, 100)}
-                        scroll={{ x: 760 }}
+                        pagination={coveragePaging.pagination}
+                        dataSource={filteredCoverage}
+                        scroll={{ x: 1120 }}
                         columns={[
-                          { title: L("r4.assets.columnSurface"), dataIndex: "surface", width: 160 },
-                          { title: L("r4.assets.columnSubject"), dataIndex: "subject" },
+                          { title: L("r4.assets.columnSurface"), dataIndex: "surface", width: 150 },
+                          { title: L("r4.assets.columnSubject"), dataIndex: "subject", width: 180 },
                           {
                             title: L("r4.assets.columnState"),
                             dataIndex: "state",
-                            width: 150,
+                            width: 140,
                             render: (value: string) => <Tag>{L(`r4.coverage.state.${value}`)}</Tag>,
                           },
                           {
                             title: L("r4.assets.columnObservations"),
                             dataIndex: "observation_count",
-                            width: 120,
+                            width: 90,
                             render: (value: number) => formatCount(value),
+                          },
+                          {
+                            title: L("r4.assets.columnEvidence"),
+                            dataIndex: "evidence_ids",
+                            width: 90,
+                            render: (value: string[]) => formatCount(value.length),
+                          },
+                          {
+                            title: L("r4.assets.columnArtifacts"),
+                            dataIndex: "artifact_ids",
+                            width: 90,
+                            render: (value: string[]) => formatCount(value.length),
+                          },
+                          {
+                            title: L("r4.assets.columnSummary"),
+                            dataIndex: "summary",
+                            width: 240,
+                            render: (value: string) => observedText(value),
+                          },
+                          {
+                            title: L("r4.assets.columnRuns"),
+                            dataIndex: "run_ids",
+                            width: 110,
+                            render: (value: string[]) => <Tag title={value.join(", ")}>{formatCount(value.length)}</Tag>,
                           },
                           {
                             title: L("r4.assets.columnLastSeen"),
@@ -352,7 +453,7 @@ export function AssetsPage({
                           },
                         ]}
                       />
-                    ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("r4.assets.noCoverage")} />}
+                    ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L(coverage.length ? "r4.assets.noMatchingCoverage" : "r4.assets.noCoverage")} />}
                   </div>
                 ),
               },
@@ -363,9 +464,9 @@ export function AssetsPage({
                   <Table
                     rowKey="record_id"
                     size="small"
-                    pagination={false}
-                    dataSource={findings.slice(0, 100)}
-                    scroll={{ x: 760 }}
+                    pagination={findingsPaging.pagination}
+                    dataSource={findings}
+                    scroll={{ x: 920 }}
                     columns={[
                       {
                         title: L("r4.assets.columnValue"),
@@ -383,6 +484,35 @@ export function AssetsPage({
                         dataIndex: "evidence_ids",
                         width: 110,
                         render: (value: string[]) => formatCount(value.length),
+                      },
+                      {
+                        title: L("r4.assets.columnArtifacts"),
+                        dataIndex: "artifact_ids",
+                        width: 90,
+                        render: (value: string[]) => formatCount(value.length),
+                      },
+                      {
+                        title: L("r4.assets.columnLastSeen"),
+                        dataIndex: "created_at",
+                        width: 170,
+                        render: (value: string) => formatTimestamp(value),
+                      },
+                      {
+                        title: "",
+                        key: "proof",
+                        width: 130,
+                        render: (_value, record) => (
+                          <Button
+                            size="small"
+                            type="link"
+                            onClick={() => {
+                              rememberSelectedRun(record.run_id);
+                              onOpenWorkspace?.("reports");
+                            }}
+                          >
+                            {L("r4.assets.viewProof")}
+                          </Button>
+                        ),
                       },
                     ]}
                   />
@@ -418,9 +548,30 @@ export function AssetsPage({
                 { key: "confidence", label: L("r4.assets.columnConfidence"), children: selectedAsset.confidence == null ? L("r3.common.unknown") : formatPercent(selectedAsset.confidence) },
                 { key: "first", label: L("r4.assets.firstSeen"), children: formatTimestamp(selectedAsset.first_seen_at) },
                 { key: "last", label: L("r4.assets.columnLastSeen"), children: formatTimestamp(selectedAsset.last_seen_at) },
-                { key: "runs", label: L("r4.assets.provenanceRunIds"), children: selectedAsset.run_ids.join(", ") || L("r3.common.notAvailable") },
+                {
+                  key: "runs",
+                  label: L("r4.assets.provenanceRunIds"),
+                  children: selectedAsset.run_ids.length ? (
+                    <Space wrap>
+                      {selectedAsset.run_ids.map((runId) => (
+                        <Button
+                          key={runId}
+                          size="small"
+                          type="link"
+                          onClick={() => {
+                            rememberSelectedRun(runId);
+                            onOpenWorkspace?.("project_tasks");
+                          }}
+                        >
+                          {runId}
+                        </Button>
+                      ))}
+                    </Space>
+                  ) : L("r3.common.notAvailable"),
+                },
                 { key: "observations", label: L("r4.assets.provenanceObservationIds"), children: selectedAsset.observation_ids.join(", ") || L("r3.common.notAvailable") },
                 { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: selectedAsset.evidence_ids.join(", ") || L("r3.common.notAvailable") },
+                { key: "artifacts", label: L("r4.assets.provenanceArtifactIds"), children: selectedAsset.artifact_ids.join(", ") || L("r3.common.notAvailable") },
                 {
                   key: "capabilities",
                   label: L("r4.assets.provenanceCapabilities"),
@@ -430,6 +581,16 @@ export function AssetsPage({
                 },
               ]}
             />
+            {selectedAsset.run_ids.length ? (
+              <Button
+                onClick={() => {
+                  rememberSelectedRun(selectedAsset.run_ids[0]);
+                  onOpenWorkspace?.("reports");
+                }}
+              >
+                {L("r4.assets.viewSourceReport")}
+              </Button>
+            ) : null}
             <ProductResultPanel
               label={runtimeV3AssetTypeLabel(L, selectedAsset.asset_type)}
               view={{

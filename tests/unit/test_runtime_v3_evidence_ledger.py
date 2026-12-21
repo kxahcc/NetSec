@@ -62,6 +62,79 @@ def test_observation_normalizes_to_artifact_bound_evidence() -> None:
     assert records[0].target_provenance == ("obs-1",)
 
 
+def test_replay_applies_evidence_bound_artifact_without_rebinding_identity(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "evidence-bound.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Replay evidence bound artifact."),
+    )
+    observation = _observation("obs-1", "evidence-1")
+    unbound = observation.model_copy(
+        update={
+            "evidence_refs": tuple(
+                item.model_copy(update={"artifact": None})
+                for item in observation.evidence_refs
+            )
+        }
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": unbound.model_dump(mode="json")},
+        idempotency_key="observation-1",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.EVIDENCE_BOUND,
+        {
+            "evidence": observation.evidence_refs[0].model_dump(mode="json"),
+            "evidence_id": "evidence-1",
+            "observation_id": "obs-1",
+        },
+        idempotency_key="evidence-1",
+    )
+
+    restored = EvidenceLedger()
+    restored.restore_from_events(store.events("run-1"))
+
+    assert restored.evidence("evidence-1").artifact == observation.artifact_refs[0]
+
+
+def test_replay_rejects_conflicting_evidence_bound_artifact(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "evidence-bound-conflict.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Reject conflicting evidence binding."),
+    )
+    observation = _observation("obs-1", "evidence-1")
+    store.append_event(
+        "run-1",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": observation.model_dump(mode="json")},
+        idempotency_key="observation-1",
+    )
+    conflicting = observation.evidence_refs[0].model_copy(
+        update={
+            "artifact": observation.artifact_refs[0].model_copy(
+                update={"artifact_id": "artifact-other"}
+            )
+        }
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.EVIDENCE_BOUND,
+        {"evidence": conflicting.model_dump(mode="json")},
+        idempotency_key="evidence-conflict",
+    )
+
+    with pytest.raises(ValueError, match="evidence identity conflict"):
+        EvidenceLedger().restore_from_events(store.events("run-1"))
+
+
 def test_artifact_only_observation_creates_evidence_without_model_help() -> None:
     ledger = EvidenceLedger()
     artifact = ArtifactRef(

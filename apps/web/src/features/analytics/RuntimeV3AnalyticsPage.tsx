@@ -187,6 +187,8 @@ export function RuntimeV3AnalyticsPage({
   const activeRuns = runs.filter((run) => ["planned", "running", "paused"].includes(run.status)).length;
   const finalReports = runs.filter((run) => run.report_status === "final").length;
   const notCollected = L("r3.agent.contextNotCollected");
+  const projectRunTotal = analytics?.scope.run_count ?? runs.length;
+  const runsListTruncated = projectRunTotal > runs.length;
   const modelUsage = analytics?.model_usage || null;
   const harnessAggregate = analytics?.harness || null;
   const hasModelTelemetry = modelUsage
@@ -419,7 +421,14 @@ export function RuntimeV3AnalyticsPage({
               <p className="eyebrow">{L("analytics.runsEyebrow")}</p>
               <h2>{L("analytics.runsTitle")}</h2>
             </div>
-            <Text type="secondary">{L("analytics.runsHint")}</Text>
+            <Text type="secondary">
+              {runsListTruncated
+                ? L("analytics.runsTruncated", {
+                  shown: formatCount(runs.length),
+                  total: formatCount(projectRunTotal),
+                })
+                : L("analytics.runsHint")}
+            </Text>
           </div>
           <div className="runtime-v3-analytics-filters">
             <Segmented
@@ -457,7 +466,7 @@ export function RuntimeV3AnalyticsPage({
               type="error"
               showIcon
               message={L("analytics.loadFailed")}
-              description={(runsQuery.error as Error)?.message}
+              description={userFacingErrorMessage(runsQuery.error, L)}
             />
           ) : filteredRuns.length ? (
             <Table<RuntimeV3RunSummary>
@@ -559,7 +568,10 @@ export function RuntimeV3AnalyticsPage({
                   type="primary"
                   block
                   icon={<FileTextOutlined />}
-                  onClick={() => onOpenWorkspace?.("reports")}
+                  onClick={() => {
+                    rememberSelectedRun(selectedSummary.run_id);
+                    onOpenWorkspace?.("reports");
+                  }}
                 >
                   {L("analytics.openSelectedReport")}
                 </Button>

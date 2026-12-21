@@ -10,6 +10,7 @@ import {
   runtimeV3RoleLabel,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { formatTimestamp } from "../../product/time-format";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
@@ -76,7 +77,7 @@ export function PlanProposalInbox({
       }
       await invalidate();
     } catch (error) {
-      message.error((error as Error).message || L("r4.proposal.failed"));
+      message.error(userFacingErrorMessage(error, L));
     } finally {
       setBusyId("");
     }

@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import type { RuntimeV3PackageInstallResponse } from "../../types/runtime-v3";
 
 export function ProfessionalPackageUpload({
@@ -63,7 +64,7 @@ export function ProfessionalPackageUpload({
           type="error"
           showIcon
           message={L("runtimeV3.composer.packageUploadFailed")}
-          description={(upload.error as Error).message}
+          description={userFacingErrorMessage(upload.error, L)}
           className="r3-form-alert"
         />
       ) : null}

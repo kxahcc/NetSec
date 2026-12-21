@@ -199,7 +199,7 @@ export function AgentChatPage({
       setPendingObjective(text);
       setObjective("");
     } catch (error) {
-      setStartError((error as Error).message);
+      setStartError(userFacingErrorMessage(error, L));
       message.error(
         directRunAvailable ? L("r3.agent.runStartFailed") : L("r3.agent.sessionCreateFailed"),
       );
@@ -216,7 +216,7 @@ export function AgentChatPage({
     try {
       await launchRun(sessionId, pendingObjective);
     } catch (error) {
-      setStartError((error as Error).message);
+      setStartError(userFacingErrorMessage(error, L));
       message.error(L("r3.agent.runStartFailed"));
     } finally {
       setSending(false);

@@ -269,6 +269,7 @@ export interface ProductAsset {
   run_ids: string[];
   observation_ids: string[];
   evidence_ids: string[];
+  artifact_ids: string[];
   capabilities: string[];
 }
 
@@ -283,6 +284,7 @@ export interface ProductCoverageRecord {
   run_ids: string[];
   observation_ids: string[];
   evidence_ids: string[];
+  artifact_ids: string[];
   last_observed_at: string;
 }
 
@@ -293,6 +295,7 @@ export interface ProductFinding {
   title: string;
   summary: string;
   evidence_ids: string[];
+  artifact_ids: string[];
   verdict_ids: string[];
   provenance_ids: string[];
   aliases: string[];

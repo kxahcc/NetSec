@@ -116,7 +116,7 @@ export function ProjectManagementPage({
       setCreateOpen(false);
       message.success(L("r3.projects.created"));
     } catch (error) {
-      setFormError((error as Error).message);
+      setFormError(userFacingErrorMessage(error, L));
     } finally {
       setSaving(false);
     }
@@ -140,7 +140,7 @@ export function ProjectManagementPage({
       setEditOpen(false);
       message.success(values.newTargets.length ? L("r3.projects.scopeExpanded") : L("r3.projects.renamed"));
     } catch (error) {
-      setFormError((error as Error).message);
+      setFormError(userFacingErrorMessage(error, L));
     } finally {
       setSaving(false);
     }
@@ -156,7 +156,7 @@ export function ProjectManagementPage({
       setPolicyOpen(false);
       message.success(L("r3.projects.policySaved"));
     } catch (error) {
-      setFormError((error as Error).message);
+      setFormError(userFacingErrorMessage(error, L));
     } finally {
       setSaving(false);
     }

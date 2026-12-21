@@ -300,6 +300,7 @@ class ProjectAsset(ProductModel):
     run_ids: tuple[str, ...] = Field(default_factory=tuple)
     observation_ids: tuple[str, ...] = Field(default_factory=tuple)
     evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_ids: tuple[str, ...] = Field(default_factory=tuple)
     capabilities: tuple[str, ...] = Field(default_factory=tuple)
 
 
@@ -316,6 +317,7 @@ class ProjectCoverageRecord(ProductModel):
     run_ids: tuple[str, ...] = Field(default_factory=tuple)
     observation_ids: tuple[str, ...] = Field(default_factory=tuple)
     evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_ids: tuple[str, ...] = Field(default_factory=tuple)
     last_observed_at: datetime
 
 
@@ -326,6 +328,7 @@ class ProjectFinding(ProductModel):
     title: str = ""
     summary: str = ""
     evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_ids: tuple[str, ...] = Field(default_factory=tuple)
     verdict_ids: tuple[str, ...] = Field(default_factory=tuple)
     provenance_ids: tuple[str, ...] = Field(default_factory=tuple)
     aliases: tuple[str, ...] = Field(default_factory=tuple)

@@ -12,7 +12,7 @@ import {
   Typography,
 } from "antd";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api";
 import { EvidenceDrawer } from "../../components/evidence-drawer";
@@ -28,7 +28,7 @@ import {
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
-import { rememberSelectedRun } from "../../product/handoff";
+import { consumeSelectedRun, rememberSelectedRun } from "../../product/handoff";
 import { formatCount } from "../../product/number-format";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
@@ -73,11 +73,13 @@ export function ReportsPage({
   const { message } = AntApp.useApp();
   const projectsQuery = useProductProjects();
   const projects = projectsQuery.projects;
-  const [viewMode, setViewMode] = useState<ReportViewMode>("dossier");
-  const [selectedRunId, setSelectedRunId] = useState("");
+  const [handedRunId] = useState(() => consumeSelectedRun());
+  const [viewMode, setViewMode] = useState<ReportViewMode>(handedRunId ? "runs" : "dossier");
+  const [selectedRunId, setSelectedRunId] = useState(handedRunId);
   const [evidenceId, setEvidenceId] = useState("");
   const [exportBusy, setExportBusy] = useState("");
   const [actionError, setActionError] = useState("");
+  const previousProjectId = useRef(currentProjectId);
 
   const dossierQuery = useQuery({
     queryKey: productQueryKeys.dossier(currentProjectId || "none"),
@@ -89,11 +91,17 @@ export function ReportsPage({
   const runs = useMemo(() => dossier?.runs || [], [dossier?.runs]);
 
   useEffect(() => {
+    if (!previousProjectId.current || previousProjectId.current === currentProjectId) {
+      previousProjectId.current = currentProjectId;
+      return;
+    }
+    previousProjectId.current = currentProjectId;
     setSelectedRunId("");
     setEvidenceId("");
   }, [currentProjectId]);
 
   useEffect(() => {
+    if (dossierQuery.isLoading) return;
     if (!runs.length) {
       if (selectedRunId) setSelectedRunId("");
       return;
@@ -101,7 +109,7 @@ export function ReportsPage({
     if (!selectedRunId || !runs.some((run) => run.run_id === selectedRunId)) {
       setSelectedRunId(runs[0].run_id);
     }
-  }, [runs, selectedRunId]);
+  }, [dossierQuery.isLoading, runs, selectedRunId]);
 
   const reportQuery = useQuery({
     queryKey: productQueryKeys.reportDetail(currentProjectId, selectedRunId || "none"),

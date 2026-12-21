@@ -56,6 +56,22 @@ def _coverage_key(surface: str, subject: str) -> str:
     return stable_id("cov", [surface, subject.strip().casefold()])
 
 
+def _artifact_ids_for_evidence(
+    evidence_by_id: dict[str, Any],
+    evidence_ids: tuple[str, ...],
+) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            {
+                str(evidence_by_id[evidence_id].artifact_id)
+                for evidence_id in evidence_ids
+                if evidence_id in evidence_by_id
+                and str(evidence_by_id[evidence_id].artifact_id or "")
+            }
+        )
+    )
+
+
 def build_project_capability_results(
     project_id: str,
     *,
@@ -89,6 +105,7 @@ def _merge_asset(
     observation_id: str,
     capability_id: str,
     evidence_ids: tuple[str, ...],
+    artifact_ids: tuple[str, ...],
     observed_at: datetime,
 ) -> ProjectAsset:
     if current is None:
@@ -103,6 +120,7 @@ def _merge_asset(
             run_ids=(run_id,),
             observation_ids=(observation_id,),
             evidence_ids=evidence_ids,
+            artifact_ids=artifact_ids,
             capabilities=(capability_id,) if capability_id else (),
         )
     attributes = {**current.attributes, **asset.attributes}
@@ -127,6 +145,9 @@ def _merge_asset(
             "evidence_ids": tuple(
                 sorted({*current.evidence_ids, *evidence_ids})
             ),
+            "artifact_ids": tuple(
+                sorted({*current.artifact_ids, *artifact_ids})
+            ),
             "capabilities": tuple(
                 sorted(
                     {
@@ -147,6 +168,7 @@ def _merge_coverage(
     run_id: str,
     observation_id: str,
     evidence_ids: tuple[str, ...],
+    artifact_ids: tuple[str, ...],
     observed_at: datetime,
 ) -> ProjectCoverageRecord:
     if current is None:
@@ -161,6 +183,7 @@ def _merge_coverage(
             run_ids=(run_id,),
             observation_ids=(observation_id,),
             evidence_ids=evidence_ids,
+            artifact_ids=artifact_ids,
             last_observed_at=observed_at,
         )
     take_latest = observed_at >= current.last_observed_at
@@ -180,6 +203,9 @@ def _merge_coverage(
             ),
             "evidence_ids": tuple(
                 sorted({*current.evidence_ids, *evidence_ids})
+            ),
+            "artifact_ids": tuple(
+                sorted({*current.artifact_ids, *artifact_ids})
             ),
             "last_observed_at": max(current.last_observed_at, observed_at),
         }
@@ -225,8 +251,16 @@ def build_project_read_model(
             task=task,
             events=events,
         )
+        evidence_by_id = {
+            item.evidence_id: item
+            for item in (getattr(view, "evidence", ()) or ())
+        }
         observation_count += len(results)
         for result in results:
+            artifact_ids = _artifact_ids_for_evidence(
+                evidence_by_id,
+                result.evidence_ids,
+            )
             if result.unclassified:
                 unclassified_count += 1
             for asset in result.assets:
@@ -239,6 +273,7 @@ def build_project_read_model(
                     observation_id=result.observation_id,
                     capability_id=result.capability_id,
                     evidence_ids=result.evidence_ids,
+                    artifact_ids=artifact_ids,
                     observed_at=result.observed_at,
                 )
             for coverage in result.coverage:
@@ -250,6 +285,7 @@ def build_project_read_model(
                     run_id=run_id,
                     observation_id=result.observation_id,
                     evidence_ids=result.evidence_ids,
+                    artifact_ids=artifact_ids,
                     observed_at=result.observed_at,
                 )
         accepted_verdict_ids = {
@@ -268,6 +304,10 @@ def build_project_read_model(
                     title=finding.title,
                     summary=finding.summary,
                     evidence_ids=finding.evidence_ids,
+                    artifact_ids=_artifact_ids_for_evidence(
+                        evidence_by_id,
+                        finding.evidence_ids,
+                    ),
                     verdict_ids=finding.verdict_ids,
                     provenance_ids=finding.provenance_ids,
                     aliases=finding.aliases,

@@ -156,7 +156,7 @@ export function ProjectOverviewPanel({
       message.success(L("r4.focus.saved"));
       setFocusOpen(false);
     } catch (caught) {
-      setActionError((caught as Error).message || L("r4.focus.saveFailed"));
+      setActionError(userFacingErrorMessage(caught, L));
     } finally {
       setSavingFocus(false);
     }
@@ -193,7 +193,7 @@ export function ProjectOverviewPanel({
       await invalidateProject();
       onOpenWorkspace?.("project_tasks");
     } catch (caught) {
-      const text = (caught as Error).message || L("r4.workItem.launchFailed");
+      const text = userFacingErrorMessage(caught, L);
       setActionError(text);
       message.error(text);
     } finally {
@@ -209,7 +209,7 @@ export function ProjectOverviewPanel({
       message.success(L("r4.workItem.archived"));
       await invalidateProject();
     } catch (caught) {
-      setActionError((caught as Error).message || L("r4.workItem.saveFailed"));
+      setActionError(userFacingErrorMessage(caught, L));
     } finally {
       setBusyWorkItemId("");
     }

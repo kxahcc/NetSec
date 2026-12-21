@@ -131,13 +131,33 @@ def test_assets_analytics_and_reports_use_runtime_v3_projections() -> None:
     assert "productApi.getProjectReadModel(" in assets
     assert "productApi.getProjectRelations(" in assets
     assert "api.runtimeV3Runs(" not in assets
+    assert "r4.assets.filterCapability" in assets
+    assert "r4.assets.filterEvidence" in assets
+    assert "r4.assets.filterCoverageState" in assets
+    assert "coveragePaging.pagination" in assets
+    assert "findingsPaging.pagination" in assets
+    assert "coverage.slice(0, 100)" not in assets
+    assert "findings.slice(0, 100)" not in assets
+    assert "selectedAsset.artifact_ids" in assets
+    assert "rememberSelectedRun(record.run_id)" in assets
+    assert 'onOpenWorkspace?.("reports")' in assets
+    assert "userFacingErrorMessage(overviewQuery.error || readModelQuery.error, L)" in assets
     analytics = _read("features/analytics/RuntimeV3AnalyticsPage.tsx")
     assert "api.runtimeV3Runs(" in analytics
+    assert "api.runtimeV3Runs(100, projectId)" in analytics
+    assert "runsListTruncated" in analytics
+    assert "userFacingErrorMessage(runsQuery.error, L)" in analytics
+    assert "rememberSelectedRun(selectedSummary.run_id)" in analytics
+    assert 'onOpenWorkspace?.("reports")' in analytics
     reports = _read("features/reports/ReportsPage.tsx")
     assert "productApi.getProjectDossier(" in reports
     assert "productApi.getRunReportDetail(" in reports
     assert "ReportBlockReader" in reports
     assert "api.runtimeV3Runs(" not in reports
+    assert "consumeSelectedRun()" in reports
+    assert "handedRunId" in reports
+    product_types = _read("types/product-v3.ts")
+    assert product_types.count("artifact_ids: string[];") >= 3
     report_blocks = _read("components/report-block-reader.tsx")
     assert "ProofChainViewer" in report_blocks
     assert "DeliveryOutcomeCard" in report_blocks

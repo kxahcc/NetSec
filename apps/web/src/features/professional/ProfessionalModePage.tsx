@@ -8,6 +8,7 @@ import { AssessmentAdmissionBanner } from "../../components/assessment-admission
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import {
   clearProfessionalDraft,
   consumeSelectedWorkSession,
@@ -204,7 +205,7 @@ export function ProfessionalModePage({
         sessionId = created.session.work_session_id;
       }
     } catch (error) {
-      setFormError((error as Error).message);
+      setFormError(userFacingErrorMessage(error, L));
       message.error(L(editing ? "r3.professional.updateFailed" : "r3.professional.createFailed"));
       setSubmitting(false);
       return;
@@ -219,7 +220,7 @@ export function ProfessionalModePage({
       await startRun(sessionId, values.objective, values.title);
       message.success(L("r3.professional.launched"));
     } catch (error) {
-      setFormError((error as Error).message);
+      setFormError(userFacingErrorMessage(error, L));
       message.error(L("r3.professional.launchFailed"));
     } finally {
       setSubmitting(false);
@@ -238,7 +239,7 @@ export function ProfessionalModePage({
       );
       message.success(L("r3.professional.launched"));
     } catch (error) {
-      setFormError((error as Error).message);
+      setFormError(userFacingErrorMessage(error, L));
       message.error(L("r3.professional.launchFailed"));
     } finally {
       setSubmitting(false);
@@ -384,7 +385,9 @@ export function ProfessionalModePage({
               type="error"
               showIcon
               message={L("r3.state.failedTitle")}
-              description={(sessionQuery.error as Error)?.message || L("r3.tasks.runNotFound")}
+              description={sessionQuery.isError
+                ? userFacingErrorMessage(sessionQuery.error, L)
+                : L("r3.tasks.runNotFound")}
               action={<Button size="small" onClick={() => void sessionQuery.refetch()}>{L("r3.common.retry")}</Button>}
             />
           ) : (
@@ -396,7 +399,7 @@ export function ProfessionalModePage({
               runView={runView}
               submitting={submitting}
               error={formError}
-              runError={runViewQuery.isError ? (runViewQuery.error as Error).message : ""}
+              runError={runViewQuery.isError ? userFacingErrorMessage(runViewQuery.error, L) : ""}
               onRetryRun={() => void runViewQuery.refetch()}
               onSelectRun={setSelectedRunId}
               onLaunchAnother={() => void launchAnotherRun()}
