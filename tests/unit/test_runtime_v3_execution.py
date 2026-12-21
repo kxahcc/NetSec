@@ -1767,6 +1767,8 @@ def test_product_catalog_derives_options_from_registered_runtime_data(
         ("api.websocket.receive", "websockets"),
         ("api.grpc.health", "grpc"),
         ("ad.ldap.query", "ldap3"),
+        ("web.browser.inspect", "playwright"),
+        ("web.session.login", "playwright"),
     ):
         try:
             installed = importlib.util.find_spec(module_name) is not None

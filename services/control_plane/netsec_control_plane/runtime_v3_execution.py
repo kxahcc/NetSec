@@ -535,23 +535,35 @@ class RuntimeV3RunManager:
         """Resolve dependency availability for the installed catalog inventory."""
 
         environment = self.default_environment or load_execution_environment()
+        workspace = (self.workspace_directory / "_catalog").resolve()
+        process_runner = create_process_runner(environment, workspace=workspace)
+        browser_driver = create_browser_driver(environment)
         extra_packs = (
             tuple(self._extra_pack_factory(None))
             if self._extra_pack_factory is not None
             else ()
         )
         registry = build_domain_pack_registry(
-            workspace=(self.workspace_directory / "_catalog").resolve(),
+            workspace=workspace,
+            process_runner=process_runner,
+            process_provider=process_provider_kind(environment),
+            browser_driver=browser_driver,
             extra_packs=extra_packs,
         )
-        task = TaskSpec(
-            task_id="catalog-capability-preflight",
-            objective="Resolve installed runtime capability availability.",
-            task_type="general",
-            metadata={"project_id": "catalog"},
-            capability_packs=tuple(registry.installed_pack_ids),
-        )
-        return registry.preflight(task, environment)
+        try:
+            task = TaskSpec(
+                task_id="catalog-capability-preflight",
+                objective="Resolve installed runtime capability availability.",
+                task_type="general",
+                metadata={"project_id": "catalog"},
+                capability_packs=tuple(registry.installed_pack_ids),
+            )
+            preflight = registry.preflight(task, environment)
+        finally:
+            registry.cleanup_runtime()
+            if browser_driver is not None:
+                browser_driver.close_all()
+        return preflight
 
     def catalog(self) -> RuntimeV3CatalogResponse:
         environment = self.default_environment or load_execution_environment()
