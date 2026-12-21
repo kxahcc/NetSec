@@ -178,6 +178,40 @@ def _suite_does_not_use_a_model_provider(request, monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _stable_host_capacity_for_unit_tests(monkeypatch) -> None:
+    """Keep admission tests independent of transient workstation memory pressure.
+
+    Production admission still probes the live VM/container. Tests that exercise
+    capacity blocking pass their own ``HostResourceSnapshot`` directly, while the
+    remaining API tests need a stable non-full host so they can verify product
+    behavior instead of the developer machine's current memory pressure.
+    """
+
+    from netsec_control_plane import runtime_v3_admission, runtime_v3_host_resources
+
+    snapshot = runtime_v3_host_resources.HostResourceSnapshot(
+        cpu_cores=16.0,
+        load_average_1m=0.0,
+        memory_total_mb=65_536,
+        memory_available_mb=49_152,
+        disk_total_mb=1_024_000,
+        disk_free_mb=512_000,
+        source="test_stable_capacity",
+        available=True,
+    )
+    monkeypatch.setattr(
+        runtime_v3_host_resources,
+        "probe_host_resources",
+        lambda _workspace: snapshot,
+    )
+    monkeypatch.setattr(
+        runtime_v3_admission,
+        "probe_host_resources",
+        lambda _workspace: snapshot,
+    )
+
+
+@pytest.fixture(autouse=True)
 def _close_leaked_test_clients() -> None:
     faulthandler.dump_traceback_later(110, exit=False, file=sys.stderr)
     yield
