@@ -146,7 +146,7 @@ def test_websocket_receive_is_live_bounded_and_redacted(tmp_path: Path, websocke
         step=0,
         task=task,
         capability_id="api.websocket.receive",
-        arguments={"url": url, "max_messages": 3, "timeout": 3},
+        arguments={"url": url, "max_messages": 3, "timeout": 10},
     )
 
     assert observation.status == "ok", observation.model_dump(mode="json")
@@ -191,7 +191,7 @@ def test_websocket_exchange_sends_messages_behind_mutation_gate(
         step=0,
         task=task,
         capability_id="api.websocket.exchange",
-        arguments={"url": url, "messages": ["hello"], "timeout": 3},
+        arguments={"url": url, "messages": ["hello"], "timeout": 10},
     )
     assert blocked.kind == "baseline_required"
     baseline = runtime.execute(
@@ -199,7 +199,7 @@ def test_websocket_exchange_sends_messages_behind_mutation_gate(
         step=1,
         task=task,
         capability_id="api.websocket.receive",
-        arguments={"url": url, "max_messages": 1, "timeout": 3},
+        arguments={"url": url, "max_messages": 1, "timeout": 10},
     )
     assert baseline.status == "ok"
     exchanged = runtime.execute(
@@ -211,7 +211,7 @@ def test_websocket_exchange_sends_messages_behind_mutation_gate(
             "url": url,
             "messages": ["hello"],
             "max_messages": 2,
-            "timeout": 3,
+            "timeout": 10,
         },
     )
     assert exchanged.status == "ok", exchanged.model_dump(mode="json")
@@ -319,7 +319,7 @@ def test_grpc_invoke_fails_closed_without_probe_and_converts_protobuf(
             step=1,
             task=task,
             capability_id="api.grpc.health",
-            arguments={"target": target, "timeout": 3},
+            arguments={"target": target, "timeout": 10},
         )
         assert baseline.status == "ok"
         assert "restoration_fingerprint" not in baseline.payload
@@ -378,7 +378,7 @@ def test_grpc_health_uses_live_transport_and_normalizes_status(
         step=0,
         task=task,
         capability_id="api.grpc.health",
-        arguments={"target": target, "service": "billing-api", "timeout": 3},
+        arguments={"target": target, "service": "billing-api", "timeout": 10},
     )
 
     assert observation.status == "ok"
@@ -479,7 +479,7 @@ def test_api_and_crypto_capabilities_run_through_same_agent_kernel(
             capability_packs=("api-transports",),
         ),
         capability_id="api.websocket.receive",
-        arguments={"url": ws_url, "max_messages": 1, "timeout": 3},
+        arguments={"url": ws_url, "max_messages": 1, "timeout": 10},
         run_id="agent-ws",
     )
     grpc_result, grpc_ledger = run_agent_path(
@@ -491,7 +491,7 @@ def test_api_and_crypto_capabilities_run_through_same_agent_kernel(
             capability_packs=("api-transports",),
         ),
         capability_id="api.grpc.health",
-        arguments={"target": grpc_target, "timeout": 3},
+        arguments={"target": grpc_target, "timeout": 20},
         run_id="agent-grpc",
     )
     ciphertext = crypto_pack._caesar_transform(

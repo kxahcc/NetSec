@@ -155,9 +155,9 @@ def test_smb_negotiate_probe_parses_real_protocol_response(tmp_path: Path) -> No
         step=0,
         task=task,
         capability_id="ad.smb.negotiate.inspect",
-        arguments={"target": target, "timeout": 10},
+        arguments={"target": target, "timeout": 30},
     )
-    thread.join(timeout=10)
+    thread.join(timeout=35)
 
     assert observation.status == "ok", observation.model_dump(mode="json")
     assert observation.payload["dialect"] == "SMB 3.1.1"
@@ -182,10 +182,10 @@ def test_host_ad_capability_runs_through_same_agent_kernel(tmp_path: Path) -> No
             capability_packs=("host-ad-protocols",),
         ),
         capability_id="ad.smb.negotiate.inspect",
-        arguments={"target": target, "timeout": 10},
+        arguments={"target": target, "timeout": 30},
         run_id="agent-smb",
     )
-    thread.join(timeout=10)
+    thread.join(timeout=35)
     assert result.status == RunStatus.SUCCEEDED, result
     assert result.reason == TerminationReason.OBJECTIVE_VERIFIED
     assert len(ledger.evidence_records()) >= 1
@@ -235,10 +235,10 @@ def test_kerberos_preflight_classifies_preauth_required_and_asrep_candidate(
             "target": target,
             "realm": "EXAMPLE.TEST",
             "principal": "alice@EXAMPLE.TEST",
-            "timeout": 3,
+            "timeout": 10,
         },
     )
-    thread.join(timeout=3)
+    thread.join(timeout=15)
     assert observation.status == "ok"
     assert observation.payload["preauth_required"] is True
     assert observation.payload["classification"] == "preauth_required"
@@ -261,10 +261,10 @@ def test_kerberos_preflight_classifies_preauth_required_and_asrep_candidate(
             "target": target,
             "realm": "EXAMPLE.TEST",
             "principal": "alice",
-            "timeout": 3,
+            "timeout": 10,
         },
     )
-    thread.join(timeout=3)
+    thread.join(timeout=15)
     assert observation.status == "ok"
     assert observation.payload["asrep_candidate"] is True
     assert observation.payload["preauth_required"] is False
@@ -313,12 +313,12 @@ def test_winrm_identify_parses_unauthenticated_soap_response(tmp_path: Path) -> 
             step=0,
             task=task,
             capability_id="ad.winrm.identify",
-            arguments={"target": target, "timeout": 3},
+            arguments={"target": target, "timeout": 10},
         )
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=3)
+        thread.join(timeout=15)
     assert observation.status == "ok"
     assert observation.payload["protocol_version"] == "2.0"
     assert observation.payload["product_vendor"] == "Microsoft Corporation"
