@@ -15,7 +15,6 @@ import {
   Tag,
 } from "antd";
 import {
-  ApartmentOutlined,
   CheckCircleOutlined,
   CloudServerOutlined,
   FolderOpenOutlined,
@@ -476,9 +475,3 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
     </div>
   );
 }
-
-export const runtimeKnowledgeBackendTabIcons = {
-  search_index: <CloudServerOutlined />,
-  knowledge_graph: <ApartmentOutlined />,
-  object_storage: <FolderOpenOutlined />,
-};

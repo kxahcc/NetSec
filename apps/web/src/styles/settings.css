@@ -350,6 +350,14 @@
   margin-bottom: 0.85rem;
 }
 
+.settings-rag-tabs .ant-tabs-tab {
+  padding: 8px 6px;
+}
+
+.settings-rag-tabs .ant-tabs-nav {
+  margin-bottom: 0.85rem;
+}
+
 .mcp-review-card {
   max-width: 100%;
 }

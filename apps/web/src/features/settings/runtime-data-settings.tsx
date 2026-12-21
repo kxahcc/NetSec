@@ -34,11 +34,9 @@ import { configSourceLabel, storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
 import {
   RuntimeKnowledgeBackendsSettings,
-  runtimeKnowledgeBackendTabIcons,
 } from "./runtime-knowledge-backends-settings";
 import {
   RuntimeVectorRerankerSettings,
-  runtimeVectorRerankerIcon,
 } from "./runtime-vector-reranker-settings";
 
 type DatabaseFormValues = RuntimeDatabaseConfig & {
@@ -585,31 +583,32 @@ export function RuntimeDataSettings({
         />
       ) : null}
       <Tabs
+        className="settings-rag-tabs"
         destroyOnHidden
         size="small"
-        tabBarGutter={12}
+        tabBarGutter={6}
         items={[
-          { key: "database", label: <span><DatabaseOutlined /> {L("generated.database")}</span>, children: databaseTab },
-          { key: "retrieval", label: <span><SearchOutlined /> {L("settings.knowledgeRetrieval.tab")}</span>, children: retrievalTab },
-          { key: "embedding", label: <span><SearchOutlined /> {L("generated.embeddingRag")}</span>, children: embeddingTab },
+          { key: "database", label: L("generated.database"), children: databaseTab },
+          { key: "retrieval", label: L("settings.knowledgeRetrieval.tab"), children: retrievalTab },
+          { key: "embedding", label: L("generated.embeddingRag"), children: embeddingTab },
           {
             key: "vector_reranker",
-            label: <span>{runtimeVectorRerankerIcon} {L("settings.knowledgeBackends.vectorReranker")}</span>,
+            label: L("settings.knowledgeBackends.vectorReranker"),
             children: <RuntimeVectorRerankerSettings L={L} />,
           },
           {
             key: "search_index",
-            label: <span>{runtimeKnowledgeBackendTabIcons.search_index} {L("settings.knowledgeBackends.search")}</span>,
+            label: L("settings.knowledgeBackends.search"),
             children: <RuntimeKnowledgeBackendsSettings section="search_index" L={L} />,
           },
           {
             key: "knowledge_graph",
-            label: <span>{runtimeKnowledgeBackendTabIcons.knowledge_graph} {L("settings.knowledgeBackends.graph")}</span>,
+            label: L("settings.knowledgeBackends.graph"),
             children: <RuntimeKnowledgeBackendsSettings section="knowledge_graph" L={L} />,
           },
           {
             key: "object_storage",
-            label: <span>{runtimeKnowledgeBackendTabIcons.object_storage} {L("settings.knowledgeBackends.storage")}</span>,
+            label: L("settings.knowledgeBackends.storage"),
             children: <RuntimeKnowledgeBackendsSettings section="object_storage" L={L} />,
           },
         ]}

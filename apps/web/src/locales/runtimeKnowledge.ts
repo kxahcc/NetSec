@@ -345,10 +345,10 @@ export const RUNTIME_KNOWLEDGE_ZH: Record<string, string> = {
 };
 
 export const RUNTIME_KNOWLEDGE_EN: Record<string, string> = {
-  "settings.knowledgeBackends.search": "Full-text search",
+  "settings.knowledgeBackends.search": "Full-text",
   "settings.knowledgeBackends.graph": "Knowledge graph",
   "settings.knowledgeBackends.storage": "Object storage",
-  "settings.knowledgeBackends.vectorReranker": "Vector index and reranking",
+  "settings.knowledgeBackends.vectorReranker": "Vector & rerank",
   "settings.knowledgeBackends.vectorTitle": "pgvector retrieval index",
   "settings.knowledgeBackends.vectorDescription": "Used only in Hybrid retrieval mode; the default BM25 mode does not call an embedding model.",
   "settings.knowledgeBackends.algorithm": "Index algorithm",
@@ -671,7 +671,7 @@ export const RUNTIME_KNOWLEDGE_EN: Record<string, string> = {
   "knowledge.note.sql_fallback_candidates_bounded": "The local SQL candidate set is large; retrieval was bounded to {detail} candidates",
   "knowledge.note.rag_query_rewrite_failed": "Query rewrite failed; keeping the original query ({detail})",
   "knowledge.note.unknown": "Retrieval diagnostic ({code})",
-  "settings.knowledgeRetrieval.tab": "Retrieval policy",
+  "settings.knowledgeRetrieval.tab": "Retrieval",
   "settings.knowledgeRetrieval.title": "Knowledge retrieval policy",
   "settings.knowledgeRetrieval.description": "The default is local SQL BM25 with no embedding or reranker cost. Hybrid explicitly enables configured semantic, external-index and reranker lanes.",
   "settings.knowledgeRetrieval.strategy": "Default strategy",

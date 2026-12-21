@@ -14,7 +14,7 @@ import {
   Switch,
   Tag,
 } from "antd";
-import { CheckCircleOutlined, DeploymentUnitOutlined, ReloadOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, ReloadOutlined } from "@ant-design/icons";
 
 import { api } from "../../api";
 import type { Localizer } from "../../i18n";
@@ -344,5 +344,3 @@ function runtimeBackendLabel(value: string, L: Localizer): string {
   const known = new Set(["disabled", "tei", "http_cross_encoder", "exact", "hnsw", "ivfflat", "pgvector_exact", "pgvector_ann", "python_json_cosine", "unavailable"]);
   return known.has(value) ? L(`knowledge.value.${value}`) : value;
 }
-
-export const runtimeVectorRerankerIcon = <DeploymentUnitOutlined />;
