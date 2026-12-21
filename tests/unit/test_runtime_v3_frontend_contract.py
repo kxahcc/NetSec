@@ -684,6 +684,7 @@ def test_v4_5_runtime_policy_settings_use_real_readback_and_model_budgets() -> N
     assert "api.markAllRuntimeNotificationsRead(" in policy
     assert "formatTimestamp(" in policy and "formatCount(" in policy
     assert "formatTimestamp(" in notifications
+    assert "actorLabel(" in notifications
     assert '"/runtime-v3/runtime-policy"' in api
     assert "/runtime-v3/notifications" in api
     assert "globalToolCallBudget" in controller

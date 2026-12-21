@@ -48,6 +48,12 @@ function severityColor(severity: string): string {
   return "blue";
 }
 
+function actorLabel(L: L10n, actor: string): string {
+  const key = `settings.contract.actor.${actor}`;
+  const translated = L(key);
+  return translated === key ? actor : translated;
+}
+
 export function RuntimePolicyNotifications({
   L,
   inbox,
@@ -185,7 +191,7 @@ export function RuntimePolicyAudit({
             <div className="runtime-policy-audit-row" key={entry.audit_id}>
               <Tag>{L("r4.policy.audit.revision", { revision: entry.revision })}</Tag>
               <div>
-                <strong>{entry.actor_id}</strong>
+                <strong>{actorLabel(L, entry.actor_id)}</strong>
                 <small>{formatTimestamp(entry.created_at)}</small>
                 <p>{L("r4.policy.audit.reason", { reason: entry.reason })}</p>
               </div>
