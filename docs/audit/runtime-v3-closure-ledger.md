@@ -25,7 +25,8 @@ Readiness 审计已补齐。V4.1 已实现并收口为 **VERIFIED**：评估计�
 立即启动、过期提议和单 Run 取消隔离。干净提交 `bfad2b00e59871e7ff5ffd4e8bbbbf36493d366d`
 的完整 release gate 通过：unit `1150 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、
 frontend typecheck/build 通过。V4.2 随后已实现并按本台账下节收口为 **VERIFIED**；
-V4.3 已按 V4.3 审计收口为 **VERIFIED**；V4.4–V4.7 尚未开始实现，保持 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
+V4.3 已按 V4.3 审计收口为 **VERIFIED**；V4.4 已按 V4.4 审计收口为 **VERIFIED**；
+V4.5–V4.7 仍保持 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
 不拿离线回放冒充 live 成功。
 
 ## 阶段路线归属
@@ -40,8 +41,8 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 - R3.5 的仓库分层、V2 运行时退场和依赖边界继续有效；原审计登记的旧 settings action 映射、
   前端 V2 语料与旧设置字段已在 `b6257ab4c`、`1649674a4` 清零，机械检查与完整门禁通过；
 - 该次对账是 V4.1 开工前的基线快照；其中 V4.1 的缺口已按
-  `docs/audit/v4.1-implementation-audit-2026-12-15.md` 收口为 VERIFIED，其余 V4.2–V4.7
-  仍为 PARTIAL。
+  `docs/audit/v4.1-implementation-audit-2026-12-15.md` 收口为 VERIFIED；后续 V4.2、V4.3、
+  V4.4 已另行收口，V4.5–V4.7 仍为 PARTIAL。
 
 ## 阶段状态
 
@@ -60,8 +61,9 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | V4.1 | Assets & Assessment Surface：评估计划/模板/提议、项目总览、资源型准入、攻击面资产/覆盖/关系与多项目多会话基础 | `docs/design/v4.1-assessment-plan-and-surface-foundation-design.md` | **VERIFIED（clean gate `bfad2b00e` + Kali 真实 API/浏览器矩阵）** |
 | V4.2 | Run Analytics & Process：项目累计 Harness/cache/异常卡、逐 Run 详情、有界触发规则/公平队列/审计/目标锁与标准 Run 启动 | `docs/design/v4.2-run-analytics-and-process-design.md` | **VERIFIED（clean gate `383894eb5` + Kali 真实 API/浏览器矩阵）** |
 | V4.3 | Reports & Evidence：Dossier/Run 双视图、canonical ReportBlock、ProofChain、Evidence/Artifact、Evaluator 与同源导出 | `docs/design/v4.3-reports-and-evidence-design.md` | **VERIFIED（clean gate `274a19cb0` + Kali 真实 API/浏览器矩阵）** |
+| V4.4 | Unified Resource Catalog：MCP/Skills/Knowledge 全局目录、项目五类启用矩阵、资源健康与 Assessment/WorkItem 前提 | `docs/design/v4.4-unified-resource-catalog-design.md` | **VERIFIED（clean gate `a18a96e6b` + Kali 真实 API/浏览器矩阵）** |
 
-V4.1–V4.3 已完成并收口；V4.4–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次
+V4.1–V4.4 已完成并收口；V4.5–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次
 债务收口声明内，不会用已收口基础能力替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
 
 ## V4.2 Run Analytics & Trigger Queue 收口（2026-12-20）
@@ -100,6 +102,27 @@ V4.1–V4.3 已完成并收口；V4.4–V4.7 的领域深度与成果页面扩�
 - Kali `/home/kali/netsec` 同步至 `274a19cb024`，生产与隔离实例健康；浏览器覆盖 Dossier、
   Run summary、ProofChain、Evidence drawer、无外部 Evaluator 文案、JSON 导出、英文界面、
   390px 和 console error=0。本轮未调用外部模型，不冒充 R5 live acceptance。
+
+## V4.4 Unified Resource Catalog 收口（2026-12-21）
+
+状态：**VERIFIED**。审计见 `docs/audit/v4.4-implementation-audit-2026-12-21.md`。
+
+- 实现链：`09148cf98` → `e49b8b416` → `a18a96e6b`（clean code/test HEAD）。
+- 已完成：统一 MCP/Skills/Knowledge 全局目录与脱敏只读 API、项目五类资源只读启用矩阵、
+  配置/投影哈希、受控 MCP Probe、真实错误/空/筛选/禁用/待审批/凭据缺失状态、AssessmentTemplate
+  与 WorkItem 资源前提、中英文与 390px 响应式页面；不修改 Kernel/Harness/Judge 主循环。
+- 干净提交 `a18a96e6b0cc0f851e490afc932783b41331ec74` 的完整 release gate 通过：
+  unit `1188 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、golden/fault `19/19`、
+  前端 typecheck/build 与全部合同检查通过，`passed=true`、`dirty=false`、`failures=[]`。
+- Kali `/home/kali/netsec` 的运行时代码同步至 `a18a96e6b0c`（后续审计文档提交不改变运行时代码），生产 `127.0.0.1:8000` 与隔离
+  `127.0.0.1:18001` 健康；生产 `/runtime-v3/projects` 仍为 `[]`，`/resources` → `/app/resources`
+  307/200，目录 API 返回 3 MCP / 136 Skills / 5 Knowledge、141 健康 / 3 需处理；隔离矩阵 API
+  返回 `read_only=true` 与五类矩阵。
+- 真实浏览器（Playwright/Edge，单会话）覆盖中文/英文、搜索、类型与健康筛选、分页、
+  筛选空态、真实空 store 状态、pending/disabled/blocked/credentials_missing 混合夹具、
+  MCP Probe（`cve`/`github-security` 各返回 200，探测后未自动批准）、项目只读矩阵、
+  策略抽屉入口与 390px 无横向溢出；最终干净页面 console error=0。Probe 期间备份并恢复
+  运行目录 MCP 缓存，验收没有留下生产配置修改。本轮未调用外部模型，不冒充 R5 live acceptance。
 
 ## V4.0 设计确认与 V4.1 开工前置
 
