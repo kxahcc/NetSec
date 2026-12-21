@@ -24,6 +24,11 @@ from agent.tools.capability_pack_support import (
     safe_url as _safe_url,
 )
 from agent.tools.capability_packs import CapabilityPack
+from agent.tools.supply_chain_graph_pack import (
+    inspect_build_provenance,
+    project_supply_chain_entities,
+    project_supply_chain_relations,
+)
 from agent.kernel.execution_limits import raise_if_deadline_expired
 
 
@@ -830,6 +835,14 @@ def build_dependency_lock_pack(workspace: Path) -> CapabilityPack:
             "maximum": 5000,
         },
     }
+    graph_schema = {
+        **shared_schema,
+        "kind": {
+            "type": "string",
+            "required": False,
+            "enum": ["auto", "lock", "sbom"],
+        },
+    }
     return CapabilityPack(
         CapabilityPackDefinition(
             pack_id="supply-chain",
@@ -856,6 +869,27 @@ def build_dependency_lock_pack(workspace: Path) -> CapabilityPack:
                     "Project CycloneDX or SPDX JSON components and dependency relationships without inventing vulnerability verdicts.",
                     input_schema=shared_schema,
                 ),
+                descriptor(
+                    "supply_chain.entity.project",
+                    ("supply-chain", "graph", "entity", "sbom", "dependency"),
+                    "Project parsed lockfile or SBOM components into canonical package and document entities with bounded metadata.",
+                    input_schema=graph_schema,
+                ),
+                descriptor(
+                    "supply_chain.relation.dependsOn",
+                    ("supply-chain", "graph", "relation", "sbom", "dependency"),
+                    "Project explicit lockfile containment and SBOM dependency relationships without inventing transitive edges.",
+                    input_schema=graph_schema,
+                ),
+                descriptor(
+                    "supply_chain.build.provenance",
+                    ("supply-chain", "build", "provenance", "slsa", "artifact"),
+                    "Parse bounded in-toto SLSA provenance JSON into artifact, builder and material relations.",
+                    input_schema={
+                        "path": {"type": "string", "required": False},
+                        "data": {"type": "string", "required": False},
+                    },
+                ),
             ),
         ),
         {},
@@ -865,6 +899,21 @@ def build_dependency_lock_pack(workspace: Path) -> CapabilityPack:
             },
             "supply_chain.sbom.inspect": {
                 CapabilityProviderKind.PYTHON_RUNTIME: sbom_handler,
+            },
+            "supply_chain.entity.project": {
+                CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: project_supply_chain_entities(
+                    arguments, workspace
+                ),
+            },
+            "supply_chain.relation.dependsOn": {
+                CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: project_supply_chain_relations(
+                    arguments, workspace
+                ),
+            },
+            "supply_chain.build.provenance": {
+                CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: inspect_build_provenance(
+                    arguments, workspace
+                ),
             },
         },
     )

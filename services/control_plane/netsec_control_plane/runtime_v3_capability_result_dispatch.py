@@ -28,13 +28,13 @@ from netsec_web_intel_service import (
 
 from .runtime_v3_capability_results_crypto import _normalize_crypto
 from .runtime_v3_capability_results_ctf import _normalize_ctf
+from .runtime_v3_capability_results_cloud_supply import _normalize_cloud_supply
 from .runtime_v3_capability_results_protocols import _normalize_protocol
 from .runtime_v3_capability_results_security import (
     _normalize_host_cloud,
     _normalize_technical,
 )
-
-
+from .runtime_v3_capability_results_source import _normalize_source
 _RECON_KINDS = frozenset(
     {
         "dns_records",
@@ -74,6 +74,17 @@ _HOST_CLOUD_KINDS = frozenset(
         "cloud_terraform",
     }
 )
+_CLOUD_SUPPLY_CHAIN_KINDS = frozenset(
+    {
+        "cloud_inventory",
+        "cloud_cli",
+        "cloud_exposure_graph",
+        "cloud_iam_relationships",
+        "supply_chain_entities",
+        "supply_chain_relations",
+        "supply_chain_build_provenance",
+    }
+)
 _HOST_PROTOCOL_KINDS = frozenset(
     {
         "ad_ldap_query",
@@ -95,6 +106,7 @@ _CRYPTO_KINDS = frozenset(
     }
 )
 _CTF_KINDS = frozenset({"flag_candidates", "evaluator", "evaluator_submission"})
+_SOURCE_KINDS = frozenset({"source_graph", "source_index", "source_search"})
 _TECHNICAL_PREFIXES = (
     "crypto_",
     "number_theory",
@@ -110,6 +122,7 @@ _TECHNICAL_PREFIXES = (
     "archive_listing",
     "supply_chain_",
     "vuln_",
+    "adversarial_",
 )
 _TECHNICAL_KINDS = frozenset(
     {
@@ -123,8 +136,6 @@ _TECHNICAL_KINDS = frozenset(
         "patch_diff",
     }
 )
-
-
 def dispatch_capability_result(
     kind: str,
     payload: Mapping[str, Any],
@@ -179,11 +190,21 @@ def dispatch_capability_result(
     elif kind in _OSINT_REGISTRY_KINDS:
         assets, coverage, signals = normalize_osint_registry_result(payload, observation)
         handled = True
+    elif kind in _CLOUD_SUPPLY_CHAIN_KINDS:
+        assets, coverage, signals, relations = _normalize_cloud_supply(
+            kind,
+            payload,
+            observation,
+        )
+        handled = True
     elif kind in _HOST_CLOUD_KINDS:
-        assets, coverage, signals = _normalize_host_cloud(kind, payload, observation)
+        assets, coverage, signals, relations = _normalize_host_cloud(kind, payload, observation)
         handled = True
     elif kind in _HOST_PROTOCOL_KINDS:
         assets, coverage, signals = _normalize_protocol(kind, payload, observation)
+        handled = True
+    elif kind in _SOURCE_KINDS:
+        assets, coverage, signals, relations = _normalize_source(kind, payload, observation)
         handled = True
     elif kind in _CTF_KINDS:
         assets, coverage, signals, delivery = _normalize_ctf(kind, payload, observation)
@@ -192,9 +213,7 @@ def dispatch_capability_result(
         assets, coverage, signals = _normalize_crypto(kind, payload, observation)
         handled = True
     elif kind.startswith(_TECHNICAL_PREFIXES) or kind in _TECHNICAL_KINDS:
-        assets, coverage, signals = _normalize_technical(kind, payload, observation)
+        assets, coverage, signals, relations = _normalize_technical(kind, payload, observation)
         handled = True
     return assets, coverage, signals, relations, delivery, handled
-
-
 __all__ = ["dispatch_capability_result"]

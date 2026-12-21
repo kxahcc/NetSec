@@ -134,6 +134,10 @@ def test_assets_analytics_and_reports_use_runtime_v3_projections() -> None:
     assert "r4.assets.filterCapability" in assets
     assert "r4.assets.filterEvidence" in assets
     assert "r4.assets.filterCoverageState" in assets
+    assert "r4.assets.filterPerspective" in assets
+    assert "activePerspective" in assets
+    assert "result_kinds" in assets
+    assert 'perspective_id === "attack_surface"' not in assets
     assert "coveragePaging.pagination" in assets
     assert "findingsPaging.pagination" in assets
     assert "coverage.slice(0, 100)" not in assets
@@ -159,6 +163,8 @@ def test_assets_analytics_and_reports_use_runtime_v3_projections() -> None:
     product_types = _read("types/product-v3.ts")
     assert product_types.count("artifact_ids: string[];") >= 3
     report_blocks = _read("components/report-block-reader.tsx")
+    result_panel = _read("components/product-result-panel.tsx")
+    assert "runtimeV3ObservationKindLabel" in result_panel
     assert "ProofChainViewer" in report_blocks
     assert "DeliveryOutcomeCard" in report_blocks
     for relative in (

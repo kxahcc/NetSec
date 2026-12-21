@@ -302,6 +302,7 @@ class ProjectAsset(ProductModel):
     evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
     artifact_ids: tuple[str, ...] = Field(default_factory=tuple)
     capabilities: tuple[str, ...] = Field(default_factory=tuple)
+    result_kinds: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class ProjectCoverageRecord(ProductModel):

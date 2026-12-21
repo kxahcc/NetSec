@@ -120,8 +120,10 @@ def test_overview_templates_and_admission_are_honest_project_projections(
     assert templates.status_code == 200, templates.text
     template_rows = {item["template_id"]: item for item in templates.json()}
     assert template_rows["attack_surface_baseline"]["availability"] == "ready"
-    assert template_rows["cloud_readonly_review"]["availability"] == "blocked"
-    assert template_rows["supply_chain_review"]["availability"] == "blocked"
+    assert template_rows["cloud_readonly_review"]["availability"] == "ready"
+    assert template_rows["supply_chain_review"]["availability"] == "ready"
+    assert template_rows["source_code_review"]["availability"] == "ready"
+    assert template_rows["host_ad_review"]["availability"] == "ready"
 
     catalog = client.get("/runtime-v3/projects/proj-v41-api/catalog").json()
     packs = {item["pack_id"]: item for item in catalog["capability_packs"]}
@@ -141,11 +143,12 @@ def test_overview_templates_and_admission_are_honest_project_projections(
     perspectives = {item["perspective_id"]: item for item in payload["perspectives"]}
     assert perspectives["attack_surface"]["status"] in {"available", "partial"}
     assert perspectives["attack_surface"]["default_selected"] is True
-    assert perspectives["cloud"]["status"] == "blocked"
-    assert perspectives["supply_chain"]["status"] == "blocked"
-    assert perspectives["host_ad"]["status"] == "blocked"
-    assert perspectives["source_code"]["status"] == "blocked"
-    assert payload["coverage_summary"]["expected_dimensions"] >= 6
+    assert perspectives["cloud"]["status"] == "available"
+    assert perspectives["cloud"]["missing_capabilities"] == []
+    assert perspectives["supply_chain"]["status"] == "available"
+    assert perspectives["host_ad"]["status"] == "available"
+    assert perspectives["source_code"]["status"] == "available"
+    assert payload["coverage_summary"]["expected_dimensions"] >= 10
     assert payload["coverage_summary"]["missing"] >= 1
     assert payload["active_run_count"] == 0
     assert any(

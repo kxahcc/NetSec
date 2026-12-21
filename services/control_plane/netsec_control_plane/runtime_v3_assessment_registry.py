@@ -80,6 +80,14 @@ _ATTACK_SURFACE_BLUEPRINT = CoverageBlueprintDefinition(
             evidence_standard_key="assessment.blueprint.standard.explicitServiceObservation",
         ),
         CoverageDimensionDefinition(
+            dimension_id="network_expansion",
+            label_key="assessment.blueprint.attackSurface.dimensions.networkExpansion",
+            coverage_surfaces=("network_expansion",),
+            result_kinds=("network_expansion",),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitNetworkExpansion",
+        ),
+        CoverageDimensionDefinition(
             dimension_id="tls_certificate",
             label_key="assessment.blueprint.attackSurface.dimensions.tlsCertificate",
             coverage_surfaces=("tls",),
@@ -90,7 +98,7 @@ _ATTACK_SURFACE_BLUEPRINT = CoverageBlueprintDefinition(
             dimension_id="http_endpoint",
             label_key="assessment.blueprint.attackSurface.dimensions.httpEndpoint",
             coverage_surfaces=("http",),
-            result_kinds=("http_response",),
+            result_kinds=("http_response", "osint_http_response"),
             evidence_standard_key="assessment.blueprint.standard.explicitHttpObservation",
         ),
         CoverageDimensionDefinition(
@@ -105,9 +113,205 @@ _ATTACK_SURFACE_BLUEPRINT = CoverageBlueprintDefinition(
             dimension_id="api_contract",
             label_key="assessment.blueprint.attackSurface.dimensions.apiContract",
             coverage_surfaces=("api_schema", "api_contract"),
-            result_kinds=("api_schema", "api_graphql_schema", "api_asyncapi", "api_grpc_proto", "api_openapi_diff"),
+            result_kinds=(
+                "api_schema",
+                "api_graphql_schema",
+                "api_asyncapi",
+                "api_grpc_proto",
+                "api_openapi_diff",
+                "api_websocket_transcript",
+                "api_grpc_health",
+                "api_grpc_response",
+            ),
             required=False,
             evidence_standard_key="assessment.blueprint.standard.explicitApiObservation",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="registry_intelligence",
+            label_key="assessment.blueprint.attackSurface.dimensions.registryIntel",
+            coverage_surfaces=("rdap", "asn_registry"),
+            result_kinds=("recon_rdap_record", "recon_asn_record"),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitRegistryObservation",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="osint_surface",
+            label_key="assessment.blueprint.attackSurface.dimensions.osint",
+            coverage_surfaces=("osint_entities", "osint_source", "osint_correlation", "osint_source_registry"),
+            result_kinds=("osint_entities", "osint_source_profile", "osint_correlation", "osint_source_registry"),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitOsintObservation",
+        ),
+    ),
+)
+
+_CLOUD_BLUEPRINT = CoverageBlueprintDefinition(
+    blueprint_id="cloud.v1",
+    perspective_id="cloud",
+    title_key="assessment.blueprint.cloud.title",
+    description_key="assessment.blueprint.cloud.description",
+    dimensions=(
+        CoverageDimensionDefinition(
+            dimension_id="cloud_inventory",
+            label_key="assessment.blueprint.cloud.dimensions.inventory",
+            coverage_surfaces=("cloud_inventory",),
+            result_kinds=("cloud_inventory",),
+            evidence_standard_key="assessment.blueprint.standard.explicitCloudInventory",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="iam_relationships",
+            label_key="assessment.blueprint.cloud.dimensions.iam",
+            coverage_surfaces=("cloud_iam_relationships", "cloud_iam"),
+            result_kinds=("cloud_iam_relationships", "iam_policy"),
+            evidence_standard_key="assessment.blueprint.standard.explicitIamRelationship",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="cloud_iac",
+            label_key="assessment.blueprint.cloud.dimensions.iac",
+            coverage_surfaces=("cloud_iac",),
+            result_kinds=("cloud_terraform",),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitCloudIac",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="cloud_exposure",
+            label_key="assessment.blueprint.cloud.dimensions.exposure",
+            coverage_surfaces=("cloud_exposure",),
+            result_kinds=("cloud_exposure_graph",),
+            evidence_standard_key="assessment.blueprint.standard.explicitCloudExposure",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="cloud_cli",
+            label_key="assessment.blueprint.cloud.dimensions.cli",
+            coverage_surfaces=("cloud_cli",),
+            result_kinds=("cloud_cli",),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitCloudCli",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="cloud_kubernetes",
+            label_key="assessment.blueprint.cloud.dimensions.kubernetes",
+            coverage_surfaces=("cloud_kubernetes",),
+            result_kinds=("k8s_manifests",),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitKubernetes",
+        ),
+    ),
+)
+
+_SUPPLY_CHAIN_BLUEPRINT = CoverageBlueprintDefinition(
+    blueprint_id="supply_chain.v1",
+    perspective_id="supply_chain",
+    title_key="assessment.blueprint.supplyChain.title",
+    description_key="assessment.blueprint.supplyChain.description",
+    dimensions=(
+        CoverageDimensionDefinition(
+            dimension_id="supply_chain_entities",
+            label_key="assessment.blueprint.supplyChain.dimensions.entities",
+            coverage_surfaces=("supply_chain_entities",),
+            result_kinds=("supply_chain_entities",),
+            evidence_standard_key="assessment.blueprint.standard.explicitSupplyChainEntity",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="supply_chain_relations",
+            label_key="assessment.blueprint.supplyChain.dimensions.relations",
+            coverage_surfaces=("supply_chain_relations",),
+            result_kinds=("supply_chain_relations",),
+            evidence_standard_key="assessment.blueprint.standard.explicitSupplyChainRelation",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="supply_chain_provenance",
+            label_key="assessment.blueprint.supplyChain.dimensions.provenance",
+            coverage_surfaces=("supply_chain_build_provenance",),
+            result_kinds=("supply_chain_build_provenance",),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitBuildProvenance",
+        ),
+    ),
+)
+
+_HOST_AD_BLUEPRINT = CoverageBlueprintDefinition(
+    blueprint_id="host_ad.v1",
+    perspective_id="host_ad",
+    title_key="assessment.blueprint.hostAd.title",
+    description_key="assessment.blueprint.hostAd.description",
+    dimensions=(
+        CoverageDimensionDefinition(
+            dimension_id="host_baseline",
+            label_key="assessment.blueprint.hostAd.dimensions.baseline",
+            coverage_surfaces=("host_baseline",),
+            result_kinds=("host_linux_baseline",),
+            evidence_standard_key="assessment.blueprint.standard.explicitHostBaseline",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="directory_identities",
+            label_key="assessment.blueprint.hostAd.dimensions.identities",
+            coverage_surfaces=("ad_identity", "ad_ldif"),
+            result_kinds=("ad_identities", "ad_ldif_directory"),
+            evidence_standard_key="assessment.blueprint.standard.explicitDirectoryIdentity",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="directory_protocols",
+            label_key="assessment.blueprint.hostAd.dimensions.protocols",
+            coverage_surfaces=("ad_ldap", "smb", "kerberos", "winrm"),
+            result_kinds=("ad_ldap_query", "ad_smb_negotiate", "ad_kerberos_preflight", "ad_winrm_identify"),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitDirectoryProtocol",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="host_process",
+            label_key="assessment.blueprint.hostAd.dimensions.process",
+            coverage_surfaces=("process",),
+            result_kinds=("process", "process_result"),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitHostProcess",
+        ),
+    ),
+)
+
+_SOURCE_CODE_BLUEPRINT = CoverageBlueprintDefinition(
+    blueprint_id="source_code.v1",
+    perspective_id="source_code",
+    title_key="assessment.blueprint.sourceCode.title",
+    description_key="assessment.blueprint.sourceCode.description",
+    dimensions=(
+        CoverageDimensionDefinition(
+            dimension_id="source_inventory",
+            label_key="assessment.blueprint.sourceCode.dimensions.inventory",
+            coverage_surfaces=("source_inventory",),
+            result_kinds=("source_index",),
+            evidence_standard_key="assessment.blueprint.standard.explicitSourceInventory",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="source_graph",
+            label_key="assessment.blueprint.sourceCode.dimensions.graph",
+            coverage_surfaces=("source_graph",),
+            result_kinds=("source_graph",),
+            evidence_standard_key="assessment.blueprint.standard.explicitSourceGraph",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="source_search",
+            label_key="assessment.blueprint.sourceCode.dimensions.search",
+            coverage_surfaces=("source_search",),
+            result_kinds=("source_search",),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitSourceSearch",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="source_changes",
+            label_key="assessment.blueprint.sourceCode.dimensions.changes",
+            coverage_surfaces=("repair",),
+            result_kinds=("patch_diff", "workspace_patch"),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitSourceChange",
+        ),
+        CoverageDimensionDefinition(
+            dimension_id="repair_verification",
+            label_key="assessment.blueprint.sourceCode.dimensions.verification",
+            coverage_surfaces=("repair",),
+            result_kinds=("repair_test", "repair_junit_evidence"),
+            required=False,
+            evidence_standard_key="assessment.blueprint.standard.explicitRepairVerification",
         ),
     ),
 )
@@ -115,6 +319,10 @@ _ATTACK_SURFACE_BLUEPRINT = CoverageBlueprintDefinition(
 
 COVERAGE_BLUEPRINTS: dict[str, CoverageBlueprintDefinition] = {
     _ATTACK_SURFACE_BLUEPRINT.blueprint_id: _ATTACK_SURFACE_BLUEPRINT,
+    _CLOUD_BLUEPRINT.blueprint_id: _CLOUD_BLUEPRINT,
+    _SUPPLY_CHAIN_BLUEPRINT.blueprint_id: _SUPPLY_CHAIN_BLUEPRINT,
+    _HOST_AD_BLUEPRINT.blueprint_id: _HOST_AD_BLUEPRINT,
+    _SOURCE_CODE_BLUEPRINT.blueprint_id: _SOURCE_CODE_BLUEPRINT,
 }
 
 
@@ -140,56 +348,52 @@ PERSPECTIVES: dict[str, PerspectiveDefinition] = {
         display_name_key="assessment.perspective.cloud",
         description_key="assessment.perspective.cloud.description",
         required_packs=("cloud",),
-        missing_capabilities=(
+        required_capability_ids=(
             "cloud.readonly.inventory",
             "cloud.iam.relationship.analyze",
             "cloud.exposure.graph",
         ),
-        missing_providers=("aws_readonly", "azure_readonly", "gcp_readonly"),
         coverage_blueprint_id="cloud.v1",
-        static_blocked_reason_key="assessment.perspective.cloud.blockedCapability",
+        v41_active=True,
     ),
     "supply_chain": PerspectiveDefinition(
         perspective_id="supply_chain",
         display_name_key="assessment.perspective.supplyChain",
         description_key="assessment.perspective.supplyChain.description",
         required_packs=("supply-chain",),
-        missing_capabilities=(
+        required_capability_ids=(
             "supply_chain.entity.project",
             "supply_chain.relation.dependsOn",
             "supply_chain.build.provenance",
         ),
-        missing_providers=("sbom_entity_provider", "build_provenance_provider"),
         coverage_blueprint_id="supply_chain.v1",
-        static_blocked_reason_key="assessment.perspective.supplyChain.blockedCapability",
+        v41_active=True,
     ),
     "host_ad": PerspectiveDefinition(
         perspective_id="host_ad",
         display_name_key="assessment.perspective.hostAd",
         description_key="assessment.perspective.hostAd.description",
-        required_packs=("host-ad",),
-        missing_capabilities=(
-            "host.live.inventory",
-            "ad.trust.relation.analyze",
-            "host.acl.relationship.analyze",
+        required_packs=("host-ad", "host-baseline", "host-ad-deep", "host-ad-ldif"),
+        required_capability_ids=(
+            "ad.identity.analyze",
+            "ad.ldap.ldif.inspect",
+            "host.linux.config.inspect",
         ),
-        missing_providers=("ssh_readonly", "smb_readonly", "winrm_readonly", "kerberos_readonly"),
         coverage_blueprint_id="host_ad.v1",
-        static_blocked_reason_key="assessment.perspective.hostAd.blockedCapability",
+        v41_active=True,
     ),
     "source_code": PerspectiveDefinition(
         perspective_id="source_code",
         display_name_key="assessment.perspective.sourceCode",
         description_key="assessment.perspective.sourceCode.description",
-        required_packs=("whitebox-sourcegraph",),
-        missing_capabilities=(
-            "source.entity.projection",
-            "source.relation.callGraph",
-            "source.relation.dataFlow",
+        required_packs=("whitebox-sourcegraph", "vulnerability-discovery"),
+        required_capability_ids=(
+            "discovery.source.index",
+            "discovery.source.graph",
+            "discovery.patch.diff",
         ),
-        missing_providers=("source_graph_projector",),
         coverage_blueprint_id="source_code.v1",
-        static_blocked_reason_key="assessment.perspective.sourceCode.blockedCapability",
+        v41_active=True,
     ),
 }
 
@@ -200,6 +404,48 @@ _ATTACK_DELIVERY = WorkSessionDeliveryContract(
     preset_id="assessment",
     continuity_mode="single_run",
     capability_packs=("recon", "recon-results", "web-api"),
+)
+
+_SOURCE_CODE_DELIVERY = WorkSessionDeliveryContract(
+    task_type="whitebox",
+    verification_mode="report",
+    preset_id="assessment",
+    continuity_mode="single_run",
+    capability_packs=(
+        "whitebox-sourcegraph",
+        "vulnerability-discovery",
+        "exec-whitebox",
+        "repair",
+    ),
+)
+
+_HOST_AD_DELIVERY = WorkSessionDeliveryContract(
+    task_type="host",
+    verification_mode="report",
+    preset_id="assessment",
+    continuity_mode="single_run",
+    capability_packs=("host-ad", "host-ad-deep", "host-ad-ldif", "host-baseline"),
+)
+
+_SOURCE_CODE_DELIVERY = WorkSessionDeliveryContract(
+    task_type="whitebox",
+    verification_mode="report",
+    preset_id="assessment",
+    continuity_mode="single_run",
+    capability_packs=(
+        "whitebox-sourcegraph",
+        "vulnerability-discovery",
+        "exec-whitebox",
+        "repair",
+    ),
+)
+
+_HOST_AD_DELIVERY = WorkSessionDeliveryContract(
+    task_type="host",
+    verification_mode="report",
+    preset_id="assessment",
+    continuity_mode="single_run",
+    capability_packs=("host-ad", "host-ad-deep", "host-ad-ldif", "host-baseline"),
 )
 
 
@@ -228,9 +474,8 @@ ASSESSMENT_TEMPLATES: dict[str, AssessmentTemplateDefinition] = {
         suggested_preset_ids=("assessment",),
         suggested_agent_profile_ids=("runtime-v3-cloud-agent",),
         suggested_capability_packs=("cloud", "cloud-iac"),
-        required_capability_ids=PERSPECTIVES["cloud"].missing_capabilities,
-        required_provider_kinds=PERSPECTIVES["cloud"].missing_providers,
-        static_blocked_reason_key="assessment.perspective.cloud.blockedCapability",
+        required_capability_ids=PERSPECTIVES["cloud"].required_capability_ids,
+        required_provider_kinds=("python_runtime",),
     ),
     "supply_chain_review": AssessmentTemplateDefinition(
         template_id="supply_chain_review",
@@ -242,9 +487,84 @@ ASSESSMENT_TEMPLATES: dict[str, AssessmentTemplateDefinition] = {
         suggested_preset_ids=("assessment",),
         suggested_agent_profile_ids=("runtime-v3-whitebox-agent",),
         suggested_capability_packs=("supply-chain", "vuln-reports", "exec-whitebox"),
-        required_capability_ids=PERSPECTIVES["supply_chain"].missing_capabilities,
-        required_provider_kinds=PERSPECTIVES["supply_chain"].missing_providers,
-        static_blocked_reason_key="assessment.perspective.supplyChain.blockedCapability",
+        required_capability_ids=PERSPECTIVES["supply_chain"].required_capability_ids,
+        required_provider_kinds=("python_runtime",),
+    ),
+    "source_code_review": AssessmentTemplateDefinition(
+        template_id="source_code_review",
+        title_key="assessment.template.sourceCodeReview.title",
+        description_key="assessment.template.sourceCodeReview.description",
+        perspective_ids=("source_code",),
+        default_assessment_focus=("source_code",),
+        coverage_blueprint_refs=("source_code.v1",),
+        suggested_preset_ids=("assessment",),
+        suggested_agent_profile_ids=("runtime-v3-whitebox-agent",),
+        suggested_capability_packs=(
+            "whitebox-sourcegraph",
+            "vulnerability-discovery",
+            "exec-whitebox",
+            "repair",
+        ),
+        default_delivery_contract=_SOURCE_CODE_DELIVERY,
+        required_capability_ids=PERSPECTIVES["source_code"].required_capability_ids,
+        required_provider_kinds=("python_runtime",),
+    ),
+    "host_ad_review": AssessmentTemplateDefinition(
+        template_id="host_ad_review",
+        title_key="assessment.template.hostAdReview.title",
+        description_key="assessment.template.hostAdReview.description",
+        perspective_ids=("host_ad",),
+        default_assessment_focus=("host_ad",),
+        coverage_blueprint_refs=("host_ad.v1",),
+        suggested_preset_ids=("assessment",),
+        suggested_agent_profile_ids=("runtime-v3-host-agent",),
+        suggested_capability_packs=(
+            "host-ad",
+            "host-ad-deep",
+            "host-ad-ldif",
+            "host-baseline",
+        ),
+        default_delivery_contract=_HOST_AD_DELIVERY,
+        required_capability_ids=PERSPECTIVES["host_ad"].required_capability_ids,
+        required_provider_kinds=("python_runtime",),
+    ),
+    "source_code_review": AssessmentTemplateDefinition(
+        template_id="source_code_review",
+        title_key="assessment.template.sourceCodeReview.title",
+        description_key="assessment.template.sourceCodeReview.description",
+        perspective_ids=("source_code",),
+        default_assessment_focus=("source_code",),
+        coverage_blueprint_refs=("source_code.v1",),
+        suggested_preset_ids=("assessment",),
+        suggested_agent_profile_ids=("runtime-v3-whitebox-agent",),
+        suggested_capability_packs=(
+            "whitebox-sourcegraph",
+            "vulnerability-discovery",
+            "exec-whitebox",
+            "repair",
+        ),
+        default_delivery_contract=_SOURCE_CODE_DELIVERY,
+        required_capability_ids=PERSPECTIVES["source_code"].required_capability_ids,
+        required_provider_kinds=("python_runtime",),
+    ),
+    "host_ad_review": AssessmentTemplateDefinition(
+        template_id="host_ad_review",
+        title_key="assessment.template.hostAdReview.title",
+        description_key="assessment.template.hostAdReview.description",
+        perspective_ids=("host_ad",),
+        default_assessment_focus=("host_ad",),
+        coverage_blueprint_refs=("host_ad.v1",),
+        suggested_preset_ids=("assessment",),
+        suggested_agent_profile_ids=("runtime-v3-host-agent",),
+        suggested_capability_packs=(
+            "host-ad",
+            "host-ad-deep",
+            "host-ad-ldif",
+            "host-baseline",
+        ),
+        default_delivery_contract=_HOST_AD_DELIVERY,
+        required_capability_ids=PERSPECTIVES["host_ad"].required_capability_ids,
+        required_provider_kinds=("python_runtime",),
     ),
 }
 

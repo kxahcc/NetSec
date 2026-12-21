@@ -201,6 +201,37 @@ def _provider_dependency_status(
     provider: CapabilityProviderKind,
 ) -> tuple[bool, str, str]:
     binary = str(capability.metadata.get("binary") or "").strip()
+    provider_binaries = capability.metadata.get("provider_binaries")
+    if (
+        not binary
+        and isinstance(provider_binaries, Mapping)
+        and provider in {
+            CapabilityProviderKind.NATIVE_PROCESS,
+            CapabilityProviderKind.QUICKJS_RUNTIME,
+        }
+    ):
+        expected = tuple(
+            dict.fromkeys(
+                str(item).strip()
+                for item in provider_binaries.values()
+                if str(item).strip()
+            )
+        )
+        available = tuple(item for item in expected if shutil.which(item))
+        missing = tuple(item for item in expected if item not in available)
+        if expected and not available:
+            return (
+                False,
+                "required provider binaries are not installed: " + ", ".join(expected),
+                "",
+            )
+        if missing:
+            return (
+                True,
+                "some provider binaries are not installed: " + ", ".join(missing),
+                ",".join(available),
+            )
+        return True, "", ",".join(available)
     if provider is CapabilityProviderKind.PYTHON_RUNTIME:
         raw_modules = capability.metadata.get("python_modules") or ()
         if isinstance(raw_modules, str):
@@ -234,6 +265,7 @@ def _provider_dependency_status(
     if provider in {
         CapabilityProviderKind.NATIVE_PROCESS,
         CapabilityProviderKind.PYTHON_RUNTIME,
+        CapabilityProviderKind.QUICKJS_RUNTIME,
     }:
         if shutil.which(binary) is None:
             return False, f"required binary is not installed: {binary}", binary

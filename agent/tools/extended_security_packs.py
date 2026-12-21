@@ -22,6 +22,11 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.tools.capability_packs import CapabilityPack
+from agent.tools.cloud_graph_pack import (
+    inspect_cloud_exposure_graph,
+    inspect_cloud_iam_relationships,
+    inspect_cloud_inventory,
+)
 from agent.providers.providers import HttpAdapter
 
 
@@ -940,6 +945,14 @@ def build_extended_security_packs(
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
                         provider_chain=PROCESS_CHAIN,
+                        metadata={
+                            "provider_binaries": {
+                                "aws": "aws",
+                                "azure": "az",
+                                "gcp": "gcloud",
+                                "kubernetes": "kubectl",
+                            }
+                        },
                         input_schema={
                             "provider": {
                                 "type": "string",
@@ -970,6 +983,62 @@ def build_extended_security_packs(
                             "path": {"type": "string", "required": False},
                         },
                     ),
+                    _descriptor(
+                        "cloud.readonly.inventory",
+                        ("cloud", "inventory", "graph", "asset"),
+                        "Normalize a bounded read-only AWS, Azure or GCP inventory export into canonical cloud scopes, resources and containment relations.",
+                        scope_type="resource",
+                        input_schema={
+                            "provider": {
+                                "type": "string",
+                                "required": True,
+                                "enum": ["aws", "azure", "gcp"],
+                            },
+                            "resource": {"type": "string", "required": True},
+                            "source_path": {"type": "string", "required": False},
+                            "data": {"type": "string", "required": False},
+                            "limit": {
+                                "type": "integer",
+                                "required": False,
+                                "minimum": 1,
+                                "maximum": 2000,
+                            },
+                        },
+                    ),
+                    _descriptor(
+                        "cloud.iam.relationship.analyze",
+                        ("cloud", "iam", "relationship", "graph"),
+                        "Project IAM policy statements into explicit principal-resource access and role-assumption relation rows without inventing trust.",
+                        scope_type="resource",
+                        input_schema={
+                            "resource": {"type": "string", "required": True},
+                            "name": {"type": "string", "required": False},
+                            "source_path": {"type": "string", "required": False},
+                            "data": {"type": "string", "required": False},
+                        },
+                    ),
+                    _descriptor(
+                        "cloud.exposure.graph",
+                        ("cloud", "network", "exposure", "graph"),
+                        "Normalize bounded AWS security-group, Azure NSG or GCP firewall exports into explicit policy, ingress and public-exposure observations without carrying credentials.",
+                        scope_type="resource",
+                        input_schema={
+                            "resource": {"type": "string", "required": True},
+                            "provider": {
+                                "type": "string",
+                                "required": False,
+                                "enum": ["aws", "azure", "gcp"],
+                            },
+                            "source_path": {"type": "string", "required": False},
+                            "data": {"type": "string", "required": False},
+                            "limit": {
+                                "type": "integer",
+                                "required": False,
+                                "minimum": 1,
+                                "maximum": 4096,
+                            },
+                        },
+                    ),
                 ),
             ),
             {},
@@ -984,6 +1053,21 @@ def build_extended_security_packs(
                 },
                 "cloud.k8s.manifest.inspect": {
                     CapabilityProviderKind.PYTHON_RUNTIME: k8s_manifest_inspect
+                },
+                "cloud.readonly.inventory": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: inspect_cloud_inventory(
+                        arguments, workspace
+                    )
+                },
+                "cloud.iam.relationship.analyze": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: inspect_cloud_iam_relationships(
+                        arguments, workspace
+                    )
+                },
+                "cloud.exposure.graph": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: inspect_cloud_exposure_graph(
+                        arguments, workspace
+                    )
                 },
             },
         ),

@@ -27,7 +27,30 @@ const GRAPH_NODE_TYPES = [
   { type: "url", color: "#2563eb", shape: "round-rectangle" },
   { type: "api_endpoint", color: "#db2777", shape: "rectangle" },
   { type: "network_address", color: "#475569", shape: "hexagon" },
+  { type: "cloud_scope", color: "#0f766e", shape: "round-pentagon" },
+  { type: "cloud_identity", color: "#7c3aed", shape: "ellipse" },
+  { type: "cloud_policy", color: "#b45309", shape: "diamond" },
+  { type: "cloud_resource", color: "#0369a1", shape: "round-rectangle" },
+  { type: "network_exposure", color: "#dc2626", shape: "octagon" },
+  { type: "package", color: "#15803d", shape: "round-rectangle" },
+  { type: "supply_manifest", color: "#65a30d", shape: "rectangle" },
+  { type: "sbom_document", color: "#4d7c0f", shape: "rectangle" },
+  { type: "build_artifact", color: "#9333ea", shape: "tag" },
+  { type: "build_material", color: "#6d28d9", shape: "round-rectangle" },
+  { type: "builder", color: "#a855f7", shape: "ellipse" },
+  { type: "advisory", color: "#be123c", shape: "octagon" },
+  { type: "vulnerability", color: "#e11d48", shape: "diamond" },
+  { type: "source_repository", color: "#1d4ed8", shape: "round-pentagon" },
+  { type: "source_file", color: "#2563eb", shape: "rectangle" },
+  { type: "source_module", color: "#0284c7", shape: "round-rectangle" },
+  { type: "source_symbol", color: "#0891b2", shape: "ellipse" },
+  { type: "identity", color: "#7e22ce", shape: "ellipse" },
 ] as const;
+
+const GRAPH_NODE_STYLES: cytoscape.StylesheetStyle[] = GRAPH_NODE_TYPES.map((item) => ({
+  selector: `node[nodeType = "${item.type}"]`,
+  style: { "background-color": item.color, shape: item.shape },
+}));
 
 export function ProductRelationPanel({
   relations,
@@ -76,6 +99,17 @@ export function ProductRelationPanel({
       })),
     ];
   }, [L, relations]);
+  const legendTypes = useMemo(() => {
+    const present = new Set(
+      relations.flatMap((relation) => [relation.source_type, relation.target_type]),
+    );
+    return [...present]
+      .map((type) => ({
+        type,
+        color: GRAPH_NODE_TYPES.find((item) => item.type === type)?.color || "#64748b",
+      }))
+      .sort((left, right) => left.type.localeCompare(right.type));
+  }, [relations]);
 
   useEffect(() => {
     if (!graphRef.current || !relations.length) return;
@@ -105,13 +139,7 @@ export function ProductRelationPanel({
             height: "34px",
           },
         },
-        { selector: 'node[nodeType = "domain"]', style: { "background-color": "#0891b2" } },
-        { selector: 'node[nodeType = "ip"]', style: { "background-color": "#7c3aed", shape: "hexagon" } },
-        { selector: 'node[nodeType = "service"]', style: { "background-color": "#16a34a", shape: "round-rectangle" } },
-        { selector: 'node[nodeType = "certificate"]', style: { "background-color": "#d97706", shape: "diamond" } },
-        { selector: 'node[nodeType = "url"]', style: { "background-color": "#2563eb", shape: "round-rectangle" } },
-        { selector: 'node[nodeType = "api_endpoint"]', style: { "background-color": "#db2777", shape: "rectangle" } },
-        { selector: 'node[nodeType = "network_address"]', style: { "background-color": "#475569", shape: "hexagon" } },
+        ...GRAPH_NODE_STYLES,
         {
           selector: "edge",
           style: {
@@ -194,9 +222,7 @@ export function ProductRelationPanel({
                 <div className="r4-graph-toolbar">
                   <div className="r4-graph-legend" aria-label={L("r4.assets.graphLegendTitle")}>
                     <span className="r4-graph-legend-label">{L("r4.assets.graphLegendTitle")}</span>
-                    {GRAPH_NODE_TYPES.filter((item) => relations.some((relation) => (
-                      relation.source_type === item.type || relation.target_type === item.type
-                    ))).map((item) => (
+                    {legendTypes.map((item) => (
                       <span className="r4-graph-legend-item" key={item.type}>
                         <i style={{ background: item.color }} />
                         {runtimeV3AssetTypeLabel(L, item.type)}

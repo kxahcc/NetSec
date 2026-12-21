@@ -144,6 +144,8 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_v46_recon_osint.py",
             "tests/unit/test_runtime_v3_v46_api_crypto.py",
             "tests/unit/test_runtime_v3_v46_host_ad_adapters.py",
+            "tests/unit/test_runtime_v3_v47_cloud_supply_chain.py",
+            "tests/unit/test_runtime_v3_v47_wave_b_graph.py",
         ),
     ),
     (

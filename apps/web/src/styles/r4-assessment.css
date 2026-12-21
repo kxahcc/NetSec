@@ -596,6 +596,38 @@
   width: min(260px, 100%);
 }
 
+.r4-perspective-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid rgba(217, 224, 232, 0.88);
+  border-radius: 16px;
+  background: linear-gradient(120deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.r4-perspective-switcher > div:first-child {
+  display: grid;
+  gap: 0.16rem;
+  min-width: 0;
+}
+
+.r4-perspective-switcher .ant-select {
+  width: min(240px, 100%);
+}
+
+@media (max-width: 720px) {
+  .r4-perspective-switcher {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .r4-perspective-switcher .ant-select {
+    width: 100%;
+  }
+}
+
 .r4-surface-hint {
   display: block;
   margin: -0.25rem 0 0.75rem;

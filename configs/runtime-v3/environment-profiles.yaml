@@ -58,7 +58,7 @@ profiles:
       - crypto-solvers
       - host-ad-protocols
       - assessment-planning
-    available_providers: [internal_service, native_process, python_runtime]
+    available_providers: [internal_service, native_process, python_runtime, quickjs_runtime]
     limits:
       resource_reservation:
         cpu_cores: 0.5

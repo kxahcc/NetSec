@@ -104,6 +104,7 @@ def _merge_asset(
     run_id: str,
     observation_id: str,
     capability_id: str,
+    result_kind: str,
     evidence_ids: tuple[str, ...],
     artifact_ids: tuple[str, ...],
     observed_at: datetime,
@@ -122,6 +123,7 @@ def _merge_asset(
             evidence_ids=evidence_ids,
             artifact_ids=artifact_ids,
             capabilities=(capability_id,) if capability_id else (),
+            result_kinds=(result_kind,) if result_kind else (),
         )
     attributes = {**current.attributes, **asset.attributes}
     return current.model_copy(
@@ -153,6 +155,14 @@ def _merge_asset(
                     {
                         *current.capabilities,
                         *([capability_id] if capability_id else []),
+                    }
+                )
+            ),
+            "result_kinds": tuple(
+                sorted(
+                    {
+                        *current.result_kinds,
+                        *([result_kind] if result_kind else []),
                     }
                 )
             ),
@@ -272,6 +282,7 @@ def build_project_read_model(
                     run_id=run_id,
                     observation_id=result.observation_id,
                     capability_id=result.capability_id,
+                    result_kind=result.result_kind,
                     evidence_ids=result.evidence_ids,
                     artifact_ids=artifact_ids,
                     observed_at=result.observed_at,

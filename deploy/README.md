@@ -33,6 +33,26 @@ source .venv/bin/activate
 bash deploy/scripts/kali/start-control-plane.sh
 ```
 
+## Capability dependency stages
+
+Runtime capability availability is reported by `preflight`; installing a
+capability pack never implies that its external tool or solver is present.
+V4.7 Kali environments stage the following before acceptance:
+
+- Python provider modules: `ldap3` and `z3-solver` (included in
+  `requirements.txt`, installed into `.venv`).
+- Binary/compute binaries: `checksec` and `qjs` (QuickJS), exposed under
+  `~/.local/bin` when the operator cannot use system apt privileges.
+- Cloud CLI binaries: `aws`, `az`, `gcloud` and `kubectl`, with an explicit
+  `cloud.cli.run` preflight result naming any missing provider executable.
+- SageMath remains a separate heavy solver prerequisite when its package is not
+  available in the Kali distribution. It must stay `unavailable` in preflight
+  rather than being replaced by an unverified emulation.
+
+After staging dependencies, start the control plane with `~/.local/bin` and
+`.venv/bin` on `PATH`, then verify `/tool-inventory` before starting an Agent
+Run. The control plane never installs packages inside a solve loop.
+
 Open `http://127.0.0.1:8000/app/`. Configure model providers, Role model
 routes, MCP connectors and Knowledge services from Web Settings.
 

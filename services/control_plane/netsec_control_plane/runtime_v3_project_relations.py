@@ -62,6 +62,11 @@ def build_project_relations(
                         if result.capability_id
                         else ()
                     ),
+                    result_kinds=(
+                        (str(result.result_kind),)
+                        if result.result_kind
+                        else ()
+                    ),
                     first_seen_at=observed_at,
                     last_seen_at=observed_at,
                     availability=availability,
@@ -118,6 +123,18 @@ def build_project_relations(
                                 *(
                                     [str(result.capability_id)]
                                     if result.capability_id
+                                    else []
+                                ),
+                            }
+                        )
+                    ),
+                    "result_kinds": tuple(
+                        sorted(
+                            {
+                                *existing.result_kinds,
+                                *(
+                                    [str(result.result_kind)]
+                                    if result.result_kind
                                     else []
                                 ),
                             }

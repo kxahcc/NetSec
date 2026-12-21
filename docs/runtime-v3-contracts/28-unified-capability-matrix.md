@@ -32,19 +32,19 @@ allowed.
 | Web Security | implemented | HTTP cookie jar, generic form login, browser/session, source/file, shell/process, read-only live WebSocket frame capture and mutation-gated WebSocket exchange | authenticated WebSocket metadata/replay helpers and deeper browser state-machine providers with explicit cleanup semantics |
 | API Security | implemented | HTTP/API sessions, OpenAPI/Swagger inspection and diff, GraphQL SDL/introspection, AsyncAPI and gRPC proto inspection, live gRPC Health/Check, read-only WebSocket receive, gated WebSocket exchange and descriptor-driven unary gRPC invoke | authenticated metadata/subscription helpers and streaming providers without weakening baseline/cleanup authority |
 | Cryptography | implemented with optional solvers | transforms, number theory, bounded RSA structure analysis, hash identification, classical cipher ranking, bounded XOR recovery and preflight-gated Z3/Sage providers | deeper ECC/lattice/protocol-specific providers and additional domain holdouts; missing solver modules remain explicitly unavailable |
-| Reverse Engineering | partial | file inspection, strings, ELF symbols/disassembly, PE/Mach-O structural inspection, APK/AXML manifest and package structure, shell, r2/gdb | JADX/Ghidra decompiler provider packs and deeper DEX analysis |
-| Binary Security / Pwn | partial | binary inspection/security, de Bruijn patterns, ROP discovery, ELF core notes/registers/signals, persistent byte-process sessions | heap automation and exploit reliability packs |
-| Vulnerability Discovery | partial | whitebox reads, source index/search, bounded Python/JS/TS source graph, dependency lockfile/SBOM inventory, patch diff, SARIF/OSV normalization, shell, HTTP | cross-language taint/fuzz providers, build/test graph depth and holdouts |
+| Reverse Engineering | partial | file inspection, strings, ELF symbols/disassembly, PE/Mach-O structural inspection, APK/AXML manifest and package structure, typed binary-artifact projection, shell, r2/gdb | JADX/Ghidra decompiler provider packs and deeper DEX analysis |
+| Binary Security / Pwn | partial | binary inspection/security, de Bruijn patterns, ROP discovery, ELF core notes/registers/signals, persistent byte-process sessions and typed binary/core-dump assets | heap automation and exploit reliability packs |
+| Vulnerability Discovery | partial | whitebox reads, source index/search, bounded Python AST and JavaScript lexical graph with explicit `contains`/`imports`/`calls` relations, dependency lockfile/SBOM inventory, patch diff, SARIF vulnerability assets and OSV advisory/package relations | cross-language taint/fuzz providers, full JS/TS parser adapter, build/test graph depth and holdouts |
 | Exploitation | partial | shell/HTTP/browser, evidence, evaluator, proof flows | exploit-session and reliability providers |
 | Pentesting | partial | Web/API/Host/AD pieces and evidence ledger | cross-host attack graph and credential/session packs |
 | End-to-End Pentesting | partial | persistent HTTP/browser/shell, checkpoint/events | multi-identity, pivot and attack-chain providers |
-| Cloud Security | partial | resource-scoped cloud CLI, IAM policy analysis, Kubernetes/Terraform and Dockerfile/Compose security metadata | live provider inventory graphs, read-only command classification and fixtures |
-| Adversarial Security | partial | network-scoped command provider, timeline and JSONL telemetry summarization | detection telemetry connectors, C2/tunnel simulation and cleanup packs |
-| Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary, file timeline, SQLite/browser history, MBR/GPT partitions, common filesystem superblocks, Volatility JSON and Windows registry export analysis | live memory acquisition connectors, binary hive depth and holdouts |
+| Cloud Security | implemented for bounded read-only exports; live providers partial | resource-scoped cloud CLI with binary-aware preflight, AWS/Azure/GCP read-only inventory, IAM policy and principal/resource/role-assumption relations, AWS/Azure/GCP ingress exposure graph, Kubernetes/Terraform and Dockerfile/Compose metadata | live authenticated cloud connectors, write-operation approval/cleanup fixtures and account-scoped holdouts |
+| Adversarial Security | partial | network-scoped command provider, timeline, JSONL telemetry summarization with telemetry-source assets, notable-event signals and adversarial coverage | detection telemetry connectors, C2/tunnel simulation and cleanup packs |
+| Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary, file timeline, SQLite/browser history, MBR/GPT partitions, common filesystem superblocks, Volatility JSON, Windows registry export analysis and forensic-artifact projection | live memory acquisition connectors, binary hive depth and holdouts |
 | OSINT | implemented with operator registry | source-attributed HTTP fetch, entity extraction, URL provenance, independent-source corroboration and bounded operator-provided source-registry matching | external reputation feeds and vetted MCP/source connectors; registry data is never invented by the model |
 | Misc | implemented via generic tools | shell/Python/QuickJS, archive, flag candidates, artifacts | challenge-specific provider packs only when required |
-| End-to-End Repair | partial | workspace write/replace, validated unified diff, source index/search, project manifest/command/test graph, test execution and JUnit XML result diagnostics | deeper runtime build/regression execution and repair-specific holdouts |
-| Host / AD | implemented for bounded live protocols | host process, Linux ssh/sudo/key/account baseline, LDAP query/LDIF parsing, identity/delegation/SPN/pre-auth analysis, unauthenticated SMB2 negotiate, Kerberos AS-REQ preflight and WinRM Identify | authenticated Kerberos/SMB/WinRM state-changing providers with target-specific baseline/cleanup/readback and deeper AD ACL paths |
+| End-to-End Repair | partial | workspace write/replace, validated unified diff, source index/search, project manifest/command/test graph, test execution, JUnit XML result diagnostics and project-level repair coverage | deeper runtime build/regression execution and repair-specific holdouts |
+| Host / AD | implemented for bounded live protocols | host process, Linux ssh/sudo/key/account baseline, LDAP query/LDIF parsing, identity/delegation/SPN/pre-auth analysis, unauthenticated SMB2 negotiate, Kerberos AS-REQ preflight, WinRM Identify and active `host_ad.v1` coverage perspective | authenticated Kerberos/SMB/WinRM state-changing providers with target-specific baseline/cleanup/readback and deeper AD ACL paths |
 | CTF | implemented | archive listing, flag-candidate scanning, Kernel `submit_solution`, declarative CTF adapter and official evaluator feedback path; candidates never equal accepted answers | challenge-platform-specific content adapters and live T5 competition acceptance |
 | Benchmark / Official Evaluator | implemented contract | declarative task adapter, submission/oracle mapping, `accepted/pending/rejected/unknown` authority and local official-evaluator fixture | operator-registered real platform endpoint and T5 live acceptance in R5 |
 
@@ -108,8 +108,9 @@ automatically becomes a vulnerability, exploitability or repair-success verdict.
 
 Wave 8 (V4.6) adds `recon-intel`, `recon-active`, `osint-registry`,
 `api-transports`, `crypto-analysis`, `crypto-solvers` and
-`host-ad-protocols`. The registry now contains 47 packs / 104 pack-declared
-capabilities (108 capability IDs including four resident base capabilities).
+`host-ad-protocols`. At Wave 8 close the registry contained 47 packs / 104
+pack-declared capabilities (108 capability IDs including four resident base
+capabilities).
 Every added capability has a real handler, bounded inputs/outputs, scope and
 effect semantics, a shared normalizer, a preflight dependency check where
 applicable, and local fixture/holdout coverage. Optional Python modules report
@@ -120,6 +121,19 @@ success alone never proves restoration.
 Wave 8 closed as **VERIFIED** on clean commit `9f2a0b09a` with Kali readback and
 bilingual browser acceptance; exact tests, dependency states and remaining R5
 live boundaries are recorded in `docs/audit/v4.6-implementation-audit-2026-12-21.md`.
+
+Wave 9 (V4.7) adds `cloud.readonly.inventory`,
+`cloud.iam.relationship.analyze`, `cloud.exposure.graph`,
+`supply_chain.entity.project`, `supply_chain.relation.dependsOn` and
+`supply_chain.build.provenance`. The production registry now contains 47 packs
+/ 110 pack-declared capabilities (114 capability IDs including four resident
+base capabilities). The new producers project typed cloud scope/resource/
+policy/exposure assets, package/manifest/SBOM/build-provenance entities and
+only input-supported containment, IAM, ingress, dependency and build relations.
+Source graph, SARIF/OSV, binary/pwn/forensics and adversarial telemetry outputs
+also project through the same normalizer and project read model; `ProjectAsset`
+and `ProjectRelationRecord` carry `result_kinds` so the shared Assets view can
+switch typed perspectives without frontend domain branches.
 
 Wave 5-7 audit closure adds the shared evidence-redaction corpus and fail-first
 tests for structural cap propagation, source/projected count consistency,

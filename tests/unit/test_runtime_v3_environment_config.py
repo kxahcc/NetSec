@@ -65,6 +65,7 @@ def test_default_environment_is_loaded_from_the_runtime_config() -> None:
         "internal_service",
         "native_process",
         "python_runtime",
+        "quickjs_runtime",
     ]
 
 

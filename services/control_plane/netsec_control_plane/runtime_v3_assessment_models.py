@@ -794,6 +794,7 @@ class ProjectRelationRecord(ProductModel):
     observation_ids: tuple[str, ...] = Field(default_factory=tuple)
     evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
     capabilities: tuple[str, ...] = Field(default_factory=tuple)
+    result_kinds: tuple[str, ...] = Field(default_factory=tuple)
     first_seen_at: datetime
     last_seen_at: datetime
     availability: str = "observed"

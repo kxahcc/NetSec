@@ -271,6 +271,7 @@ export interface ProductAsset {
   evidence_ids: string[];
   artifact_ids: string[];
   capabilities: string[];
+  result_kinds: string[];
 }
 
 export interface ProductCoverageRecord {
@@ -870,6 +871,7 @@ export interface ProjectRelationRecord {
   observation_ids: string[];
   evidence_ids: string[];
   capabilities: string[];
+  result_kinds: string[];
   first_seen_at: string;
   last_seen_at: string;
   availability: string;

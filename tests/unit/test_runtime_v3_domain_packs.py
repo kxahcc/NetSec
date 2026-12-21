@@ -1030,7 +1030,15 @@ def test_every_domain_capability_exposes_an_executable_input_schema(
 
 def test_quickjs_runtime_provider_executes_through_the_domain_pack(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
+    from agent.tools import capabilities as capability_module
+
+    monkeypatch.setattr(
+        capability_module.shutil,
+        "which",
+        lambda name: "/usr/bin/qjs" if name == "qjs" else None,
+    )
     calls: list[tuple[list[str], str | None]] = []
 
     class Runner:

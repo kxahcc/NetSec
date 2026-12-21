@@ -37,3 +37,5 @@ langgraph-checkpoint-postgres>=3.0.0
 litellm>=1.75.0
 mcp>=1.27.1
 tenacity>=9.1.2
+ldap3>=2.9,<3
+z3-solver>=4.13

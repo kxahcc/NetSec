@@ -63,6 +63,7 @@ export function AssetsPage({
   const projects = projectsQuery.projects;
   const project = projects.find((item) => item.project_id === currentProjectId) || null;
   const projectId = project?.project_id || "";
+  const [perspectiveId, setPerspectiveId] = useState("");
   const [assetType, setAssetType] = useState("");
   const [runId, setRunId] = useState("");
   const [capability, setCapability] = useState("");
@@ -99,15 +100,48 @@ export function AssetsPage({
   const overview = overviewQuery.data || null;
   const readModel = readModelQuery.data || null;
   const relationProjection = relationsQuery.data || null;
-  const attackPerspective = overview?.perspectives.find((item) => item.perspective_id === "attack_surface") || null;
   const assets = readModel?.assets || [];
   const coverage = readModel?.coverage || [];
   const findings = readModel?.findings || [];
   const relations = relationProjection?.relations || [];
-  const assetTypes = useMemo(() => [...new Set(assets.map((item) => item.asset_type))].sort(), [assets]);
+  const activePerspective = useMemo(
+    () => overview?.perspectives.find((item) => item.perspective_id === perspectiveId)
+      || overview?.perspectives.find((item) => item.default_selected)
+      || overview?.perspectives.find((item) => item.status !== "blocked")
+      || overview?.perspectives[0]
+      || null,
+    [overview?.perspectives, perspectiveId],
+  );
+  const perspectiveResultKinds = useMemo(
+    () => new Set((activePerspective?.dimensions || []).flatMap((item) => item.result_kinds)),
+    [activePerspective?.dimensions],
+  );
+  const perspectiveSurfaces = useMemo(
+    () => new Set((activePerspective?.dimensions || []).flatMap((item) => item.coverage_surfaces)),
+    [activePerspective?.dimensions],
+  );
+  const perspectiveAssets = useMemo(
+    () => (perspectiveResultKinds.size
+      ? assets.filter((item) => item.result_kinds.some((kind) => perspectiveResultKinds.has(kind)))
+      : assets),
+    [assets, perspectiveResultKinds],
+  );
+  const perspectiveCoverage = useMemo(
+    () => (perspectiveSurfaces.size
+      ? coverage.filter((item) => perspectiveSurfaces.has(item.surface))
+      : coverage),
+    [coverage, perspectiveSurfaces],
+  );
+  const perspectiveRelations = useMemo(
+    () => (perspectiveResultKinds.size
+      ? relations.filter((item) => item.result_kinds.some((kind) => perspectiveResultKinds.has(kind)))
+      : relations),
+    [perspectiveResultKinds, relations],
+  );
+  const assetTypes = useMemo(() => [...new Set(perspectiveAssets.map((item) => item.asset_type))].sort(), [perspectiveAssets]);
   const assetRuns = useMemo(
-    () => [...new Set(assets.flatMap((item) => item.run_ids))].sort(),
-    [assets],
+    () => [...new Set(perspectiveAssets.flatMap((item) => item.run_ids))].sort(),
+    [perspectiveAssets],
   );
   const runLabels = useMemo(
     () => new Map(
@@ -116,26 +150,39 @@ export function AssetsPage({
     [readModel?.runs],
   );
   const capabilities = useMemo(
-    () => [...new Set(assets.flatMap((item) => item.capabilities))].sort(),
-    [assets],
+    () => [...new Set(perspectiveAssets.flatMap((item) => item.capabilities))].sort(),
+    [perspectiveAssets],
   );
   const filteredAssets = useMemo(
-    () => assets.filter((item) => (
+    () => perspectiveAssets.filter((item) => (
       (!assetType || item.asset_type === assetType)
       && (!runId || item.run_ids.includes(runId))
       && (!capability || item.capabilities.includes(capability))
       && (evidenceFilter === "all"
         || (evidenceFilter === "with" ? item.evidence_ids.length > 0 : item.evidence_ids.length === 0))
     )),
-    [assetType, assets, capability, evidenceFilter, runId],
+    [assetType, capability, evidenceFilter, perspectiveAssets, runId],
   );
   const filteredCoverage = useMemo(
-    () => coverage.filter((item) => !coverageState || item.state === coverageState),
-    [coverage, coverageState],
+    () => perspectiveCoverage.filter((item) => !coverageState || item.state === coverageState),
+    [coverageState, perspectiveCoverage],
   );
+  const filteredRelations = perspectiveRelations;
   const roots = project?.config_snapshot.scope_snapshot.allowed_roots || [];
   const unclassifiedCount = readModel?.unclassified_observation_count || 0;
   const hasAnyData = assets.length + coverage.length + findings.length + relations.length + unclassifiedCount > 0;
+
+  useEffect(() => {
+    setPerspectiveId("");
+    setAssetType("");
+    setRunId("");
+    setCapability("");
+    setEvidenceFilter("all");
+    setCoverageState("");
+    assetPaging.reset();
+    coveragePaging.reset();
+    findingsPaging.reset();
+  }, [projectId]);
 
   useEffect(() => {
     clampAssetPaging(filteredAssets.length);
@@ -205,6 +252,43 @@ export function AssetsPage({
         onOpenProjects={() => onOpenWorkspace?.("projects")}
         loading={projectsQuery.isFetching}
       />
+      {overview?.perspectives.length ? (
+        <section className="panel span-12 r4-perspective-switcher">
+          <div>
+            <Text strong>{L("r4.assets.filterPerspective")}</Text>
+            <Text type="secondary">{L("r4.assets.filterPerspectiveHint")}</Text>
+          </div>
+          <Space wrap>
+            <Select
+              value={activePerspective?.perspective_id}
+              placeholder={L("r4.assets.filterPerspective")}
+              options={overview.perspectives.map((item) => ({
+                value: item.perspective_id,
+                label: L(item.display_name_key),
+              }))}
+              onChange={(value) => {
+                setPerspectiveId(value);
+                setAssetType("");
+                setRunId("");
+                setCapability("");
+                setCoverageState("");
+                assetPaging.reset();
+                coveragePaging.reset();
+              }}
+            />
+            {activePerspective ? (
+              <Tag color={activePerspective.status === "available" ? "green" : activePerspective.status === "partial" ? "gold" : "default"}>
+                {L(`r4.perspective.status.${activePerspective.status}`)}
+              </Tag>
+            ) : null}
+            {activePerspective?.missing_capabilities.length ? (
+              <Tag color="orange">
+                {L("r4.perspective.missingCapabilities", { value: activePerspective.missing_capabilities.join("、") })}
+              </Tag>
+            ) : null}
+          </Space>
+        </section>
+      ) : null}
       <AssessmentAdmissionBanner projectId={projectId} />
 
       {overviewQuery.isLoading || readModelQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
@@ -226,8 +310,15 @@ export function AssetsPage({
           action={<Button size="small" onClick={() => void relationsQuery.refetch()}>{L("r3.common.retry")}</Button>}
         />
       ) : null}
-      {attackPerspective?.status === "blocked" ? (
-        <Alert type="warning" showIcon message={L(attackPerspective.reason_key || "assessment.perspective.reason.missingCapability")} />
+      {activePerspective && (activePerspective.status === "blocked" || activePerspective.missing_capabilities.length) ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={L("r4.assets.perspectiveGapTitle")}
+          description={activePerspective.missing_capabilities.length
+            ? L("r4.perspective.missingCapabilities", { value: activePerspective.missing_capabilities.join("、") })
+            : L(activePerspective.reason_key || "assessment.perspective.reason.missingCapability")}
+        />
       ) : null}
 
       {!hasAnyData && !overviewQuery.isLoading && !readModelQuery.isLoading && !relationsQuery.isLoading && !relationsQuery.isError ? (
@@ -243,10 +334,10 @@ export function AssetsPage({
       ) : (
         <section className="panel span-12 r4-surface-panel">
           <AssetsSurfaceSummary
-            assets={assets}
-            dimensions={attackPerspective?.dimensions || []}
+            assets={perspectiveAssets}
+            dimensions={activePerspective?.dimensions || []}
             findingCount={findings.length}
-            relationCount={relationProjection?.total || 0}
+            relationCount={filteredRelations.length}
             unclassifiedCount={readModel?.unclassified_observation_count || 0}
           />
           <Tabs
@@ -254,7 +345,7 @@ export function AssetsPage({
             items={[
               {
                 key: "assets",
-                label: `${L("r4.assets.tabAssets")} · ${formatCount(assets.length)}`,
+                label: `${L("r4.assets.tabAssets")} · ${formatCount(perspectiveAssets.length)}`,
                 children: (
                   <>
                     <div className="r4-surface-toolbar">
@@ -381,7 +472,7 @@ export function AssetsPage({
                 label: L("r4.assets.tabCoverage"),
                 children: (
                   <div className="r4-coverage-surface">
-                    <ProductCoverageMatrix dimensions={attackPerspective?.dimensions || []} />
+                    <ProductCoverageMatrix dimensions={activePerspective?.dimensions || []} />
                     <div className="r4-surface-toolbar">
                       <Select
                         allowClear
@@ -520,10 +611,10 @@ export function AssetsPage({
               },
               {
                 key: "relations",
-                label: `${L("r4.assets.tabRelations")} · ${formatCount(relationProjection?.total || 0)}`,
+                label: `${L("r4.assets.tabRelations")} · ${formatCount(filteredRelations.length)}`,
                 children: relationsQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} />
                   : relationsQuery.isError ? <ProductMessagePanel tone="warning" title={L("r4.assets.relationsUnavailable")} description={userFacingErrorMessage(relationsQuery.error, L)} />
-                    : <ProductRelationPanel relations={relations} truncated={Boolean(relationProjection?.truncated)} total={relationProjection?.total || 0} onInspect={setSelectedRelation} />,
+                    : <ProductRelationPanel relations={filteredRelations} truncated={Boolean(relationProjection?.truncated)} total={filteredRelations.length} onInspect={setSelectedRelation} />,
               },
             ]}
           />

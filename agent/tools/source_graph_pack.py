@@ -321,6 +321,8 @@ def _python_imports(
             if node.level:
                 keep = max(0, len(base_parts) - (node.level - 1))
                 base_parts = base_parts[:keep]
+            else:
+                base_parts = []
             if node.module:
                 base_parts.extend(part for part in node.module.split(".") if part)
             base = ".".join(base_parts)
