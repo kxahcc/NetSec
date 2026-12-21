@@ -29,6 +29,13 @@ V4.3 已按 V4.3 审计收口为 **VERIFIED**；V4.4 已按 V4.4 审计收口为
 V4.5–V4.7 仍保持 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
 不拿离线回放冒充 live 成功。
 
+2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
+资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到
+Reports 的选中 Run handoff、离线错误文案和文档字段漂移均已修正；复核 clean gate 提交
+`11c083df9bf3a4077b6708b41f01f69393589360` 通过（unit `1190 passed, 2 skipped`、guard `42`、
+R1 gate `310`、golden/fault `19/19`、前端全合同通过，`dirty=false`、`failures=[]`）。
+详细记录见 `docs/audit/v4.1-v4.4-closure-recheck-2026-12-21.md`。
+
 ## 阶段路线归属
 
 R3.5、R3.6、R4.0–R4.2 已正式纳入 `docs/design/r0-implementation-roadmap.md` §2.1 的
@@ -123,6 +130,25 @@ V4.1–V4.4 已完成并收口；V4.5–V4.7 的领域深度与成果页面扩�
   MCP Probe（`cve`/`github-security` 各返回 200，探测后未自动批准）、项目只读矩阵、
   策略抽屉入口与 390px 无横向溢出；最终干净页面 console error=0。Probe 期间备份并恢复
   运行目录 MCP 缓存，验收没有留下生产配置修改。本轮未调用外部模型，不冒充 R5 live acceptance。
+
+## V4.1–V4.4 收口交叉复核（2026-12-21）
+
+状态：**V4.1–V4.4 全部保持 VERIFIED**。复核补口提交
+`11c083df9bf3a4077b6708b41f01f69393589360`，审计见
+`docs/audit/v4.1-v4.4-closure-recheck-2026-12-21.md`。
+
+- V4.1：资产页覆盖/发现真实分页（不再静默截断 100 条）、能力/证据/覆盖状态筛选、
+  资产/覆盖/发现的 `artifact_ids`、来源 Run 与来源报告入口、无数据时保留未分类观察语义；
+- 通用证据链：修复 `EvidenceLedger.restore_from_events` 不消费 `EVIDENCE_BOUND` 导致 artifact
+  绑定在重放中丢失；冲突绑定 fail-closed，并新增 replay/冲突测试；
+- V4.2：保留项目级 100 条 Runs 查询 guard，同时基于完整 `scope.run_count` 显示截断说明；
+  Runs 查询与其余产品页面错误统一走 `userFacingErrorMessage`；
+- V4.3：ReportsPage 消费选中 Run handoff；Assets 确认发现与 Analytics 选中报告都能精确进入
+  对应 Run Report；浏览器分别验证 `run-v41-cn-1` 与 `run-v42-trigger-fixture-running`；
+- V4.4：设计卡字段名与实际 typed schema 对齐；目录/矩阵/Probe 原有验收保持通过；
+- 干净 full release gate（`11c083df9`）通过：unit `1190 passed, 2 skipped`、guard `42`、
+  R1 gate `310`、golden/fault `19/19`、前端 typecheck/build 与全部合同检查通过，
+  `dirty=false`、`failures=[]`；Kali 生产与隔离实例健康，生产项目库仍为空。
 
 ## V4.0 设计确认与 V4.1 开工前置
 

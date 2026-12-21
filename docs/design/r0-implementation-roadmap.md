@@ -16,7 +16,9 @@ R4 页面接入已由 `ea7cd8ef4` 回退。R4 主体任务仍保留原编号 V4.
 `docs/audit/v4.2-implementation-audit-2026-12-20.md`、V4.3 已按
 `docs/audit/v4.3-implementation-audit-2026-12-20.md`、V4.4 已按
 `docs/audit/v4.4-implementation-audit-2026-12-21.md` 收口 `VERIFIED`，V4.5–V4.7 仍为
-PARTIAL，基线缺口见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。
+PARTIAL，基线缺口见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。2026-12-21 的
+[`V4.1–V4.4 收口交叉复核`](../audit/v4.1-v4.4-closure-recheck-2026-12-21.md) 已确认四个
+阶段无未闭合功能/证据链缺口，复核补口 clean gate 为 `11c083df9`。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -332,7 +334,9 @@ Kali 真实 API/浏览器验收与 clean release gate `383894eb5` 通过，收�
 已完成 Dossier/Run 双视图、canonical blocks、ProofChain、导出与 Kali 验收，clean gate
 `274a19cb0` 通过并收口为 VERIFIED；V4.4 已完成统一资源目录、项目五类启用矩阵、
 资源健康/项目策略前提与 Kali 浏览器验收，clean gate `a18a96e6b` 通过并收口为 VERIFIED；
-V4.5–V4.7 仍为 PARTIAL**。
+V4.5–V4.7 仍为 PARTIAL**。2026-12-21 独立交叉复核补口提交 `11c083df9` 通过完整 clean
+release gate（unit `1190 passed, 2 skipped`、guard `42`、R1 gate `310`、golden/fault
+`19/19`），V4.1–V4.4 均继续为 VERIFIED。
 V4.0 同时冻结主生态位：Agent 对话与专业模式保持两个主执行入口；AssessmentPlan、预置方案、
 WorkItem、TriggerRule 是项目业务层支撑，不增加第三个执行模式或顶级入口。
 实现原则同步冻结：模型拥有探索、假设、工具与委派选择；平台拥有 scope/权限/证据/coverage/Judge/
