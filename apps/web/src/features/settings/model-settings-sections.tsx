@@ -10,7 +10,7 @@ import {
 } from "../../components/runtime-v3-format";
 import { providerLabel } from "../../product/model-route";
 import { ModelRouteFields, applyProviderSelection, productProviderOptions } from "./model-route-fields";
-import { PRODUCT_PROVIDER_PRESETS, providerFamilyLabel, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
+import { PRODUCT_PROVIDER_PRESETS, configSourceLabel, providerFamilyLabel, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
 import { ModelProviderCheckSummary, RoleProfileSummary, getBackendOptions, getProviderPresetMap } from "./settings-detail-panels";
 import type { SettingsPageProps } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
@@ -134,6 +134,32 @@ export function ModelProviderSettings({
               </h3>
             </div>
             <Badge tone={modelProvider?.configured ? "ok" : "warn"}>{modelProvider?.configured ? t("settings.model.saved") : t("settings.model.notConfigured")}</Badge>
+          </div>
+          <div className="settings-contract-strip">
+            <span>
+              <strong>{t("settings.contract.source")}:</strong>{" "}
+              {configSourceLabel(modelProvider?.source, t)}
+            </span>
+            <span>
+              <strong>{t("settings.contract.effectiveValue")}:</strong>{" "}
+              {modelProvider
+                ? `${providerLabel(modelProvider.provider)} · ${modelProvider.model}`
+                : "-"}
+            </span>
+            <span>
+              <strong>{t("settings.contract.readback")}:</strong>{" "}
+              {modelProvider?.configured
+                ? t("settings.contract.saved")
+                : t("settings.contract.notConfigured")}
+            </span>
+            <span>
+              <strong>{t("settings.contract.consumer")}:</strong>{" "}
+              {t("settings.contract.modelConsumer")}
+            </span>
+            <span>
+              <strong>{t("settings.contract.applyMode")}:</strong>{" "}
+              {t("settings.contract.modelApplyMode")}
+            </span>
           </div>
           <Form
             className="settings-antd-form"
@@ -369,6 +395,35 @@ export function RoleModelSettings({
             </div>
           ) : null}
           {selectedRoleProfile ? <RoleProfileSummary t={t} locale={locale} selectedRoleProfile={selectedRoleProfile} /> : null}
+          {selectedRoleProfile ? (
+            <div className="settings-contract-strip">
+              <span>
+                <strong>{t("settings.contract.source")}:</strong>{" "}
+                {selectedRoleProfile.inherit_default
+                  ? t("settings.roles.inherit")
+                  : t("settings.roles.override")}
+              </span>
+              <span>
+                <strong>{t("settings.contract.effectiveValue")}:</strong>{" "}
+                {providerLabel(selectedRoleProfile.provider)} ·{" "}
+                {selectedRoleProfile.model}
+              </span>
+              <span>
+                <strong>{t("settings.contract.readback")}:</strong>{" "}
+                {selectedRoleProfile.configured
+                  ? t("settings.contract.saved")
+                  : t("settings.contract.notConfigured")}
+              </span>
+              <span>
+                <strong>{t("settings.contract.consumer")}:</strong>{" "}
+                {t("settings.contract.roleConsumer")}
+              </span>
+              <span>
+                <strong>{t("settings.contract.applyMode")}:</strong>{" "}
+                {t("settings.contract.roleApplyMode")}
+              </span>
+            </div>
+          ) : null}
           <Form
             className="settings-antd-form"
             layout="vertical"

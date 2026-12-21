@@ -444,6 +444,7 @@ export interface RuntimeConfigurationStatus {
     object_storage: RuntimeObjectStorageConfig;
     config_path: string;
     secret_path: string;
+    source?: "runtime_config" | "runtime_defaults" | "generated_defaults";
     updated_at: string;
     updated_by: string;
   };

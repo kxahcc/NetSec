@@ -29,7 +29,7 @@ import type {
   RuntimeEmbeddingConfig,
   RuntimeKnowledgeRetrievalConfig,
 } from "../../types";
-import { storageBackendLabel } from "./settings-support";
+import { configSourceLabel, storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
 import {
   RuntimeKnowledgeBackendsSettings,
@@ -525,6 +525,45 @@ export function RuntimeDataSettings({
 
   return (
     <Panel id="settings-data" title={L("generated.dataKnowledge")} eyebrow={L("generated.persistenceRag")} span="span-12">
+      {runtimeConfig ? (
+        <div className="settings-contract-strip">
+          <span>
+            <strong>{L("settings.contract.source")}:</strong>{" "}
+            {configSourceLabel(runtimeConfig.saved.source, L)}
+          </span>
+          <span>
+            <strong>{L("settings.contract.effectiveValue")}:</strong>{" "}
+            {storageBackendLabel(runtimeConfig.active.database.mode, L)} ·{" "}
+            {L(
+              runtimeConfig.active.retrieval.strategy === "bm25"
+                ? "settings.knowledgeRetrieval.bm25"
+                : "settings.knowledgeRetrieval.hybrid",
+            )}
+          </span>
+          <span>
+            <strong>{L("settings.contract.readback")}:</strong>{" "}
+            {runtimeConfig.pending_restart
+              ? L("settings.contract.pendingRestart")
+              : runtimeConfig.reindex_required
+                ? L("settings.contract.pendingReindex")
+                : L("settings.contract.active")}
+          </span>
+          <span>
+            <strong>{L("settings.contract.consumer")}:</strong>{" "}
+            {L("settings.contract.dataConsumer")}
+          </span>
+          <span>
+            <strong>{L("settings.contract.applyMode")}:</strong>{" "}
+            {runtimeConfig.pending_restart && runtimeConfig.reindex_required
+              ? L("settings.contract.dataApplyRestartReindex")
+              : runtimeConfig.pending_restart
+                ? L("settings.contract.dataApplyRestart")
+                : runtimeConfig.reindex_required
+                  ? L("settings.contract.dataApplyReindex")
+                  : L("settings.contract.dataApplyActive")}
+          </span>
+        </div>
+      ) : null}
       {runtimeConfigQuery.isError ? <Alert type="error" showIcon title={L("generated.unableToLoadRuntimeConfiguration")} description={String(runtimeConfigQuery.error)} /> : null}
       {runtimeConfig?.pending_restart ? (
         <Alert

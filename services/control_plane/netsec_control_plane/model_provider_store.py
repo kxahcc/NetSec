@@ -147,8 +147,12 @@ class LocalModelConfigStore:
         else:
             secret_configured_by = None
         inherit_default = owner is None or not config_path.exists()
+        source = status.source
+        if source == "control_plane_default":
+            source = "runtime_config" if config_path.exists() else "control_plane_default"
         return status.model_copy(
             update={
+                "source": source,
                 "config_path": str(config_path),
                 "secret_path": str(secret_path),
                 "secret_configured_by": secret_configured_by,

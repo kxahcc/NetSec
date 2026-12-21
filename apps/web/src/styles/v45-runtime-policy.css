@@ -39,7 +39,8 @@
   flex-wrap: wrap;
 }
 
-.runtime-policy-contract {
+.runtime-policy-contract,
+.settings-contract-strip {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 14px;
@@ -53,17 +54,48 @@
   line-height: 1.45;
 }
 
-.runtime-policy-contract span {
+.runtime-policy-contract span,
+.settings-contract-strip span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.runtime-policy-contract code {
+.runtime-policy-contract code,
+.settings-contract-strip code {
   padding: 1px 6px;
   border-radius: 7px;
   background: rgba(16, 24, 40, 0.06);
   color: #344054;
   font-size: 0.74rem;
+  overflow-wrap: anywhere;
+}
+
+.runtime-policy-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.runtime-policy-meta {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(215, 221, 229, 0.76);
+  border-radius: 14px;
+  background: rgba(248, 251, 255, 0.74);
+}
+
+.runtime-policy-meta small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.runtime-policy-meta strong {
+  color: var(--ink);
+  font-size: 0.86rem;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
@@ -206,6 +238,10 @@
 
   .runtime-policy-intro > .ant-btn {
     width: 100%;
+  }
+
+  .runtime-policy-meta-grid {
+    grid-template-columns: 1fr;
   }
 
   .runtime-policy-notification {

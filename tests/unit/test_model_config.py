@@ -420,6 +420,7 @@ def test_update_coerces_null_budget_fields_to_zero() -> None:
             secret_path=temp_dir / "secrets" / "model-provider.env",
             environ={},
         )
+        assert store.get_status().source == "control_plane_default"
         status = store.update(
             ModelProviderUpdate(
                 provider="openai_compatible",
@@ -438,6 +439,7 @@ def test_update_coerces_null_budget_fields_to_zero() -> None:
         assert doc.global_uncached_token_budget == 0
         assert doc.global_cost_budget_usd == 0.0
         assert doc.global_tool_call_budget == 0
+        assert status.source == "runtime_config"
 
 
 def test_put_model_provider_partial_body_preserves_base_url() -> None:

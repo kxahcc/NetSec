@@ -4,7 +4,6 @@ import {
   Alert,
   App,
   Button,
-  Descriptions,
   Form,
   InputNumber,
   Skeleton,
@@ -62,6 +61,12 @@ function applyModeLabel(L: L10n, section: string): string {
   const key = `r4.policy.applyMode.${section}`;
   const translated = L(key);
   return translated === key ? section : translated;
+}
+
+function actorLabel(L: L10n, actor: string): string {
+  const key = `settings.contract.actor.${actor}`;
+  const translated = L(key);
+  return translated === key ? actor : translated;
 }
 
 function policyErrorText(
@@ -298,20 +303,24 @@ export function RuntimePolicySettings({
             </Button>
           </div>
 
-          <Descriptions size="small" column={{ xs: 1, sm: 2, md: 4 }}>
-            <Descriptions.Item label={L("r4.policy.revision")}>
-              #{view.revision}
-            </Descriptions.Item>
-            <Descriptions.Item label={L("r4.policy.source")}>
-              {sourceLabel(L, view.source)}
-            </Descriptions.Item>
-            <Descriptions.Item label={L("r4.policy.updatedBy")}>
-              {view.updated_by}
-            </Descriptions.Item>
-            <Descriptions.Item label={L("r4.policy.updatedAt")}>
-              {formatTimestamp(view.updated_at)}
-            </Descriptions.Item>
-          </Descriptions>
+          <div className="runtime-policy-meta-grid">
+            <div className="runtime-policy-meta">
+              <small>{L("r4.policy.revision")}</small>
+              <strong>#{view.revision}</strong>
+            </div>
+            <div className="runtime-policy-meta">
+              <small>{L("r4.policy.source")}</small>
+              <strong>{sourceLabel(L, view.source)}</strong>
+            </div>
+            <div className="runtime-policy-meta">
+              <small>{L("r4.policy.updatedBy")}</small>
+              <strong>{actorLabel(L, view.updated_by)}</strong>
+            </div>
+            <div className="runtime-policy-meta">
+              <small>{L("r4.policy.updatedAt")}</small>
+              <strong>{formatTimestamp(view.updated_at)}</strong>
+            </div>
+          </div>
 
           <section className="runtime-policy-card">
             <div className="settings-section-head">
@@ -340,6 +349,7 @@ export function RuntimePolicySettings({
                 <InputNumber min={0} precision={0} style={{ width: "100%" }} />
               </Form.Item>
               <Form.Item
+                className="span-field"
                 label={L("r4.policy.admission.maxSession")}
                 extra={L("r4.policy.admission.maxSessionHint")}
               >
@@ -409,6 +419,7 @@ export function RuntimePolicySettings({
                 <InputNumber min={0} precision={0} style={{ width: "100%" }} />
               </Form.Item>
               <Form.Item
+                className="span-field"
                 name="maxTriggerTokensPerDay"
                 label={L("r4.policy.triggers.tokens")}
                 extra={L("r4.policy.triggers.tokensHint")}

@@ -76,8 +76,8 @@ export function RuntimePolicyNotifications({
           <p className="eyebrow">
             {L("r4.policy.notifications.outboxEyebrow")}
           </p>
-          <h3>{L("r4.policy.notifications.title")}</h3>
-          <p className="muted">{L("r4.policy.notifications.description")}</p>
+          <h3>{L("r4.policy.notifications.inboxTitle")}</h3>
+          <p className="muted">{L("r4.policy.notifications.inboxDescription")}</p>
         </div>
         <Space wrap>
           <Tag color={inbox?.enabled === false ? "default" : "blue"}>

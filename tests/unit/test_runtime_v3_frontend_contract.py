@@ -664,6 +664,7 @@ def test_v4_5_runtime_policy_settings_use_real_readback_and_model_budgets() -> N
     notifications = _read("features/settings/runtime-policy-notifications.tsx")
     controller = _read("features/settings/use-settings-controller.ts")
     model_sections = _read("features/settings/model-settings-sections.tsx")
+    data_settings = _read("features/settings/runtime-data-settings.tsx")
     api = _read("api.ts")
     locales = _read("locales/r4RuntimePolicy.ts")
     styles = _read("styles/v45-runtime-policy.css")
@@ -688,7 +689,12 @@ def test_v4_5_runtime_policy_settings_use_real_readback_and_model_budgets() -> N
     assert "globalToolCallBudget" in controller
     assert "global_tool_call_budget" in controller
     assert "globalToolCallBudget" in model_sections
+    assert "settings-contract-strip" in model_sections
+    assert "settings-contract-strip" in data_settings
+    assert "configSourceLabel(" in model_sections
     assert '"settings.model.toolCallBudget"' in locales
+    assert '"settings.contract.source"' in locales
+    assert '"settings.configSource.control_plane_default"' in locales
     assert '"r4.policy.navTitle"' in locales
     assert '"r4.policy.admission.maxGlobalHint"' in locales
     assert '"r4.policy.triggers.dailyHint"' in locales
