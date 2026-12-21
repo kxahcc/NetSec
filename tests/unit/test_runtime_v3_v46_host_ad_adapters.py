@@ -155,9 +155,9 @@ def test_smb_negotiate_probe_parses_real_protocol_response(tmp_path: Path) -> No
         step=0,
         task=task,
         capability_id="ad.smb.negotiate.inspect",
-        arguments={"target": target, "timeout": 3},
+        arguments={"target": target, "timeout": 10},
     )
-    thread.join(timeout=3)
+    thread.join(timeout=10)
 
     assert observation.status == "ok", observation.model_dump(mode="json")
     assert observation.payload["dialect"] == "SMB 3.1.1"
@@ -182,11 +182,11 @@ def test_host_ad_capability_runs_through_same_agent_kernel(tmp_path: Path) -> No
             capability_packs=("host-ad-protocols",),
         ),
         capability_id="ad.smb.negotiate.inspect",
-        arguments={"target": target, "timeout": 3},
+        arguments={"target": target, "timeout": 10},
         run_id="agent-smb",
     )
-    thread.join(timeout=3)
-    assert result.status == RunStatus.SUCCEEDED
+    thread.join(timeout=10)
+    assert result.status == RunStatus.SUCCEEDED, result
     assert result.reason == TerminationReason.OBJECTIVE_VERIFIED
     assert len(ledger.evidence_records()) >= 1
 

@@ -57,6 +57,12 @@ class AcceptedVerifier:
             for observation in observations
             for evidence in observation.evidence_refs
         )
+        if not evidence_ids:
+            return VerificationResult(
+                status="rejected",
+                message="fixture requires at least one evidence-bound observation",
+                evidence_refs=(),
+            )
         return VerificationResult(status="accepted", evidence_refs=evidence_ids)
 
 
