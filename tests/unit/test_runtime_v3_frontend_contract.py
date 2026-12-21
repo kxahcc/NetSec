@@ -975,6 +975,11 @@ def test_r4_browser_polish_keeps_english_locales_and_runtime_labels_human_readab
     assert r44_locale.count('"v44.resources.tag.repository"') == 2
     assert i18n.count('"runtimeV3.status.completed"') == 2
     assert 'status === "completed"' in _read("components/runtime-v3-format.ts")
+    assert i18n.count('"analytics.metricCacheCumulative"') == 2
+    assert i18n.count('"analytics.metricCacheSteady"') == 2
+    assert 'cacheMode === "steady" ? "analytics.metricCacheSteady"' in _read(
+        "features/analytics/RuntimeV3AnalyticsPage.tsx"
+    )
     assert runtime_knowledge.count('"knowledge.note.sql_fallback_candidates_bounded"') == 2
     for key in (
         "settings.mcp.credentialName.nvdApiKey",

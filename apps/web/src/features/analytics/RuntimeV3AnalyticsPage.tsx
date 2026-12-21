@@ -376,7 +376,10 @@ export function RuntimeV3AnalyticsPage({
           <AnalyticsKpi label={L("analytics.metricTurns")} value={hasModelTelemetry ? formatCount(totalTurns) : notCollected} />
           <AnalyticsKpi label={L("analytics.metricModelCalls")} value={hasModelTelemetry ? formatCount(totalModelCalls) : notCollected} />
           <AnalyticsKpi label={L("analytics.metricTokens")} value={hasModelTelemetry ? formatCount(totalTokens) : notCollected} />
-          <AnalyticsKpi label={L("analytics.metricCache")} value={projectCacheLabel} />
+          <AnalyticsKpi
+            label={L(cacheMode === "steady" ? "analytics.metricCacheSteady" : "analytics.metricCacheCumulative")}
+            value={projectCacheLabel}
+          />
           <AnalyticsKpi label={L("analytics.metricCost")} value={hasModelTelemetry ? formatRuntimeV3Cost(totalCost) : notCollected} />
           <AnalyticsKpi label={L("analytics.metricObservations")} value={formatCount(totalObservations)} />
           <AnalyticsKpi
