@@ -49,6 +49,13 @@ def test_default_environment_is_loaded_from_the_runtime_config() -> None:
         "vuln-reports",
         "forensics-artifacts",
         "repair-evidence",
+        "recon-intel",
+        "recon-active",
+        "osint-registry",
+        "api-transports",
+        "crypto-analysis",
+        "crypto-solvers",
+        "host-ad-protocols",
     } <= set(environment.limits["allowed_packs"])
     assert all(
         not str(item).startswith("reviewed-")
@@ -189,3 +196,5 @@ def test_portable_container_profile_uses_the_current_container_boundary(
     assert environment.limits["approval_policy"] == "auto"
     assert "forensics-sqlite" in environment.limits["allowed_packs"]
     assert "forensics-disk" in environment.limits["allowed_packs"]
+    assert "recon-intel" in environment.limits["allowed_packs"]
+    assert "api-transports" in environment.limits["allowed_packs"]

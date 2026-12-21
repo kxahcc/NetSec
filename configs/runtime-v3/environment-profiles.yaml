@@ -50,6 +50,13 @@ profiles:
       - vuln-reports
       - forensics-artifacts
       - repair-evidence
+      - recon-intel
+      - recon-active
+      - osint-registry
+      - api-transports
+      - crypto-analysis
+      - crypto-solvers
+      - host-ad-protocols
       - assessment-planning
     available_providers: [internal_service, native_process, python_runtime]
     limits:
@@ -110,6 +117,13 @@ profiles:
       - vuln-reports
       - forensics-artifacts
       - repair-evidence
+      - recon-intel
+      - recon-active
+      - osint-registry
+      - api-transports
+      - crypto-analysis
+      - crypto-solvers
+      - host-ad-protocols
       - assessment-planning
     available_providers: [internal_service, container_process, python_runtime]
     limits:

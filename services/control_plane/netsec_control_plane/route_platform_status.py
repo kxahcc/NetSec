@@ -20,12 +20,14 @@ def register_platform_status_routes(
     active_skill_registry: Any,
     product_store: Any,
     catalog_provider: Any,
+    capability_preflight_provider: Any = None,
     database_engine: Any = None,
 ) -> None:
     def _inventory() -> dict[str, Any]:
         return build_platform_tool_inventory(
             catalog_provider=catalog_provider,
             mcp_config_store=active_mcp_connector_store,
+            capability_preflight_provider=capability_preflight_provider,
         )
 
     @app.get("/system/status")

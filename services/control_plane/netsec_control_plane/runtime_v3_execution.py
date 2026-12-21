@@ -54,6 +54,7 @@ from agent.kernel.execution_limits import (
     remaining_timeout_seconds,
 )
 from netsec_runtime_v3_contracts import (
+    CapabilityPreflightItem,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     OutcomeContract,
@@ -529,6 +530,28 @@ class RuntimeV3RunManager:
         factory: Callable[[TaskSpec | None], tuple[Any, ...]] | None,
     ) -> None:
         self._extra_pack_factory = factory
+
+    def capability_preflight(self) -> tuple[CapabilityPreflightItem, ...]:
+        """Resolve dependency availability for the installed catalog inventory."""
+
+        environment = self.default_environment or load_execution_environment()
+        extra_packs = (
+            tuple(self._extra_pack_factory(None))
+            if self._extra_pack_factory is not None
+            else ()
+        )
+        registry = build_domain_pack_registry(
+            workspace=(self.workspace_directory / "_catalog").resolve(),
+            extra_packs=extra_packs,
+        )
+        task = TaskSpec(
+            task_id="catalog-capability-preflight",
+            objective="Resolve installed runtime capability availability.",
+            task_type="general",
+            metadata={"project_id": "catalog"},
+            capability_packs=tuple(registry.installed_pack_ids),
+        )
+        return registry.preflight(task, environment)
 
     def catalog(self) -> RuntimeV3CatalogResponse:
         environment = self.default_environment or load_execution_environment()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 
@@ -9,10 +10,20 @@ def build_platform_tool_inventory(
     *,
     catalog_provider: Any,
     mcp_config_store: Any | None = None,
+    capability_preflight_provider: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     """Return a read-only inventory of installed V3 capabilities and MCP tools."""
 
     catalog = catalog_provider()
+    preflight_by_id: dict[str, Any] = {}
+    if callable(capability_preflight_provider):
+        try:
+            for item in capability_preflight_provider() or ():
+                capability_id = str(getattr(item, "capability_id", "") or "")
+                if capability_id:
+                    preflight_by_id[capability_id] = item
+        except Exception:  # noqa: BLE001 - inventory must remain readable
+            preflight_by_id = {}
     items: list[dict[str, Any]] = []
     seen_capabilities: set[str] = set()
     for pack in getattr(catalog, "capability_packs", ()) or ():
@@ -29,6 +40,12 @@ def build_platform_tool_inventory(
                 else "native_adapter"
             )
             description = str(getattr(capability, "description", "") or "")
+            preflight = preflight_by_id.get(capability_id) if pack_id != "mcp" else None
+            preflight_status = str(
+                getattr(preflight, "status", "available") or "available"
+            )
+            unavailable = preflight_status == "unavailable"
+            availability_reason = str(getattr(preflight, "reason", "") or "")
             items.append(
                 {
                     "item_id": capability_id,
@@ -37,17 +54,17 @@ def build_platform_tool_inventory(
                     "source": pack_id,
                     "category": domains[0] if domains else "capability",
                     "binary": "",
-                    "availability": "available",
+                    "availability": "missing" if unavailable else "available",
                     "enabled": True,
                     "registered": True,
-                    "callable": True,
-                    "visible_to_llm": True,
+                    "callable": not unavailable,
+                    "visible_to_llm": not unavailable,
                     "resolved_path": None,
                     "tool_ids": [capability_id],
                     "phases": [],
                     "risk_level": str(getattr(capability, "risk", "") or ""),
                     "notes": description,
-                    "repair_hint": None,
+                    "repair_hint": availability_reason if unavailable else None,
                     "external_mcp_server_id": None,
                     "credential_mode": "",
                     "missing_credentials": [],
@@ -150,6 +167,9 @@ def build_platform_tool_inventory(
 
     builtins = [item for item in items if item["layer"] == "agent_builtin"]
     adapters = [item for item in items if item["layer"] == "native_adapter"]
+    builtin_callable = sum(1 for item in builtins if item["callable"])
+    adapter_callable = sum(1 for item in adapters if item["callable"])
+    missing_count = len(builtins) + len(adapters) - builtin_callable - adapter_callable
     return {
         "schema_version": "netsec.platform_tool_inventory/2",
         "registry_path": "configs/runtime-v3/defaults.yaml",
@@ -160,13 +180,13 @@ def build_platform_tool_inventory(
         "warnings": [],
         "metrics": {
             "builtin_total": len(builtins),
-            "builtin_callable": len(builtins),
+            "builtin_callable": builtin_callable,
             "adapter_total": len(adapters),
-            "adapter_callable": len(adapters),
+            "adapter_callable": adapter_callable,
             "external_mcp_total": external_total,
             "external_mcp_callable": external_callable,
             "external_mcp_server_count": external_servers,
-            "missing_count": 0,
+            "missing_count": missing_count,
         },
     }
 

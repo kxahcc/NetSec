@@ -139,6 +139,68 @@ def test_tool_inventory_counts_callable_mcp_tools_without_double_counting() -> N
     assert items["mcp.tool.server-pending.gamma"]["callable"] is False
 
 
+def test_tool_inventory_reflects_capability_dependency_preflight() -> None:
+    catalog = SimpleNamespace(
+        capability_packs=(
+            SimpleNamespace(
+                pack_id="native-test",
+                capabilities=(
+                    SimpleNamespace(
+                        capability_id="fixture.available",
+                        domains=("fixture",),
+                        description="available fixture",
+                        risk="low",
+                    ),
+                    SimpleNamespace(
+                        capability_id="fixture.unverified",
+                        domains=("fixture",),
+                        description="unverified fixture",
+                        risk="low",
+                    ),
+                    SimpleNamespace(
+                        capability_id="fixture.unavailable",
+                        domains=("fixture",),
+                        description="unavailable fixture",
+                        risk="low",
+                    ),
+                ),
+            ),
+        )
+    )
+    preflight = (
+        SimpleNamespace(
+            capability_id="fixture.available",
+            status="available",
+            reason="",
+        ),
+        SimpleNamespace(
+            capability_id="fixture.unverified",
+            status="unverified",
+            reason="binary availability is verified by the container provider",
+        ),
+        SimpleNamespace(
+            capability_id="fixture.unavailable",
+            status="unavailable",
+            reason="required Python module is not installed: z3",
+        ),
+    )
+    inventory = build_platform_tool_inventory(
+        catalog_provider=lambda: catalog,
+        capability_preflight_provider=lambda: preflight,
+    )
+    items = {item["item_id"]: item for item in inventory["items"]}
+    assert items["fixture.available"]["callable"] is True
+    assert items["fixture.unverified"]["callable"] is True
+    assert items["fixture.unavailable"]["callable"] is False
+    assert items["fixture.unavailable"]["visible_to_llm"] is False
+    assert items["fixture.unavailable"]["availability"] == "missing"
+    assert "z3" in items["fixture.unavailable"]["repair_hint"]
+    metrics = inventory["metrics"]
+    assert metrics["adapter_total"] == 3
+    assert metrics["adapter_callable"] == 2
+    assert metrics["missing_count"] == 1
+
+
 def test_settings_locale_sources_have_no_retired_v2_action_copy() -> None:
     assert not (
         ROOT / "apps" / "web" / "src" / "features" / "settings" / "settings-action-codes.ts"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 import threading
@@ -1749,7 +1750,30 @@ def test_product_catalog_derives_options_from_registered_runtime_data(
         "vuln-reports",
         "forensics-artifacts",
         "repair-evidence",
+        "recon-intel",
+        "recon-active",
+        "osint-registry",
+        "api-transports",
+        "crypto-analysis",
+        "crypto-solvers",
+        "host-ad-protocols",
     } <= {item.pack_id for item in catalog.capability_packs}
+    preflight = {
+        item.capability_id: item for item in manager.capability_preflight()
+    }
+    for capability_id, module_name in (
+        ("crypto.z3.solve", "z3"),
+        ("crypto.sage.factor", "sage"),
+        ("api.websocket.receive", "websockets"),
+        ("api.grpc.health", "grpc"),
+        ("ad.ldap.query", "ldap3"),
+    ):
+        try:
+            installed = importlib.util.find_spec(module_name) is not None
+        except (ImportError, ModuleNotFoundError, ValueError):
+            installed = False
+        expected = "available" if installed else "unavailable"
+        assert preflight[capability_id].status == expected, capability_id
     assert {item.profile_id for item in catalog.environments} >= {
         "kali-full",
         "container-portable",
