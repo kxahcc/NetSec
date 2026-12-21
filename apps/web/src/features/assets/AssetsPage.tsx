@@ -229,10 +229,10 @@ export function AssetsPage({
         title={L("r4.assets.title")}
         description={L("r4.assets.description")}
         metrics={[
-          { label: L("r4.assets.metricAssets"), value: formatCount(assets.length), hint: `${formatCount(roots.length)} ${L("r3.context.scopeRoots")}` },
-          { label: L("r4.assets.metricCoverage"), value: formatCount(coverage.length) },
+          { label: L("r4.assets.metricAssets"), value: formatCount(perspectiveAssets.length), hint: activePerspective ? L(activePerspective.display_name_key) : `${formatCount(roots.length)} ${L("r3.context.scopeRoots")}` },
+          { label: L("r4.assets.metricCoverage"), value: formatCount(perspectiveCoverage.length) },
           { label: L("r4.assets.metricFindings"), value: formatCount(findings.length) },
-          { label: L("r4.assets.metricRelations"), value: formatCount(relationProjection?.total || 0) },
+          { label: L("r4.assets.metricRelations"), value: formatCount(filteredRelations.length) },
           { label: L("r4.assets.metricUnclassified"), value: formatCount(readModel?.unclassified_observation_count || 0) },
         ]}
         actions={(
