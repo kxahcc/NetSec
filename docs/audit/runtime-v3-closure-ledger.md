@@ -32,6 +32,50 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 **VERIFIED**；R4 主体任务 V4.1–V4.7 已全部收口。真实外部模型 live acceptance 仍按 R5 处理，
 不拿离线回放冒充 live 成功。
 
+## R4 最终浏览器收口补正（2026-12-22）
+
+在 V4.1–V4.7 标记 VERIFIED 后，又按真实操作员路径对隔离项目实例做了最终浏览器复核。
+该实例同时包含 Agent Chat 与专业任务两种 WorkSession、两条已完成 Run、真实项目材料、
+五类测绘视角、证据/报告、MCP/Skills/Knowledge 与八类系统设置。复核关闭了以下真实缺口，
+没有新增领域 workflow、Kernel branch、Judge 特判或前端领域流程：
+
+- **英文词典残留中文**：修正 `knowledge.eyebrow`、RAG 后端标签、ReportBlock 证明链节点、
+  交付字段与资源类型中的中文值；`check-i18n` 增加英语词典中文字符 fail-closed 检查。
+- **运行与上下文呈现**：侧栏显示当前项目标题而非泛化的“当前项目”；Run Report、
+  Run Provenance 与 ContextInspector 将 `deepseek_official` 投影为 `DeepSeek`；
+  ContextInspector 使用环境档位中文名、上下文样本/缺测中文标签与本地化活跃工具值；
+  AgentTree 的 `completed` 状态补齐双语映射与成功色，不再显示“未知状态”；缓存 KPI
+  区分“累计缓存命中率”与“稳态缓存命中率”。
+- **设置与资源页可读性**：凭据页不再把 `NVD_API_KEY`、`GITHUB_TOKEN` 等环境变量名直接
+  作为主标签，改为双语服务密钥名并保留原始变量名在悬停提示；MCP 服务目录的缺少凭据
+  使用同一投影；知识图谱/对象存储等 7 个数据 RAG 子页签改为紧凑无图标布局，中英文在
+  1440px 下均完整可见无溢出；资源卡片将 `builtin`/`repository` 系统标签本地化，
+  `skill` 类型在英文界面显示 `Skill`。
+- **知识检索与仓库知识源**：补充 `sql_fallback_candidates_bounded` 的可读诊断文案；
+  `sync_repo_knowledge.py` 解析知识文件 frontmatter（`source_id`/`title`/`summary`/`tags`），
+  识别已在目录中直接加载的仓库文件，避免新部署重复上传同一文档；无 frontmatter 的
+  Markdown 使用首标题与首段摘要生成可读元数据。Kali 生产库清理了两份已由仓库源替代的
+  历史重复受管文档（`cwe.top25`、`owasp.api.security.top10`），校验后知识源为 3 份：
+  `cwe.top25.2023`、`default.credentials`、`owasp.api-security.top10`。
+- **真实浏览器验收**：隔离实例用 Edge/Chromium 逐页检查 Agent 对话（会话、Run 卡、
+  ContextInspector、DecisionPanel、子 Agent 树）、专业模式（会话选择、Run 追踪、
+  Evaluator、Agent 树）、项目任务（Run 列表、详情、执行过程）、资产与测绘（5 个视角、
+  覆盖/发现/关系图/来源抽屉）、运行分析（累计与稳态缓存、Harness 门、异常空态）、
+  报告与证据（Dossier/Run Report、ProofChain、Evidence 抽屉、Markdown/JSON 导出）、
+  资源目录、知识库（文档/检索/图谱）、技能与设置（8 个域、MCP/RAG/工具子页签、凭据脱敏）。
+  中英文切换、390px 窄屏、项目/会话切换均无 console error、无失败请求、无横向溢出；
+  外部 skill/MCP 原始说明文本按来源保留，不冒充系统界面翻译缺陷。
+- **自动门禁**：最终干净代码/测试提交
+  `0bda27524970d12e98d92670bd204b2db6ff8d91` 上执行
+  `tests/gates/release_regression_gate.py --output output/audit-r4-final-gate.json` 通过：
+  `dirty=false`、`passed=true`、`failures=[]`；unit `1261 passed, 2 skipped`、guard `42 passed`、
+  R1 gate `320 passed`、golden/fault `19/19`、前端 typecheck/build/i18n/runtime-labels/
+  user-copy/table-paging/observed-values/page-glossary/time-format/number-format/
+  runtime-analytics/bundle-budget 全部通过。后续本台账文档提交不改变运行时实现。
+- **诚实边界**：本轮仍不调用真实外部模型做 T5 live acceptance；FakeKernel 与隔离 fixture
+  只证明平台链路、展示与离线门禁，真实模型/官方平台验收仍归 R5。Kali 的 `crypto.sage.factor`
+  因 SageMath 在 Kali 软件源无候选包继续如实显示 unavailable，不以伪实现替代。
+
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到
 Reports 的选中 Run handoff、离线错误文案和文档字段漂移均已修正；复核 clean gate 提交
