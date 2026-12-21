@@ -24,7 +24,29 @@ export function issueColor(code: string): string {
 
 export function catalogItems(catalog: UnifiedResourceCatalogView | undefined): ResourceCatalogItem[] {
   if (!catalog) return [];
-  return [...catalog.mcp_connectors, ...catalog.skills, ...catalog.knowledge_collections];
+  const priority: Record<ResourceCatalogHealth, number> = {
+    blocked: 0,
+    pending_approval: 1,
+    degraded: 2,
+    disabled: 3,
+    available: 4,
+  };
+  const groups = [
+    catalog.mcp_connectors,
+    catalog.knowledge_collections,
+    catalog.skills,
+  ].map((items) => [...items].sort((left, right) => (
+    priority[left.health] - priority[right.health]
+    || left.resource_id.localeCompare(right.resource_id)
+  )));
+  const interleaved: ResourceCatalogItem[] = [];
+  const longest = Math.max(0, ...groups.map((items) => items.length));
+  for (let index = 0; index < longest; index += 1) {
+    for (const group of groups) {
+      if (group[index]) interleaved.push(group[index]);
+    }
+  }
+  return interleaved;
 }
 
 export function localizeKnown(L: Localizer, key: string): string {

@@ -72,8 +72,12 @@ export function ResourceCatalogCard({
         <Tag color={healthColor(item.health)}>{L(`v44.resources.health.${item.health}`)}</Tag>
       </div>
 
-      <Paragraph type="secondary" className="v44-resource-description">
-        {summary || L("v44.resources.card.noDescription")}
+      <Paragraph
+        type="secondary"
+        className="v44-resource-description"
+        title={summary || undefined}
+      >
+        {summary || L(item.resource_kind === "mcp_connector" ? "v44.resources.card.mcpNoDescription" : "v44.resources.card.noDescription")}
       </Paragraph>
 
       <div className="v44-resource-meta-grid">
@@ -112,9 +116,13 @@ export function ResourceCatalogCard({
         </div>
       ) : null}
 
-      {item.resource_kind !== "knowledge_collection" ? (
+      {item.resource_kind === "mcp_connector" || (item.resource_kind === "skill" && visibleTools.length > 0) ? (
         <div className="v44-resource-tools">
-          <span>{L("v44.resources.card.tools")}</span>
+          <span>
+            {item.resource_kind === "mcp_connector"
+              ? L("v44.resources.card.tools")
+              : L("v44.resources.card.capabilityScope")}
+          </span>
           {visibleTools.length ? (
             <div className="v44-resource-tag-row">
               {visibleTools.map((tool) => <Tag key={tool} title={tool}>{tool}</Tag>)}

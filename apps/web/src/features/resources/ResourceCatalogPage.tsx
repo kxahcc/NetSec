@@ -215,8 +215,7 @@ export function ResourceCatalogPage({
         <section className="panel span-12 v44-catalog-panel">
           <div className="v44-catalog-head">
             <div>
-              <p className="eyebrow">{L("v44.resources.eyebrow")}</p>
-              <h2>{L("v44.resources.title")}</h2>
+              <h2>{L("v44.resources.inventoryTitle")}</h2>
             </div>
             <Text type="secondary">
               {L("v44.resources.toolbar.resultCount", {

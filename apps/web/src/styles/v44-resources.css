@@ -140,6 +140,7 @@
 .v44-resource-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  align-items: start;
   gap: 0.85rem;
   min-width: 0;
 }
@@ -233,6 +234,10 @@
   font-size: 0.8rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 .v44-resource-meta-grid {
