@@ -743,6 +743,7 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
     from agent.runtime import build_domain_pack_registry
 
     tool_settings = _read("features/settings/tool-runtime-settings.tsx")
+    settings_styles = _read("styles/settings.css")
     i18n = _read("i18n.tsx")
     kinds = _read("locales/runtimeV3Kinds.ts")
     registry = build_domain_pack_registry(workspace=ROOT / "runtime" / "tmp")
@@ -752,6 +753,8 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
     assert "toolRuntimeLabel(item, L)" in tool_settings
     assert "runtimeV3ProviderLabel(L, item.runtime_provider)" in tool_settings
     assert "toolRepairHint(item, locale, L)" in tool_settings
+    assert ".tool-inventory-table .ant-table-cell .ant-tag" in settings_styles
+    assert "white-space: normal" in settings_styles
 
     capability_ids: set[str] = set()
     categories: set[str] = set()

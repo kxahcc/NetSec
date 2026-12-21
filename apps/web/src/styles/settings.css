@@ -65,6 +65,14 @@
   overflow-wrap: anywhere;
 }
 
+.tool-inventory-table .ant-table-cell .ant-tag {
+  max-width: 100%;
+  height: auto;
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+}
+
 .tool-inventory-table .ant-table-content {
   overscroll-behavior-inline: contain;
 }
