@@ -85,6 +85,16 @@ def test_analytics_and_assets_workspaces_select_frontend_contract() -> None:
     assert "tests/unit/test_runtime_v3_frontend_contract.py" in tests
 
 
+def test_capability_change_selects_v46_wave_a_regressions() -> None:
+    tests = set(_module().select_tests(["agent/tools/domain_packs.py"]))
+
+    assert {
+        "tests/unit/test_runtime_v3_v46_recon_osint.py",
+        "tests/unit/test_runtime_v3_v46_api_crypto.py",
+        "tests/unit/test_runtime_v3_v46_host_ad_adapters.py",
+    }.issubset(tests)
+
+
 def test_shared_test_harness_change_selects_legacy_removal_contract() -> None:
     tests = _module().select_tests(["tests/conftest.py"])
 

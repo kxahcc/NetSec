@@ -5,6 +5,7 @@ import type { TableColumnsType } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
+import { runtimeV3CapabilityLabel } from "../../components/runtime-v3-format";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type { PlatformToolInventoryItem, PlatformToolInventoryResponse } from "../../types";
 import type { SettingsPageProps } from "./settings-types";
@@ -80,7 +81,7 @@ export function ToolRuntimeSettings({
       width: 260,
       render: (_, item) => (
         <Space wrap size={[4, 4]}>
-          <Tag>{item.category}</Tag>
+          <Tag>{toolCategoryLabel(item.category, locale, L)}</Tag>
           <Tag color={riskColor(item.risk_level)}>{riskLabel(item.risk_level, L)}</Tag>
         </Space>
       ),
@@ -193,9 +194,59 @@ export function ToolRuntimeSettings({
 function toolDisplayTitle(
   item: PlatformToolInventoryItem,
   _locale: SettingsPageProps["locale"],
-  _L: SettingsPageProps["L"],
+  L: SettingsPageProps["L"],
 ): string {
+  if (item.layer !== "external_mcp") {
+    const label = runtimeV3CapabilityLabel(L, item.item_id);
+    if (label !== L("runtimeV3.capability.unknown")) return label;
+  }
   return item.title || item.item_id;
+}
+
+function toolCategoryLabel(
+  category: string,
+  locale: SettingsPageProps["locale"],
+  L: SettingsPageProps["L"],
+): string {
+  const normalized = String(category || "").trim().toLowerCase().replace(/[-\s]+/g, "_");
+  const key = `settings.tools.category.${normalized || "other"}`;
+  const label = L(key);
+  if (label !== key) return label;
+  return locale === "en-US" ? category || L("settings.tools.category.other") : L("settings.tools.category.other");
+}
+
+function toolRepairHint(
+  item: PlatformToolInventoryItem,
+  locale: SettingsPageProps["locale"],
+  L: SettingsPageProps["L"],
+): string {
+  const hint = String(item.repair_hint || "").trim();
+  if (!hint) return "";
+  const pythonPrefix = "required Python module is not installed:";
+  const binaryPrefix = "required binary is not installed:";
+  if (hint.startsWith(pythonPrefix)) {
+    return L("settings.tools.hint.pythonModuleMissing", {
+      module: hint.slice(pythonPrefix.length).trim(),
+    });
+  }
+  if (hint.startsWith(binaryPrefix)) {
+    return L("settings.tools.hint.binaryMissing", {
+      binary: hint.slice(binaryPrefix.length).trim(),
+    });
+  }
+  if (hint === "no environment provider has a registered handler") {
+    return L("settings.tools.hint.providerMissing");
+  }
+  if (hint === "all provider dependencies are unavailable") {
+    return L("settings.tools.hint.providerUnavailable");
+  }
+  if (hint === "capability is not registered") {
+    return L("settings.tools.hint.capabilityMissing");
+  }
+  if (hint.startsWith("environment unsupported")) {
+    return L("settings.tools.hint.environmentUnsupported");
+  }
+  return locale === "en-US" ? hint : L("settings.tools.hint.unavailable");
 }
 
 function toolDisplayDetails(
@@ -203,7 +254,8 @@ function toolDisplayDetails(
   locale: SettingsPageProps["locale"],
   L: SettingsPageProps["L"],
 ): string {
-  if (item.repair_hint) return item.repair_hint;
+  const hint = toolRepairHint(item, locale, L);
+  if (hint) return hint;
   if (locale === "en-US" && item.notes) return item.notes;
   if (item.layer === "external_mcp") return L("settings.tools.details.externalMcp");
   if (item.layer === "native_adapter") return L("settings.tools.details.nativeAdapter");

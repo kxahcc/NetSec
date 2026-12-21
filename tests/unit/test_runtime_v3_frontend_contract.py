@@ -737,3 +737,42 @@ def test_v4_5_runtime_policy_settings_use_real_readback_and_model_budgets() -> N
     assert '"r4.policy.notifications.empty"' in locales
     assert ".runtime-policy-card" in styles
     assert "@media (max-width: 760px)" in styles
+
+
+def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints() -> None:
+    from agent.runtime import build_domain_pack_registry
+
+    tool_settings = _read("features/settings/tool-runtime-settings.tsx")
+    i18n = _read("i18n.tsx")
+    kinds = _read("locales/runtimeV3Kinds.ts")
+    registry = build_domain_pack_registry(workspace=ROOT / "runtime" / "tmp")
+
+    assert "runtimeV3CapabilityLabel(L, item.item_id)" in tool_settings
+    assert "toolCategoryLabel(item.category, locale, L)" in tool_settings
+    assert "toolRepairHint(item, locale, L)" in tool_settings
+
+    capability_ids: set[str] = set()
+    categories: set[str] = set()
+    for manifest in registry.installed_pack_manifests:
+        for capability in manifest.get("capabilities", ()):
+            capability_ids.add(str(capability["capability_id"]))
+            domains = capability.get("domains") or ()
+            if domains:
+                category = str(domains[0]).strip().lower().replace("-", "_").replace(" ", "_")
+                categories.add(category)
+    for capability_id in sorted(capability_ids):
+        key = f"runtimeV3.capability.{capability_id}"
+        assert kinds.count(f'"{key}"') == 2, key
+    for category in sorted(categories):
+        key = f"settings.tools.category.{category}"
+        assert i18n.count(f'"{key}"') == 2, key
+    for key in (
+        "settings.tools.hint.pythonModuleMissing",
+        "settings.tools.hint.binaryMissing",
+        "settings.tools.hint.providerMissing",
+        "settings.tools.hint.providerUnavailable",
+        "settings.tools.hint.capabilityMissing",
+        "settings.tools.hint.environmentUnsupported",
+        "settings.tools.hint.unavailable",
+    ):
+        assert i18n.count(f'"{key}"') == 2, key

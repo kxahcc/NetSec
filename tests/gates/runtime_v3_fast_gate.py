@@ -141,6 +141,9 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_v45_runtime_policy.py",
             "tests/unit/test_runtime_v3_v45_model_settings.py",
             "tests/unit/test_runtime_v3_settings_readback.py",
+            "tests/unit/test_runtime_v3_v46_recon_osint.py",
+            "tests/unit/test_runtime_v3_v46_api_crypto.py",
+            "tests/unit/test_runtime_v3_v46_host_ad_adapters.py",
         ),
     ),
     (
