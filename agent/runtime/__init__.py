@@ -19,7 +19,12 @@ from agent.tools.model_tools import NativeToolCatalog, native_action_tools
 from agent.tools.capabilities import CapabilityRegistry, CapabilityToolAdapter
 from agent.tools.capability_packs import CapabilityPack, CapabilityPackRegistry
 from agent.runtime.approvals import InMemoryApprovalGate
-from agent.runtime.adapters import AdapterEvaluator, AdapterRegistry, DeclarativeTaskAdapter
+from agent.runtime.adapters import (
+    AdapterEvaluator,
+    AdapterRegistry,
+    DeclarativeTaskAdapter,
+    EvaluatorTransport,
+)
 from agent.runtime.artifacts import ArtifactStore
 from agent.harness.context import RuntimeV3ContextBuilder
 from agent.kernel.kernel import AgentKernel
@@ -126,6 +131,7 @@ __all__ = [
     "EventStorePort",
     "IdempotencyConflict",
     "DeclarativeTaskAdapter",
+    "EvaluatorTransport",
     "DeadlineExceededError",
     "HttpAdapter",
     "InteractiveProcessSession",

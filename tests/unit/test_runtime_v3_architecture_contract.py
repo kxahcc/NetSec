@@ -75,7 +75,7 @@ def test_agent_core_has_no_platform_or_retired_runtime_dependencies() -> None:
 
 def test_task_type_never_selects_a_different_capability_catalog() -> None:
     expected = default_capability_packs()
-    assert len(expected) == 40
+    assert len(expected) == 47
     assert {"web-api", "crypto", "binary-re", "forensics", "host-ad", "cloud", "repair"} <= set(expected)
 
     capabilities = (
@@ -333,8 +333,11 @@ def test_runtime_v3_control_plane_modules_stay_under_mechanical_limits() -> None
         "runtime_v3_work_session_validation.py": 140,
         "runtime_v3_work_session_views.py": 120,
         "runtime_v3_capability_results.py": 220,
+        "runtime_v3_capability_result_dispatch.py": 220,
         "runtime_v3_capability_results_security.py": 340,
         "runtime_v3_capability_results_ctf.py": 200,
+        "runtime_v3_capability_results_crypto.py": 320,
+        "runtime_v3_capability_results_protocols.py": 300,
         "runtime_v3_project_runtime_views.py": 280,
         "runtime_v3_project_delivery_projection.py": 240,
         "runtime_v3_project_read_model.py": 480,
@@ -358,6 +361,10 @@ def test_runtime_v3_control_plane_modules_stay_under_mechanical_limits() -> None
         "values.py": 180,
         "recon_results.py": 400,
         "web_results.py": 260,
+        "relations.py": 260,
+        "recon_registry_results.py": 330,
+        "osint_registry_results.py": 140,
+        "web_transport_results.py": 200,
     }
     for filename, limit in web_intel_limits.items():
         lines = (WEB_INTEL / filename).read_text(encoding="utf-8").splitlines()

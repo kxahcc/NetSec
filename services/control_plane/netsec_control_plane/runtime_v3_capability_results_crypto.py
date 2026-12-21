@@ -28,6 +28,106 @@ def _normalize_crypto(
     assets: list[CapabilityAsset] = []
     coverage: list[CapabilityCoverage] = []
     signals: list[CapabilitySignal] = []
+    if kind in {
+        "crypto_hash_analysis",
+        "crypto_classical_analysis",
+        "crypto_xor_analysis",
+    }:
+        candidates = _mapping_list(payload.get("candidates"), limit=64)
+        if kind == "crypto_hash_analysis":
+            algorithms = [
+                _text(item.get("algorithm"), 80)
+                for item in candidates
+                if _text(item.get("algorithm"), 80)
+            ]
+            details = {
+                "candidate_count": len(candidates),
+                "algorithms": algorithms[:16],
+                "character_class": _text(payload.get("character_class"), 32),
+            }
+            signal_type = "crypto_hash_candidates"
+        elif kind == "crypto_classical_analysis":
+            details = {
+                "input_length": _integer(payload.get("input_length"), 0),
+                "candidate_count": len(candidates),
+                "top_method": _text(
+                    candidates[0].get("method") if candidates else "",
+                    64,
+                ),
+                "top_score": candidates[0].get("score") if candidates else None,
+                "truncated": bool(payload.get("truncated")),
+            }
+            signal_type = "crypto_classical_candidates"
+        else:
+            details = {
+                "ciphertext_bytes": _integer(payload.get("ciphertext_bytes"), 0),
+                "max_key_length": _integer(payload.get("max_key_length"), 0),
+                "candidate_count": len(candidates),
+                "top_key_length": candidates[0].get("key_length") if candidates else None,
+                "top_score": candidates[0].get("score") if candidates else None,
+                "truncated": bool(payload.get("truncated")),
+            }
+            signal_type = "crypto_xor_candidates"
+        signals.append(_signal(signal_type, summary=observation.summary, details=details))
+        coverage.append(
+            _coverage(
+                "crypto",
+                observation.target or observation.source_capability or kind,
+                "observed",
+                summary=observation.summary,
+                details={"result_kind": kind, **details},
+            )
+        )
+        return assets, coverage, signals
+
+    if kind == "crypto_z3_result":
+        details = {
+            "result": _text(payload.get("result"), 32),
+            "model_variable_count": _integer(payload.get("model_variable_count"), 0),
+            "timeout_ms": _integer(payload.get("timeout_ms"), 0),
+            "reason": _text(payload.get("reason"), 512),
+            "truncated": bool(payload.get("truncated")),
+        }
+        signals.append(
+            _signal("crypto_smt_result", summary=observation.summary, details=details)
+        )
+        coverage.append(
+            _coverage(
+                "crypto_smt",
+                observation.target or "smtlib_constraint",
+                "observed" if details["result"] in {"sat", "unsat"} else "unknown",
+                summary=observation.summary,
+                details={"result": details["result"], "timeout_ms": details["timeout_ms"]},
+            )
+        )
+        return assets, coverage, signals
+
+    if kind == "crypto_sage_factorization":
+        details = {
+            "operation": _text(payload.get("operation"), 64),
+            "factor_count": len(_mapping_list(payload.get("factors"), limit=512)),
+            "verified": _optional_bool(payload.get("verified")),
+            "modulus": payload.get("modulus"),
+            "truncated": bool(payload.get("truncated")),
+        }
+        signals.append(
+            _signal(
+                "crypto_sage_factorization",
+                summary=observation.summary,
+                details=details,
+            )
+        )
+        coverage.append(
+            _coverage(
+                "crypto_sage",
+                observation.target or details["operation"] or "sage_factorization",
+                "observed",
+                summary=observation.summary,
+                details=details,
+            )
+        )
+        return assets, coverage, signals
+
     if kind == "crypto_rsa_analysis":
         factorization = payload.get("factorization_attempt")
         factorization = (

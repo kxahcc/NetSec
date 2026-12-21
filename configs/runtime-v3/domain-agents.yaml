@@ -22,6 +22,7 @@ delegation_roles: &delegation_roles
 agents:
   - task_types: [web]
     pack_id: web-api
+    supporting_pack_ids: [api-transports]
     profile:
       profile_id: runtime-v3-web-agent
       version: "1"
@@ -58,7 +59,7 @@ agents:
 
   - task_types: [api]
     pack_id: web-api
-    supporting_pack_ids: [api-schema, api-graphql, api-contract]
+    supporting_pack_ids: [api-schema, api-graphql, api-contract, api-transports]
     profile:
       profile_id: runtime-v3-api-agent
       version: "1"
@@ -129,7 +130,7 @@ agents:
 
   - task_types: [cryptography]
     pack_id: crypto
-    supporting_pack_ids: [crypto-rsa]
+    supporting_pack_ids: [crypto-rsa, crypto-analysis, crypto-solvers]
     profile:
       profile_id: runtime-v3-crypto-agent
       version: "1"
@@ -268,7 +269,7 @@ agents:
 
   - task_types: [recon]
     pack_id: recon
-    supporting_pack_ids: [recon-results, osint, exec-whitebox]
+    supporting_pack_ids: [recon-intel, recon-active, recon-results, osint, exec-whitebox]
     profile:
       profile_id: runtime-v3-recon-agent
       version: "1"
@@ -303,7 +304,7 @@ agents:
 
   - task_types: [osint]
     pack_id: osint
-    supporting_pack_ids: [osint-corroboration, recon, exec-whitebox]
+    supporting_pack_ids: [osint-registry, osint-corroboration, recon, exec-whitebox]
     profile:
       profile_id: runtime-v3-osint-agent
       version: "1"
@@ -626,7 +627,7 @@ agents:
 
   - task_types: [host]
     pack_id: host-ad
-    supporting_pack_ids: [host-ad-deep, host-ad-ldif, host-baseline, exec-whitebox]
+    supporting_pack_ids: [host-ad-deep, host-ad-ldif, host-ad-protocols, host-baseline, exec-whitebox]
     profile:
       profile_id: runtime-v3-host-agent
       version: "1"

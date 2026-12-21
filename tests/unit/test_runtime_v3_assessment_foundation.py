@@ -369,7 +369,7 @@ def test_every_installed_capability_declares_output_kinds(tmp_path: Path) -> Non
         for pack in registry.installed_pack_manifests
         for capability in pack.get("capabilities", [])
     }
-    assert len(capabilities) == 87
+    assert len(capabilities) == 104
     assert all(capability.get("output_kinds") for capability in capabilities.values())
     assert capabilities["recon.dns.resolve"]["output_kinds"] == ["dns_records"]
     assert capabilities["web.http.request"]["output_kinds"] == ["http_response"]
@@ -443,6 +443,124 @@ def test_attack_surface_output_kinds_match_real_normalizers(tmp_path: Path) -> N
             "api.schema.inspect",
             "api_schema",
             {"operations": [{"method": "get", "path": "/health"}]},
+        ),
+        (
+            "recon.rdap.lookup",
+            "recon_rdap_record",
+            {
+                "query": "example.test",
+                "object_type": "domain",
+                "record": {
+                    "handle": "DOM-1",
+                    "statuses": ["active"],
+                    "entities": [{"organizations": ["Example Org"]}],
+                },
+            },
+        ),
+        (
+            "recon.asn.inspect",
+            "recon_asn_record",
+            {
+                "asn": "AS64500",
+                "query": "AS64500",
+                "record": {
+                    "name": "EXAMPLE-NET",
+                    "cidrs": ["192.0.2.0/24"],
+                    "entities": [{"organizations": ["Example Org"]}],
+                },
+            },
+        ),
+        (
+            "osint.source.registry.lookup",
+            "osint_source_registry",
+            {
+                "subject": "example.test",
+                "registry_loaded": True,
+                "matches": [
+                    {
+                        "domain": "example.test",
+                        "organization": "Example Official",
+                        "source_type": "official",
+                        "reputation": 0.9,
+                        "vetted": True,
+                    }
+                ],
+            },
+        ),
+        (
+            "api.websocket.receive",
+            "api_websocket_transcript",
+            {"url": "wss://example.test/ws", "frame_count": 1, "total_bytes": 5},
+        ),
+        (
+            "api.websocket.exchange",
+            "api_websocket_transcript",
+            {
+                "url": "wss://example.test/ws",
+                "sent_count": 1,
+                "frame_count": 1,
+                "total_bytes": 5,
+            },
+        ),
+        (
+            "api.grpc.health",
+            "api_grpc_health",
+            {"target": "example.test:443", "health_status": "SERVING", "rpc_status": "OK"},
+        ),
+        (
+            "api.grpc.invoke",
+            "api_grpc_response",
+            {
+                "target": "example.test:443",
+                "method": "example.v1.Echo/Echo",
+                "rpc_status": "OK",
+                "response": {"text": "ok"},
+            },
+        ),
+        (
+            "crypto.hash.identify",
+            "crypto_hash_analysis",
+            {"length": 64, "candidates": [{"algorithm": "sha256"}]},
+        ),
+        (
+            "crypto.classical.analyze",
+            "crypto_classical_analysis",
+            {"input_length": 40, "candidates": [{"method": "caesar", "score": 0.9}]},
+        ),
+        (
+            "crypto.xor.analyze",
+            "crypto_xor_analysis",
+            {"ciphertext_bytes": 40, "candidates": [{"key_length": 1, "score": 0.8}]},
+        ),
+        (
+            "crypto.z3.solve",
+            "crypto_z3_result",
+            {"result": "sat", "model_variable_count": 1, "timeout_ms": 500},
+        ),
+        (
+            "crypto.sage.factor",
+            "crypto_sage_factorization",
+            {"operation": "integer_factorization", "factors": [{"factor": "3", "multiplicity": 1}]},
+        ),
+        (
+            "ad.ldap.query",
+            "ad_ldap_query",
+            {"host": "example.test", "port": 389, "entries": []},
+        ),
+        (
+            "ad.smb.negotiate.inspect",
+            "ad_smb_negotiate",
+            {"host": "example.test", "port": 445, "dialect": "SMB 3.1.1"},
+        ),
+        (
+            "ad.kerberos.preflight.inspect",
+            "ad_kerberos_preflight",
+            {"host": "example.test", "port": 88, "principal": "alice", "realm": "EXAMPLE.TEST"},
+        ),
+        (
+            "ad.winrm.identify",
+            "ad_winrm_identify",
+            {"url": "http://example.test:5985/wsman", "http_status": 200},
         ),
     )
     for index, (capability_id, kind, payload) in enumerate(fixtures):

@@ -184,7 +184,14 @@ These domain primitives are regression fixtures for the capability-pack
 boundary. Later capability waves add declarative packs and provider handlers
 without modifying Kernel, Judge, termination, settlement or command parsing.
 
-Every Wave 3 through Wave 7 capability is also exercised through the product run manager,
+Wave 8 (V4.6) adds RDAP/ASN reconnaissance, bounded active Nmap scanning,
+operator source-registry matching, WebSocket receive/exchange, gRPC Health/Check
+and descriptor-driven unary invoke, cryptanalysis and optional Z3/Sage solvers,
+and live LDAP/SMB2/Kerberos-preflight/WinRM providers. Missing optional
+dependencies are excluded by preflight; side-effect transport capabilities use
+the existing baseline, approval, compensating-rollback and readback contract.
+
+Every Wave 3 through Wave 8 capability is also exercised through the product run manager,
 model-visible capability catalog, ToolRuntime, evidence ledger and model
 observation tail. Unit-level handler checks alone cannot close the capability
 requirements.

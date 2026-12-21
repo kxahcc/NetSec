@@ -2178,6 +2178,13 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "runtimeV3.pack.vuln-reports": "漏洞报告归一化",
     "runtimeV3.pack.forensics-artifacts": "取证产物归一化",
     "runtimeV3.pack.repair-evidence": "修复证据与回归",
+    "runtimeV3.pack.recon-intel": "RDAP 与 ASN 情报",
+    "runtimeV3.pack.recon-active": "主动侦察扫描",
+    "runtimeV3.pack.osint-registry": "来源注册表",
+    "runtimeV3.pack.api-transports": "实时 API 传输",
+    "runtimeV3.pack.crypto-analysis": "密码分析",
+    "runtimeV3.pack.crypto-solvers": "密码求解器",
+    "runtimeV3.pack.host-ad-protocols": "主机与 AD 协议",
   },
   "en-US": {
     ...GENERATED_EN,
@@ -4332,6 +4339,13 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "runtimeV3.pack.vuln-reports": "Vulnerability report normalization",
     "runtimeV3.pack.forensics-artifacts": "Forensics artifact normalization",
     "runtimeV3.pack.repair-evidence": "Repair evidence and regression",
+    "runtimeV3.pack.recon-intel": "RDAP and ASN intelligence",
+    "runtimeV3.pack.recon-active": "Active recon scanning",
+    "runtimeV3.pack.osint-registry": "OSINT source registry",
+    "runtimeV3.pack.api-transports": "Live API transports",
+    "runtimeV3.pack.crypto-analysis": "Cryptanalysis",
+    "runtimeV3.pack.crypto-solvers": "Cryptography solvers",
+    "runtimeV3.pack.host-ad-protocols": "Host and AD protocols",
   },
 };
 

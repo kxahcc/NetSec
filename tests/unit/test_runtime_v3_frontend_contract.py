@@ -461,6 +461,41 @@ def test_runtime_v3_machine_values_use_shared_bilingual_labels() -> None:
     assert "runtimeV3MediaTypeLabel(L" in _read("features/analytics/RuntimeV3AnalyticsPage.tsx")
 
 
+def test_v4_6_pack_and_asset_labels_are_bilingual() -> None:
+    i18n = _read("i18n.tsx")
+    for pack_id in (
+        "recon-intel",
+        "recon-active",
+        "osint-registry",
+        "api-transports",
+        "crypto-analysis",
+        "crypto-solvers",
+        "host-ad-protocols",
+    ):
+        assert i18n.count(f'"runtimeV3.pack.{pack_id}"') == 2, pack_id
+
+    assessment = _read("locales/r4Assessment.ts")
+    for asset_type in (
+        "asn",
+        "organization",
+        "registry_entity",
+        "identity",
+        "cloud_policy",
+        "k8s_resource",
+        "cloud_resource",
+    ):
+        assert assessment.count(f'"r4.asset.type.{asset_type}"') == 2, asset_type
+    for relation_type in (
+        "announces",
+        "contains",
+        "operated_by",
+        "name_server_for",
+        "attributed_to_org",
+        "attributed_to_entity",
+    ):
+        assert assessment.count(f'"r4.relation.{relation_type}"') == 2, relation_type
+
+
 def test_project_tasks_are_project_scoped_backend_paginated_and_not_global_search() -> None:
     tasks = _read("features/project-tasks/ProjectTasksPage.tsx")
     assert "productApi.getProjectTasks(currentProjectId, filters)" in tasks

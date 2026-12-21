@@ -28,10 +28,10 @@ allowed.
 
 | Domain | Current V3 status | Existing surface | Next extension |
 | --- | --- | --- | --- |
-| Recon | partial | recon pack DNS/reverse-DNS/TLS/TCP/HTTP, CIDR/wildcard scope, bounded network expansion and Nmap XML result normalization | persistent asset graph, ASN expansion, active scanner provider depth and holdouts |
-| Web Security | implemented | HTTP cookie jar, generic form login, browser/session, source/file, shell/process | deeper browser/WebSocket/gRPC packs |
-| API Security | implemented as Web subdomain | HTTP/API sessions, OpenAPI/Swagger inspection and diff, GraphQL SDL/introspection, AsyncAPI and gRPC proto inspection | live subscription/replay transport providers |
-| Cryptography | implemented | transforms, number theory, bounded RSA structural analysis, Python/OpenSSL/CLI | Z3/Sage-backed provider pack and crypto holdouts |
+| Recon | implemented for bounded providers | recon DNS/reverse-DNS/TLS/TCP/HTTP, RDAP and ASN registry lookups, CIDR/wildcard scope, bounded network expansion, RDAP/ASN relation normalization across Runs and fixed-profile active Nmap scanning without NSE scripts | deeper scanner breadth and external asset-inventory connectors |
+| Web Security | implemented | HTTP cookie jar, generic form login, browser/session, source/file, shell/process, read-only live WebSocket frame capture and mutation-gated WebSocket exchange | authenticated WebSocket metadata/replay helpers and deeper browser state-machine providers with explicit cleanup semantics |
+| API Security | implemented | HTTP/API sessions, OpenAPI/Swagger inspection and diff, GraphQL SDL/introspection, AsyncAPI and gRPC proto inspection, live gRPC Health/Check, read-only WebSocket receive, gated WebSocket exchange and descriptor-driven unary gRPC invoke | authenticated metadata/subscription helpers and streaming providers without weakening baseline/cleanup authority |
+| Cryptography | implemented with optional solvers | transforms, number theory, bounded RSA structure analysis, hash identification, classical cipher ranking, bounded XOR recovery and preflight-gated Z3/Sage providers | deeper ECC/lattice/protocol-specific providers and additional domain holdouts; missing solver modules remain explicitly unavailable |
 | Reverse Engineering | partial | file inspection, strings, ELF symbols/disassembly, PE/Mach-O structural inspection, APK/AXML manifest and package structure, shell, r2/gdb | JADX/Ghidra decompiler provider packs and deeper DEX analysis |
 | Binary Security / Pwn | partial | binary inspection/security, de Bruijn patterns, ROP discovery, ELF core notes/registers/signals, persistent byte-process sessions | heap automation and exploit reliability packs |
 | Vulnerability Discovery | partial | whitebox reads, source index/search, bounded Python/JS/TS source graph, dependency lockfile/SBOM inventory, patch diff, SARIF/OSV normalization, shell, HTTP | cross-language taint/fuzz providers, build/test graph depth and holdouts |
@@ -41,10 +41,12 @@ allowed.
 | Cloud Security | partial | resource-scoped cloud CLI, IAM policy analysis, Kubernetes/Terraform and Dockerfile/Compose security metadata | live provider inventory graphs, read-only command classification and fixtures |
 | Adversarial Security | partial | network-scoped command provider, timeline and JSONL telemetry summarization | detection telemetry connectors, C2/tunnel simulation and cleanup packs |
 | Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary, file timeline, SQLite/browser history, MBR/GPT partitions, common filesystem superblocks, Volatility JSON and Windows registry export analysis | live memory acquisition connectors, binary hive depth and holdouts |
-| OSINT | partial | source-attributed HTTP fetch, entity extraction, URL provenance and independent-source corroboration | reputation and dedicated source-registry/MCP providers |
+| OSINT | implemented with operator registry | source-attributed HTTP fetch, entity extraction, URL provenance, independent-source corroboration and bounded operator-provided source-registry matching | external reputation feeds and vetted MCP/source connectors; registry data is never invented by the model |
 | Misc | implemented via generic tools | shell/Python/QuickJS, archive, flag candidates, artifacts | challenge-specific provider packs only when required |
 | End-to-End Repair | partial | workspace write/replace, validated unified diff, source index/search, project manifest/command/test graph, test execution and JUnit XML result diagnostics | deeper runtime build/regression execution and repair-specific holdouts |
-| Host / AD | implemented for bounded fixtures | host process, Linux ssh/sudo/key/account baseline, directory lookup, identity/delegation/SPN/pre-auth analysis and LDIF export parsing | deeper live Kerberos/SMB/WinRM protocol providers |
+| Host / AD | implemented for bounded live protocols | host process, Linux ssh/sudo/key/account baseline, LDAP query/LDIF parsing, identity/delegation/SPN/pre-auth analysis, unauthenticated SMB2 negotiate, Kerberos AS-REQ preflight and WinRM Identify | authenticated Kerberos/SMB/WinRM state-changing providers with target-specific baseline/cleanup/readback and deeper AD ACL paths |
+| CTF | implemented | archive listing, flag-candidate scanning, Kernel `submit_solution`, declarative CTF adapter and official evaluator feedback path; candidates never equal accepted answers | challenge-platform-specific content adapters and live T5 competition acceptance |
+| Benchmark / Official Evaluator | implemented contract | declarative task adapter, submission/oracle mapping, `accepted/pending/rejected/unknown` authority and local official-evaluator fixture | operator-registered real platform endpoint and T5 live acceptance in R5 |
 
 Missing/partial rows are roadmap facts, not release waivers. They must not be
 implemented as per-domain workflows inside the control plane.
@@ -103,6 +105,18 @@ Volatility JSON/NDJSON and Windows `.reg` exports, and JUnit XML results into
 bounded, redacted, model-selected observations. Truncation, malformed records
 and unsupported shapes remain visible; scanner/advisory/test output never
 automatically becomes a vulnerability, exploitability or repair-success verdict.
+
+Wave 8 (V4.6) adds `recon-intel`, `recon-active`, `osint-registry`,
+`api-transports`, `crypto-analysis`, `crypto-solvers` and
+`host-ad-protocols`. The registry now contains 47 packs / 104 pack-declared
+capabilities (108 capability IDs including four resident base capabilities).
+Every added capability has a real handler, bounded inputs/outputs, scope and
+effect semantics, a shared normalizer, a preflight dependency check where
+applicable, and local fixture/holdout coverage. Optional Python modules report
+unavailability honestly through preflight. WebSocket exchange and gRPC unary
+invoke are declared external-side-effect capabilities and require explicit
+approval, baseline, compensating rollback and same-path readback; socket/RPC
+success alone never proves restoration.
 
 Wave 5-7 audit closure adds the shared evidence-redaction corpus and fail-first
 tests for structural cap propagation, source/projected count consistency,

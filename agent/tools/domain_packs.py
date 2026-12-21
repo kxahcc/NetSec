@@ -24,19 +24,24 @@ from agent.tools.capability_packs import CapabilityPack, CapabilityPackRegistry
 from agent.tools.capability_outputs import apply_capability_output_kinds
 from agent.tools.advanced_security_packs import build_advanced_security_packs
 from agent.tools.ad_ldif_pack import build_ad_ldif_pack
+from agent.tools.api_transport_pack import build_api_transport_pack
 from agent.tools.api_graphql_pack import build_api_graphql_pack
 from agent.tools.binary_format_pack import build_binary_format_pack
 from agent.tools.cloud_iac_pack import build_cloud_iac_pack
 from agent.tools.container_config_pack import build_container_config_pack
 from agent.tools.crypto_rsa_pack import build_crypto_rsa_pack
+from agent.tools.crypto_analysis_pack import build_crypto_analysis_packs
 from agent.tools.dependency_lock_pack import build_dependency_lock_pack
 from agent.tools.mobile_apk_pack import build_mobile_apk_pack
 from agent.tools.forensics_disk_pack import build_forensics_disk_pack
 from agent.tools.browser_forensics_pack import build_browser_forensics_pack
 from agent.tools.host_baseline_pack import build_host_baseline_pack
+from agent.tools.host_ad_protocol_pack import build_host_ad_protocol_pack
 from agent.tools.api_contract_pack import build_api_contract_pack
 from agent.tools.pwn_core_pack import build_pwn_core_pack
 from agent.tools.nmap_results_pack import build_nmap_results_pack
+from agent.tools.osint_registry_pack import build_osint_registry_pack
+from agent.tools.recon_intel_pack import build_recon_intel_packs
 from agent.tools.sarif_osv_pack import build_sarif_osv_pack
 from agent.tools.forensics_export_pack import build_forensics_export_pack
 from agent.tools.junit_evidence_pack import build_junit_evidence_pack
@@ -887,7 +892,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "crypto.transform",
                         ("cryptography", "crypto"),
-                        "Encode, decode, hash, decompress or apply a classical transform to challenge data.",
+                        "Encode or decode base64, base32, base85, hex and URL data; compute md5, sha1, sha256 and sha512 hashes; apply ROT13, Caesar, XOR, gzip or zlib transforms to challenge data.",
                         input_schema={
                             "operation": {
                                 "type": "string",
@@ -1224,6 +1229,18 @@ def build_domain_pack_registry(
             process_provider=active_process_provider,
         )
     )
+    packs.extend(
+        build_recon_intel_packs(
+            workspace=workspace,
+            http_adapter=web_http_adapter,
+            process_runner=active_process_runner,
+            process_provider=active_process_provider,
+        )
+    )
+    packs.append(build_osint_registry_pack(workspace=workspace))
+    packs.append(build_api_transport_pack(workspace=workspace))
+    packs.extend(build_crypto_analysis_packs())
+    packs.append(build_host_ad_protocol_pack(http_adapter=web_http_adapter))
     packs.extend(
         (
             build_api_graphql_pack(workspace),

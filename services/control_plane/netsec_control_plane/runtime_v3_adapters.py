@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from agent.runtime import AdapterRegistry
+from agent.runtime import AdapterRegistry, EvaluatorTransport
 from netsec_runtime_v3_contracts import TaskAdapterSpec
 
 
@@ -15,7 +15,11 @@ DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3" / "adapters.yaml"
 SCHEMA_VERSION = "netsec.runtime_v3_adapters/1"
 
 
-def load_adapter_registry(path: str | Path | None = None) -> AdapterRegistry:
+def load_adapter_registry(
+    path: str | Path | None = None,
+    *,
+    transport: EvaluatorTransport | None = None,
+) -> AdapterRegistry:
     config_path = Path(
         path
         or os.environ.get("NETSEC_RUNTIME_V3_ADAPTER_CONFIG")
@@ -38,5 +42,5 @@ def load_adapter_registry(path: str | Path | None = None) -> AdapterRegistry:
                 f"duplicate runtime v3 adapter: {spec.adapter_id}"
             )
         seen.add(spec.adapter_id)
-        registry.register(spec)
+        registry.register(spec, transport=transport)
     return registry

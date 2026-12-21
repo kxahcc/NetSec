@@ -182,6 +182,13 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "vuln-reports",
         "forensics-artifacts",
         "repair-evidence",
+        "recon-intel",
+        "recon-active",
+        "osint-registry",
+        "api-transports",
+        "crypto-analysis",
+        "crypto-solvers",
+        "host-ad-protocols",
     )
 
 

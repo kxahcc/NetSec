@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -200,18 +201,41 @@ def _provider_dependency_status(
     provider: CapabilityProviderKind,
 ) -> tuple[bool, str, str]:
     binary = str(capability.metadata.get("binary") or "").strip()
-    if not binary or binary in {
-        "internal",
-        "netsec-control-plane",
-        "netsec-web-traffic",
-    }:
-        return True, "", binary
     if provider in {
         CapabilityProviderKind.NATIVE_PROCESS,
         CapabilityProviderKind.PYTHON_RUNTIME,
     }:
-        if shutil.which(binary) is None:
-            return False, f"required binary is not installed: {binary}", binary
+        if binary and binary not in {
+            "internal",
+            "netsec-control-plane",
+            "netsec-web-traffic",
+        }:
+            if shutil.which(binary) is None:
+                return False, f"required binary is not installed: {binary}", binary
+        if provider is CapabilityProviderKind.PYTHON_RUNTIME:
+            raw_modules = capability.metadata.get("python_modules") or ()
+            if isinstance(raw_modules, str):
+                raw_modules = (raw_modules,)
+            modules = (
+                tuple(
+                    str(item).strip()
+                    for item in raw_modules
+                    if str(item).strip()
+                )
+                if isinstance(raw_modules, (list, tuple, set, frozenset))
+                else ()
+            )
+            for module in modules:
+                try:
+                    installed = importlib.util.find_spec(module) is not None
+                except (ImportError, ModuleNotFoundError, ValueError):
+                    installed = False
+                if not installed:
+                    return (
+                        False,
+                        f"required Python module is not installed: {module}",
+                        binary,
+                    )
         return True, "", binary
     provider_label = {
         CapabilityProviderKind.CONTAINER_PROCESS: "container provider",

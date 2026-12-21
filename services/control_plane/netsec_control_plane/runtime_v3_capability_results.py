@@ -5,86 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
-from netsec_runtime_v3_contracts import (
-    CapabilityAsset, CapabilityCoverage, CapabilityDelivery, CapabilityRelation,
-    CapabilitySignal, NormalizedCapabilityResult, Observation,
-)
-from netsec_web_intel_service import (
-    normalize_osint_result, normalize_recon_relations, normalize_recon_result,
-    normalize_web_relations, normalize_web_result,
-    provenance_target as _provenance_target,
-)
-from .runtime_v3_capability_results_ctf import _normalize_ctf
-from .runtime_v3_capability_results_crypto import _normalize_crypto
-from .runtime_v3_capability_results_security import _normalize_host_cloud, _normalize_technical
+from netsec_runtime_v3_contracts import NormalizedCapabilityResult, Observation
+from netsec_web_intel_service import provenance_target as _provenance_target
+
+from .runtime_v3_capability_result_dispatch import dispatch_capability_result
 from .runtime_v3_product_base import utc_now
 from .runtime_v3_product_utils import stable_id
-
-
-_RECON_KINDS = frozenset(
-    {
-        "dns_records",
-        "dns_reverse",
-        "network_expansion",
-        "tls_certificate",
-        "tcp_probe",
-        "recon_nmap_xml",
-    }
-)
-_WEB_API_KINDS = frozenset(
-    {
-        "http_response",
-        "osint_http_response",
-        "browser",
-        "web_session",
-        "api_schema",
-        "api_graphql_schema",
-        "api_asyncapi",
-        "api_grpc_proto",
-        "api_openapi_diff",
-    }
-)
-_OSINT_KINDS = frozenset({"osint_entities", "osint_source_profile", "osint_correlation"})
-_HOST_CLOUD_KINDS = frozenset(
-    {
-        "ad_identities",
-        "ad_ldif_directory",
-        "host_linux_baseline",
-        "iam_policy",
-        "k8s_manifests",
-        "cloud_terraform",
-    }
-)
-_TECHNICAL_PREFIXES = (
-    "crypto_",
-    "number_theory",
-    "binary_",
-    "pwn_",
-    "rop_",
-    "forensics_",
-    "patch_",
-    "repair_",
-    "project_build",
-    "dependency_lock",
-    "mobile_apk",
-    "archive_listing",
-    "supply_chain_",
-    "vuln_",
-)
-_TECHNICAL_KINDS = frozenset(
-    {
-        "crypto_result",
-        "number_theory_result",
-        "crypto_rsa_analysis",
-        "pwn_elf_core",
-        "pwn_pattern",
-        "rop_gadgets",
-        "forensics_summary",
-        "patch_diff",
-    }
-)
-_CRYPTO_KINDS = frozenset({"crypto_rsa_analysis", "number_theory_result", "crypto_number_theory"})
-_CTF_KINDS = frozenset({"flag_candidates", "evaluator", "evaluator_submission"})
 
 
 def normalize_observation(
@@ -102,40 +28,9 @@ def normalize_observation(
 
     kind = str(observation.kind or "capability_result")
     payload = dict(observation.payload or {})
-    assets: list[CapabilityAsset] = []
-    coverage: list[CapabilityCoverage] = []
-    signals: list[CapabilitySignal] = []
-    relations: list[CapabilityRelation] = []
-    delivery: CapabilityDelivery | None = None
-    handled = False
-    if kind in _RECON_KINDS:
-        assets, coverage, signals = normalize_recon_result(kind, payload, observation)
-        relations = normalize_recon_relations(kind, payload, observation)
-        handled = True
-    elif kind in _WEB_API_KINDS:
-        assets, coverage, signals = normalize_web_result(kind, payload, observation)
-        relations = normalize_web_relations(kind, payload, observation)
-        handled = True
-    elif kind in _OSINT_KINDS:
-        assets, coverage, signals = normalize_osint_result(kind, payload, observation)
-        handled = True
-    elif kind in _HOST_CLOUD_KINDS:
-        assets, coverage, signals = _normalize_host_cloud(kind, payload, observation)
-        handled = True
-    elif kind in _CTF_KINDS:
-        assets, coverage, signals, delivery = _normalize_ctf(kind, payload, observation)
-        handled = True
-    elif kind in _CRYPTO_KINDS:
-        assets, coverage, signals = _normalize_crypto(
-            kind,
-            payload,
-            observation,
-        )
-        handled = True
-    elif kind.startswith(_TECHNICAL_PREFIXES) or kind in _TECHNICAL_KINDS:
-        assets, coverage, signals = _normalize_technical(kind, payload, observation)
-        handled = True
-
+    assets, coverage, signals, relations, delivery, handled = (
+        dispatch_capability_result(kind, payload, observation)
+    )
     merged_evidence = tuple(
         dict.fromkeys(
             (
@@ -214,3 +109,6 @@ def normalize_observation(
         ),
         unclassified=not handled,
     )
+
+
+__all__ = ["normalize_observation"]

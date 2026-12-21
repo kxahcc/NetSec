@@ -4,6 +4,11 @@ from .recon_results import (
     normalize_osint_result,
     normalize_recon_result,
 )
+from .recon_registry_results import (
+    normalize_recon_registry_relations,
+    normalize_recon_registry_result,
+)
+from .osint_registry_results import normalize_osint_registry_result
 from .relations import normalize_recon_relations, normalize_web_relations
 from .values import (
     canonical_host,
@@ -20,6 +25,7 @@ from .values import (
     provenance_target,
 )
 from .web_results import normalize_web_result
+from .web_transport_results import normalize_web_rpc_result, normalize_web_transport_result
 
 __all__ = [
     "canonical_host",
@@ -33,10 +39,15 @@ __all__ = [
     "normalize_asn",
     "normalize_domain",
     "normalize_osint_result",
+    "normalize_osint_registry_result",
+    "normalize_recon_registry_relations",
+    "normalize_recon_registry_result",
     "normalize_recon_relations",
     "normalize_recon_result",
     "normalize_url",
     "normalize_web_relations",
     "normalize_web_result",
+    "normalize_web_rpc_result",
+    "normalize_web_transport_result",
     "provenance_target",
 ]
