@@ -15,6 +15,7 @@ def runtime_config_snapshot(
     active_settings: Any,
     active_system_config_store: Any,
     knowledge: Any,
+    runtime_policy_provider: Any | None = None,
 ) -> dict[str, Any]:
     saved_document = active_system_config_store.get_document()
     saved_status = active_system_config_store.safe_status(saved_document)
@@ -59,6 +60,11 @@ def runtime_config_snapshot(
         mode="json"
     )
     runtime_v3_defaults = load_runtime_v3_defaults()
+    admission_policy = (
+        runtime_policy_provider().model_dump(mode="json")
+        if runtime_policy_provider is not None
+        else asdict(runtime_v3_defaults.admission)
+    )
     saved_object_storage = saved_document.object_storage.model_dump(mode="json")
 
     database_pending = (
@@ -171,7 +177,7 @@ def runtime_config_snapshot(
         "system_config_path": str(active_system_config_store.config_path),
         "system_secret_path": str(active_system_config_store.secret_path),
         "runtime_v3": {
-            "admission": asdict(runtime_v3_defaults.admission),
+            "admission": admission_policy,
         },
     }
     pending_sections = [

@@ -379,6 +379,47 @@ class TriggerStoreMixin:
             ).fetchall()
         return tuple(str(row["run_id"]) for row in rows if str(row["run_id"] or ""))
 
+    def trigger_quota_usage(
+        self,
+        *,
+        day_start: datetime,
+        exclude_dispatch_id: str = "",
+    ) -> dict[str, Any]:
+        """Return global trigger usage for the current day and active set."""
+
+        stamp = day_start.isoformat()
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN queued_at >= ? AND run_id <> '' THEN 1 ELSE 0 END)
+                        AS dispatches_today,
+                    SUM(CASE WHEN status IN ('leased','running') AND dispatch_id <> ?
+                             THEN 1 ELSE 0 END) AS active_dispatches
+                FROM runtime_v3_trigger_dispatches
+                """,
+                (stamp, exclude_dispatch_id),
+            ).fetchone()
+            run_rows = connection.execute(
+                """
+                SELECT run_id FROM runtime_v3_trigger_dispatches
+                WHERE queued_at >= ? AND run_id <> ''
+                ORDER BY queued_at ASC, dispatch_id ASC
+                """,
+                (stamp,),
+            ).fetchall()
+        return {
+            "dispatches_today": int(row["dispatches_today"] or 0)
+            if row is not None
+            else 0,
+            "active_dispatches": int(row["active_dispatches"] or 0)
+            if row is not None
+            else 0,
+            "run_ids_today": tuple(
+                str(item["run_id"]) for item in run_rows if item["run_id"]
+            ),
+        }
+
     def list_dispatchable_trigger_dispatches(
         self,
         now: datetime,

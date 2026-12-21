@@ -372,6 +372,27 @@ export const api = {
   systemStatus: () => requestJson("/system/status"),
   toolInventory: (refresh = false) => requestJson(`/tool-inventory${refresh ? "?refresh=true" : ""}`),
   runtimeConfig: () => requestJson("/runtime-config"),
+  runtimePolicy: () => requestJson("/runtime-v3/runtime-policy"),
+  updateRuntimePolicy: (body: unknown) =>
+    requestJson("/runtime-v3/runtime-policy", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  runtimeNotifications: (options: { unreadOnly?: boolean; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (options.unreadOnly) params.set("unread_only", "true");
+    if (options.limit) params.set("limit", String(options.limit));
+    const suffix = params.size ? `?${params.toString()}` : "";
+    return requestJson(`/runtime-v3/notifications${suffix}`);
+  },
+  markRuntimeNotificationRead: (notificationId: string) =>
+    requestJson(`/runtime-v3/notifications/${encodeURIComponent(notificationId)}:read`, {
+      method: "POST",
+    }),
+  markAllRuntimeNotificationsRead: () =>
+    requestJson("/runtime-v3/notifications:read-all", {
+      method: "POST",
+    }),
   updateRuntimeConfig: (body: unknown) =>
     requestJson("/runtime-config", {
       method: "PUT",

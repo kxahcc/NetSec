@@ -72,10 +72,20 @@ from agent.kernel.errors import (
     ToolTimeoutError,
 )
 from agent.verification.evidence import EvidenceLedger
-from agent.verification.evidence_redaction import redact_evidence_text, redact_evidence_value
 from agent.providers.provider import decode_model_action
 from agent.verification.reporting import RuntimeReportBuilder
 from agent.kernel.termination import RuntimeTerminationEvaluator
+from agent.kernel.evidence_projection import (
+    claim_evidence_refs as _claim_evidence_refs,
+    judge_evidence_payload as _judge_evidence_payload,
+)
+from agent.kernel.execution_budget import (
+    ExecutionBudgetLedger,
+    budget_instance_id,
+    enforce_execution_budget,
+    execution_budget_snapshot,
+    record_budget_model_usage,
+)
 
 
 @dataclass(frozen=True)
@@ -193,6 +203,7 @@ class AgentKernel:
         memory: MemoryPort | None = None,
         context_builder: RuntimeV3ContextBuilder | None = None,
         lease: RunLease | None = None,
+        execution_budget: ExecutionBudgetLedger | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -206,6 +217,7 @@ class AgentKernel:
         self.event_store = event_store
         self.context_builder = context_builder or RuntimeV3ContextBuilder()
         self.lease = lease
+        self.execution_budget = execution_budget
         self.max_steps = max(1, int(max_steps))
         self.build_identity = build_identity
         self.model_identity = model_identity
@@ -328,10 +340,17 @@ class AgentKernel:
             self._context_compactions[run_id] = proposed
             self._last_prompt_tokens[run_id] = 0
 
-    def _observe_model_usage(self, run_id: str) -> None:
+    def _observe_model_usage(self, run_id: str, task: TaskSpec | None = None) -> None:
         prompt_tokens = model_prompt_tokens(self.model)
         if prompt_tokens:
             self._last_prompt_tokens[run_id] = prompt_tokens
+        if task is not None:
+            record_budget_model_usage(
+                self.execution_budget,
+                task=task,
+                run_id=run_id,
+                usage=dict(getattr(self.model, "last_usage", {}) or {}),
+            )
 
     def _record_transcript_action(
         self,
@@ -745,90 +764,8 @@ class AgentKernel:
         )
 
     @staticmethod
-    def _claim_evidence_refs(
-        observations: Sequence[Observation],
-        *,
-        limit: int = 8,
-    ) -> tuple[str, ...]:
-        selected: list[str] = []
-        seen: set[str] = set()
-        for observation in reversed(observations):
-            if observation.kind in {"verdict", "model_observation", "claim_error"}:
-                if selected:
-                    break
-                continue
-            for evidence in reversed(observation.evidence_refs):
-                if evidence.evidence_id in seen:
-                    continue
-                seen.add(evidence.evidence_id)
-                selected.append(evidence.evidence_id)
-                if len(selected) >= limit:
-                    return tuple(reversed(selected))
-        return tuple(reversed(selected))
-
-    def _judge_evidence_payload(
-        self,
-        claim,
-        observations: Sequence[Observation],
-    ) -> tuple[dict[str, Any], ...]:
-        """Project the same bounded observed content the agent saw to the Judge."""
-
-        if self.evidence_ledger is None:
-            return ()
-        observations_by_id = {
-            observation.observation_id: observation for observation in observations
-        }
-        rows: list[dict[str, Any]] = []
-        for evidence_id in claim.evidence_refs:
-            record = self.evidence_ledger.evidence(evidence_id)
-            row = record.model_dump(mode="json")
-            observation = observations_by_id.get(record.observation_id)
-            if observation is not None:
-                visible_payload = {
-                    str(key): value
-                    for key, value in observation.payload.items()
-                    if str(key).casefold() not in PLATFORM_ONLY_MODEL_FIELDS
-                    and str(key).casefold() not in {"artifact_ids", "usage"}
-                }
-                projected_payload = redact_evidence_value(
-                    visible_payload,
-                    max_items=16,
-                    max_text=800,
-                )
-                if (
-                    len(
-                        json.dumps(
-                            projected_payload,
-                            ensure_ascii=False,
-                            default=str,
-                        )
-                    )
-                    > 4000
-                ):
-                    excerpt = str(observation.payload.get("output_excerpt") or "")
-                    if not excerpt:
-                        excerpt = json.dumps(
-                            projected_payload,
-                            ensure_ascii=False,
-                            default=str,
-                        )
-                    projected_payload = {
-                        "truncated": True,
-                        "output_excerpt": redact_evidence_text(excerpt, 2500),
-                    }
-                row["observed"] = {
-                    "status": observation.status,
-                    "summary": observation.summary[:1000],
-                    "error_code": (
-                        observation.error_code.value
-                        if observation.error_code is not None
-                        else ""
-                    ),
-                    "trust_level": observation.trust_level,
-                    "payload": projected_payload,
-                }
-            rows.append(row)
-        return tuple(rows)
+    def _claim_evidence_refs(observations, *, limit: int = 8):
+        return _claim_evidence_refs(observations, limit=limit)
 
     def _checkpoint(
         self,
@@ -1232,6 +1169,9 @@ class AgentKernel:
                     getattr(self.verifier, "last_decision", {}) or {}
                 ),
                 "verifier_usage": dict(getattr(self.verifier, "last_usage", {}) or {}),
+                "execution_budget": execution_budget_snapshot(
+                    self.execution_budget, task=task, run_id=run_id
+                ),
                 "summary": f"run closed: {status.value}/{reason.value}",
             },
             actor="platform",
@@ -1320,6 +1260,18 @@ class AgentKernel:
                         latest_evaluator=latest_evaluator,
                     ),
                 )
+        budget_outcome = enforce_execution_budget(
+            self, task=task, run_id=run_id, step=step,
+            observations=observations, latest_evaluator=latest_evaluator,
+        )
+        if budget_outcome is not None:
+            return (
+                None,
+                (),
+                consecutive_protocol_failures,
+                consecutive_provider_failures,
+                budget_outcome,
+            )
         all_capabilities = self._capabilities_for_task(task)
         preflight_source = getattr(self.tools, "preflight_for_task", None)
         capability_preflight = (
@@ -1354,7 +1306,7 @@ class AgentKernel:
                 try:
                     raw_action = self.model.decide(context, capabilities)
                 finally:
-                    self._observe_model_usage(run_id)
+                    self._observe_model_usage(run_id, task=task)
             except DeadlineExceededError as exc:
                 observation = Observation(
                     observation_id=f"obs-{run_id}-{step}-deadline",
@@ -1617,9 +1569,23 @@ class AgentKernel:
                 observations=observations,
                 latest_evaluator=latest_evaluator,
             )
+        budget_outcome = enforce_execution_budget(
+            self, task=task, run_id=run_id, step=step,
+            observations=observations, latest_evaluator=latest_evaluator,
+        )
+        if budget_outcome is not None:
+            return budget_outcome
         try:
             verification = self.verifier.verify(task, action, tuple(observations))
+            record_budget_model_usage(
+                self.execution_budget, task=task, run_id=run_id,
+                usage=dict(getattr(self.verifier, "last_usage", {}) or {}),
+            )
         except Exception as exc:  # noqa: BLE001
+            record_budget_model_usage(
+                self.execution_budget, task=task, run_id=run_id,
+                usage=dict(getattr(self.verifier, "last_usage", {}) or {}),
+            )
             observation = Observation(
                 observation_id=f"obs-{run_id}-{step}-verifier",
                 run_id=run_id,
@@ -1840,13 +1806,14 @@ class AgentKernel:
     def _record_model_observation_action(
         self,
         *,
+        task: TaskSpec,
         run_id: str,
         step: int,
         action: AgentAction,
         observations: list[Observation],
         latest_evaluator: EvaluatorFeedback | None,
-    ) -> None:
-        claim_evidence_refs = action.evidence_refs or self._claim_evidence_refs(
+    ) -> KernelResult | None:
+        claim_evidence_refs = action.evidence_refs or _claim_evidence_refs(
             observations
         )
         if (
@@ -1854,6 +1821,12 @@ class AgentKernel:
             and self.evidence_ledger is not None
             and claim_evidence_refs
         ):
+            budget_outcome = enforce_execution_budget(
+                self, task=task, run_id=run_id, step=step,
+                observations=observations, latest_evaluator=latest_evaluator,
+            )
+            if budget_outcome is not None:
+                return budget_outcome
             try:
                 claim = self.evidence_ledger.submit_claim(
                     run_id=run_id,
@@ -1871,8 +1844,14 @@ class AgentKernel:
                     actor="model",
                     idempotency_key=f"claim:{claim.claim_id}",
                 )
-                evidence_payload = self._judge_evidence_payload(claim, observations)
+                evidence_payload = _judge_evidence_payload(
+                    self.evidence_ledger, claim, observations
+                )
                 decision = self.judge.judge(claim, evidence_payload)
+                record_budget_model_usage(
+                    self.execution_budget, task=task, run_id=run_id,
+                    usage=dict(getattr(self.judge, "last_usage", {}) or {}),
+                )
                 verdict = self.evidence_ledger.ingest_judge_decision(
                     claim,
                     decision,
@@ -1929,6 +1908,10 @@ class AgentKernel:
                     },
                 )
             except Exception as exc:  # noqa: BLE001 - claim feedback is recoverable
+                record_budget_model_usage(
+                    self.execution_budget, task=task, run_id=run_id,
+                    usage=dict(getattr(self.judge, "last_usage", {}) or {}),
+                )
                 observation = Observation(
                     observation_id=f"obs-{run_id}-{step}-claim-error",
                     run_id=run_id,
@@ -1950,7 +1933,7 @@ class AgentKernel:
                 latest_evaluator=latest_evaluator,
             )
             observations[-1] = stored
-            return
+            return None
         observation = Observation(
             observation_id=f"obs-{run_id}-{step}-model",
             run_id=run_id,
@@ -1971,7 +1954,7 @@ class AgentKernel:
             observations=observations,
             latest_evaluator=latest_evaluator,
         )
-        return
+        return None
 
     def _record_reflection_action(
         self,
@@ -2363,6 +2346,12 @@ class AgentKernel:
             )
             return observation
         assert pending is not None
+        if self.execution_budget is not None:
+            self.execution_budget.record_tool_call(
+                budget_instance_id(
+                    self.execution_budget, task=task, run_id=run_id
+                )
+            )
         started_invocation = ToolInvocation.model_validate(
             pending["invocation"]
         ).model_copy(update={"status": "running"})
@@ -3282,6 +3271,13 @@ class AgentKernel:
                 action_id=action_id,
                 action=action,
             )
+            if action.kind in {ActionKind.TOOL, ActionKind.DELEGATE}:
+                budget_outcome = enforce_execution_budget(
+                    self, task=task, run_id=run_id, step=step,
+                    observations=observations, latest_evaluator=latest_evaluator,
+                )
+                if budget_outcome is not None:
+                    return budget_outcome
             available_ids = {item.capability_id for item in capabilities}
             action_allowed = action.kind in task.allowed_actions
             rejected = not action_allowed or (
@@ -3431,13 +3427,16 @@ class AgentKernel:
                 continue
 
             if action.kind == ActionKind.OBSERVATION:
-                self._record_model_observation_action(
+                outcome = self._record_model_observation_action(
+                    task=task,
                     run_id=run_id,
                     step=step,
                     action=action,
                     observations=observations,
                     latest_evaluator=latest_evaluator,
                 )
+                if outcome is not None:
+                    return outcome
                 continue
 
             if action.kind == ActionKind.REFLECT:

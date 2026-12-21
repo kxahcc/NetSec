@@ -29,11 +29,13 @@ class ModelBackedJudge:
         provider_identity: str = "",
         model_identity: str,
         cost_estimator: CostEstimator = estimate_llm_cost,
+        temperature: float = 0.0,
     ) -> None:
         self.provider = provider
         self.provider_identity = provider_identity
         self.model_identity = model_identity
         self.cost_estimator = cost_estimator
+        self.temperature = float(temperature)
         self.last_usage: dict[str, Any] = {}
 
     def judge(
@@ -60,7 +62,7 @@ class ModelBackedJudge:
                     {"role": "system", "content": system},
                     {"role": "user", "content": payload},
                 ],
-                temperature=0,
+                temperature=self.temperature,
                 response_format={"type": "json_object"},
             )
             self.last_usage = metered_usage(
@@ -105,12 +107,14 @@ class ModelBackedOutcomeVerifier:
         provider_identity: str = "",
         model_identity: str,
         cost_estimator: CostEstimator = estimate_llm_cost,
+        temperature: float = 0.0,
     ) -> None:
         self.ledger = ledger
         self.provider = provider
         self.provider_identity = provider_identity
         self.model_identity = model_identity
         self.cost_estimator = cost_estimator
+        self.temperature = float(temperature)
         self.last_usage: dict[str, Any] = {}
         self.last_decision: dict[str, Any] = {}
 
@@ -229,7 +233,7 @@ class ModelBackedOutcomeVerifier:
                     {"role": "system", "content": system},
                     {"role": "user", "content": payload},
                 ],
-                temperature=0,
+                temperature=self.temperature,
                 response_format={"type": "json_object"},
             )
             self.last_usage = metered_usage(

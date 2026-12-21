@@ -28,6 +28,7 @@ class RuntimeV3ExecutionBundle:
     approval_gate: InMemoryApprovalGate
     evaluator: Any = None
     delegation_port: Any = None
+    execution_budget: Any = None
 
 
 def default_capability_packs() -> tuple[str, ...]:

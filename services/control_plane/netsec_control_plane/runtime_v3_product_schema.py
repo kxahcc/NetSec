@@ -8,12 +8,17 @@ from .runtime_v3_assessment_store import ASSESSMENT_SCHEMA
 from .runtime_v3_project_config_store import PROJECT_CONFIG_SCHEMA
 from .runtime_v3_project_material_store import PROJECT_MATERIAL_SCHEMA
 from .runtime_v3_project_registry import PROJECT_RECORD_SCHEMA
+from .runtime_v3_runtime_policy_store import (
+    NOTIFICATION_SCHEMA,
+    RUNTIME_POLICY_SCHEMA,
+)
 from .runtime_v3_trigger_store import TRIGGER_SCHEMA
 from .runtime_v3_work_session_store import WORK_SESSION_SCHEMA
 
 
-PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/6"
+PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/7"
 _ADDITIVE_MIGRATIONS = {
+    "netsec.runtime_v3_product_schema/6",
     "netsec.runtime_v3_product_schema/5",
     "netsec.runtime_v3_product_schema/4",
     "netsec.runtime_v3_product_schema/3",
@@ -40,6 +45,8 @@ def initialize_product_schema(connection: sqlite3.Connection) -> None:
     connection.executescript(PROJECT_MATERIAL_SCHEMA)
     connection.executescript(ASSESSMENT_SCHEMA)
     connection.executescript(TRIGGER_SCHEMA)
+    connection.executescript(RUNTIME_POLICY_SCHEMA)
+    connection.executescript(NOTIFICATION_SCHEMA)
     connection.execute("BEGIN IMMEDIATE")
     try:
         _ensure_column(

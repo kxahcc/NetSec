@@ -427,14 +427,17 @@ def test_update_coerces_null_budget_fields_to_zero() -> None:
                 auth_env="MODEL_API_KEY",
                 global_uncached_token_budget=None,
                 global_cost_budget_usd=None,
+                global_tool_call_budget=None,
                 actor_id="operator",
             )
         )
         doc = store.get_config_document()
         assert status.global_uncached_token_budget == 0
         assert status.global_cost_budget_usd == 0.0
+        assert status.global_tool_call_budget == 0
         assert doc.global_uncached_token_budget == 0
         assert doc.global_cost_budget_usd == 0.0
+        assert doc.global_tool_call_budget == 0
 
 
 def test_put_model_provider_partial_body_preserves_base_url() -> None:
@@ -477,6 +480,7 @@ def test_put_model_provider_partial_body_preserves_base_url() -> None:
             json={
                 "global_uncached_token_budget": 1000000,
                 "global_cost_budget_usd": 1.5,
+                "global_tool_call_budget": 777,
                 "actor_id": "operator",
             },
         )
@@ -485,6 +489,7 @@ def test_put_model_provider_partial_body_preserves_base_url() -> None:
         assert status["base_url"] == "https://models.example.test"
         assert status["api_path"] == "/v1/chat/completions"
         assert status["global_cost_budget_usd"] == 1.5
+        assert status["global_tool_call_budget"] == 777
         client.close()
 
 

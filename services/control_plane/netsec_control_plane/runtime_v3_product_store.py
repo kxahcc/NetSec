@@ -16,6 +16,7 @@ from .runtime_v3_assessment_store import AssessmentStoreMixin
 from .runtime_v3_project_config_store import ProjectConfigStoreMixin
 from .runtime_v3_project_material_store import ProjectMaterialStoreMixin
 from .runtime_v3_project_registry import ProjectRecordStoreMixin
+from .runtime_v3_runtime_policy_store import RuntimeV3RuntimePolicyStoreMixin
 from .runtime_v3_trigger_store import TriggerStoreMixin
 from .runtime_v3_work_session_cleanup import WorkSessionCleanupMixin
 from .runtime_v3_work_session_store import WorkSessionStoreMixin
@@ -26,6 +27,7 @@ class RuntimeV3ProductStore(
     ProjectRecordStoreMixin,
     ProjectConfigStoreMixin,
     ProjectMaterialStoreMixin,
+    RuntimeV3RuntimePolicyStoreMixin,
     TriggerStoreMixin,
     WorkSessionCleanupMixin,
     WorkSessionStoreMixin,

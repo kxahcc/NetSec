@@ -142,6 +142,7 @@ export function useSettingsController({
     apiKey: "",
     globalUncachedTokenBudget: "1000000",
     globalCostBudgetUsd: "",
+    globalToolCallBudget: "2000",
   });
   const [roleModelForm, setRoleModelForm] = useState<RoleModelForm>({
     inheritDefault: true,
@@ -239,6 +240,18 @@ export function useSettingsController({
       baseUrl: modelProvider.base_url || "",
       apiPath: modelProvider.api_path || "",
       authEnv: modelProvider.auth_env || current.authEnv,
+      globalUncachedTokenBudget:
+        modelProvider.global_uncached_token_budget === undefined
+          ? current.globalUncachedTokenBudget
+          : String(modelProvider.global_uncached_token_budget),
+      globalCostBudgetUsd:
+        modelProvider.global_cost_budget_usd === undefined
+          ? current.globalCostBudgetUsd
+          : String(modelProvider.global_cost_budget_usd),
+      globalToolCallBudget:
+        modelProvider.global_tool_call_budget === undefined
+          ? current.globalToolCallBudget
+          : String(modelProvider.global_tool_call_budget),
     }));
   }, [modelProvider]);
   useEffect(() => {
@@ -320,6 +333,7 @@ export function useSettingsController({
       inherit_default: modelForm.inheritDefault === false ? false : true,
       global_uncached_token_budget: optionalInt(modelForm.globalUncachedTokenBudget),
       global_cost_budget_usd: optionalFloat(modelForm.globalCostBudgetUsd),
+      global_tool_call_budget: optionalInt(modelForm.globalToolCallBudget),
       actor_id: "operator",
     })) as ModelProviderStatusResponse;
     setModelProvider(payload.model_provider);

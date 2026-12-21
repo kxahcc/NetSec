@@ -511,3 +511,133 @@ export interface RuntimeConfigurationCheckResponse {
   message: string;
   details: Record<string, unknown>;
 }
+
+export interface RuntimePolicyDocument {
+  schema_version: "netsec.runtime_v3_policy/1";
+  admission: {
+    max_active_runs_global: number;
+    max_active_runs_per_project: number;
+    max_active_runs_per_session: 1;
+  };
+  triggers: {
+    max_dispatches_per_day_global: number;
+    max_active_dispatches_global: number;
+    max_tokens_per_day_global: number;
+  };
+  notifications: {
+    enabled: boolean;
+    retention_limit: number;
+  };
+}
+
+export interface RuntimePolicyAuditRecord {
+  audit_id: string;
+  revision: number;
+  actor_id: string;
+  reason: string;
+  before: RuntimePolicyDocument;
+  after: RuntimePolicyDocument;
+  created_at: string;
+}
+
+export interface RuntimePolicyAdmissionLive {
+  active_global: number;
+  active_project: number;
+  active_session: number;
+  limits: {
+    max_active_runs_global: number;
+    max_active_runs_per_project: number;
+    max_active_runs_per_session: number;
+  };
+  resource_mode: "resource_aware" | "count_bounded" | "unavailable";
+  can_start: boolean;
+  blocked_scope: string;
+  remaining_run_slots: number;
+  resources?: {
+    cpu_cores?: number;
+    memory_total_mb?: number;
+    memory_available_mb?: number;
+    disk_free_mb?: number;
+    available?: boolean;
+  };
+  reserved?: {
+    cpu_cores?: number;
+    memory_mb?: number;
+    workspace_mb?: number;
+  };
+  remaining_resources?: {
+    cpu_cores?: number;
+    memory_mb?: number;
+    workspace_mb?: number;
+  };
+}
+
+export interface RuntimePolicyTriggerLive {
+  day: string;
+  dispatches_today: number;
+  active_dispatches: number;
+  tokens_today: number;
+  limits: RuntimePolicyDocument["triggers"];
+}
+
+export interface RuntimePolicyView {
+  schema_version: "netsec.runtime_v3_runtime_policy_view/1";
+  policy: RuntimePolicyDocument;
+  revision: number;
+  source: "runtime_config" | "runtime_defaults";
+  updated_at: string;
+  updated_by: string;
+  sources: Record<string, string>;
+  consumers: Record<string, string>;
+  apply_modes: Record<string, string>;
+  live: {
+    admission?: RuntimePolicyAdmissionLive;
+    triggers?: RuntimePolicyTriggerLive;
+    notifications?: {
+      enabled: boolean;
+      retention_limit: number;
+      unread_count: number;
+      total_count: number;
+    };
+  };
+  audit: RuntimePolicyAuditRecord[];
+}
+
+export interface RuntimePolicyUpdateRequest {
+  admission: RuntimePolicyDocument["admission"];
+  triggers: RuntimePolicyDocument["triggers"];
+  notifications: RuntimePolicyDocument["notifications"];
+  expected_revision?: number;
+  actor_id?: string;
+  reason?: string;
+}
+
+export interface RuntimeNotificationRecord {
+  notification_id: string;
+  project_id: string;
+  run_id: string;
+  event_kind: string;
+  severity: "info" | "warning" | "error";
+  title: string;
+  message: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  read_at: string | null;
+  dedupe_key: string;
+}
+
+export interface RuntimeNotificationInbox {
+  schema_version: "netsec.runtime_v3_notifications/1";
+  enabled: boolean;
+  retention_limit: number;
+  unread_count: number;
+  total_count: number;
+  items: RuntimeNotificationRecord[];
+}
+
+export interface RuntimeNotificationMutation {
+  schema_version: "netsec.runtime_v3_notification_mutation/1";
+  updated: number;
+  unread_count: number;
+  updated_at: string;
+}

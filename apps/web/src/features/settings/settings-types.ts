@@ -34,6 +34,7 @@ export type ModelForm = {
   apiKey: string;
   globalUncachedTokenBudget: string;
   globalCostBudgetUsd: string;
+  globalToolCallBudget: string;
 };
 
 export type RoleModelForm = {

@@ -13,6 +13,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.kernel.errors import ModelProtocolError
+from agent.providers.llm.fallback import llm_route_metadata
 from agent.tools.model_tools import (
     NativeToolCatalog,
     coerce_provider_tool_call,
@@ -257,6 +258,7 @@ class ProviderNativeModelCall:
         provider_identity: str,
         model_identity: str,
         cost_estimator: CostEstimator | None = None,
+        temperature: float | None = None,
     ) -> None:
         self.provider = provider
         self.provider_identity = provider_identity
@@ -264,6 +266,7 @@ class ProviderNativeModelCall:
         self.cost_estimator = cost_estimator or (
             lambda _provider, _model, _prompt, _completion, _cached: 0.0
         )
+        self.temperature = temperature
         self.last_usage: dict[str, Any] = {}
         self.last_model_invocation = True
         self._pending_actions: dict[str, deque[dict[str, Any]]] = {}
@@ -423,15 +426,20 @@ class ProviderNativeModelCall:
                 + json.dumps(current_state, ensure_ascii=False, sort_keys=True),
             }
         )
-        request_kwargs: dict[str, Any] = {"temperature": 0.1}
+        request_kwargs: dict[str, Any] = {
+            "temperature": self.temperature if self.temperature is not None else 0.1
+        }
         if catalog.tools:
             request_kwargs["tools"] = list(catalog.tools)
             request_kwargs["tool_choice"] = "auto"
         result = self.provider.chat(messages, **request_kwargs)
+        route = llm_route_metadata(result)
         self.last_usage = metered_usage(
             getattr(result, "usage", {}),
-            provider_identity=self.provider_identity,
-            model_identity=self.model_identity,
+            provider_identity=str(
+                route.get("provider") or self.provider_identity
+            ),
+            model_identity=str(route.get("model") or self.model_identity),
             cost_estimator=self.cost_estimator,
         )
         raw_tool_calls = _result_tool_calls(result)

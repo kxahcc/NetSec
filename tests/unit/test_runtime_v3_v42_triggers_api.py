@@ -614,7 +614,7 @@ def test_trigger_api_rejects_direct_execution_metadata(
     assert rejected.status_code == 422, rejected.text
 
 
-def test_product_schema_migrates_additively_from_v5_to_v6(
+def test_product_schema_migrates_additively_from_v5_to_current(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "product.sqlite"
@@ -629,7 +629,7 @@ def test_product_schema_migrates_additively_from_v5_to_v6(
     connection.commit()
     connection.close()
     store = RuntimeV3ProductStore(path)
-    assert store.schema_version() == "netsec.runtime_v3_product_schema/6"
+    assert store.schema_version() == "netsec.runtime_v3_product_schema/7"
     connection = sqlite3.connect(path)
     tables = {
         row[0]

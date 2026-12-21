@@ -13,7 +13,11 @@ import { Badge } from "../../components/ui";
 import { netsecQueryKeys } from "../../product/query-keys";
 import { useActionFeedback } from "../../product/feedback";
 import { useWorkspaceNavigation } from "../../product/workspace-navigation";
-import type { PlatformToolInventoryResponse, RuntimeConfigurationStatus } from "../../types";
+import type {
+  PlatformToolInventoryResponse,
+  RuntimeConfigurationStatus,
+  RuntimePolicyView,
+} from "../../types";
 import {
   ControlPlaneSettings,
   KaliToolRuntimeSettings,
@@ -23,6 +27,7 @@ import {
 } from "./settings-sections";
 import { CredentialProvidersPanel } from "./CredentialProvidersPanel";
 import { RuntimeDataSettings } from "./runtime-data-settings";
+import { RuntimePolicySettings } from "./runtime-policy-settings";
 import { storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
 import { useSettingsController } from "./use-settings-controller";
@@ -80,6 +85,12 @@ function SettingsPageContent(props: SettingsPageProps) {
   const runtimeConfigQuery = useQuery({
     queryKey: netsecQueryKeys.global.runtimeConfig,
     queryFn: () => api.runtimeConfig() as Promise<RuntimeConfigurationStatus>,
+    refetchOnWindowFocus: true,
+    staleTime: 10_000,
+  });
+  const runtimePolicyQuery = useQuery({
+    queryKey: netsecQueryKeys.global.runtimePolicy,
+    queryFn: () => api.runtimePolicy() as Promise<RuntimePolicyView>,
     refetchOnWindowFocus: true,
     staleTime: 10_000,
   });
@@ -182,6 +193,15 @@ function SettingsPageContent(props: SettingsPageProps) {
       ready: roleCount > 0 && configuredRoleCount === roleCount,
       status: roleRouteStatus,
       detail: roleRouteDetail,
+    },
+    {
+      id: "settings-runtime-policy",
+      title: L("r4.policy.navTitle"),
+      ready: Boolean(runtimePolicyQuery.data),
+      status: runtimePolicyQuery.data
+        ? `${L("r4.policy.revision")} #${runtimePolicyQuery.data.revision}`
+        : L("common.loading"),
+      detail: L("r4.policy.navDetail"),
     },
     {
       id: "settings-mcp",
@@ -304,6 +324,9 @@ function SettingsPageContent(props: SettingsPageProps) {
             {activeSection === "settings-connection" ? <ControlPlaneSettings {...props} /> : null}
             {activeSection === "settings-model" ? <ModelProviderSettings {...props} /> : null}
             {activeSection === "settings-roles" ? <RoleModelSettings {...props} /> : null}
+            {activeSection === "settings-runtime-policy" ? (
+              <RuntimePolicySettings L={L} />
+            ) : null}
             {activeSection === "settings-mcp" ? <McpConnectorSettings {...props} /> : null}
             {activeSection === "settings-data" ? <RuntimeDataSettings {...props} /> : null}
             {activeSection === "settings-tools" ? <KaliToolRuntimeSettings {...props} /> : null}

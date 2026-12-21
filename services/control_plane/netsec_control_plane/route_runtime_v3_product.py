@@ -30,6 +30,7 @@ from .route_runtime_v3_product_reads import (
 )
 from .route_runtime_v3_assessment import register_runtime_v3_assessment_routes
 from .route_runtime_v3_project_materials import register_runtime_v3_project_material_routes
+from .route_runtime_v3_runtime_policy import register_runtime_v3_runtime_policy_routes
 from .route_runtime_v3_triggers import register_runtime_v3_trigger_routes
 from .runtime_v3_product_service import RuntimeV3ProductService
 
@@ -47,6 +48,8 @@ def register_runtime_v3_product_routes(
     material_service: Any | None = None,
     assessment_service: Any | None = None,
     trigger_service: Any | None = None,
+    runtime_policy_service: Any | None = None,
+    notification_service: Any | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/runtime-v3", tags=["runtime-v3-product"])
 
@@ -418,6 +421,16 @@ def register_runtime_v3_product_routes(
             router,
             service=trigger_service,
             project_authorizer=project_authorizer,
+            actor_resolver=actor_resolver,
+        )
+
+    if runtime_policy_service is not None:
+        register_runtime_v3_runtime_policy_routes(
+            router,
+            policy_service=runtime_policy_service,
+            notification_service=notification_service,
+            product_service=service,
+            trigger_service=trigger_service,
             actor_resolver=actor_resolver,
         )
 

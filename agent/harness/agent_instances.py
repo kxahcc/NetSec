@@ -68,6 +68,23 @@ class RuntimeV3AgentInstanceResolver:
             if isinstance(model_binding, dict)
             else ""
         )
+        execution_budget = task.metadata.get("execution_budget")
+        role_limits = (
+            execution_budget.get("agent_limits_by_role", {}).get(profile.role, {})
+            if isinstance(execution_budget, Mapping)
+            and isinstance(execution_budget.get("agent_limits_by_role"), Mapping)
+            else {}
+        )
+        max_tokens = (
+            int(role_limits.get("max_total_tokens") or 0)
+            if isinstance(role_limits, Mapping)
+            else 0
+        )
+        max_tool_calls = (
+            int(role_limits.get("max_tool_calls") or 0)
+            if isinstance(role_limits, Mapping)
+            else 0
+        )
         return AgentInstanceSpec(
             agent_instance_id=instance_id,
             run_id=run_id,
@@ -82,8 +99,12 @@ class RuntimeV3AgentInstanceResolver:
             objective=task.objective,
             task_type=task.task_type,
             max_steps=max(1, int(max_steps)),
+            max_tokens=max_tokens if max_tokens > 0 else None,
             model_identity=model_identity,
-            metadata={"root": True},
+            metadata={
+                "root": True,
+                "max_tool_calls": max_tool_calls if max_tool_calls > 0 else None,
+            },
         )
 
     def resolve_child(

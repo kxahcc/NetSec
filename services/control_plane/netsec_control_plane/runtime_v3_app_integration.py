@@ -118,6 +118,8 @@ class RuntimeV3ProductSurface:
     product_service: Any
     start_runtime_v3_run: Callable[..., dict[str, Any]]
     trigger_service: Any
+    runtime_policy_service: Any = None
+    notification_service: Any = None
 
 
 def install_runtime_v3_product_surface(
@@ -460,6 +462,20 @@ def install_runtime_v3_product_surface(
             active_settings.runtime_v3_database_path
         )
 
+    from .runtime_v3_notification_service import RuntimeV3NotificationService
+    from .runtime_v3_runtime_policy_service import RuntimeV3RuntimePolicyService
+
+    runtime_policy_service = RuntimeV3RuntimePolicyService(
+        product_store=product_store,
+    )
+    notification_service = RuntimeV3NotificationService(
+        product_store=product_store,
+        runtime_store=manager.store,
+        policy_provider=runtime_policy_service.notification_policy,
+    )
+    runtime_policy_service.add_update_listener(notification_service.trim_to_policy)
+    manager.add_terminal_observer(notification_service.notify_terminal)
+
     def installed_inventory() -> ResourceInventory:
         return _installed_resource_inventory(
             manager=manager,
@@ -481,6 +497,7 @@ def install_runtime_v3_product_surface(
         skill_registry=skill_registry,
         knowledge_catalog_store=knowledge_catalog_store,
         project_material_service=project_material_service,
+        runtime_policy_service=runtime_policy_service,
         workspace_directory=active_settings.runtime_v3_workspace_directory,
     )
     service_holder["service"] = product_service
@@ -498,6 +515,7 @@ def install_runtime_v3_product_surface(
             run_id,
             reason=reason,
         ),
+        runtime_policy_service=runtime_policy_service,
     )
 
     from .runtime_v3_assessment_capability import (
@@ -527,6 +545,8 @@ def install_runtime_v3_product_surface(
         material_service=project_material_service,
         assessment_service=assessment_service,
         trigger_service=trigger_service,
+        runtime_policy_service=runtime_policy_service,
+        notification_service=notification_service,
     )
     if active_settings.runtime_v3_auto_recover:
         manager.recover_running()
@@ -536,6 +556,8 @@ def install_runtime_v3_product_surface(
         product_service=product_service,
         start_runtime_v3_run=start_runtime_v3_run,
         trigger_service=trigger_service,
+        runtime_policy_service=runtime_policy_service,
+        notification_service=notification_service,
     )
     app.state.runtime_v3_product_surface = surface
     return surface

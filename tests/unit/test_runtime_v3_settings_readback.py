@@ -32,6 +32,39 @@ def test_runtime_config_reports_live_sqlite_connection(tmp_path: Path) -> None:
     assert "worker_pool_role" not in system_status["runtime"]["agent_execution"]
 
 
+def test_runtime_config_reports_the_effective_runtime_policy_admission(
+    tmp_path: Path,
+) -> None:
+    client = runtime_v3_client(tmp_path)
+    try:
+        saved = client.put(
+            "/runtime-v3/runtime-policy",
+            json={
+                "admission": {
+                    "max_active_runs_global": 3,
+                    "max_active_runs_per_project": 2,
+                    "max_active_runs_per_session": 1,
+                },
+                "triggers": {
+                    "max_dispatches_per_day_global": 0,
+                    "max_active_dispatches_global": 0,
+                    "max_tokens_per_day_global": 0,
+                },
+                "notifications": {"enabled": True, "retention_limit": 200},
+                "expected_revision": 0,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        admission = client.get("/runtime-config").json()["active"]["runtime_v3"][
+            "admission"
+        ]
+        assert admission["max_active_runs_global"] == 3
+        assert admission["max_active_runs_per_project"] == 2
+        assert admission["max_active_runs_per_session"] == 1
+    finally:
+        client.close()
+
+
 def test_tool_inventory_counts_callable_mcp_tools_without_double_counting() -> None:
     connectors = (
         SimpleNamespace(

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .model_provider_types import (
     MODEL_CONFIG_SCHEMA_VERSION,
+    ModelAgentRole,
     ModelProviderDefaults,
     ModelProviderOverrides,
     ModelProviderStatus,
@@ -166,8 +167,9 @@ class LocalModelConfigStore:
         owner: str | None = None,
     ) -> RoleModelProviderStatus:
         config_path, _secret_path = self.paths_for(owner)
+        document = self.get_config_document(owner)
         status = resolve_role_model_provider_status(
-            self.get_config_document(owner).to_defaults(),
+            document.to_defaults(),
             self.get_role_profile(role, owner),
             overrides=overrides,
             environ=self.effective_environment(owner),
@@ -176,6 +178,9 @@ class LocalModelConfigStore:
             update={
                 "config_path": str(config_path),
                 "owner_user_id": owner,
+                "global_uncached_token_budget": document.global_uncached_token_budget,
+                "global_cost_budget_usd": document.global_cost_budget_usd,
+                "global_tool_call_budget": document.global_tool_call_budget,
             }
         )
 
@@ -244,11 +249,9 @@ class LocalModelConfigStore:
             global_tool_call_budget=(
                 update.global_tool_call_budget
                 if update.global_tool_call_budget is not None
-                else (
-                    update.global_tool_call_budget
-                    if "global_tool_call_budget" in update.model_fields_set
-                    else current_document.global_tool_call_budget
-                )
+                else 0
+                if "global_tool_call_budget" in update.model_fields_set
+                else current_document.global_tool_call_budget
             ),
             updated_by=update.actor_id,
         )

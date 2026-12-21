@@ -78,6 +78,7 @@ class RuntimeV3ProductService(
         knowledge_catalog_store: Any | None = None,
         project_material_service: Any | None = None,
         admission_service: RuntimeV3AdmissionService | None = None,
+        runtime_policy_service: Any | None = None,
         workspace_directory: str | Path | None = None,
     ) -> None:
         self.runtime_store = runtime_store
@@ -88,6 +89,7 @@ class RuntimeV3ProductService(
         self.skill_registry = skill_registry
         self.knowledge_catalog_store = knowledge_catalog_store
         self.project_material_service = project_material_service
+        self.runtime_policy_service = runtime_policy_service
         admission_defaults = load_runtime_v3_defaults().admission
         self.admission_service = admission_service or RuntimeV3AdmissionService(
             runtime_store=runtime_store,
@@ -96,8 +98,17 @@ class RuntimeV3ProductService(
                 max_active_runs_per_project=admission_defaults.max_active_runs_per_project,
                 max_active_runs_per_session=admission_defaults.max_active_runs_per_session,
             ),
+            limits_provider=(
+                runtime_policy_service.admission_limits
+                if runtime_policy_service is not None
+                else None
+            ),
             workspace_directory=workspace_directory,
         )
+        if admission_service is not None and runtime_policy_service is not None:
+            admission_service.bind_limits_provider(
+                runtime_policy_service.admission_limits
+            )
         self._start_run: Callable[..., dict[str, Any]] | None = None
 
     def attach_start_run(

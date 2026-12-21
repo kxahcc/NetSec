@@ -6,6 +6,7 @@ import { RUNTIME_KNOWLEDGE_EN, RUNTIME_KNOWLEDGE_ZH } from "./locales/runtimeKno
 import { RUNTIME_V3_KINDS_EN, RUNTIME_V3_KINDS_ZH } from "./locales/runtimeV3Kinds";
 import { R3_PRODUCT_EN, R3_PRODUCT_ZH } from "./locales/r3Product";
 import { R4_ASSESSMENT_EN, R4_ASSESSMENT_ZH } from "./locales/r4Assessment";
+import { R4_RUNTIME_POLICY_EN, R4_RUNTIME_POLICY_ZH } from "./locales/r4RuntimePolicy";
 import { V43_REPORTS_EN, V43_REPORTS_ZH } from "./locales/v43Reports";
 import { V44_RESOURCES_EN, V44_RESOURCES_ZH } from "./locales/v44Resources";
 // Stage prefixes are pipeline proper nouns: declared once, never localized
@@ -26,6 +27,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...RUNTIME_V3_KINDS_ZH,
     ...R3_PRODUCT_ZH,
     ...R4_ASSESSMENT_ZH,
+    ...R4_RUNTIME_POLICY_ZH,
     ...V43_REPORTS_ZH,
     ...V44_RESOURCES_ZH,
     "app.title": "NetSec Agent V3",
@@ -717,12 +719,12 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "settings.model.litellmFallback": "LiteLLM 未安装，当前使用 OpenAI-compatible 兼容后端",
     "settings.model.notViaLitellm": "当前请求未经过 LiteLLM",
     "settings.model.litellmFallbackDescription": "运行环境缺少 LiteLLM 时会使用兼容后端；Kali 完整安装依赖后会自动启用 LiteLLM。",
-    "settings.model.globalBudget": "总预算（全局）",
-    "settings.model.globalBudgetHint": "达到上限后强制停止该项目的新任务提交",
+    "settings.model.globalBudget": "单 Run 模型预算（全局配置）",
+    "settings.model.globalBudgetHint": "限额在 Run 创建时冻结，覆盖根 Agent 与所有委派子 Agent；修改只影响后续新 Run",
     "settings.model.uncachedTokenBudget": "未命中 Token 上限",
-    "settings.model.uncachedTokenBudgetHint": "统计口径：发送给你时未能命中缓存的 Prompt Token + 模型生成 Token；0 表示沿用服务端默认",
+    "settings.model.uncachedTokenBudgetHint": "统计口径：未命中缓存的 Prompt Token + 模型生成 Token；0 表示不限制",
     "settings.model.costBudgetUsd": "总成本上限 (USD)",
-    "settings.model.costBudgetUsdHint": "按模型定价估算；0 表示不启用成本上限",
+    "settings.model.costBudgetUsdHint": "按已记录/估算成本累计；0 表示不限制；未定价模型不会被凭空估算",
     "generated.hostHandoffReady": "Host 交接就绪",
     "generated.platformNextActionLlmToolLoop": "平台会继续自动验证这条通道，不需要你操作。",
     "generated.deepTestChannelHostRun": "Host 运行（未绑定具体通道）",
@@ -2183,6 +2185,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...RUNTIME_V3_KINDS_EN,
     ...R3_PRODUCT_EN,
     ...R4_ASSESSMENT_EN,
+    ...R4_RUNTIME_POLICY_EN,
     ...V43_REPORTS_EN,
     ...V44_RESOURCES_EN,
     "app.title": "NetSec Agent V3",
@@ -2874,12 +2877,12 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "settings.model.litellmFallback": "LiteLLM unavailable; compatible OpenAI-compatible backend active",
     "settings.model.notViaLitellm": "Requests are not routed through LiteLLM",
     "settings.model.litellmFallbackDescription": "The compatible backend is used when LiteLLM is missing; Kali dependency installation enables LiteLLM automatically.",
-    "settings.model.globalBudget": "Global budget",
-    "settings.model.globalBudgetHint": "Force-stop new task submission for the active project once the limit is reached",
+    "settings.model.globalBudget": "Per-Run model budgets (global settings)",
+    "settings.model.globalBudgetHint": "Limits are frozen when a Run is created and cover the root Agent plus delegated children; edits affect new Runs only",
     "settings.model.uncachedTokenBudget": "Uncached token limit",
-    "settings.model.uncachedTokenBudgetHint": "Counted as uncached prompt tokens plus model completion tokens; 0 uses the server default",
+    "settings.model.uncachedTokenBudgetHint": "Counted as uncached prompt tokens plus model completion tokens; 0 means unlimited",
     "settings.model.costBudgetUsd": "Total cost limit (USD)",
-    "settings.model.costBudgetUsdHint": "Estimated from model pricing; 0 disables the cost cap",
+    "settings.model.costBudgetUsdHint": "Accumulated from recorded or estimated cost; 0 means unlimited; unpriced models are not invented",
     "generated.hostHandoffReady": "Host handoff ready",
     "generated.platformNextActionLlmToolLoop": "The platform keeps validating this channel on its own; nothing is needed from you.",
     "generated.deepTestChannelHostRun": "Host run (no bound channel)",

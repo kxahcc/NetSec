@@ -1,0 +1,502 @@
+"""Generic execution budget limits and accounting for one Runtime V3 Run."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from threading import RLock
+from typing import Any
+
+from netsec_runtime_v3_contracts import (
+    EvaluatorFeedback,
+    Observation,
+    RunStatus,
+    TaskSpec,
+    TerminationReason,
+)
+
+
+def _optional_positive_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _optional_positive_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(parsed) or parsed <= 0:
+        return None
+    return parsed
+
+
+def _non_negative_int(value: Any) -> int:
+    if value is None or isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _non_negative_float(value: Any) -> float:
+    if value is None or isinstance(value, bool):
+        return 0.0
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return parsed if math.isfinite(parsed) and parsed > 0 else 0.0
+
+
+@dataclass(frozen=True)
+class ExecutionBudgetLimits:
+    """Optional ceilings. ``None``/zero means no ceiling for that metric."""
+
+    max_total_tokens: int | None = None
+    max_uncached_tokens: int | None = None
+    max_cost_usd: float | None = None
+    max_tool_calls: int | None = None
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any] | None) -> "ExecutionBudgetLimits":
+        value = raw or {}
+        return cls(
+            max_total_tokens=_optional_positive_int(value.get("max_total_tokens")),
+            max_uncached_tokens=_optional_positive_int(
+                value.get("max_uncached_tokens")
+            ),
+            max_cost_usd=_optional_positive_float(value.get("max_cost_usd")),
+            max_tool_calls=_optional_positive_int(value.get("max_tool_calls")),
+        )
+
+    def as_dict(self) -> dict[str, int | float]:
+        return {
+            "max_total_tokens": int(self.max_total_tokens or 0),
+            "max_uncached_tokens": int(self.max_uncached_tokens or 0),
+            "max_cost_usd": float(self.max_cost_usd or 0.0),
+            "max_tool_calls": int(self.max_tool_calls or 0),
+        }
+
+
+@dataclass(frozen=True)
+class ExecutionBudgetViolation:
+    scope: str
+    metric: str
+    limit: float
+    used: float
+    source: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "scope": self.scope,
+            "metric": self.metric,
+            "limit": self.limit,
+            "used": self.used,
+            "source": self.source,
+        }
+
+
+@dataclass
+class _Usage:
+    prompt_tokens: int = 0
+    cached_prompt_tokens: int = 0
+    uncached_prompt_tokens: int = 0
+    completion_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    tool_calls: int = 0
+    model_calls: int = 0
+    usage_reported_calls: int = 0
+    cost_estimate_calls: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+    @property
+    def uncached_tokens(self) -> int:
+        return self.uncached_prompt_tokens + self.completion_tokens
+
+    def as_dict(self) -> dict[str, int | float]:
+        return {
+            "prompt_tokens": self.prompt_tokens,
+            "cached_prompt_tokens": self.cached_prompt_tokens,
+            "uncached_prompt_tokens": self.uncached_prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "uncached_tokens": self.uncached_tokens,
+            "estimated_cost_usd": round(self.estimated_cost_usd, 6),
+            "tool_calls": self.tool_calls,
+            "model_calls": self.model_calls,
+            "usage_reported_calls": self.usage_reported_calls,
+            "cost_estimate_calls": self.cost_estimate_calls,
+        }
+
+
+class ExecutionBudgetLedger:
+    """Thread-safe counters shared by a root AgentInstance and its descendants."""
+
+    def __init__(
+        self,
+        *,
+        run_limits: ExecutionBudgetLimits | None = None,
+        root_instance_id: str = "",
+        instance_limits: Mapping[str, ExecutionBudgetLimits] | None = None,
+    ) -> None:
+        self.run_limits = run_limits or ExecutionBudgetLimits()
+        self.root_instance_id = str(root_instance_id or "")
+        self._limits: dict[str, ExecutionBudgetLimits] = {
+            str(instance_id): limits
+            for instance_id, limits in (instance_limits or {}).items()
+            if str(instance_id)
+        }
+        self._usage: dict[str, _Usage] = {}
+        self._run_usage = _Usage()
+        self._lock = RLock()
+
+    @classmethod
+    def from_manifest(cls, manifest: Mapping[str, Any]) -> "ExecutionBudgetLedger":
+        raw_limits = manifest.get("agent_limits_by_role")
+        role_limits = (
+            {
+                str(role): ExecutionBudgetLimits.from_mapping(value)
+                for role, value in raw_limits.items()
+                if isinstance(value, Mapping)
+            }
+            if isinstance(raw_limits, Mapping)
+            else {}
+        )
+        root_instance_id = str(manifest.get("root_instance_id") or "")
+        root_role = str(manifest.get("root_role") or "")
+        instance_limits: dict[str, ExecutionBudgetLimits] = {}
+        if root_instance_id:
+            instance_limits[root_instance_id] = role_limits.get(
+                root_role,
+                ExecutionBudgetLimits(),
+            )
+        return cls(
+            run_limits=ExecutionBudgetLimits.from_mapping(
+                manifest.get("run_limits") if isinstance(manifest.get("run_limits"), Mapping) else {}
+            ),
+            root_instance_id=root_instance_id,
+            instance_limits=instance_limits,
+        )
+
+    def register_instance(
+        self,
+        instance_id: str,
+        limits: ExecutionBudgetLimits | None = None,
+    ) -> None:
+        key = str(instance_id or "")
+        if not key:
+            return
+        with self._lock:
+            if limits is not None:
+                self._limits[key] = limits
+            else:
+                self._limits.setdefault(key, ExecutionBudgetLimits())
+            self._usage.setdefault(key, _Usage())
+
+    def record_model_usage(
+        self,
+        instance_id: str,
+        usage: Mapping[str, Any] | None,
+    ) -> None:
+        payload = dict(usage or {})
+        if not payload:
+            return
+        prompt = _non_negative_int(payload.get("prompt_tokens"))
+        completion = _non_negative_int(payload.get("completion_tokens"))
+        cached = _non_negative_int(
+            payload.get("cached_prompt_tokens")
+            or payload.get("prompt_cache_hit_tokens")
+            or payload.get("cache_read_input_tokens")
+        )
+        cached = min(cached, prompt)
+        raw_uncached = payload.get("uncached_prompt_tokens")
+        if raw_uncached is None:
+            raw_uncached = payload.get("prompt_cache_miss_tokens")
+        uncached = (
+            _non_negative_int(raw_uncached)
+            if raw_uncached is not None
+            else max(0, prompt - cached)
+        )
+        uncached = min(uncached, max(0, prompt - cached)) if prompt else 0
+        cost_raw = payload.get("estimated_cost_usd")
+        cost = _non_negative_float(cost_raw)
+        with self._lock:
+            key = str(instance_id or self.root_instance_id or "")
+            local = self._usage.setdefault(key, _Usage())
+            for target in (local, self._run_usage):
+                target.prompt_tokens += prompt
+                target.cached_prompt_tokens += cached
+                target.uncached_prompt_tokens += uncached
+                target.completion_tokens += completion
+                target.estimated_cost_usd += cost
+                target.model_calls += 1
+                if prompt > 0 or completion > 0:
+                    target.usage_reported_calls += 1
+                if cost_raw is not None:
+                    target.cost_estimate_calls += 1
+
+    def record_tool_call(self, instance_id: str) -> None:
+        with self._lock:
+            key = str(instance_id or self.root_instance_id or "")
+            local = self._usage.setdefault(key, _Usage())
+            local.tool_calls += 1
+            self._run_usage.tool_calls += 1
+
+    def check(self, instance_id: str) -> ExecutionBudgetViolation | None:
+        key = str(instance_id or self.root_instance_id or "")
+        with self._lock:
+            local = self._usage.get(key, _Usage())
+            run = self._run_usage
+            limits = self._limits.get(key, ExecutionBudgetLimits())
+            checks: tuple[tuple[str, str, float, float, str], ...] = (
+                (
+                    "run",
+                    "uncached_tokens",
+                    float(self.run_limits.max_uncached_tokens or 0),
+                    float(run.uncached_tokens),
+                    "global_run_budget",
+                ),
+                (
+                    "run",
+                    "cost_usd",
+                    float(self.run_limits.max_cost_usd or 0),
+                    float(run.estimated_cost_usd),
+                    "global_run_budget",
+                ),
+                (
+                    "run",
+                    "tool_calls",
+                    float(self.run_limits.max_tool_calls or 0),
+                    float(run.tool_calls),
+                    "global_run_budget",
+                ),
+                (
+                    "agent",
+                    "total_tokens",
+                    float(limits.max_total_tokens or 0),
+                    float(local.total_tokens),
+                    "role_agent_budget",
+                ),
+                (
+                    "agent",
+                    "uncached_tokens",
+                    float(limits.max_uncached_tokens or 0),
+                    float(local.uncached_tokens),
+                    "role_agent_budget",
+                ),
+                (
+                    "agent",
+                    "cost_usd",
+                    float(limits.max_cost_usd or 0),
+                    float(local.estimated_cost_usd),
+                    "role_agent_budget",
+                ),
+                (
+                    "agent",
+                    "tool_calls",
+                    float(limits.max_tool_calls or 0),
+                    float(local.tool_calls),
+                    "role_agent_budget",
+                ),
+            )
+            for scope, metric, limit, used, source in checks:
+                if limit > 0 and used >= limit:
+                    return ExecutionBudgetViolation(
+                        scope=scope,
+                        metric=metric,
+                        limit=limit,
+                        used=used,
+                        source=source,
+                    )
+        return None
+
+    def usage(self, instance_id: str) -> dict[str, int | float]:
+        key = str(instance_id or self.root_instance_id or "")
+        with self._lock:
+            return self._usage.get(key, _Usage()).as_dict()
+
+    def snapshot(self, instance_id: str) -> dict[str, Any]:
+        key = str(instance_id or self.root_instance_id or "")
+        with self._lock:
+            agents: dict[str, Any] = {}
+            for agent_id in sorted(set(self._usage) | set(self._limits)):
+                limits = self._limits.get(agent_id, ExecutionBudgetLimits())
+                agents[agent_id] = {
+                    "limits": limits.as_dict(),
+                    "usage": self._usage.get(agent_id, _Usage()).as_dict(),
+                }
+            return {
+                "schema_version": "netsec.execution_budget_snapshot/1",
+                "root_instance_id": self.root_instance_id,
+                "instance_id": key,
+                "run": {
+                    "limits": self.run_limits.as_dict(),
+                    "usage": self._run_usage.as_dict(),
+                },
+                "agents": agents,
+            }
+
+    def hydrate(
+        self,
+        events: Iterable[Any],
+        *,
+        root_instance_id: str = "",
+    ) -> None:
+        """Reconstruct counters from durable events after process recovery."""
+
+        root_id = str(root_instance_id or self.root_instance_id or "")
+        seen_events: set[str] = set()
+        for event in events:
+            event_id = str(getattr(event, "event_id", "") or "")
+            if event_id and event_id in seen_events:
+                continue
+            if event_id:
+                seen_events.add(event_id)
+            raw_type = getattr(event, "event_type", "")
+            event_type = str(getattr(raw_type, "value", raw_type) or "")
+            payload = getattr(event, "payload", {}) or {}
+            if not isinstance(payload, Mapping):
+                continue
+            instance_id = str(payload.get("agent_instance_id") or root_id)
+            if event_type == "model.decision":
+                self.record_model_usage(instance_id, payload.get("usage"))
+            elif event_type == "verdict.recorded":
+                self.record_model_usage(instance_id, payload.get("usage"))
+            elif event_type == "tool.started":
+                self.record_tool_call(instance_id)
+            elif event_type == "observation.recorded":
+                observation = payload.get("observation")
+                if not isinstance(observation, Mapping):
+                    continue
+                kind = str(observation.get("kind") or "")
+                if kind not in {
+                    "verification",
+                    "provider_error",
+                    "model_protocol_error",
+                }:
+                    continue
+                observation_payload = observation.get("payload")
+                if isinstance(observation_payload, Mapping):
+                    self.record_model_usage(
+                        instance_id,
+                        observation_payload.get("usage"),
+                    )
+
+
+def budget_instance_id(
+    ledger: ExecutionBudgetLedger | None,
+    *,
+    task: TaskSpec,
+    run_id: str,
+) -> str:
+    return str(
+        task.agent_instance_id
+        or (ledger.root_instance_id if ledger is not None else "")
+        or run_id
+    )
+
+
+def record_budget_model_usage(
+    ledger: ExecutionBudgetLedger | None,
+    *,
+    task: TaskSpec,
+    run_id: str,
+    usage: Mapping[str, Any] | None,
+) -> None:
+    if ledger is None:
+        return
+    ledger.record_model_usage(
+        budget_instance_id(ledger, task=task, run_id=run_id),
+        usage,
+    )
+
+
+def execution_budget_snapshot(
+    ledger: ExecutionBudgetLedger | None,
+    *,
+    task: TaskSpec,
+    run_id: str,
+) -> dict[str, Any] | None:
+    if ledger is None:
+        return None
+    return ledger.snapshot(budget_instance_id(ledger, task=task, run_id=run_id))
+
+
+def enforce_execution_budget(
+    kernel: Any,
+    *,
+    task: TaskSpec,
+    run_id: str,
+    step: int,
+    observations: list[Observation],
+    latest_evaluator: EvaluatorFeedback | None,
+) -> Any:
+    """Return a terminal KernelResult when the next action exceeds budget."""
+
+    ledger = getattr(kernel, "execution_budget", None)
+    if ledger is None:
+        return None
+    instance_id = budget_instance_id(ledger, task=task, run_id=run_id)
+    violation = ledger.check(instance_id)
+    if violation is None:
+        return None
+    observation = Observation(
+        observation_id=f"obs-{run_id}-{step}-budget",
+        run_id=run_id,
+        step=step,
+        kind="budget_exhausted",
+        status="blocked",
+        retryable=False,
+        source_capability="platform",
+        trust_level="platform",
+        summary=(
+            f"execution budget exhausted: {violation.scope} "
+            f"{violation.metric} {violation.used:g}/{violation.limit:g}"
+        ),
+        payload={
+            "violation": violation.as_dict(),
+            "execution_budget": ledger.snapshot(instance_id),
+        },
+    )
+    observations.append(observation)
+    kernel._record_observation(  # noqa: SLF001 - kernel-owned durable observation
+        run_id,
+        step,
+        observation,
+        next_step=step + 1,
+        observations=observations,
+        latest_evaluator=latest_evaluator,
+    )
+    return kernel._terminal(  # noqa: SLF001 - kernel owns terminal close
+        task=task,
+        run_id=run_id,
+        status=RunStatus.PARTIAL,
+        reason=TerminationReason.BUDGET_EXHAUSTED,
+        step=step,
+        observations=observations,
+        latest_evaluator=latest_evaluator,
+    )
+
+
+__all__ = [
+    "budget_instance_id",
+    "enforce_execution_budget",
+    "execution_budget_snapshot",
+    "record_budget_model_usage",
+    "ExecutionBudgetLedger",
+    "ExecutionBudgetLimits",
+    "ExecutionBudgetViolation",
+]

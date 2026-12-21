@@ -372,6 +372,12 @@ def create_app(
             active_settings=active_settings,
             active_system_config_store=active_system_config_store,
             knowledge=knowledge,
+            runtime_policy_provider=(
+                runtime_surface.runtime_policy_service.admission_policy
+                if getattr(runtime_surface, "runtime_policy_service", None)
+                is not None
+                else None
+            ),
         ),
     )
     register_model_provider_routes(

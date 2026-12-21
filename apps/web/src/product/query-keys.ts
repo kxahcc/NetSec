@@ -4,6 +4,8 @@ export const netsecQueryKeys = {
     health: ["netsec", "global", "health"] as const,
     systemStatus: ["netsec", "global", "system-status"] as const,
     runtimeConfig: ["netsec", "global", "runtime-config"] as const,
+    runtimePolicy: ["netsec", "global", "runtime-policy"] as const,
+    runtimeNotifications: ["netsec", "global", "runtime-notifications"] as const,
     modelProvider: ["netsec", "global", "model-provider"] as const,
     modelCapabilities: ["netsec", "global", "model-capabilities"] as const,
     runtimeV3ModelRoles: ["netsec", "global", "runtime-v3-model-roles"] as const,

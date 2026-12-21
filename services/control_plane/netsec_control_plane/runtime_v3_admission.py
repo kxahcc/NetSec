@@ -64,12 +64,14 @@ class RuntimeV3AdmissionService:
         *,
         runtime_store: Any,
         limits: AdmissionLimits | None = None,
+        limits_provider: Callable[[], AdmissionLimits] | None = None,
         workspace_directory: str | Path | None = None,
         resource_probe: Callable[[str], HostResourceSnapshot] | None = None,
         environment_profiles_provider: Callable[[], Any] | None = None,
     ) -> None:
         self.runtime_store = runtime_store
-        self.limits = limits or AdmissionLimits()
+        self._fixed_limits = limits or AdmissionLimits()
+        self._limits_provider = limits_provider
         self.workspace_directory = (
             Path(workspace_directory)
             if workspace_directory is not None
@@ -81,6 +83,23 @@ class RuntimeV3AdmissionService:
         self._environment_profiles_provider = environment_profiles_provider
         self._profiles: dict[str, Any] | None = None
         self._start_lock = RLock()
+
+    @property
+    def limits(self) -> AdmissionLimits:
+        if self._limits_provider is not None:
+            return self._limits_provider()
+        return self._fixed_limits
+
+    @limits.setter
+    def limits(self, value: AdmissionLimits) -> None:
+        self._fixed_limits = value
+        self._limits_provider = None
+
+    def bind_limits_provider(
+        self,
+        provider: Callable[[], AdmissionLimits] | None,
+    ) -> None:
+        self._limits_provider = provider
 
     @contextmanager
     def hold_start(self):
@@ -235,9 +254,10 @@ class RuntimeV3AdmissionService:
                 // max(1, next_budget.workspace_mb),
             )
 
-        hard_global = max(0, int(self.limits.max_active_runs_global))
-        hard_project = max(0, int(self.limits.max_active_runs_per_project))
-        hard_session = max(1, int(self.limits.max_active_runs_per_session))
+        current_limits = self.limits
+        hard_global = max(0, int(current_limits.max_active_runs_global))
+        hard_project = max(0, int(current_limits.max_active_runs_per_project))
+        hard_session = max(1, int(current_limits.max_active_runs_per_session))
         remaining_slots = resource_slots
         if hard_global:
             remaining_slots = min(

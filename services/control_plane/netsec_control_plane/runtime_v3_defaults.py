@@ -35,6 +35,19 @@ class RuntimeV3AdmissionDefaults:
 
 
 @dataclass(frozen=True)
+class RuntimeV3TriggerQuotaDefaults:
+    max_dispatches_per_day_global: int = 0
+    max_active_dispatches_global: int = 0
+    max_tokens_per_day_global: int = 0
+
+
+@dataclass(frozen=True)
+class RuntimeV3NotificationDefaults:
+    enabled: bool = True
+    retention_limit: int = 200
+
+
+@dataclass(frozen=True)
 class RuntimeV3Defaults:
     database_path: str
     workspace_directory: str
@@ -46,6 +59,8 @@ class RuntimeV3Defaults:
     memory_path: str
     context: RuntimeV3ContextDefaults
     admission: RuntimeV3AdmissionDefaults
+    trigger_quotas: RuntimeV3TriggerQuotaDefaults
+    notifications: RuntimeV3NotificationDefaults
     default_capability_packs: tuple[str, ...]
 
 
@@ -79,6 +94,8 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
     memory = runtime.get("memory")
     context = runtime.get("context")
     admission = runtime.get("admission") or {}
+    trigger_quotas = runtime.get("trigger_quotas") or {}
+    notifications = runtime.get("notifications") or {}
     capabilities = runtime.get("capabilities")
     for name, value in (
         ("runtime.database", database),
@@ -94,6 +111,10 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
             raise ValueError(f"{name} must be a mapping")
     if not isinstance(admission, Mapping):
         raise ValueError("runtime.admission must be a mapping")
+    if not isinstance(trigger_quotas, Mapping):
+        raise ValueError("runtime.trigger_quotas must be a mapping")
+    if not isinstance(notifications, Mapping):
+        raise ValueError("runtime.notifications must be a mapping")
     backend = str(database.get("backend") or "").strip().lower()
     if backend != "sqlite":
         raise ValueError("runtime.database.backend must be sqlite")
@@ -155,6 +176,32 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
         raise ValueError("runtime.admission proposal limits must be positive")
     if admission_defaults.max_active_runs_per_session != 1:
         raise ValueError("runtime.admission.max_active_runs_per_session must remain 1")
+    trigger_defaults = RuntimeV3TriggerQuotaDefaults(
+        max_dispatches_per_day_global=int(
+            trigger_quotas.get("max_dispatches_per_day_global", 0)
+        ),
+        max_active_dispatches_global=int(
+            trigger_quotas.get("max_active_dispatches_global", 0)
+        ),
+        max_tokens_per_day_global=int(
+            trigger_quotas.get("max_tokens_per_day_global", 0)
+        ),
+    )
+    if any(
+        value < 0
+        for value in (
+            trigger_defaults.max_dispatches_per_day_global,
+            trigger_defaults.max_active_dispatches_global,
+            trigger_defaults.max_tokens_per_day_global,
+        )
+    ):
+        raise ValueError("runtime.trigger_quotas values must be zero or positive")
+    notification_defaults = RuntimeV3NotificationDefaults(
+        enabled=bool(notifications.get("enabled", True)),
+        retention_limit=int(notifications.get("retention_limit", 200)),
+    )
+    if notification_defaults.retention_limit < 1:
+        raise ValueError("runtime.notifications.retention_limit must be positive")
     return RuntimeV3Defaults(
         database_path=paths["runtime.database.path"],
         workspace_directory=paths["runtime.workspace.directory"],
@@ -167,6 +214,8 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
         memory_path=paths["runtime.memory.path"],
         context=context_defaults,
         admission=admission_defaults,
+        trigger_quotas=trigger_defaults,
+        notifications=notification_defaults,
         default_capability_packs=packs,
     )
 

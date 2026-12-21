@@ -65,6 +65,7 @@
     "tests/unit/test_runtime_v3_vertical_slice.py",
     "tests/unit/test_runtime_v3_contracts.py",
     "tests/unit/test_runtime_v3_event_store.py",
+    "tests/unit/test_runtime_v3_execution_budget.py",
     "tests/unit/test_runtime_v3_evidence_ledger.py",
     "tests/unit/test_runtime_v3_recovery.py",
     "tests/unit/test_runtime_v3_architecture_contract.py",

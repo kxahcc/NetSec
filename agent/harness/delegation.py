@@ -22,6 +22,7 @@ from netsec_runtime_v3_contracts import (
 from agent.harness.agent_instances import RuntimeV3AgentInstanceResolver
 from agent.harness.domain_agents import RuntimeV3DomainAgentRegistry
 from agent.harness.harness_registry import RuntimeV3HarnessRegistry, default_runtime_v3_harness_registry
+from agent.kernel.execution_budget import ExecutionBudgetLedger, ExecutionBudgetLimits
 
 
 class InProcessDelegationPort:
@@ -40,6 +41,8 @@ class InProcessDelegationPort:
         model_for_instance: Callable[[AgentInstanceSpec], Any] | None = None,
         evidence_ledger: Any | None = None,
         memory: Any | None = None,
+        execution_budget: ExecutionBudgetLedger | None = None,
+        budget_limits_provider: Callable[[str], ExecutionBudgetLimits] | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -58,6 +61,35 @@ class InProcessDelegationPort:
         self.model_for_instance = model_for_instance
         self.evidence_ledger = evidence_ledger
         self.memory = memory
+        self.execution_budget = execution_budget
+        self.budget_limits_provider = budget_limits_provider
+
+    def _child_budget_limits(
+        self,
+        child_spec: AgentInstanceSpec,
+        role: str,
+    ) -> ExecutionBudgetLimits:
+        limits = (
+            self.budget_limits_provider(role)
+            if self.budget_limits_provider is not None
+            else ExecutionBudgetLimits()
+        )
+        token_values = [
+            value
+            for value in (limits.max_total_tokens, child_spec.max_tokens)
+            if value is not None and value > 0
+        ]
+        cost_values = [
+            value
+            for value in (limits.max_cost_usd, child_spec.max_cost_usd)
+            if value is not None and value > 0
+        ]
+        return ExecutionBudgetLimits(
+            max_total_tokens=min(token_values) if token_values else None,
+            max_uncached_tokens=limits.max_uncached_tokens,
+            max_cost_usd=min(cost_values) if cost_values else None,
+            max_tool_calls=limits.max_tool_calls,
+        )
 
     def _surface_for_role(self, role: str):
         for surface in self.domain_agents.surfaces:
@@ -132,6 +164,25 @@ class InProcessDelegationPort:
         child_task = resolved.task
         child_profile = child_task.agent_profile
         assert child_profile is not None
+        if self.execution_budget is not None:
+            child_limits = self._child_budget_limits(
+                child_spec,
+                child_profile.role,
+            )
+            self.execution_budget.register_instance(
+                child_spec.agent_instance_id,
+                child_limits,
+            )
+            child_spec = child_spec.model_copy(
+                update={
+                    "max_tokens": child_limits.max_total_tokens,
+                    "max_cost_usd": child_limits.max_cost_usd,
+                    "metadata": {
+                        **child_spec.metadata,
+                        "max_tool_calls": child_limits.max_tool_calls,
+                    },
+                }
+            )
         if self.model_for_instance is not None:
             child_model = self.model_for_instance(child_spec)
         elif self.model_for_role is not None:
@@ -168,6 +219,7 @@ class InProcessDelegationPort:
             max_steps=resolved.budget.max_steps,
             provider_retry_limit=self.max_provider_retries,
             control_check=child_control_check,
+            execution_budget=self.execution_budget,
         )
         result = child.run(child_task, run_id=child_spec.agent_instance_id)
         summaries = [

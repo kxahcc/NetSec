@@ -46,6 +46,15 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "output_excerpt_chars": 600,
         "memory_record_limit": 8,
     }
+    assert config["runtime"]["trigger_quotas"] == {
+        "max_dispatches_per_day_global": 0,
+        "max_active_dispatches_global": 0,
+        "max_tokens_per_day_global": 0,
+    }
+    assert config["runtime"]["notifications"] == {
+        "enabled": True,
+        "retention_limit": 200,
+    }
     assert config["runtime"]["capabilities"]["default_packs"] == [
         "web-api",
         "exec-whitebox",
@@ -98,6 +107,8 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "artifacts",
         "context",
         "admission",
+        "trigger_quotas",
+        "notifications",
         "capabilities",
     }
     admission = config["runtime"]["admission"]

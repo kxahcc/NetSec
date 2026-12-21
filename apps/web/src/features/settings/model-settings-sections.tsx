@@ -176,6 +176,15 @@ export function ModelProviderSettings({
                   onChange={(value) => setModelForm({ ...modelForm, globalCostBudgetUsd: value == null ? "" : String(value) })}
                 />
               </Form.Item>
+              <Form.Item label={t("settings.model.toolCallBudget")} extra={t("settings.model.toolCallBudgetHint")}>
+                <InputNumber
+                  min={0}
+                  step={100}
+                  style={{ width: "100%" }}
+                  value={modelForm.globalToolCallBudget ? Number(modelForm.globalToolCallBudget) : 0}
+                  onChange={(value) => setModelForm({ ...modelForm, globalToolCallBudget: value == null ? "" : String(value) })}
+                />
+              </Form.Item>
             </SettingsFormGrid>
             <Space className="settings-form-actions" wrap>
               <Button type="primary" htmlType="submit">{t("settings.model.saveDefault")}</Button>

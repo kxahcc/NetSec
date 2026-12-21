@@ -656,3 +656,42 @@ def test_v4_4_resource_catalog_and_project_matrix_use_typed_readbacks() -> None:
     assert ".v44-matrix-grid" in styles
     assert "@media (max-width: 760px)" in styles
     assert "min-width: 0" in styles
+
+
+def test_v4_5_runtime_policy_settings_use_real_readback_and_model_budgets() -> None:
+    page = _read("features/settings/SettingsPage.tsx")
+    policy = _read("features/settings/runtime-policy-settings.tsx")
+    notifications = _read("features/settings/runtime-policy-notifications.tsx")
+    controller = _read("features/settings/use-settings-controller.ts")
+    model_sections = _read("features/settings/model-settings-sections.tsx")
+    api = _read("api.ts")
+    locales = _read("locales/r4RuntimePolicy.ts")
+    styles = _read("styles/v45-runtime-policy.css")
+
+    assert "settings-runtime-policy" in page
+    assert "RuntimePolicySettings" in page
+    assert "api.runtimePolicy(" in policy
+    assert "api.updateRuntimePolicy(" in policy
+    assert "expected_revision: view?.revision" in policy
+    assert "live?.admission" in policy or "view.live?.admission" in policy
+    assert "view.sources[" in policy
+    assert "view.consumers[" in policy
+    assert "RuntimePolicyNotifications" in policy
+    assert "RuntimePolicyAudit" in policy
+    assert "api.runtimeNotifications(" in policy
+    assert "api.markRuntimeNotificationRead(" in policy
+    assert "api.markAllRuntimeNotificationsRead(" in policy
+    assert "formatTimestamp(" in policy and "formatCount(" in policy
+    assert "formatTimestamp(" in notifications
+    assert '"/runtime-v3/runtime-policy"' in api
+    assert "/runtime-v3/notifications" in api
+    assert "globalToolCallBudget" in controller
+    assert "global_tool_call_budget" in controller
+    assert "globalToolCallBudget" in model_sections
+    assert '"settings.model.toolCallBudget"' in locales
+    assert '"r4.policy.navTitle"' in locales
+    assert '"r4.policy.admission.maxGlobalHint"' in locales
+    assert '"r4.policy.triggers.dailyHint"' in locales
+    assert '"r4.policy.notifications.empty"' in locales
+    assert ".runtime-policy-card" in styles
+    assert "@media (max-width: 760px)" in styles

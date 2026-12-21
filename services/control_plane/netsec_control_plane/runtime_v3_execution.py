@@ -96,6 +96,11 @@ from .runtime_v3_bundle import (
 from .runtime_v3_model_runtime import OpenAICompatibleModelCall
 from .runtime_v3_skill_registry import RuntimeV3SkillRegistryAdapter
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
+from .runtime_v3_budget_policy import (
+    budget_limits_for_role,
+    build_execution_budget_ledger,
+    freeze_execution_budget_manifest,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -127,7 +132,34 @@ def _status_value(value: Any, key: str, default: str = "") -> str:
     return str(getattr(value, key, default) or default)
 
 
-def _freeze_model_binding(value: Any, *, role: str) -> dict[str, Any]:
+def _optional_positive_int(value: Any, key: str) -> int | None:
+    raw = value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        parsed = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _optional_float(value: Any, key: str) -> float | None:
+    raw = value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        parsed = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def _freeze_model_binding(
+    value: Any,
+    *,
+    role: str,
+    include_fallback: bool = True,
+) -> dict[str, Any]:
     configured = (
         value.get("configured", True)
         if isinstance(value, Mapping)
@@ -143,16 +175,46 @@ def _freeze_model_binding(value: Any, *, role: str) -> dict[str, Any]:
         "auth_env": _status_value(value, "auth_env"),
         "backend": _status_value(value, "backend", "auto"),
     }
-    for key in ("max_context_tokens", "context_window_tokens"):
-        raw = value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
-        if raw is None or isinstance(raw, bool):
-            continue
-        try:
-            parsed = int(raw)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if parsed > 0:
+    for key in (
+        "max_context_tokens",
+        "context_window_tokens",
+        "max_output_tokens",
+        "per_run_token_budget",
+        "max_tool_calls",
+    ):
+        parsed = _optional_positive_int(value, key)
+        if parsed is not None:
             binding[key] = parsed
+        elif key == "max_tool_calls":
+            raw = (
+                value.get(key)
+                if isinstance(value, Mapping)
+                else getattr(value, key, None)
+            )
+            if raw == 0:
+                binding[key] = 0
+    temperature = _optional_float(value, "temperature")
+    if temperature is not None:
+        binding["temperature"] = temperature
+    reasoning_effort = _status_value(value, "reasoning_effort").strip()
+    if reasoning_effort:
+        binding["reasoning_effort"] = reasoning_effort
+    if include_fallback:
+        raw_fallbacks = (
+            value.get("fallback_chain")
+            if isinstance(value, Mapping)
+            else getattr(value, "fallback_chain", ())
+        )
+        if isinstance(raw_fallbacks, (list, tuple)):
+            binding["fallback_chain"] = [
+                _freeze_model_binding(
+                    item,
+                    role=f"fallback_{index}",
+                    include_fallback=False,
+                )
+                for index, item in enumerate(raw_fallbacks, start=1)
+                if item is not None
+            ]
     return binding
 
 
@@ -931,6 +993,7 @@ class RuntimeV3RunManager:
                 memory=self.memory,
                 context_builder=self._effective_context_builder(),
                 lease=current_lease,
+                execution_budget=bundle.execution_budget,
             )
             with self._lock:
                 self._kernels[run_id] = kernel
@@ -1180,6 +1243,12 @@ class RuntimeV3RunManager:
             self.store.create_run(spec.run_id, task)
             builder = bundle_factory or self._production_bundle
             bundle = builder(task, request)
+            execution_budget = bundle.execution_budget
+            if execution_budget is None:
+                execution_budget = build_execution_budget_ledger(
+                    task.metadata.get("execution_budget"),
+                    event_reader=self.store.events,
+                )
             runtime = getattr(bundle.tools, "runtime", None)
             if runtime is not None:
                 with self._lock:
@@ -1199,6 +1268,7 @@ class RuntimeV3RunManager:
                 memory=self.memory,
                 context_builder=self._effective_context_builder(),
                 lease=self._leases.get(spec.run_id),
+                execution_budget=execution_budget,
             )
             with self._lock:
                 self._kernels[spec.run_id] = kernel
@@ -1408,6 +1478,14 @@ class RuntimeV3RunManager:
             self.model_status_provider,
             primary_role=_primary_model_role(task),
         )
+        root_instance_id = str(task.agent_instance_id or f"{run_id}-root")
+        execution_budget = freeze_execution_budget_manifest(
+            status_provider=self.model_status_provider,
+            primary_role=_primary_model_role(task),
+            roles=self.domain_agent_registry.role_names,
+            run_id=run_id,
+            root_instance_id=root_instance_id,
+        )
         environment = self._environment_for_task(request=request)
         if task.environment_id:
             if (
@@ -1503,6 +1581,7 @@ class RuntimeV3RunManager:
                     "max_steps": request.max_steps,
                     "task_package": request.task_package,
                     "model_bindings": model_bindings,
+                    "execution_budget": execution_budget,
                     "environment": environment.model_dump(mode="json"),
                     "environment_profile": request.environment_profile,
                     "resource_reservation": run_resource_budget(
@@ -1644,13 +1723,26 @@ class RuntimeV3RunManager:
         if not isinstance(verifier_binding, Mapping):
             verifier_binding = judge_binding
         planner_provider, planner_provider_id, planner_model_id = (
-            self._provider_from_binding(planner_binding)
+            self._provider_from_binding(
+                planner_binding,
+                reasoning_effort=str(
+                    planner_binding.get("reasoning_effort") or ""
+                ).strip(),
+            )
         )
         judge_provider, judge_provider_id, judge_model_id = self._provider_from_binding(
-            judge_binding
+            judge_binding,
+            reasoning_effort=str(
+                judge_binding.get("reasoning_effort") or ""
+            ).strip(),
         )
         verifier_provider, verifier_provider_id, verifier_model_id = (
-            self._provider_from_binding(verifier_binding)
+            self._provider_from_binding(
+                verifier_binding,
+                reasoning_effort=str(
+                    verifier_binding.get("reasoning_effort") or ""
+                ).strip(),
+            )
         )
         self.workspace_directory.mkdir(parents=True, exist_ok=True)
         self.artifact_directory.mkdir(parents=True, exist_ok=True)
@@ -1751,12 +1843,20 @@ class RuntimeV3RunManager:
                 planner_provider,
                 provider_identity=planner_provider_id,
                 model_identity=planner_model_id,
+                temperature=_optional_float(planner_binding, "temperature"),
             ),
             max_attempts=2,
         )
         runtime_tools = ToolRuntimeAdapter(runtime)
         capabilities = model_visible_capabilities(
             registry.capabilities_for_task(task)
+        )
+        budget_manifest = task.metadata.get("execution_budget")
+        if not isinstance(budget_manifest, Mapping):
+            budget_manifest = None
+        execution_budget = build_execution_budget_ledger(
+            budget_manifest,
+            event_reader=self.store.events,
         )
         delegation_port = InProcessDelegationPort(
             model=planner_model,
@@ -1771,6 +1871,12 @@ class RuntimeV3RunManager:
             harness_registry=self.harness_registry,
             evidence_ledger=ledger,
             memory=self.memory,
+            execution_budget=execution_budget,
+            budget_limits_provider=(
+                (lambda role: budget_limits_for_role(budget_manifest, role))
+                if budget_manifest is not None
+                else None
+            ),
         )
         return RuntimeV3ExecutionBundle(
             model=planner_model,
@@ -1781,11 +1887,17 @@ class RuntimeV3RunManager:
                 verifier_provider,
                 provider_identity=verifier_provider_id,
                 model_identity=verifier_model_id,
+                temperature=float(
+                    _optional_float(verifier_binding, "temperature") or 0.0
+                ),
             ),
             judge=ModelBackedJudge(
                 judge_provider,
                 provider_identity=judge_provider_id,
                 model_identity=judge_model_id,
+                temperature=float(
+                    _optional_float(judge_binding, "temperature") or 0.0
+                ),
             ),
             evidence_ledger=ledger,
             approval_gate=approval_gate,
@@ -1795,6 +1907,7 @@ class RuntimeV3RunManager:
                 else None
             ),
             delegation_port=delegation_port,
+            execution_budget=execution_budget,
         )
 
     def _model_for_role(self, role: str, *, reasoning_effort: str = "") -> Any:
@@ -1815,6 +1928,7 @@ class RuntimeV3RunManager:
                 provider,
                 provider_identity=provider_identity,
                 model_identity=model_identity,
+                temperature=_optional_float(binding, "temperature"),
             ),
             max_attempts=2,
         )
@@ -1882,28 +1996,105 @@ class RuntimeV3RunManager:
             raise RuntimeError("model provider is not configured")
         for key, value in self.secret_provider().items():
             os.environ.setdefault(str(key), str(value))
-        if self.provider_factory is not None:
-            provider = self.provider_factory(status)
-        else:
-            from agent.providers.llm.config import LLMConfig
-            from agent.providers.llm.factory import build_provider
-
-            provider = build_provider(
-                LLMConfig(
-                    provider=_status_value(status, "provider"),
-                    base_url=_status_value(status, "base_url"),
-                    api_path=_status_value(status, "api_path", "/chat/completions"),
-                    model=_status_value(status, "model"),
-                    auth_env=_status_value(status, "auth_env"),
-                    backend=_status_value(status, "backend", "auto"),
-                    reasoning_effort=reasoning_effort or None,
-                    timeout_seconds=120.0,
-                    max_retries=1,
-                )
-            )
         provider_identity = _status_value(status, "provider", "configured-provider")
         model_identity = _status_value(status, "model", "configured-model")
+        if self.provider_factory is not None:
+            provider = self.provider_factory(status)
+            return provider, provider_identity, model_identity
+        provider = self._build_provider_from_binding(
+            status,
+            reasoning_effort=reasoning_effort,
+        )
+        raw_fallbacks = status.get("fallback_chain")
+        if isinstance(raw_fallbacks, (list, tuple)) and raw_fallbacks:
+            from agent.providers.llm.fallback import FallbackLLMProvider, LLMRoute
+
+            routes = [
+                LLMRoute(
+                    label="primary",
+                    provider_name=provider_identity,
+                    model=model_identity,
+                    source="selected_primary",
+                    provider=provider,
+                    configured=True,
+                )
+            ]
+            for index, raw in enumerate(raw_fallbacks, start=1):
+                if not isinstance(raw, Mapping) or not bool(raw.get("configured", True)):
+                    continue
+                fallback = dict(raw)
+                if (
+                    fallback.get("max_output_tokens") in (None, 0)
+                    and status.get("max_output_tokens")
+                ):
+                    fallback["max_output_tokens"] = status.get("max_output_tokens")
+                fallback_effort = str(
+                    fallback.get("reasoning_effort")
+                    or reasoning_effort
+                    or ""
+                ).strip()
+                try:
+                    fallback_provider = self._build_provider_from_binding(
+                        fallback,
+                        reasoning_effort=fallback_effort,
+                    )
+                except Exception:  # noqa: BLE001 - invalid fallback must not break primary
+                    continue
+                fallback_identity = _status_value(
+                    fallback,
+                    "provider",
+                    "configured-provider",
+                )
+                fallback_model = _status_value(
+                    fallback,
+                    "model",
+                    "configured-model",
+                )
+                if (
+                    fallback_identity == provider_identity
+                    and fallback_model == model_identity
+                ):
+                    continue
+                routes.append(
+                    LLMRoute(
+                        label=str(fallback.get("source") or f"fallback_{index}"),
+                        provider_name=fallback_identity,
+                        model=fallback_model,
+                        source="role_fallback_chain",
+                        provider=fallback_provider,
+                        configured=True,
+                    )
+                )
+            if len(routes) > 1:
+                provider = FallbackLLMProvider(routes)
         return provider, provider_identity, model_identity
+
+    def _build_provider_from_binding(
+        self,
+        status: Mapping[str, Any],
+        *,
+        reasoning_effort: str = "",
+    ) -> Any:
+        from agent.providers.llm.config import LLMConfig
+        from agent.providers.llm.factory import build_provider
+
+        return build_provider(
+            LLMConfig(
+                provider=_status_value(status, "provider"),
+                base_url=_status_value(status, "base_url"),
+                api_path=_status_value(status, "api_path", "/chat/completions"),
+                model=_status_value(status, "model"),
+                auth_env=_status_value(status, "auth_env"),
+                backend=_status_value(status, "backend", "auto"),
+                max_output_tokens=_optional_positive_int(
+                    status,
+                    "max_output_tokens",
+                ),
+                reasoning_effort=reasoning_effort or None,
+                timeout_seconds=120.0,
+                max_retries=1,
+            )
+        )
 
     def _environment_for_task(
         self,

@@ -63,6 +63,7 @@ class RuntimeV3TriggerService:
         owner_id: str = "",
         lease_ttl_seconds: int = 60,
         max_batch_size: int = 8,
+        runtime_policy_service: Any | None = None,
     ) -> None:
         self.product_service = product_service
         self.assessment_service = assessment_service
@@ -73,6 +74,34 @@ class RuntimeV3TriggerService:
         self.owner_id = owner_id or f"runtime-v3-trigger-{uuid4().hex}"
         self.lease_ttl_seconds = max(10, int(lease_ttl_seconds))
         self.max_batch_size = max(1, int(max_batch_size))
+        self.runtime_policy_service = runtime_policy_service
+
+    def quota_usage(self) -> dict[str, Any]:
+        now = self._now()
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        usage = self.product_store.trigger_quota_usage(day_start=day_start)
+        policy = (
+            self.runtime_policy_service.trigger_policy()
+            if self.runtime_policy_service is not None
+            else None
+        )
+        return {
+            "day": now.date().isoformat(),
+            "dispatches_today": int(usage["dispatches_today"]),
+            "active_dispatches": int(usage["active_dispatches"]),
+            "tokens_today": self._consumed_tokens_for_run_ids(
+                usage["run_ids_today"]
+            ),
+            "limits": (
+                policy.model_dump(mode="json")
+                if policy is not None
+                else {
+                    "max_dispatches_per_day_global": 0,
+                    "max_active_dispatches_global": 0,
+                    "max_tokens_per_day_global": 0,
+                }
+            ),
+        }
 
     def list_rules(self, project_id: str) -> tuple[TriggerRuleView, ...]:
         self.product_service.ensure_project(project_id)
@@ -687,6 +716,8 @@ class RuntimeV3TriggerService:
         automatic: bool,
         confirmed: bool = False,
         check_cooldown: bool = True,
+        check_active: bool = False,
+        exclude_dispatch_id: str = "",
     ) -> dict[str, Any]:
         definition = record.definition
         if automatic and definition.requires_confirmation and not confirmed:
@@ -716,6 +747,13 @@ class RuntimeV3TriggerService:
                     "error_message": "trigger token budget is exhausted",
                     "not_before": now + timedelta(days=3650),
                 }
+        global_gate = self._global_quota_gate(
+            now,
+            check_active=check_active,
+            exclude_dispatch_id=exclude_dispatch_id,
+        )
+        if global_gate["error_code"]:
+            return global_gate
         if check_cooldown and record.last_enqueued_at is not None:
             cooldown_until = record.last_enqueued_at + timedelta(
                 seconds=definition.cooldown_seconds
@@ -756,6 +794,8 @@ class RuntimeV3TriggerService:
             automatic=dispatch.metadata.get("automatic") is True,
             confirmed=bool(dispatch.metadata.get("confirmed_by")),
             check_cooldown=False,
+            check_active=True,
+            exclude_dispatch_id=dispatch.dispatch_id,
         )
         if gate["error_code"]:
             return self._block_claimed(
@@ -1346,8 +1386,13 @@ class RuntimeV3TriggerService:
         return earliest
 
     def _consumed_tokens_for_rule(self, rule_id: str) -> int:
+        return self._consumed_tokens_for_run_ids(
+            self.product_store.list_trigger_run_ids(rule_id)
+        )
+
+    def _consumed_tokens_for_run_ids(self, run_ids: tuple[str, ...]) -> int:
         total = 0
-        for run_id in self.product_store.list_trigger_run_ids(rule_id):
+        for run_id in run_ids:
             try:
                 task = self.runtime_store.task(run_id)
                 events = self.runtime_store.events(run_id)
@@ -1359,6 +1404,61 @@ class RuntimeV3TriggerService:
                 + int(report.model_usage.completion_tokens)
             )
         return total
+
+    def _global_quota_gate(
+        self,
+        now: datetime,
+        *,
+        check_active: bool,
+        exclude_dispatch_id: str,
+    ) -> dict[str, Any]:
+        if self.runtime_policy_service is None:
+            return {"error_code": "", "error_message": "", "not_before": now}
+        policy = self.runtime_policy_service.trigger_policy()
+        if not any(
+            value > 0
+            for value in (
+                policy.max_dispatches_per_day_global,
+                policy.max_active_dispatches_global,
+                policy.max_tokens_per_day_global,
+            )
+        ):
+            return {"error_code": "", "error_message": "", "not_before": now}
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        usage = self.product_store.trigger_quota_usage(
+            day_start=day_start,
+            exclude_dispatch_id=exclude_dispatch_id,
+        )
+        if (
+            check_active
+            and policy.max_active_dispatches_global > 0
+            and int(usage["active_dispatches"])
+            >= policy.max_active_dispatches_global
+        ):
+            return {
+                "error_code": "global_active_limit_exceeded",
+                "error_message": "global active trigger dispatch limit reached",
+                "not_before": now + timedelta(seconds=_BLOCKED_RETRY_SECONDS),
+            }
+        if (
+            policy.max_dispatches_per_day_global > 0
+            and int(usage["dispatches_today"])
+            >= policy.max_dispatches_per_day_global
+        ):
+            return {
+                "error_code": "global_daily_limit_exceeded",
+                "error_message": "global trigger daily dispatch quota reached",
+                "not_before": now + timedelta(days=1),
+            }
+        if policy.max_tokens_per_day_global > 0:
+            tokens = self._consumed_tokens_for_run_ids(usage["run_ids_today"])
+            if tokens >= policy.max_tokens_per_day_global:
+                return {
+                    "error_code": "global_token_budget_exhausted",
+                    "error_message": "global trigger daily token quota reached",
+                    "not_before": now + timedelta(days=1),
+                }
+        return {"error_code": "", "error_message": "", "not_before": now}
 
     def _increment_rule_run(self, rule_id: str, now: datetime) -> None:
         for _ in range(4):
