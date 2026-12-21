@@ -228,7 +228,12 @@ def test_capability_search_reports_policy_blocks_instead_of_missing_packs(
     gap = observation.payload["gap"]
     assert gap["kind"] == "capability_policy_blocked"
     assert "crypto" in gap["blocked_pack_ids"]
-    assert set(gap["blocked_pack_ids"]) <= {"crypto", "crypto-rsa"}
+    assert set(gap["blocked_pack_ids"]) <= {
+        "crypto",
+        "crypto-analysis",
+        "crypto-rsa",
+        "crypto-solvers",
+    }
     assert observation.payload["activated_packs"] == []
     assert observation.payload["capability_provider"] == "internal_service"
     assert observation.payload["capability_version"] == "1"

@@ -147,7 +147,7 @@ def test_websocket_receive_is_live_bounded_and_redacted(tmp_path: Path, websocke
         arguments={"url": url, "max_messages": 3, "timeout": 3},
     )
 
-    assert observation.status == "ok"
+    assert observation.status == "ok", observation.model_dump(mode="json")
     assert observation.kind == "api_websocket_transcript"
     assert observation.payload["frame_count"] == 3
     assert observation.payload["frames"][0]["text"] == "welcome"
@@ -212,7 +212,7 @@ def test_websocket_exchange_sends_messages_behind_mutation_gate(
             "timeout": 3,
         },
     )
-    assert exchanged.status == "ok"
+    assert exchanged.status == "ok", exchanged.model_dump(mode="json")
     assert exchanged.payload["sent_count"] == 1
     assert any(frame.get("text") == "echo:hello" for frame in exchanged.payload["frames"])
     normalized = normalize_observation(exchanged, project_id="project-v46")
@@ -333,7 +333,7 @@ def test_grpc_invoke_uses_workspace_descriptor_and_mutation_gate(
                 "timeout": 3,
             },
         )
-        assert invoked.status == "ok"
+        assert invoked.status == "ok", invoked.model_dump(mode="json")
         assert invoked.payload["response"] == {"text": "world"}
         normalized = normalize_observation(invoked, project_id="project-v46")
         assert normalized.unclassified is False
@@ -496,7 +496,7 @@ def test_api_and_crypto_capabilities_run_through_same_agent_kernel(
     assert websocket_result.status == RunStatus.SUCCEEDED
     assert websocket_result.reason == TerminationReason.OBJECTIVE_VERIFIED
     assert len(websocket_ledger.evidence_records()) >= 1
-    assert grpc_result.status == RunStatus.SUCCEEDED
+    assert grpc_result.status == RunStatus.SUCCEEDED, grpc_result.observations
     assert len(grpc_ledger.evidence_records()) >= 1
     assert crypto_result.status == RunStatus.SUCCEEDED
     assert len(crypto_ledger.evidence_records()) >= 1

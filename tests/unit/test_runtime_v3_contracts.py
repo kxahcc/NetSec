@@ -96,6 +96,13 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "vuln-reports",
         "forensics-artifacts",
         "repair-evidence",
+        "recon-intel",
+        "recon-active",
+        "osint-registry",
+        "api-transports",
+        "crypto-analysis",
+        "crypto-solvers",
+        "host-ad-protocols",
     ]
     assert set(config["runtime"]) == {
         "environment",

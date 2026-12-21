@@ -159,7 +159,7 @@ def test_smb_negotiate_probe_parses_real_protocol_response(tmp_path: Path) -> No
     )
     thread.join(timeout=3)
 
-    assert observation.status == "ok"
+    assert observation.status == "ok", observation.model_dump(mode="json")
     assert observation.payload["dialect"] == "SMB 3.1.1"
     assert observation.payload["signing_enabled"] is True
     assert observation.payload["signing_required"] is True
