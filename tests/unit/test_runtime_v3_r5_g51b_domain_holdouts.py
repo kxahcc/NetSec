@@ -501,6 +501,7 @@ def test_g51b_domain_matrix_matches_installed_registry_and_roles() -> None:
     for domain in manifest["domains"]:
         assert domain["pack_ids"]
         assert domain["holdout_capability_ids"]
+        assert str(domain.get("known_boundary") or "").strip()
         assert domain["handler_tests"]
         assert domain["normalizer_tests"]
         assert domain["agent_path_tests"]

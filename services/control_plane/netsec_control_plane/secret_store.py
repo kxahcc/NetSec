@@ -8,6 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -69,6 +70,25 @@ class SecretStore:
             os.chmod(path, 0o700)
         except OSError:
             pass
+
+    @classmethod
+    def _write_private_bytes_atomic(cls, path: Path, content: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(
+            prefix=f".{path.name}-",
+            dir=path.parent,
+        )
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            cls._set_private_permissions(Path(temporary))
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        cls._set_private_permissions(path)
 
     def owner_path(self, owner: str | None = None) -> Path:
         """Path of one scope's document; the default scope keeps its old path."""
@@ -183,11 +203,12 @@ class SecretStore:
                 old.unlink()
             except OSError:
                 pass
-        (archive / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}.key").write_bytes(
-            self.key_path.read_bytes()
+        archive_path = archive / (
+            f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}-"
+            f"{uuid4().hex[:12]}.key"
         )
-        self.key_path.write_bytes(new_key)
-        self._set_private_permissions(self.key_path)
+        self._write_private_bytes_atomic(archive_path, self.key_path.read_bytes())
+        self._write_private_bytes_atomic(self.key_path, new_key)
         self._fernet = new_fernet
         for owner, secrets in rewritten:
             self._write(

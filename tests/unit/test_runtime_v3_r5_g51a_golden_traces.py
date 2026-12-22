@@ -13,13 +13,17 @@ sys.path.insert(0, str(ROOT / "services" / "cli"))
 
 from agent.runtime import (  # noqa: E402
     AgentKernel,
+    ArtifactStore,
     CapabilityRegistry,
-    CapabilityToolAdapter,
     EvidenceLedger,
+    InMemoryApprovalGate,
     InProcessDelegationPort,
+    PolicyEngine,
     RuntimeV3ContextBuilder,
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
+    ScopeEnvelope,
+    ToolRuntime,
     ToolRuntimeAdapter,
     default_runtime_v3_domain_agents,
     default_runtime_v3_harness_registry,
@@ -101,6 +105,8 @@ def _cross_domain_capabilities() -> tuple[
                 domains=(domain,),
                 description=f"G5.1A fixture capability for {domain}",
                 input_schema={"target": {"type": "string", "required": True}},
+                scope_type="network",
+                requires_scope=True,
                 effect_class=EffectClass.READ_ONLY,
                 risk="low",
                 provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
@@ -123,7 +129,7 @@ def _cross_domain_capabilities() -> tuple[
             target=evidence.target,
             evidence_refs=(evidence,),
             artifact_refs=(artifact,) if artifact is not None else (),
-            payload={"capability": capability_id, "target": evidence.target},
+            payload={},
         )
     return tuple(descriptors), observations
 
@@ -177,7 +183,17 @@ def _run_cross_domain_trace(
         network_policy="operator_trusted",
         supports_persistent_workspace=True,
     )
-    tools = CapabilityToolAdapter(registry, environment)
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=environment,
+        policy=PolicyEngine(
+            scope=ScopeEnvelope(("app.example.test",)),
+            workspace=tmp_path,
+        ),
+        artifacts=ArtifactStore(tmp_path / f"{run_id}-artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    tools = ToolRuntimeAdapter(runtime)
     capabilities = registry.capabilities_for_task(task)
     store = RuntimeV3SQLiteStore(tmp_path / f"{run_id}.sqlite3")
     ledger = EvidenceLedger()

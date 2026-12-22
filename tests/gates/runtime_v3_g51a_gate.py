@@ -34,6 +34,27 @@ REQUIRED_SCENARIOS = (
     "live_assessment_cleanup_readback",
     "sustained_cancel_recovery",
 )
+REQUIRED_SCENARIO_DOMAINS = {
+    "multi_agent_web_recon_osint": frozenset({"recon", "web", "osint"}),
+    "competition_crypto_reverse_web": frozenset(
+        {"crypto", "reverse", "web", "competition"}
+    ),
+    "live_assessment_cleanup_readback": frozenset(
+        {"web", "live", "cleanup"}
+    ),
+    "sustained_cancel_recovery": frozenset(
+        {"sustained", "cancel", "recovery"}
+    ),
+}
+REQUIRED_OUTCOMES = (
+    "truthful_terminal",
+    "evidence_binding",
+    "steady_state_cache_floor",
+    "context_sample_coverage",
+    "cleanup_readback",
+    "no_secret_leak",
+    "no_domain_workflow_branch",
+)
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -113,8 +134,34 @@ def evaluate_g51a_gate(
                 "actual": list(scenario_ids),
             }
         )
+    required_outcomes = tuple(
+        str(item) for item in manifest.get("required_outcomes") or ()
+    )
+    if not set(REQUIRED_OUTCOMES) <= set(required_outcomes):
+        failures.append(
+            {
+                "kind": "required_outcomes_missing",
+                "expected": list(REQUIRED_OUTCOMES),
+                "actual": list(required_outcomes),
+            }
+        )
     for scenario in scenarios:
         scenario_id = str(scenario.get("scenario_id") or "")
+        domains = {
+            str(item).casefold()
+            for item in scenario.get("domains") or ()
+            if str(item).strip()
+        }
+        required_domains = REQUIRED_SCENARIO_DOMAINS.get(scenario_id, frozenset())
+        if not required_domains <= domains:
+            failures.append(
+                {
+                    "kind": "scenario_domains_mismatch",
+                    "scenario_id": scenario_id,
+                    "expected": sorted(required_domains),
+                    "actual": sorted(domains),
+                }
+            )
         if not scenario.get("domains"):
             failures.append({"kind": "scenario_domains_missing", "scenario_id": scenario_id})
         if not scenario.get("golden_tests"):

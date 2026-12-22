@@ -22,6 +22,7 @@ from agent.runtime import (  # noqa: E402
     ToolRuntime,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionErrorCode,
     CapabilityDescriptor,
     CapabilityProviderKind,
     EffectClass,
@@ -190,3 +191,58 @@ def test_g52a_live_policy_negative_matrix_never_calls_handler(
     assert len(calls) == 1
     assert "live-target-secret" not in allowed.target
     assert "token=[REDACTED]" in allowed.target
+
+
+def test_g52a_scope_target_with_other_ip_version_is_denied_without_handler(
+    tmp_path: Path,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(arguments, task, provider):
+        del task, provider
+        calls.append(dict(arguments))
+        return {"kind": "fixture", "status": "ok", "summary": "handler invoked"}
+
+    descriptor = CapabilityDescriptor(
+        capability_id="fixture.network",
+        domains=("fixture",),
+        description="Network scope fixture.",
+        input_schema={"target": {"type": "string", "required": True}},
+        scope_type="network",
+        requires_scope=True,
+        effect_class=EffectClass.READ_ONLY,
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+    )
+    registry = CapabilityRegistry((descriptor,), {})
+    registry.register_handler(
+        descriptor.capability_id,
+        CapabilityProviderKind.PYTHON_RUNTIME,
+        handler,
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="g52a-cross-version-scope",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("192.0.2.0/24",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+    )
+    task = TaskSpec(
+        task_id="task-g52a-cross-version-scope",
+        objective="Reject the other address family without crashing.",
+        task_type="recon",
+        target="192.0.2.10",
+    )
+
+    observation = runtime.execute(
+        run_id="run-g52a-cross-version-scope",
+        step=0,
+        task=task,
+        capability_id=descriptor.capability_id,
+        arguments={"target": "2001:db8::1"},
+    )
+
+    assert observation.status == "blocked"
+    assert observation.error_code is ActionErrorCode.SCOPE_DENIED
+    assert calls == []

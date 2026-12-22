@@ -197,7 +197,12 @@ def evaluate_g51b_gate(
         )
     for domain in raw_domains:
         domain_id = str(domain.get("domain_id") or "")
-        for key in ("pack_ids", "holdout_capability_ids", *DOMAIN_TEST_KEYS):
+        for key in (
+            "pack_ids",
+            "holdout_capability_ids",
+            "known_boundary",
+            *DOMAIN_TEST_KEYS,
+        ):
             if not domain.get(key):
                 failures.append(
                     {"kind": "domain_matrix_field_missing", "domain_id": domain_id, "field": key}

@@ -114,6 +114,46 @@ def _material_manifest(
     return {**body, "manifest_sha256": digest}
 
 
+def _directory_material_manifest(
+    root: Path,
+    *,
+    files: Mapping[str, bytes],
+) -> dict[str, object]:
+    repository = root / "repository"
+    for relative, content in files.items():
+        destination = repository / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(content)
+    body: dict[str, object] = {
+        "schema_version": "netsec.runtime_v3_project_material_manifest/1",
+        "project_id": "project-material",
+        "materials": [
+            {
+                "material_id": "material-repository",
+                "name": "repository",
+                "kind": "git_repository",
+                "source_relpath": "repository",
+                "workspace_dir": "inputs/repository",
+                "workspace_path": "inputs/repository",
+                "content_sha256": hashlib.sha256(b"repository").hexdigest(),
+                "size_bytes": sum(len(item) for item in files.values()),
+                "file_count": len(files),
+                "source_ref": "main",
+                "resolved_commit": "a" * 40,
+            }
+        ],
+    }
+    digest = hashlib.sha256(
+        json.dumps(
+            body,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    return {**body, "manifest_sha256": digest}
+
+
 def test_process_capabilities_reject_workspace_cwd_escape(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     (workspace / "source").mkdir(parents=True)
@@ -216,6 +256,47 @@ def test_project_material_marker_corruption_fails_closed(tmp_path: Path) -> None
 
     with pytest.raises(ValueError, match="unreadable"):
         seed_project_materials(materials, workspace, manifest)
+
+
+def test_project_material_seed_resumes_partial_directory_copy(tmp_path: Path) -> None:
+    materials = tmp_path / "materials"
+    manifest = _directory_material_manifest(
+        materials,
+        files={
+            "README.md": b"frozen readme\n",
+            "src/main.py": b"print('hello')\n",
+        },
+    )
+    workspace = tmp_path / "workspaces" / "task-partial-material"
+    partial = workspace / "inputs" / "repository" / "README.md"
+    partial.parent.mkdir(parents=True)
+    partial.write_bytes(b"frozen readme\n")
+
+    seeded = seed_project_materials(materials, workspace, manifest)
+
+    assert seeded is not None
+    assert partial.read_bytes() == b"frozen readme\n"
+    assert (
+        workspace / "inputs" / "repository" / "src" / "main.py"
+    ).read_bytes() == b"print('hello')\n"
+    assert list(workspace.parent.glob(".netsec-project-materials-*.json"))
+
+
+def test_project_material_seed_does_not_overwrite_conflicting_destination(
+    tmp_path: Path,
+) -> None:
+    materials = tmp_path / "materials"
+    manifest = _material_manifest(materials, content=b"frozen\n")
+    workspace = tmp_path / "workspaces" / "task-conflicting-material"
+    destination = workspace / "inputs" / "note.txt"
+    destination.parent.mkdir(parents=True)
+    destination.write_bytes(b"agent-or-operator-change\n")
+
+    with pytest.raises(ValueError, match="conflicts"):
+        seed_project_materials(materials, workspace, manifest)
+
+    assert destination.read_bytes() == b"agent-or-operator-change\n"
+    assert not list(workspace.parent.glob(".netsec-project-materials-*.json"))
 
 
 def test_project_material_marker_symlink_is_rejected(

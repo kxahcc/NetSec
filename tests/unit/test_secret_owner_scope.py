@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 from netsec_control_plane.secret_store import SecretStore, normalize_owner  # noqa: E402
+import netsec_control_plane.secret_store as secret_store_module  # noqa: E402
 
 
 def test_default_scope_keeps_its_path_and_named_scopes_are_isolated(tmp_path: Path) -> None:
@@ -50,6 +52,30 @@ def test_rotation_covers_every_scope(tmp_path: Path) -> None:
     assert result is not None
     assert store.get_secret("GITHUB_TOKEN") == "global-token"
     assert store.get_secret("GITHUB_TOKEN", owner="alice") == "alice-token"
+
+
+def test_rapid_rotations_keep_distinct_archived_keys(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 1, 0, 0, 0, tzinfo=tz or timezone.utc)
+
+    monkeypatch.setattr(secret_store_module, "datetime", FixedDateTime)
+    store = SecretStore(tmp_path)
+    store.set_secret("TOKEN", "value")
+
+    first = store.rotate()
+    second = store.rotate()
+
+    archives = sorted((tmp_path / "keys").glob("*.key"))
+    assert first["archived_keys"] == 1
+    assert second["archived_keys"] == 2
+    assert len(archives) == 2
+    assert len({path.name for path in archives}) == 2
+    assert store.get_secret("TOKEN") == "value"
 
 
 def test_owner_names_are_normalized() -> None:

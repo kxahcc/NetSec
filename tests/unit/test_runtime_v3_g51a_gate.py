@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -40,6 +41,7 @@ def test_g51a_manifest_covers_all_cross_domain_scenarios_and_nodes() -> None:
     manifest = _manifest()
     assert manifest["schema_version"] == "netsec.runtime_v3_g51a_golden_trace_manifest/1"
     assert manifest["mode"] == "offline_only"
+    assert set(module.REQUIRED_OUTCOMES) <= set(manifest["required_outcomes"])
     scenarios = manifest["scenarios"]
     assert tuple(item["scenario_id"] for item in scenarios) == module.REQUIRED_SCENARIOS
     nodes = module.scenario_node_ids(manifest)
@@ -114,4 +116,38 @@ def test_g51a_gate_evaluator_fails_closed_for_skip_dirty_and_scenario_gaps() -> 
     assert any(
         item["kind"] == "scenario_coverage_mismatch"
         for item in missing_scenario["failures"]
+    )
+
+    missing_outcomes = copy.deepcopy(manifest)
+    missing_outcomes["required_outcomes"] = missing_outcomes["required_outcomes"][:-1]
+    outcome_report = module.evaluate_g51a_gate(
+        missing_outcomes,
+        tests_run=nodes,
+        junit_counts={"passed": len(nodes), "failed": 0, "skipped": 0},
+        scenarios=scenarios,
+        returncode=0,
+        commit="a" * 40,
+        dirty=False,
+    )
+    assert outcome_report["passed"] is False
+    assert any(
+        item["kind"] == "required_outcomes_missing"
+        for item in outcome_report["failures"]
+    )
+
+    drifted_scenarios = copy.deepcopy(list(scenarios))
+    drifted_scenarios[0]["domains"] = ["recon", "web"]
+    domain_report = module.evaluate_g51a_gate(
+        manifest,
+        tests_run=nodes,
+        junit_counts={"passed": len(nodes), "failed": 0, "skipped": 0},
+        scenarios=drifted_scenarios,
+        returncode=0,
+        commit="a" * 40,
+        dirty=False,
+    )
+    assert domain_report["passed"] is False
+    assert any(
+        item["kind"] == "scenario_domains_mismatch"
+        for item in domain_report["failures"]
     )

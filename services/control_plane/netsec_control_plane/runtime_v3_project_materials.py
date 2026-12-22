@@ -178,6 +178,43 @@ def _scan_tree(
     return files, byte_count
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _copy_or_verify_material_file(source: str | Path, destination: str | Path) -> str:
+    source_path = Path(source)
+    destination_path = Path(destination)
+    if os.path.lexists(destination_path):
+        if destination_path.is_symlink():
+            raise ValueError("project material destination must not contain symbolic links")
+        if not destination_path.is_file():
+            raise ValueError("project material destination contains a non-file conflict")
+        if _file_sha256(source_path) != _file_sha256(destination_path):
+            raise ValueError("project material destination conflicts with the frozen source")
+        return str(destination_path)
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source_path, destination_path)
+    return str(destination_path)
+
+
+def _ensure_material_destination_tree(root: Path) -> None:
+    for current_root, directory_names, file_names in os.walk(root, followlinks=False):
+        current = Path(current_root)
+        for name in (*directory_names, *file_names):
+            item = current / name
+            if item.is_symlink():
+                raise ValueError("project material destination must not contain symbolic links")
+            if not (item.is_dir() or item.is_file()):
+                raise ValueError(
+                    "project material destination may contain only regular files and directories"
+                )
+
+
 def _run_git_command(argv: Sequence[str], timeout_seconds: int) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -560,7 +597,25 @@ def seed_project_materials(
             if total_files > MAX_MATERIAL_FILES or total_bytes > MAX_PROJECT_MATERIAL_BYTES:
                 raise ValueError("project material workspace exceeds the staging limit")
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(source, destination, symlinks=False, dirs_exist_ok=False)
+            if os.path.lexists(destination):
+                if destination.is_symlink():
+                    raise ValueError(
+                        "project material destination must not contain symbolic links"
+                    )
+                if not destination.is_dir():
+                    raise ValueError(
+                        "project material destination conflicts with the frozen source"
+                    )
+                _ensure_material_destination_tree(destination)
+                shutil.copytree(
+                    source,
+                    destination,
+                    symlinks=False,
+                    dirs_exist_ok=True,
+                    copy_function=_copy_or_verify_material_file,
+                )
+            else:
+                shutil.copytree(source, destination, symlinks=False, dirs_exist_ok=False)
         else:
             size = source.stat().st_size
             total_files += 1
@@ -568,7 +623,7 @@ def seed_project_materials(
             if total_files > MAX_MATERIAL_FILES or total_bytes > MAX_PROJECT_MATERIAL_BYTES:
                 raise ValueError("project material workspace exceeds the staging limit")
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
+            _copy_or_verify_material_file(source, destination)
     _write_json_marker(marker, marker_identity)
     return validated
 

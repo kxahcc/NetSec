@@ -70,6 +70,25 @@ def test_cidr_scope_allows_only_addresses_inside_the_network() -> None:
     assert scope.authorize("192.0.2.64").normalized_target == "192.0.2.64"
 
 
+def test_cidr_scope_rejects_the_other_ip_version_without_crashing() -> None:
+    ipv4 = ScopeEnvelope(("192.0.2.0/24",))
+    ipv6 = ScopeEnvelope(("2001:db8::/32",))
+
+    assert ipv4.authorize("2001:db8::1").allowed is False
+    assert ipv4.authorize("2001:db8::/48").allowed is False
+    assert ipv6.authorize("192.0.2.1").allowed is False
+    assert ipv6.authorize("192.0.2.0/24").allowed is False
+
+
+def test_scope_hash_handles_mixed_default_and_explicit_ports() -> None:
+    scope = ScopeEnvelope(("example.test", "example.test:8443"))
+    first = PolicyEngine(scope=scope).scope_hash
+    second = PolicyEngine(scope=scope).scope_hash
+
+    assert len(first) == 64
+    assert first == second
+
+
 def test_wildcard_domain_scope_does_not_authorize_the_apex_or_suffix_tricks() -> None:
     scope = ScopeEnvelope(("https://*.example.test/app",))
 

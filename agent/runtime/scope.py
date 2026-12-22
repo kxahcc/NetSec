@@ -182,6 +182,8 @@ class ScopeEnvelope:
                 )
             if allowed.network is not None:
                 if candidate.network is not None:
+                    if candidate.network.version != allowed.network.version:
+                        continue
                     if not candidate.network.subnet_of(allowed.network):
                         continue
                 else:
@@ -189,7 +191,10 @@ class ScopeEnvelope:
                         address = ipaddress.ip_address(candidate.host)
                     except ValueError:
                         continue
-                    if address not in allowed.network:
+                    if (
+                        address.version != allowed.network.version
+                        or address not in allowed.network
+                    ):
                         continue
             elif allowed.wildcard_suffix:
                 if (
@@ -261,13 +266,21 @@ class PolicyEngine:
 
     @property
     def scope_hash(self) -> str:
+        def sortable_part(value: object) -> tuple[int, int, str]:
+            if value is None:
+                return (0, 0, "")
+            if isinstance(value, int):
+                return (1, value, "")
+            return (2, 0, str(value))
+
         values = sorted(
             {
                 (item.scheme, item.host, item.port, item.path)
                 + (str(item.network) if item.network is not None else "",)
                 + (item.wildcard_suffix,)
                 for item in self.scope._targets
-            }
+            },
+            key=lambda row: tuple(sortable_part(part) for part in row),
         )
         values.extend(
             ("resource", target, 0, "/")

@@ -20,11 +20,14 @@
       "negative_tests": [
         "tests/unit/test_runtime_v3_scope_policy.py::test_scheme_less_host_port_scope_is_parsed_without_collapsing_port",
         "tests/unit/test_runtime_v3_scope_policy.py::test_wildcard_domain_scope_does_not_authorize_the_apex_or_suffix_tricks",
+        "tests/unit/test_runtime_v3_scope_policy.py::test_cidr_scope_rejects_the_other_ip_version_without_crashing",
+        "tests/unit/test_runtime_v3_scope_policy.py::test_scope_hash_handles_mixed_default_and_explicit_ports",
         "tests/unit/test_runtime_v3_scope_policy.py::test_empty_scope_denies_all_scoped_targets",
         "tests/unit/test_runtime_v3_project_scope_normalization.py::test_project_scope_rejects_credentials_parent_paths_and_invalid_endpoints",
         "tests/unit/test_runtime_v3_project_scope_normalization.py::test_scope_canonical_target_redacts_sensitive_query_and_rejects_userinfo",
         "tests/unit/test_runtime_v3_live_context_h52.py::test_live_policy_enforces_method_score_auth_and_validates_contract",
-        "tests/unit/test_runtime_v3_r5_g52a_security_boundaries.py::test_g52a_live_policy_negative_matrix_never_calls_handler"
+        "tests/unit/test_runtime_v3_r5_g52a_security_boundaries.py::test_g52a_live_policy_negative_matrix_never_calls_handler",
+        "tests/unit/test_runtime_v3_r5_g52a_security_boundaries.py::test_g52a_scope_target_with_other_ip_version_is_denied_without_handler"
       ]
     },
     {
@@ -63,6 +66,7 @@
       "golden_tests": [
         "tests/unit/test_secret_owner_scope.py::test_default_scope_keeps_its_path_and_named_scopes_are_isolated",
         "tests/unit/test_secret_owner_scope.py::test_rotation_covers_every_scope",
+        "tests/unit/test_secret_owner_scope.py::test_rapid_rotations_keep_distinct_archived_keys",
         "tests/unit/test_mcp_secret_chain.py::test_a_saved_mcp_key_is_mirrored_into_the_launcher_dotenv",
         "tests/unit/test_credential_providers.py::test_public_sources_are_ready_and_named_as_public",
         "tests/unit/test_mcp_secret_chain.py::test_connector_checks_report_which_credentials_are_present"

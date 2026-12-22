@@ -76,11 +76,13 @@
       "golden_tests": [
         "tests/unit/test_runtime_v3_providers.py::test_ssh_workspace_staging_isolates_run_and_verifies_archive",
         "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_project_material_marker_is_outside_workspace_and_manifest_bound",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_project_material_seed_resumes_partial_directory_copy",
         "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_remote_staging_marker_is_outside_workspace_and_identity_bound",
         "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_ssh_staging_trap_quotes_cleanup_without_nested_quotes"
       ],
       "negative_tests": [
         "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_project_material_marker_corruption_fails_closed",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_project_material_seed_does_not_overwrite_conflicting_destination",
         "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_project_material_marker_symlink_is_rejected",
         "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_remote_staging_marker_symlink_is_rejected",
         "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_process_capabilities_reject_workspace_cwd_escape",

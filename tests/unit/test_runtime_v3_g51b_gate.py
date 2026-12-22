@@ -162,3 +162,30 @@ def test_g51b_gate_fails_closed_for_missing_domain_or_role_coverage() -> None:
     )
     assert role_report["passed"] is False
     assert any(item["kind"] == "role_surface_coverage_mismatch" for item in role_report["failures"])
+
+    missing_boundary = copy.deepcopy(manifest)
+    missing_boundary["domains"][0]["known_boundary"] = ""
+    missing_boundary_nodes = module.manifest_node_ids(missing_boundary)
+    missing_boundary_matrix = module.matrix_results(
+        missing_boundary,
+        _cases(missing_boundary_nodes),
+    )
+    boundary_report = module.evaluate_g51b_gate(
+        missing_boundary,
+        tests_run=missing_boundary_nodes,
+        junit_counts={
+            "passed": len(missing_boundary_nodes),
+            "failed": 0,
+            "skipped": 0,
+        },
+        matrix=missing_boundary_matrix,
+        returncode=0,
+        commit="a" * 40,
+        dirty=False,
+    )
+    assert boundary_report["passed"] is False
+    assert any(
+        item["kind"] == "domain_matrix_field_missing"
+        and item["field"] == "known_boundary"
+        for item in boundary_report["failures"]
+    )
