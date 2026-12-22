@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -159,6 +160,8 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_persisted_redaction.py",
             "tests/unit/test_runtime_v3_r5_g52a_security_boundaries.py",
             "tests/unit/test_runtime_v3_g52a_gate.py",
+            "tests/unit/test_runtime_v3_g53a_metrics.py",
+            "tests/unit/test_runtime_v3_g53a_gate.py",
         ),
     ),
     (
@@ -375,6 +378,17 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         (
+            "tests/unit/g53a_metrics_support.py",
+            "tests/gates/runtime_v3_g53a_gate.py",
+            "tests/fixtures/runtime-v3/g53a-metrics-baseline.json",
+        ),
+        (
+            "tests/unit/test_runtime_v3_g53a_metrics.py",
+            "tests/unit/test_runtime_v3_g53a_gate.py",
+        ),
+    ),
+    (
+        (
             "services/control_plane/netsec_control_plane/secret_store.py",
             "services/control_plane/netsec_control_plane/mcp_secrets.py",
             "services/control_plane/netsec_control_plane/route_secrets.py",
@@ -448,6 +462,17 @@ def _run(command: list[str]) -> int:
     return subprocess.run(command, cwd=ROOT, check=False).returncode
 
 
+def _pytest_command(tests: list[str], basetemp: Path) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "pytest",
+        *tests,
+        "-q",
+        f"--basetemp={basetemp}",
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tests", nargs="*", default=[])
@@ -482,16 +507,8 @@ def main(argv: list[str] | None = None) -> int:
         returncode = _run([sys.executable, "-m", "ruff", "check", *python_files])
         if returncode:
             return returncode
-    return _run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            *tests,
-            "-q",
-            "--basetemp=.pytest-tmp/runtime-v3-fast-gate",
-        ]
-    )
+    with tempfile.TemporaryDirectory(prefix="runtime-v3-fast-gate-") as basetemp:
+        return _run(_pytest_command(tests, Path(basetemp)))
 
 
 if __name__ == "__main__":

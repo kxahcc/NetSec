@@ -77,6 +77,12 @@ export interface RuntimeV3HarnessContextMetrics {
   max_evidence_pointers: number;
   max_prompt_tokens: number | null;
   mean_prompt_tokens: number | null;
+  window_tokens: number | null;
+  watermark_tokens: number | null;
+  over_watermark_samples: number;
+  max_prompt_to_watermark_ratio: number | null;
+  max_compaction_retained_ratio: number | null;
+  compaction_target_overrun_count: number;
 }
 
 export interface RuntimeV3HarnessMetrics {
@@ -117,6 +123,19 @@ export interface RuntimeV3HarnessMetrics {
     max_control_actions: number;
     tool_surface_changes: number;
     distinct_tool_surfaces: number;
+  };
+  tool_latency: {
+    samples: number;
+    failed_samples: number;
+    in_flight_samples: number;
+    missing_samples: number;
+    min_ms: number | null;
+    mean_ms: number | null;
+    p50_ms: number | null;
+    p95_ms: number | null;
+    max_ms: number | null;
+    total_ms: number;
+    slowest_capability_id: string;
   };
   delegation: {
     requests: number;

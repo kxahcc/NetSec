@@ -16,7 +16,14 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.kernel.errors import RecoveryConflict
-from agent.verification.evidence_redaction import redact_evidence_text, redact_evidence_value
+from agent.harness.context_compaction_metrics import (
+    build_measured_compaction,
+    measure_compaction_target,
+)
+from agent.verification.evidence_redaction import (
+    redact_evidence_text,
+    redact_evidence_value,
+)
 from agent.runtime.task_context_projection import task_contract_summary
 from agent.providers.llm.token_count import estimate_token_count
 
@@ -124,7 +131,10 @@ def _planner_token_model(task: TaskSpec) -> tuple[str, str]:
             )
         for key in sorted(str(item) for item in bindings):
             candidate = bindings.get(key)
-            if isinstance(candidate, Mapping) and str(candidate.get("model") or "").strip():
+            if (
+                isinstance(candidate, Mapping)
+                and str(candidate.get("model") or "").strip()
+            ):
                 return (
                     str(candidate.get("provider") or "").strip(),
                     str(candidate.get("model") or "").strip(),
@@ -348,9 +358,7 @@ def _summarize_prefix(
             unresolved.append(compact)
 
     if previous is not None:
-        evidence_backed += _positive_int(
-            prior.get("evidence_backed_observation_count")
-        )
+        evidence_backed += _positive_int(prior.get("evidence_backed_observation_count"))
 
     latest_feedback: dict[str, Any] | None = None
     if latest_evaluator is not None:
@@ -522,7 +530,6 @@ def plan_context_compaction(
     selected_cutoff = action_positions[-1]
     selected_summary: dict[str, Any] | None = None
     for cutoff in action_positions:
-        tail_tokens = sum(entry_token_counts[cutoff:])
         candidate_summary = _summarize_prefix(
             entries[previous_cutoff:cutoff],
             task=task,
@@ -532,15 +539,15 @@ def plan_context_compaction(
             mutation_state=state,
             terminal_candidates=terminal_candidates,
         )
-        if target_tokens and (
-            tail_tokens
-            + _approx_tokens(
-                {"checkpoint": candidate_summary},
-                provider=token_provider,
-                model=token_model,
-            )
-            > target_tokens
-        ):
+        measurement = measure_compaction_target(
+            entry_token_counts=entry_token_counts,
+            retained_from=cutoff,
+            summary=candidate_summary,
+            target_tokens=target_tokens,
+            provider=token_provider,
+            model=token_model,
+        )
+        if measurement.target_met is False:
             continue
         selected_cutoff = cutoff
         selected_summary = candidate_summary
@@ -569,17 +576,24 @@ def plan_context_compaction(
         max_items=32,
         max_text=600,
     )
-    return RunContextCompaction(
+    return build_measured_compaction(
         run_id=run_id,
         generation=(int(previous.generation) + 1 if previous else 1),
         through_entry_count=selected_cutoff,
         through_turn=_through_turn(entries[:selected_cutoff]),
-        trigger_reason=(
-            "entries" if explicit_trigger else "prompt_high_watermark"
-        ),
+        trigger_reason=("entries" if explicit_trigger else "prompt_high_watermark"),
         trigger_prompt_tokens=max(0, int(last_prompt_tokens)),
         retained_entry_count=retained,
-        summary=dict(safe_summary) if isinstance(safe_summary, Mapping) else selected_summary,
+        watermark_tokens=watermark,
+        target_tokens=target_tokens,
+        entry_token_counts=entry_token_counts,
+        summary=(
+            dict(safe_summary)
+            if isinstance(safe_summary, Mapping)
+            else selected_summary
+        ),
+        provider=token_provider,
+        model=token_model,
         compacted_at=now or _utc_now(),
     )
 
@@ -724,9 +738,7 @@ def _validate_compaction(
     if compaction.run_id != run_id:
         raise error_type("context compaction belongs to another run")
     if compaction.through_entry_count >= transcript_entry_count:
-        raise error_type(
-            "context compaction boundary does not leave a transcript tail"
-        )
+        raise error_type("context compaction boundary does not leave a transcript tail")
     if (
         compaction.through_entry_count + compaction.retained_entry_count
         > transcript_entry_count
@@ -747,9 +759,7 @@ def restore_context_compaction_state(
     """Restore the latest compaction and last measured prompt tokens fail-closed."""
 
     owned_events = tuple(
-        event
-        for event in events
-        if _event_owned_by_instance(event, agent_instance_id)
+        event for event in events if _event_owned_by_instance(event, agent_instance_id)
     )
     compacted: list[RunContextCompaction] = []
     for event in owned_events:
@@ -789,7 +799,9 @@ def restore_context_compaction_state(
         if checkpoint_compaction is not None and (
             checkpoint_compaction.generation != expected_generation
         ):
-            raise RecoveryConflict("checkpoint context generation does not match compaction")
+            raise RecoveryConflict(
+                "checkpoint context generation does not match compaction"
+            )
     if compacted:
         latest = compacted[-1]
         if checkpoint is not None:
@@ -881,15 +893,3 @@ def _observation_artifact_ref(observation: Observation) -> str:
     if observation.artifact_refs:
         return observation.artifact_refs[0].artifact_id
     return ""
-
-
-def _approx_tokens(
-    value: Any,
-    *,
-    provider: str = "",
-    model: str = "",
-) -> int:
-    return max(
-        1,
-        estimate_token_count(value, provider=provider, model=model),
-    )

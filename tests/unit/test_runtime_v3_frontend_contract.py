@@ -312,6 +312,10 @@ def test_run_panel_projects_provenance_and_downloads_artifacts() -> None:
     assert "artifact_id: string" in types
     assert "download_uri: string" in types
     assert "harness_metrics?: RuntimeV3HarnessMetrics | null" in types
+    assert "window_tokens: number | null;" in types
+    assert "compaction_target_overrun_count: number;" in types
+    assert "tool_latency: {" in types
+    assert "slowest_capability_id: string;" in types
 
 
 def test_runtime_v3_workspaces_have_complete_i18n_and_structure() -> None:

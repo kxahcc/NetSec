@@ -114,6 +114,7 @@ from .harness_metrics_contracts import (
     HarnessMetricsStatus,
     HarnessModelUsageMetrics,
     HarnessRecoveryMetrics,
+    HarnessToolLatencyMetrics,
 )
 from .base_tools import (
     RESIDENT_BASE_CAPABILITY_IDS,
@@ -229,6 +230,7 @@ __all__ = [
     "HarnessMetricsStatus",
     "HarnessModelUsageMetrics",
     "HarnessRecoveryMetrics",
+    "HarnessToolLatencyMetrics",
     "MutationRecord",
     "Observation",
     "ObservationView",

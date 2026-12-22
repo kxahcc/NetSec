@@ -14,6 +14,10 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.harness.harness_metric_utils import non_negative_int
+from agent.harness.context_compaction import (
+    compaction_watermark_tokens,
+    context_window_tokens,
+)
 from agent.harness.memory_policy import memory_cross_run_allowed
 
 
@@ -29,6 +33,8 @@ class ContextState:
         self.last_prefix: dict[str, str] = {}
         self.stable_prefix_changes = 0
         self.compactions = 0
+        self.compaction_target_overruns = 0
+        self.max_compaction_retained_ratio: float | None = None
         self.max_generation = 0
         self.max_history = 0
         self.max_observations = 0
@@ -75,15 +81,22 @@ class ContextState:
         if sample.active_tool_surface_sha256:
             self.surfaces.add(sample.active_tool_surface_sha256)
             previous_surface = self.last_surface.get(instance)
-            if previous_surface and previous_surface != sample.active_tool_surface_sha256:
+            if (
+                previous_surface
+                and previous_surface != sample.active_tool_surface_sha256
+            ):
                 self.tool_surface_changes += 1
             self.last_surface[instance] = sample.active_tool_surface_sha256
         self.active_counts.append(sample.active_tool_count)
         self.resident_counts.append(sample.resident_tool_count)
-        self.max_control_actions = max(self.max_control_actions, sample.allowed_action_count)
+        self.max_control_actions = max(
+            self.max_control_actions, sample.allowed_action_count
+        )
         self.max_generation = max(self.max_generation, sample.context_generation)
         self.max_history = max(self.max_history, sample.history_entry_count)
-        self.max_observations = max(self.max_observations, sample.recent_observation_count)
+        self.max_observations = max(
+            self.max_observations, sample.recent_observation_count
+        )
         self.max_evidence = max(self.max_evidence, sample.evidence_pointer_count)
         self.memory_recall_samples += 1
         if sample.memory_recall_count:
@@ -98,14 +111,35 @@ class ContextState:
             + sample.memory_project_count
             + sample.memory_global_knowledge_count
         )
-        self.memory_max_records = max(self.memory_max_records, sample.memory_recall_count)
+        self.memory_max_records = max(
+            self.memory_max_records, sample.memory_recall_count
+        )
         self.memory_violations += sample.memory_scope_violation_count
 
     def observe_compaction(self, payload: Mapping[str, Any]) -> None:
         self.compactions += 1
-        self.max_generation = max(self.max_generation, non_negative_int(payload.get("generation")))
+        self.max_generation = max(
+            self.max_generation, non_negative_int(payload.get("generation"))
+        )
+        compaction = payload.get("compaction")
+        if not isinstance(compaction, Mapping):
+            return
+        if compaction.get("target_met") is False:
+            self.compaction_target_overruns += 1
+        watermark = non_negative_int(compaction.get("watermark_tokens"))
+        if watermark and "retained_estimated_tokens" in compaction:
+            retained = non_negative_int(compaction.get("retained_estimated_tokens"))
+            ratio = round(retained / watermark, 6)
+            if (
+                self.max_compaction_retained_ratio is None
+                or ratio > self.max_compaction_retained_ratio
+            ):
+                self.max_compaction_retained_ratio = ratio
 
-    def context_metrics(self) -> HarnessContextMetrics:
+    def context_metrics(self, task: TaskSpec) -> HarnessContextMetrics:
+        window = context_window_tokens(task)
+        watermark = compaction_watermark_tokens(window)
+        max_prompt = max(self.prompt_tokens) if self.prompt_tokens else None
         return HarnessContextMetrics(
             model_decisions=self.model_decisions,
             samples=self.samples,
@@ -118,12 +152,26 @@ class ContextState:
             max_history_entries=self.max_history,
             max_observation_pointers=self.max_observations,
             max_evidence_pointers=self.max_evidence,
-            max_prompt_tokens=max(self.prompt_tokens) if self.prompt_tokens else None,
+            max_prompt_tokens=max_prompt,
             mean_prompt_tokens=(
                 round(sum(self.prompt_tokens) / len(self.prompt_tokens), 6)
                 if self.prompt_tokens
                 else None
             ),
+            window_tokens=window or None,
+            watermark_tokens=watermark or None,
+            over_watermark_samples=(
+                sum(item >= watermark for item in self.prompt_tokens)
+                if watermark
+                else 0
+            ),
+            max_prompt_to_watermark_ratio=(
+                round(max_prompt / watermark, 6)
+                if watermark and max_prompt is not None
+                else None
+            ),
+            max_compaction_retained_ratio=self.max_compaction_retained_ratio,
+            compaction_target_overrun_count=self.compaction_target_overruns,
         )
 
     def active_tool_metrics(self) -> HarnessActiveToolMetrics:
@@ -136,8 +184,12 @@ class ContextState:
                 if self.active_counts
                 else None
             ),
-            min_resident_tools=min(self.resident_counts) if self.resident_counts else None,
-            max_resident_tools=max(self.resident_counts) if self.resident_counts else None,
+            min_resident_tools=min(self.resident_counts)
+            if self.resident_counts
+            else None,
+            max_resident_tools=max(self.resident_counts)
+            if self.resident_counts
+            else None,
             max_control_actions=self.max_control_actions,
             tool_surface_changes=self.tool_surface_changes,
             distinct_tool_surfaces=len(self.surfaces),

@@ -121,3 +121,11 @@ def test_acceptance_entrypoint_change_selects_gate_and_entrypoint_tests() -> Non
 def test_unknown_core_change_fails_closed() -> None:
     with pytest.raises(ValueError, match="unmapped Python changes"):
         _module().select_tests(["services/control_plane/netsec_control_plane/new_runtime.py"])
+
+
+def test_fast_gate_uses_an_isolated_existing_basetemp(tmp_path: Path) -> None:
+    command = _module()._pytest_command(
+        ["tests/unit/test_runtime_v3_fast_gate.py"], tmp_path
+    )
+    assert command[-1] == f"--basetemp={tmp_path}"
+    assert tmp_path.is_dir()

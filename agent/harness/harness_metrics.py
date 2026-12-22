@@ -23,6 +23,7 @@ from netsec_runtime_v3_contracts import (
 
 from agent.harness.harness_context_metrics import ContextState
 from agent.harness.harness_execution_metrics import DelegationState, RecoveryState
+from agent.harness.harness_latency_metrics import ToolLatencyState
 from agent.harness.harness_usage_metrics import UsageAccumulator
 
 
@@ -62,7 +63,9 @@ def _gate(
     )
     return HarnessMetricGate(
         gate_id=gate_id,
-        status=HarnessMetricGateStatus.PASSED if passed else HarnessMetricGateStatus.FAILED,
+        status=HarnessMetricGateStatus.PASSED
+        if passed
+        else HarnessMetricGateStatus.FAILED,
         comparison=comparison,
         observed=round(observed, 6),
         threshold=threshold,
@@ -168,9 +171,11 @@ def project_harness_metrics(
     context = ContextState()
     delegation = DelegationState()
     recovery = RecoveryState()
+    tool_latency = ToolLatencyState()
     for event in events:
         event_type = event.event_type
         payload = event.payload
+        tool_latency.observe_event(event)
         if event_type is RunEventType.MODEL_DECISION:
             action = payload.get("action")
             if isinstance(action, Mapping):
@@ -207,7 +212,9 @@ def project_harness_metrics(
                 if isinstance(observation_payload, Mapping) and isinstance(
                     observation_payload.get("usage"), Mapping
                 ):
-                    usage.record(observation_payload.get("usage"), count_model_call=True)
+                    usage.record(
+                        observation_payload.get("usage"), count_model_call=True
+                    )
                 delegation.observe_observation(raw)
                 recovery.observe_observation(raw)
         elif event_type is RunEventType.CONTEXT_COMPACTED:
@@ -219,8 +226,9 @@ def project_harness_metrics(
 
     model_usage = usage.model_metrics()
     cache = usage.cache_metrics()
-    context_metrics = context.context_metrics()
+    context_metrics = context.context_metrics(task)
     active_tools = context.active_tool_metrics()
+    latency_metrics = tool_latency.metrics()
     delegation_metrics = delegation.metrics()
     memory_metrics = context.memory_metrics(task)
     recovery_metrics = recovery.metrics()
@@ -245,6 +253,7 @@ def project_harness_metrics(
         cache=cache,
         context=context_metrics,
         active_tools=active_tools,
+        tool_latency=latency_metrics,
         delegation=delegation_metrics,
         memory=memory_metrics,
         recovery=recovery_metrics,

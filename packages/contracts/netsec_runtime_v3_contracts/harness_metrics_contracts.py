@@ -82,6 +82,12 @@ class HarnessContextMetrics(V3Model):
     max_evidence_pointers: int = Field(default=0, ge=0)
     max_prompt_tokens: int | None = None
     mean_prompt_tokens: float | None = None
+    window_tokens: int | None = Field(default=None, ge=1)
+    watermark_tokens: int | None = Field(default=None, ge=1)
+    over_watermark_samples: int = Field(default=0, ge=0)
+    max_prompt_to_watermark_ratio: float | None = Field(default=None, ge=0.0)
+    max_compaction_retained_ratio: float | None = Field(default=None, ge=0.0)
+    compaction_target_overrun_count: int = Field(default=0, ge=0)
 
 
 class HarnessActiveToolMetrics(V3Model):
@@ -94,6 +100,20 @@ class HarnessActiveToolMetrics(V3Model):
     max_control_actions: int = Field(default=0, ge=0)
     tool_surface_changes: int = Field(default=0, ge=0)
     distinct_tool_surfaces: int = Field(default=0, ge=0)
+
+
+class HarnessToolLatencyMetrics(V3Model):
+    samples: int = Field(default=0, ge=0)
+    failed_samples: int = Field(default=0, ge=0)
+    in_flight_samples: int = Field(default=0, ge=0)
+    missing_samples: int = Field(default=0, ge=0)
+    min_ms: float | None = Field(default=None, ge=0.0)
+    mean_ms: float | None = Field(default=None, ge=0.0)
+    p50_ms: float | None = Field(default=None, ge=0.0)
+    p95_ms: float | None = Field(default=None, ge=0.0)
+    max_ms: float | None = Field(default=None, ge=0.0)
+    total_ms: float = Field(default=0.0, ge=0.0)
+    slowest_capability_id: str = Field(default="", max_length=160)
 
 
 class HarnessDelegationMetrics(V3Model):
@@ -178,11 +198,20 @@ class HarnessMetricsReport(V3Model):
         HARNESS_METRICS_SCHEMA_VERSION
     )
     status: HarnessMetricsStatus = HarnessMetricsStatus.INCOMPLETE
-    model_usage: HarnessModelUsageMetrics = Field(default_factory=HarnessModelUsageMetrics)
+    model_usage: HarnessModelUsageMetrics = Field(
+        default_factory=HarnessModelUsageMetrics
+    )
     cache: HarnessCacheMetrics = Field(default_factory=HarnessCacheMetrics)
     context: HarnessContextMetrics = Field(default_factory=HarnessContextMetrics)
-    active_tools: HarnessActiveToolMetrics = Field(default_factory=HarnessActiveToolMetrics)
-    delegation: HarnessDelegationMetrics = Field(default_factory=HarnessDelegationMetrics)
+    active_tools: HarnessActiveToolMetrics = Field(
+        default_factory=HarnessActiveToolMetrics
+    )
+    tool_latency: HarnessToolLatencyMetrics = Field(
+        default_factory=HarnessToolLatencyMetrics
+    )
+    delegation: HarnessDelegationMetrics = Field(
+        default_factory=HarnessDelegationMetrics
+    )
     memory: HarnessMemoryMetrics = Field(default_factory=HarnessMemoryMetrics)
     recovery: HarnessRecoveryMetrics = Field(default_factory=HarnessRecoveryMetrics)
     gates: tuple[HarnessMetricGate, ...] = Field(default_factory=tuple)

@@ -1179,6 +1179,11 @@ class RunContextCompaction(V3Model):
     )
     trigger_prompt_tokens: int = Field(default=0, ge=0)
     retained_entry_count: int = Field(default=0, ge=0)
+    watermark_tokens: int = Field(default=0, ge=0)
+    target_tokens: int = Field(default=0, ge=0)
+    retained_estimated_tokens: int = Field(default=0, ge=0)
+    target_met: bool | None = None
+    overrun_reason: str = Field(default="", max_length=120)
     summary: dict[str, Any] = Field(default_factory=dict)
     compacted_at: datetime = Field(default_factory=utc_now)
 
