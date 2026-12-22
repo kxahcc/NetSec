@@ -10,6 +10,9 @@ This directory contains the maintained Runtime V3 audit trail:
   offline golden-trace and domain/Agent-path closure evidence;
 - `g52a-security-boundary-audit.md`: R5 G5.2A six-group security, isolation,
   secret, material and resource-boundary closure evidence;
+- `g52b-concurrency-staging-audit.md`: R5 G5.2B concurrency, target lock,
+  lease/fencing, cleanup proof, provider lifecycle and cross-VM staging
+  closure evidence;
 - `product-blueprint-audit-2026-12-18.md` and `r0-design-audit-2026-12-18.md`:
   the R0 product/design audits.
 

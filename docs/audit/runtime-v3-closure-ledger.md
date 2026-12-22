@@ -78,7 +78,7 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A 已 VERIFIED；G5.2B–G5.5B 仍为 TODO，尚未开始真实外部
+状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B 已 VERIFIED；G5.3A–G5.5B 仍为 TODO，尚未开始真实外部
 live acceptance**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
@@ -99,7 +99,7 @@ live acceptance**。
   `unavailable`；使用独立 venv/容器/快照并记录卸载与回滚；运行中不安装包。
 - 当前能力基线：47 packs / 110 pack-declared / 114 个已注册唯一能力 ID；17 个内置能力、
   97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
-- 后续门：继续按 R5.0 的 G5.2B–G5.3B 完成并发、性能/缓存门，再允许
+- 后续门：继续按 R5.0 的 G5.3A–G5.3B 完成性能/缓存门，再允许
   G5.4A 真实模型 live；最后完成 G5.4C 领域/展示收口与 G5.5A/B 无遗留审计和发布冻结。
 
 ### G5.1A 跨领域 Golden Trace 与故障注入收口（2026-12-22）
@@ -181,6 +181,35 @@ live acceptance**。
   空目录按策略保留登记。
 - 本阶段验证为 offline/canonical fixture；不调用真实外部模型、云账户或官方平台。G5.2B
   继续处理并发/写锁/lease/幂等/cleanup/readback 与跨 VM staging。
+
+### G5.2B 并发、清理证明与跨 VM staging 边界收口（2026-12-22）
+
+状态：**VERIFIED**。设计卡与审计见
+`docs/design/g52b-concurrency-lease-cleanup-and-staging-boundary-design.md`、
+`docs/audit/g52b-concurrency-staging-audit.md`；最终实现/测试 clean commit 为
+`9b55090c1f855e4e65d9304914d79c034f0f7590`。
+
+- 新增统一 manifest `tests/fixtures/runtime-v3/g52b-concurrency-staging-boundaries.json` 与门禁
+  `tests/gates/runtime_v3_g52b_gate.py`，绑定 `concurrency_and_target_arbitration`、
+  `leases_fencing_and_idempotency`、`approval_cleanup_and_readback`、
+  `provider_lifecycle_integrity`、`remote_staging_and_material_boundaries` 五组 54 个节点。
+- 生产修复只落在统一边界：per-target 读写门（只读共享、mutation 独占）与 Process 共享
+  Run 目标仲裁；恢复后重新证明 `cleanup_verified`，伪造/缺证/指纹不符降级 pending；
+  Provider 平台生命周期字段净化；process `cwd` 默认绑定任务 workspace；材料/远端 staging
+  marker 移出 Agent workspace、绑定 manifest/runner identity、原子落盘并拒绝 symlink；
+  SSH staging 校验 archive 成员、修复 trap 引号并在 scp 失败时清理远端临时归档。
+- 第一次完整 release gate 暴露 G5.1A 固定 evidence ID 被重算的回归；修正提交
+  `9b55090c1` 保留明确 evidence ID、只强制重绑平台 observation/target，未修改 oracle。
+- G5.2B 专项门在 clean commit `9b55090c1` 上 `dirty=false`、`passed=true`、`failures=[]`，
+  pytest `54 passed, 0 failed, 0 skipped`，五组全部通过；完整 release gate 同一提交通过：
+  unit `1342 passed, 2 skipped`、guard `42 passed`、R1 gate `320 passed`、前端 typecheck/
+  build/bundle-budget 全通过。
+- Kali `/home/kali/netsec` 同步到 `9b55090c1` 后使用项目 `.venv/bin/python` 执行同一
+  G5.2B 门禁，得到 `54 passed, 0 failed, 0 skipped`、`dirty=false`、`failures=[]`；报告回读
+  至 `output/audit-g52b-kali-gate.json`。首次阶段清理本机释放 `7,142,750` bytes、Kali 释放
+  `1,359,246` bytes，13 个既有 0-byte ACL 目录按策略保留登记。
+- 本阶段仍为 offline deterministic provider/runner fixture；SSH staging 命令与清理路径不冒充
+  真实跨 VM live acceptance，真实模型/平台 live 仍归 G5.3–G5.4。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到

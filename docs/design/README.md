@@ -83,5 +83,9 @@ This directory contains maintained design documents that support the root
 - `g52a-security-isolation-and-resource-boundary-design.md`: G5.2A six-group
   security/isolation gate covering scope/RoE, approvals, memory, secrets,
   artifacts/materials and resource-policy fail-closed boundaries.
+- `g52b-concurrency-lease-cleanup-and-staging-boundary-design.md`: G5.2B
+  concurrency, per-target read/write arbitration, durable lease/fencing,
+  provider lifecycle sanitization, cleanup-proof recovery and cross-VM
+  staging boundaries.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.
