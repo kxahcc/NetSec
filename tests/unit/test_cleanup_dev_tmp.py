@@ -24,6 +24,9 @@ def test_cleanup_is_dry_run_then_only_removes_old_generated_artifacts(tmp_path: 
     recent_pytest = root / ".pytest-tmp-recent"
     recent_pytest.mkdir()
     (recent_pytest / "case.log").write_text("new", encoding="utf-8")
+    shared_pytest = root / ".pytest-tmp"
+    shared_pytest.mkdir()
+    (shared_pytest / "old.log").write_text("old", encoding="utf-8")
 
     old_tmp = root / ".tmp" / "old-artifact.bin"
     old_tmp.parent.mkdir()
@@ -43,7 +46,7 @@ def test_cleanup_is_dry_run_then_only_removes_old_generated_artifacts(tmp_path: 
     unrelated = system / "someone-else.tmp"
     unrelated.write_text("keep\n", encoding="utf-8")
 
-    for path in (old_pytest, old_pytest / "case.log", old_tmp, old_bundle, old_sync_repo, old_sync_repo / "HEAD", keep_log, unrelated):
+    for path in (old_pytest, old_pytest / "case.log", shared_pytest, shared_pytest / "old.log", old_tmp, old_bundle, old_sync_repo, old_sync_repo / "HEAD", keep_log, unrelated):
         _age(path, 7200)
     for path in (recent_pytest, recent_pytest / "case.log", recent_tmp, recent_bundle):
         _age(path, 60)
@@ -59,6 +62,7 @@ def test_cleanup_is_dry_run_then_only_removes_old_generated_artifacts(tmp_path: 
     assert not old_tmp.exists()
     assert not old_bundle.exists()
     assert not old_sync_repo.exists()
+    assert not shared_pytest.exists()
     assert recent_pytest.exists() and recent_tmp.exists() and recent_bundle.exists()
     assert keep_log.exists() and unrelated.exists()
 

@@ -86,7 +86,7 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
   `docs/design/README.md` 已同步。
 - 临时产物清理工具：新增 `scripts/cleanup_dev_tmp.py` 与
   `tests/unit/test_cleanup_dev_tmp.py`。默认 dry-run，只有 `--apply` 才删除；只匹配仓库
-  `.pytest-tmp-*`、`.tmp/*` 与系统临时目录中 NETSec 已知 bundle/patch/fixture 模式，
+  `.pytest-tmp` / `.pytest-tmp-*`、`.tmp/*` 与系统临时目录中 NETSec 已知 bundle/patch/fixture 模式，
   永不匹配 `netsec-control.log`/pid、runtime 状态、`output/` 审计证据、`skills/`、`knowledge/`。
 - 本轮实清理：本机释放约 `1.87 GB`（C 盘可用约 `71.7 GB`）；Kali `/tmp` 释放约
   `1.39 GB`，tmpfs 占用降至约 `78 MB`、错误为 0。本机仍有 13 个旧 ACL 锁定空目录与一个

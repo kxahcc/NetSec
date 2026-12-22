@@ -149,7 +149,9 @@ def cleanup_temp(
 
     # Repository-owned generated directories. Never touch output/, runtime/, skills/ or knowledge/.
     protect = {(root_path / "output").resolve(), (root_path / "runtime").resolve(), (root_path / "skills").resolve(), (root_path / "knowledge").resolve()}
-    for candidate in root_path.glob(".pytest-tmp-*"):
+    for candidate in root_path.glob(".pytest-tmp*"):
+        if not candidate.is_dir():
+            continue
         _add_candidate(entries, path=candidate, kind="repo_pytest_tmp", cutoff=cutoff, protect=protect)
 
     for temp_dir in (root_path / ".tmp", root_path / "output" / "tmp"):
