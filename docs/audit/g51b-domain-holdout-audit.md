@@ -169,3 +169,13 @@ Kali `/home/kali/netsec` 已快进到 `22b6b4195`，worktree clean。使用项�
   submission / accepted 反馈仍属于 G5.4B；
 - G5.1A/G5.1B 已 VERIFIED；G5.2A/B、G5.3A/B、G5.4A/B/C、G5.5A/B 继续按路线保持
   未完成状态，不因本阶段通过而提前宣称 R5 完成。
+
+## 7. 进入 G5.3 前复核补记（2026-12-22）
+
+- 复核发现 14 域设计要求每个领域明确记录 `known_boundary`，但原 gate 未强制该字段；已在
+  `runtime_v3_g51b_gate.py` 中纳入每域必需字段，manifest/gate 单测均增加缺失负例。
+- 复核确认 14 域 / 19 Role / 47 packs / 110 pack-declared / 114 unique capabilities /
+  17 builtin descriptors 真值仍一致，所有 manifest 节点真实存在且无 skip。
+- clean commit `cd62cba9664201a6403aa7efe7c75b30c5f47f74` 上本机与 Kali 同提交 G5.1B 均为
+  `65 passed, 0 failed, 0 skipped`、`dirty=false`、`failures=[]`。详细复核记录见
+  `docs/audit/r5-g51-g52-recheck-2026-12-22.md`。

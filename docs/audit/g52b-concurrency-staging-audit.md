@@ -168,3 +168,13 @@ Kali `/home/kali/netsec` 先同步到实现提交 `9b55090c1f855e4e65d9304914d79
   Kali 网络传输 live acceptance；
 - 本阶段不调用真实外部模型、云账户或官方平台；真实 live acceptance 仍归 G5.4A/B；
 - G5.2B 已 VERIFIED；G5.3A/B、G5.4A/B/C、G5.5A/B 继续按路线保持未完成状态。
+
+## 6. 进入 G5.3 前复核补记（2026-12-22）
+
+- 复核发现项目材料 seed 在复制中断后，目标目录已存在会使 `copytree(... dirs_exist_ok=False)`
+  失败，且冲突文件会被直接覆盖；已改为逐文件校验/续跑，内容一致才跳过，缺失才复制，
+  冲突或 symlink/special file fail-closed；
+- 新增“部分复制后续跑成功”和“冲突不覆盖”测试；G5.2B manifest 增至 56 个节点；
+- clean commit `cd62cba9664201a6403aa7efe7c75b30c5f47f74` 上本机与 Kali 同提交 G5.2B 均为
+  `56 passed, 0 failed, 0 skipped`、`dirty=false`、`failures=[]`；完整 release gate 通过。
+  详细记录见 `docs/audit/r5-g51-g52-recheck-2026-12-22.md`。

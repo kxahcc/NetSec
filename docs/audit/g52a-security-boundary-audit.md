@@ -162,3 +162,16 @@ Kali `/home/kali/netsec` 已同步到 `c660a003f`，worktree clean；使用项�
 - 官方 evaluator accepted 后的 delivery answer 仍保留为结果；pending/rejected/未授权提交
   不落盘、不进入 browser/API readback；
 - G5.2A 已 VERIFIED；G5.2B、G5.3A/B、G5.4A/B/C、G5.5A/B 继续按路线保持未完成状态。
+
+## 6. 进入 G5.3 前复核补记（2026-12-22）
+
+- 复核修复 `ScopeEnvelope` 在 IPv4 scope 对 IPv6 CIDR/address 时调用
+  `subnet_of` 抛 `TypeError` 的缺口，现统一 fail-closed 返回 denied；
+- 修复 `PolicyEngine.scope_hash` 在默认端口 `None` 与显式端口 `int` 混合时排序崩溃，
+  现有可排序 scope 的相对顺序保持稳定；
+- 修复 SecretStore 同秒连续 `rotate()` 覆盖归档密钥：归档名加入唯一标识，归档密钥与 master
+  key 使用私有权限原子写入；
+- G5.2A manifest 更新为 74 个节点，pytest 展开 `77 passed, 0 failed, 0 skipped`；clean commit
+  `cd62cba9664201a6403aa7efe7c75b30c5f47f74` 上本机与 Kali 同提交均通过，完整 release gate
+  unit `1348 passed, 2 skipped`、guard `42`、R1 `322`、前端全通过。详细记录见
+  `docs/audit/r5-g51-g52-recheck-2026-12-22.md`。

@@ -91,3 +91,16 @@ Kali `/home/kali/netsec` 同步到 `34933ef32`（clean worktree），远端执�
 - G5.1A 是纯离线 fake/local provider 验证，不调用真实模型、真实云账户或官方平台；
   真实模型与外部 live acceptance 仍属于后续 G5.4A/B/C，不在本审计中冒充完成。
 - G5.1B、G5.2A/B、G5.3A/B、G5.4A/B/C、G5.5A/B 仍按 R5.0 路线保持未完成状态。
+
+## 5. 进入 G5.3 前复核补记（2026-12-22）
+
+- 复核修复提交 `cd62cba9664201a6403aa7efe7c75b30c5f47f74` 将多 Agent Web/Recon/OSINT
+  golden trace 从 `CapabilityToolAdapter` 改为真实
+  `ToolRuntimeAdapter -> ToolRuntime -> CapabilityRegistry`，实际经过 PolicyEngine/ScopeEnvelope、
+  ArtifactStore 与平台 evidence 绑定；原有固定 evidence/artifact ID、重复 replay signature 和
+  终态 oracle 保持不变。
+- G5.1A gate 现在强制 manifest 的 `required_outcomes` 与四个 scenario 的必需域集合，缺失/漂移
+  均 fail-closed；新增 gate 单测覆盖。
+- clean commit `cd62cba96` 上本机与 Kali 同提交 G5.1A 均为 `10 passed, 0 failed, 0 skipped`、
+  `dirty=false`、`failures=[]`。详细复核记录见
+  `docs/audit/r5-g51-g52-recheck-2026-12-22.md`。

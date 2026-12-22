@@ -13,6 +13,9 @@ This directory contains the maintained Runtime V3 audit trail:
 - `g52b-concurrency-staging-audit.md`: R5 G5.2B concurrency, target lock,
   lease/fencing, cleanup proof, provider lifecycle and cross-VM staging
   closure evidence;
+- `r5-g51-g52-recheck-2026-12-22.md`: independent pre-G5.3 re-audit of
+  G5.1A/G5.1B/G5.2A/G5.2B, including ToolRuntime path, manifest enforcement,
+  cross-IP-version scope, secret rotation and material-seed resume fixes;
 - `product-blueprint-audit-2026-12-18.md` and `r0-design-audit-2026-12-18.md`:
   the R0 product/design audits.
 

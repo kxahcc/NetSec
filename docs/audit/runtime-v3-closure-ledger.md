@@ -78,8 +78,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B 已 VERIFIED；G5.3A–G5.5B 仍为 TODO，尚未开始真实外部
-live acceptance**。
+状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
+G5.3A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -214,6 +214,24 @@ live acceptance**。
   Kali 再次释放 `1,359,246` bytes。
 - 本阶段仍为 offline deterministic provider/runner fixture；SSH staging 命令与清理路径不冒充
   真实跨 VM live acceptance，真实模型/平台 live 仍归 G5.3–G5.4。
+
+### G5.1–G5.2 进入 G5.3 前独立复核（2026-12-22）
+
+状态：**VERIFIED / 可进入 G5.3A**。复核报告见
+`docs/audit/r5-g51-g52-recheck-2026-12-22.md`；修复 clean commit 为
+`cd62cba9664201a6403aa7efe7c75b30c5f47f74`。
+
+- G5.1A multi-agent golden trace 改为真实 `ToolRuntimeAdapter -> ToolRuntime` 路径并经过
+  PolicyEngine/ArtifactStore；gate 新增 `required_outcomes` 与四场景必需域校验。
+- G5.1B gate 强制每域 `known_boundary`；14 域 / 19 Role / 47 packs / 114 unique 真值不变。
+- G5.2A 修复跨 IPv4/IPv6 scope 的 `TypeError` 与 `scope_hash` 混合端口排序崩溃；修复
+  SecretStore 同秒连续 rotate 覆盖归档密钥；manifest 增至 74 节点，pytest 77/77。
+- G5.2B 修复项目材料 seed 中断后续跑失败与冲突文件被覆盖；manifest 增至 56 节点，pytest 56/56。
+- clean commit `cd62cba96` 本机四门：G5.1A `10/10`、G5.1B `65/65`、G5.2A `77/77`、G5.2B
+  `56/56`；完整 release gate：unit `1348 passed, 2 skipped`、guard `42`、R1 `322`、前端全通过，
+  `failures=[]`。Kali 同提交四门同结果且 `dirty=false`。
+- 阶段清理本机释放 `7,116,401` bytes、Kali 释放 `1,359,606` bytes，`errors=[]`；本机 13 个
+  既有 0-byte ACL 目录按策略保留登记。复核未改变统一 Agent 架构或放宽任何 oracle。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到
