@@ -620,7 +620,12 @@ def test_exec_pack_honors_the_injected_execution_environment_runner(
 
     assert observation.status == "ok"
     assert observation.payload["stdout"] == "remote-environment-ok"
-    assert runner.calls == [(["nmap", "-sV", "10.0.0.1"], None)]
+    assert runner.calls == [
+        (
+            ["nmap", "-sV", "10.0.0.1"],
+            str(workspace.resolve()),
+        )
+    ]
 
 
 def test_shell_exec_honors_the_injected_container_runner(tmp_path: Path) -> None:

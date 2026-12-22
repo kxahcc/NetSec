@@ -244,13 +244,19 @@ def _process_handler(
     provider: CapabilityProviderKind,
     *,
     runner=None,
+    workspace: Path | None = None,
 ):
     del task, provider
     argv = tuple(str(item) for item in arguments.get("argv") or ())
     active_runner = runner or LocalProcessRunner(
         timeout_seconds=float(arguments.get("timeout") or 30)
     )
-    result = active_runner.run(argv, cwd=arguments.get("cwd"))
+    cwd = arguments.get("cwd")
+    if workspace is not None:
+        resolved = workspace_path(workspace, cwd or ".")
+        assert resolved is not None
+        cwd = str(resolved)
+    result = active_runner.run(argv, cwd=cwd)
     return {
         "kind": "process_result",
         "status": "ok" if result.exit_code == 0 else "error",
@@ -628,6 +634,7 @@ def build_domain_pack_registry(
             task,
             provider,
             runner=active_process_runner,
+            workspace=workspace,
         )
 
     def quickjs_execute(arguments, task, provider):

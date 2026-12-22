@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import shutil
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -35,6 +36,117 @@ CapabilityHandler = Callable[
     [Mapping[str, Any], TaskSpec, CapabilityProviderKind],
     Observation | Mapping[str, Any],
 ]
+
+
+PLATFORM_RESERVED_PAYLOAD_FIELDS = frozenset(
+    {
+        "approval_action_hash",
+        "approval_expires_at",
+        "approval_id",
+        "approval_risk",
+        "approval_scope_hash",
+        "approval_source",
+        "approval_status",
+        "approval_target",
+        "artifact_ids",
+        "baseline_observation_id",
+        "capture_truncated",
+        "cleanup_for",
+        "cleanup_reason",
+        "cleanup_state",
+        "cleanup_verified",
+        "effect_class",
+        "live_policy",
+        "mutation_id",
+        "mutation_state",
+        "output_excerpt",
+        "output_excerpt_truncated",
+        "previous_rollback_observation_id",
+        "readback_observation_id",
+        "restoration_fingerprint",
+        "rollback_observation_id",
+    }
+)
+_PROVIDER_PROVENANCE_FIELDS = frozenset(
+    {
+        "capability_preflight",
+        "capability_provider",
+        "capability_version",
+        "duration_ms",
+        "provider_attempts",
+    }
+)
+
+
+def sanitize_provider_observation(observation: Observation) -> Observation:
+    """Remove platform-owned lifecycle facts supplied by a capability handler."""
+
+    payload = {
+        str(key): value
+        for key, value in observation.payload.items()
+        if str(key) not in PLATFORM_RESERVED_PAYLOAD_FIELDS
+    }
+    return observation.model_copy(
+        update={
+            "side_effect_possible": False,
+            "cleanup_required": False,
+            "payload": payload,
+        }
+    )
+
+
+def bind_provider_evidence(
+    observation: Observation,
+    *,
+    target: str | None = None,
+) -> Observation:
+    """Give provider-returned evidence refs platform-owned identity and target."""
+
+    if not observation.evidence_refs:
+        return observation
+    bound_target = observation.target if target is None else target
+    refs = []
+    for ordinal, ref in enumerate(observation.evidence_refs):
+        artifact = ref.artifact
+        artifact_identity = (
+            "|".join(
+                (
+                    artifact.artifact_id,
+                    artifact.uri,
+                    artifact.sha256,
+                    str(artifact.size),
+                )
+            )
+            if artifact is not None
+            else ""
+        )
+        kind = ref.kind or observation.kind
+        summary = ref.summary or observation.summary
+        canonical = "|".join(
+            (
+                observation.observation_id,
+                bound_target,
+                artifact_identity,
+                kind,
+                summary,
+                str(ordinal),
+            )
+        )
+        evidence_id = (
+            "evidence-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+        )
+        refs.append(
+            ref.model_copy(
+                update={
+                    "evidence_id": evidence_id,
+                    "observation_id": observation.observation_id,
+                    "target": bound_target,
+                    "kind": kind,
+                    "summary": summary,
+                }
+            )
+        )
+    return observation.model_copy(update={"evidence_refs": tuple(refs)})
 
 
 def resolve_effect_class(
@@ -749,35 +861,50 @@ class CapabilityRegistry:
         capability_id: str,
     ) -> Observation:
         if isinstance(result, Observation):
-            return result.model_copy(
-                update={
-                    "run_id": run_id,
-                    "step": step,
-                    "source_capability": capability_id,
-                    "trust_level": "capability",
-                }
+            return bind_provider_evidence(
+                sanitize_provider_observation(
+                    result.model_copy(
+                        update={
+                            "run_id": run_id,
+                            "step": step,
+                            "source_capability": capability_id,
+                            "trust_level": "capability",
+                            "payload": {
+                                str(key): value
+                                for key, value in result.payload.items()
+                                if str(key) not in _PROVIDER_PROVENANCE_FIELDS
+                            },
+                        }
+                    )
+                )
             )
-        return Observation(
-            observation_id=f"obs-{run_id}-{step}-{capability_id}",
-            run_id=run_id,
-            step=step,
-            kind=str(result.get("kind") or "capability_result"),
-            status=str(result.get("status") or "ok"),
-            error_code=result.get("error_code"),
-            retryable=bool(result.get("retryable", False)),
-            budget_consumed=bool(result.get("budget_consumed", True)),
-            provider_fallback_allowed=bool(
-                result.get("provider_fallback_allowed", False)
-            ),
-            side_effect_possible=bool(result.get("side_effect_possible", False)),
-            cleanup_required=bool(result.get("cleanup_required", False)),
-            source_capability=capability_id,
-            trust_level="capability",
-            summary=str(result.get("summary") or "")[:4000],
-            target=str(result.get("target") or ""),
-            artifact_refs=tuple(result.get("artifact_refs") or ()),
-            evidence_refs=tuple(result.get("evidence_refs") or ()),
-            payload=dict(result.get("payload") or {}),
+        payload = {
+            str(key): value
+            for key, value in dict(result.get("payload") or {}).items()
+            if str(key) not in _PROVIDER_PROVENANCE_FIELDS
+        }
+        return bind_provider_evidence(
+            sanitize_provider_observation(
+                Observation(
+                    observation_id=f"obs-{run_id}-{step}-{capability_id}",
+                    run_id=run_id,
+                    step=step,
+                    kind=str(result.get("kind") or "capability_result"),
+                    status=str(result.get("status") or "ok"),
+                    error_code=result.get("error_code"),
+                    retryable=bool(result.get("retryable", False)),
+                    budget_consumed=bool(result.get("budget_consumed", True)),
+                    provider_fallback_allowed=bool(
+                        result.get("provider_fallback_allowed", False)
+                    ),
+                    source_capability=capability_id,
+                    trust_level="capability",
+                    summary=str(result.get("summary") or "")[:4000],
+                    target=str(result.get("target") or ""),
+                    artifact_refs=tuple(result.get("artifact_refs") or ()),
+                    payload=payload,
+                )
+            )
         )
 
     @staticmethod

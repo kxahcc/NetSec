@@ -84,6 +84,10 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_phase1_termination.py",
             "tests/unit/test_runtime_v3_portability.py",
             "tests/unit/test_runtime_v3_providers.py",
+            "tests/unit/test_runtime_v3_provider_lifecycle_fields.py",
+            "tests/unit/test_runtime_v3_restore_mutation_proof.py",
+            "tests/unit/test_runtime_v3_g52b_concurrency_boundaries.py",
+            "tests/unit/test_runtime_v3_g52b_staging_boundaries.py",
             "tests/unit/test_runtime_v3_react.py",
             "tests/unit/test_runtime_v3_real_domain_holdout.py",
             "tests/unit/test_runtime_v3_recovery.py",
@@ -361,6 +365,13 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/fixtures/runtime-v3/g52a-security-boundaries.json",
         ),
         ("tests/unit/test_runtime_v3_g52a_gate.py",),
+    ),
+    (
+        (
+            "tests/gates/runtime_v3_g52b_gate.py",
+            "tests/fixtures/runtime-v3/g52b-concurrency-staging-boundaries.json",
+        ),
+        ("tests/unit/test_runtime_v3_g52b_gate.py",),
     ),
     (
         (

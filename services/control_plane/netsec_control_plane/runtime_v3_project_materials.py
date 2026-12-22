@@ -60,6 +60,26 @@ def _canonical_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def _write_json_marker(path: Path, payload: Mapping[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        dir=path.parent,
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(
+                json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
+                + "\n"
+            )
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def _safe_leaf_name(value: str, *, fallback: str) -> str:
     normalized = unicodedata.normalize("NFC", str(value or "").replace("\\", "/"))
     leaf = PurePosixPath(normalized).name.strip()
@@ -486,10 +506,24 @@ def seed_project_materials(
     root = Path(materials_root).expanduser().resolve()
     target_root = Path(workspace).expanduser().resolve()
     target_root.mkdir(parents=True, exist_ok=True)
-    marker = target_root / ".netsec" / "project-materials.json"
+    marker_token = hashlib.sha256(str(target_root).encode("utf-8")).hexdigest()[:24]
+    marker = target_root.parent / f".netsec-project-materials-{marker_token}.json"
+    marker_identity = {
+        "schema_version": "netsec.runtime_v3_project_material_seed/1",
+        "manifest_sha256": str(validated.get("manifest_sha256") or ""),
+        "workspace": str(target_root),
+    }
+    if marker.is_symlink():
+        raise ValueError("project material seed marker must not be a symbolic link")
     if marker.exists():
         # A resumed run keeps its run-scoped inputs and any local changes; the
         # project-owned source snapshot is never re-applied over live work.
+        try:
+            existing = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("project material seed marker is unreadable") from exc
+        if existing != marker_identity:
+            raise ValueError("project material seed marker does not match the frozen manifest")
         return dict(validated)
     entries = validated.get("materials") if isinstance(validated.get("materials"), list) else []
     total_bytes = 0
@@ -535,11 +569,7 @@ def seed_project_materials(
                 raise ValueError("project material workspace exceeds the staging limit")
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(
-        json.dumps(validated, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    _write_json_marker(marker, marker_identity)
     return validated
 
 

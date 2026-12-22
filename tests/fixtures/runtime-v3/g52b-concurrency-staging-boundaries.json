@@ -1,0 +1,105 @@
+{
+  "schema_version": "netsec.runtime_v3_g52b_concurrency_staging_manifest/1",
+  "mode": "offline_only",
+  "global_contract_tests": [
+    "tests/unit/test_runtime_v3_architecture_contract.py::test_runtime_v3_control_plane_modules_stay_under_mechanical_limits",
+    "tests/unit/test_runtime_v3_architecture_contract.py::test_runtime_v3_harness_modules_stay_under_mechanical_boundaries"
+  ],
+  "control_groups": [
+    {
+      "control_group_id": "concurrency_and_target_arbitration",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_agent_collaboration.py::test_pure_local_readonly_builtin_capability_runs_concurrently",
+        "tests/unit/test_runtime_v3_agent_concurrency.py::test_same_target_mutations_are_serialized_across_agent_instances",
+        "tests/unit/test_runtime_v3_g52b_concurrency_boundaries.py::test_readback_waits_for_same_target_rollback_before_verification",
+        "tests/unit/test_runtime_v3_g52b_concurrency_boundaries.py::test_runtime_manager_shares_one_target_gate_across_production_runs"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_g52b_concurrency_boundaries.py::test_shared_target_gate_serializes_separate_runtime_instances",
+        "tests/unit/test_runtime_v3_agent_concurrency.py::test_parent_cancellation_is_propagated_to_child_agent_loop",
+        "tests/unit/test_runtime_v3_agent_concurrency.py::test_delegate_many_runs_independent_children_concurrently_in_one_run"
+      ]
+    },
+    {
+      "control_group_id": "leases_fencing_and_idempotency",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_event_store.py::test_concurrent_duplicate_append_creates_one_event",
+        "tests/unit/test_runtime_v3_event_store.py::test_renewed_owner_can_continue_but_previous_owner_cannot_write_after_takeover",
+        "tests/unit/test_runtime_v3_event_store.py::test_takeover_increments_fencing_revision_and_rejects_stale_token",
+        "tests/unit/test_runtime_v3_sustained_operation.py::test_operation_lease_takeover_fences_the_stale_owner_and_avoids_duplicate_runs",
+        "tests/unit/test_runtime_v3_agent_concurrency.py::test_child_event_writes_are_fenced_by_parent_run_lease"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_event_store.py::test_lease_enforces_one_active_writer",
+        "tests/unit/test_runtime_v3_event_store.py::test_idempotency_key_cannot_change_payload",
+        "tests/unit/test_runtime_v3_execution.py::test_fenced_worker_cannot_append_terminal_or_rebind_control_task",
+        "tests/unit/test_runtime_v3_execution.py::test_single_writer_lease_and_cancel_control",
+        "tests/unit/test_runtime_v3_sustained_operation.py::test_reserved_run_is_reused_after_a_crash_before_start"
+      ]
+    },
+    {
+      "control_group_id": "approval_cleanup_and_readback",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_approval_request_decision_and_resume_are_durable",
+        "tests/unit/test_runtime_v3_tool_runtime.py::test_mutation_requires_approval_and_has_cleanup_state",
+        "tests/unit/test_runtime_v3_restore_mutation_proof.py::test_restored_verified_mutation_keeps_a_complete_cleanup_proof",
+        "tests/unit/test_runtime_v3_restore_mutation_proof.py::test_failed_mutation_with_possible_side_effect_still_proves_cleanup"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_pending_approval_pauses_before_any_next_model_action",
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_approval_expiry_is_stable_and_cannot_be_bypassed",
+        "tests/unit/test_runtime_v3_fault_recovery.py::test_restart_never_replays_a_pending_mutating_tool",
+        "tests/unit/test_runtime_v3_fault_recovery.py::test_cleanup_boolean_without_baseline_rollback_and_readback_is_rejected",
+        "tests/unit/test_runtime_v3_restore_mutation_proof.py::test_restored_forged_cleanup_flag_is_downgraded_and_can_be_recovered",
+        "tests/unit/test_runtime_v3_restore_mutation_proof.py::test_restored_cleanup_claim_with_missing_proof_is_downgraded",
+        "tests/unit/test_runtime_v3_restore_mutation_proof.py::test_cleanup_certificate_does_not_replace_mutation_identity",
+        "tests/unit/test_runtime_v3_sustained_operation.py::test_unverified_mutation_blocks_continuation_and_success",
+        "tests/unit/test_runtime_v3_agent_concurrency.py::test_parent_kernel_blocks_success_for_child_pending_mutation"
+      ]
+    },
+    {
+      "control_group_id": "provider_lifecycle_integrity",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_tool_runtime.py::test_mutation_cleanup_requires_ordered_bound_observations",
+        "tests/unit/test_runtime_v3_provider_lifecycle_fields.py::test_mapping_provider_cannot_inject_platform_lifecycle_facts",
+        "tests/unit/test_runtime_v3_provider_lifecycle_fields.py::test_observation_provider_cannot_inject_platform_lifecycle_facts"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_tool_runtime.py::test_provider_response_target_cannot_override_the_policy_target",
+        "tests/unit/test_runtime_v3_tool_runtime.py::test_fake_rollback_does_not_verify_cleanup_and_allows_retry",
+        "tests/unit/test_runtime_v3_tool_runtime.py::test_unobservable_readback_blocks_mutation_for_missing_state_proof",
+        "tests/unit/test_runtime_v3_fault_recovery.py::test_unverified_cleanup_cannot_be_reported_as_success"
+      ]
+    },
+    {
+      "control_group_id": "remote_staging_and_material_boundaries",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_providers.py::test_ssh_workspace_staging_isolates_run_and_verifies_archive",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_project_material_marker_is_outside_workspace_and_manifest_bound",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_remote_staging_marker_is_outside_workspace_and_identity_bound",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_ssh_staging_trap_quotes_cleanup_without_nested_quotes"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_project_material_marker_corruption_fails_closed",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_project_material_marker_symlink_is_rejected",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_remote_staging_marker_symlink_is_rejected",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_process_capabilities_reject_workspace_cwd_escape",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_ssh_staging_rejects_symlink_and_special_archive_members",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_ssh_staging_scans_the_workspace_before_any_upload",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_ssh_staging_cleans_partial_archive_when_scp_fails",
+        "tests/unit/test_runtime_v3_g52b_staging_boundaries.py::test_ssh_staging_archive_verification_failure_keeps_trap_cleanup",
+        "tests/unit/test_runtime_v3_providers.py::test_ssh_process_runner_maps_the_task_workspace_to_the_remote_path",
+        "tests/unit/test_runtime_v3_providers.py::test_container_process_runner_rejects_workspace_and_env_escape",
+        "tests/unit/test_runtime_v3_project_materials.py::test_project_material_upload_rejects_archive_path_escape"
+      ]
+    }
+  ],
+  "required_outcomes": [
+    "independent_read_only_concurrency_without_unsafe_readback",
+    "same_target_mutation_and_readback_serialization",
+    "durable_single_writer_lease_and_revision_fencing",
+    "idempotent_approval_and_revalidated_cleanup_proof",
+    "provider_cannot_author_platform_lifecycle_facts",
+    "staging_markers_archives_and_workspace_containment"
+  ]
+}

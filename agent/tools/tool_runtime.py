@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import weakref
 from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
-from threading import RLock
+from threading import Condition, RLock
 from typing import Any
 
 from netsec_runtime_v3_contracts import (
@@ -37,8 +38,10 @@ from agent.kernel.action_contract import model_visible_capabilities
 from agent.runtime.artifacts import ArtifactStore
 from agent.tools.capabilities import (
     CapabilityRegistry,
+    bind_provider_evidence,
     execution_is_concurrency_safe,
     resolve_effect_class,
+    sanitize_provider_observation,
 )
 from agent.harness.context import _redact, _redact_payload
 from agent.kernel.live_context import evaluate_live_context
@@ -95,6 +98,70 @@ _NON_STATE_READ_CAPABILITIES = frozenset(
 )
 
 
+class _TargetReadWriteGate:
+    def __init__(self) -> None:
+        self.condition = Condition(RLock())
+        self.readers = 0
+        self.writer = False
+        self.waiting_writers = 0
+
+
+class TargetExecutionGate:
+    """Process-scoped per-target arbitration shared by Runtime V3 runs.
+
+    Independent read-only analysis may run concurrently on the same target;
+    mutations take exclusive access so baseline/cleanup/readback cannot cross
+    an in-flight state transition.
+    """
+
+    def __init__(self) -> None:
+        self._gates: weakref.WeakValueDictionary[str, _TargetReadWriteGate] = (
+            weakref.WeakValueDictionary()
+        )
+        self._lock = RLock()
+
+    def _gate_for(self, target: str) -> _TargetReadWriteGate:
+        with self._lock:
+            gate = self._gates.get(target)
+            if gate is None:
+                gate = _TargetReadWriteGate()
+                self._gates[target] = gate
+            return gate
+
+    @contextmanager
+    def shared(self, target: str):
+        gate = self._gate_for(target)
+        with gate.condition:
+            while gate.writer or gate.waiting_writers:
+                gate.condition.wait()
+            gate.readers += 1
+        try:
+            yield
+        finally:
+            with gate.condition:
+                gate.readers -= 1
+                if gate.readers == 0:
+                    gate.condition.notify_all()
+
+    @contextmanager
+    def exclusive(self, target: str):
+        gate = self._gate_for(target)
+        with gate.condition:
+            gate.waiting_writers += 1
+            try:
+                while gate.writer or gate.readers:
+                    gate.condition.wait()
+                gate.writer = True
+            finally:
+                gate.waiting_writers -= 1
+        try:
+            yield
+        finally:
+            with gate.condition:
+                gate.writer = False
+                gate.condition.notify_all()
+
+
 def _state_value(value: Any) -> Any:
     """Return a deterministic JSON-compatible value for state comparison."""
 
@@ -128,6 +195,7 @@ class ToolRuntime:
         artifacts: ArtifactStore,
         approvals: InMemoryApprovalGate | None = None,
         artifact_capture_limit: int = 8 * 1024 * 1024,
+        target_gate: TargetExecutionGate | None = None,
     ) -> None:
         self.registry = registry
         self.environment = environment
@@ -140,15 +208,11 @@ class ToolRuntime:
         self._artifacts: dict[str, ArtifactRef] = {}
         self._state_lock = RLock()
         self._execution_lock = RLock()
-        self._target_locks: dict[str, RLock] = {}
+        self.target_gate = target_gate or TargetExecutionGate()
         self._observation_rank: dict[str, int] = {}
         self._next_observation_rank = 1
 
-    def _target_lock(self, target: str) -> RLock:
-        with self._state_lock:
-            return self._target_locks.setdefault(target, RLock())
-
-    def _mutation_target_key(
+    def _execution_target_key(
         self,
         *,
         capability: CapabilityDescriptor | None,
@@ -229,19 +293,20 @@ class ToolRuntime:
                 capability is not None
                 and execution_is_concurrency_safe(capability, effect_class)
             )
-            target_key = (
-                self._mutation_target_key(
-                    capability=capability,
-                    arguments=arguments,
-                    task=task,
-                )
-                if effect_class != EffectClass.READ_ONLY
-                else ""
+            target_key = self._execution_target_key(
+                capability=capability,
+                arguments=arguments,
+                task=task,
             )
             execution_guard = (
                 nullcontext() if concurrency_safe else self._execution_lock
             )
-            target_guard = self._target_lock(target_key) if target_key else nullcontext()
+            if not target_key:
+                target_guard = nullcontext()
+            elif effect_class == EffectClass.READ_ONLY:
+                target_guard = self.target_gate.shared(target_key)
+            else:
+                target_guard = self.target_gate.exclusive(target_key)
             with execution_guard:
                 with target_guard:
                     observation = self._execute(
@@ -553,6 +618,9 @@ class ToolRuntime:
             capability_id=capability_id,
             arguments=arguments,
         )
+        # Capability handlers may report target state, but lifecycle,
+        # approval, cleanup and evidence identities remain platform-owned.
+        observation = sanitize_provider_observation(observation)
         observation_target = (
             policy.normalized_target
             or observation.target
@@ -562,6 +630,10 @@ class ToolRuntime:
         # Evidence and lifecycle bind to the policy-normalized argument target,
         # never to a target string invented by a provider response.
         observation = observation.model_copy(update={"target": observation_target})
+        observation = bind_provider_evidence(
+            observation,
+            target=observation_target,
+        )
         restoration_fingerprint = self._restoration_fingerprint(observation)
         observation = self._capture_artifact(
             observation,
@@ -785,16 +857,23 @@ class ToolRuntime:
             key=lambda item: item[0],
         )
         mutation_id = selected.mutation_id
+        mutation_observation = observations.get(selected.mutation_observation_id)
+        rollback_observation = observations.get(selected.rollback_observation_id)
+        if mutation_observation is None or rollback_observation is None:
+            return observation
+        proof_error = self._cleanup_proof_error(
+            mutation_id=mutation_id,
+            mutation_target=selected.target,
+            mutation_observation=mutation_observation,
+            baseline=baseline,
+            rollback=rollback_observation,
+            readback=observation,
+            check_readback_order=False,
+        )
         baseline_fingerprint = self._restoration_fingerprint_from_observation(
             baseline
         )
-        readback_fingerprint = self._restoration_fingerprint_from_observation(
-            observation
-        )
-        if not self._restoration_fingerprints_match(
-            baseline_fingerprint,
-            readback_fingerprint,
-        ):
+        if proof_error is not None:
             if baseline_fingerprint is not None:
                 # A completed readback proved that the compensating action did
                 # not restore the baseline. Re-open the mutation for another
@@ -813,11 +892,7 @@ class ToolRuntime:
                         "cleanup_verified": False,
                         "cleanup_for": mutation_id,
                         "cleanup_state": "cleanup_unverified",
-                        "cleanup_reason": (
-                            "baseline observation lacks comparable restoration state"
-                            if baseline_fingerprint is None
-                            else "post-rollback readback does not match baseline state"
-                        ),
+                        "cleanup_reason": proof_error,
                         "baseline_observation_id": baseline.observation_id,
                         "previous_rollback_observation_id": (
                             selected.rollback_observation_id
@@ -928,7 +1003,13 @@ class ToolRuntime:
             payload = observation.payload
             mutation_id = str(payload.get("mutation_id") or "")
             cleanup_for = str(payload.get("cleanup_for") or "")
-            if mutation_id:
+            cleanup_certificate = bool(
+                mutation_id
+                and cleanup_for == mutation_id
+                and payload.get("cleanup_verified") is True
+                and observation.kind == "mutation_cleanup_verified"
+            )
+            if mutation_id and not cleanup_certificate:
                 state_raw = str(payload.get("mutation_state") or "cleanup_pending")
                 state = (
                     state_raw
@@ -997,6 +1078,150 @@ class ToolRuntime:
                     update={"rollback_observation_id": ""}
                 )
 
+        # A persisted cleanup flag is a claim, not proof. Revalidate every
+        # restored cleanup against the complete observation chain and downgrade
+        # anything that cannot reproduce the platform lifecycle proof.
+        for mutation_id, mutation in tuple(self._mutations.items()):
+            if mutation.state != "cleanup_verified":
+                continue
+            if self._restored_cleanup_proof_error(mutation) is None:
+                continue
+            baseline = self._observations.get(mutation.baseline_observation_id)
+            baseline_valid = self._valid_cleanup_baseline(baseline)
+            self._mutations[mutation_id] = mutation.model_copy(
+                update={
+                    "state": "cleanup_pending",
+                    "baseline_observation_id": (
+                        baseline.observation_id
+                        if baseline_valid and baseline is not None
+                        else ""
+                    ),
+                    "rollback_observation_id": "",
+                    "readback_observation_id": "",
+                }
+            )
+
+    def _restored_cleanup_proof_error(self, mutation: MutationRecord) -> str | None:
+        observations = dict(self._observations)
+        ids = (
+            mutation.baseline_observation_id,
+            mutation.mutation_observation_id,
+            mutation.rollback_observation_id,
+            mutation.readback_observation_id,
+        )
+        if any(not item for item in ids):
+            return "restored cleanup is missing a required observation"
+        if len(set(ids)) != len(ids):
+            return "restored cleanup observations must be distinct"
+        referenced = tuple(observations.get(item) for item in ids)
+        if any(item is None for item in referenced):
+            return "restored cleanup references an unavailable observation"
+        baseline, mutation_observation, rollback, readback = referenced
+        assert baseline is not None
+        assert mutation_observation is not None
+        assert rollback is not None
+        assert readback is not None
+        return self._cleanup_proof_error(
+            mutation_id=mutation.mutation_id,
+            mutation_target=mutation.target,
+            mutation_observation=mutation_observation,
+            baseline=baseline,
+            rollback=rollback,
+            readback=readback,
+        )
+
+    def _valid_cleanup_baseline(self, observation: Observation | None) -> bool:
+        return bool(
+            observation is not None
+            and observation.status == "ok"
+            and observation.error_code is None
+            and observation.trust_level == "capability"
+            and observation.target
+            and observation.source_capability not in _NON_STATE_READ_CAPABILITIES
+            and not observation.side_effect_possible
+            and not observation.cleanup_required
+            and observation.payload.get("effect_class") == EffectClass.READ_ONLY.value
+            and self._has_restoration_fingerprint(observation)
+        )
+
+    def _cleanup_proof_error(
+        self,
+        *,
+        mutation_id: str,
+        mutation_target: str,
+        mutation_observation: Observation,
+        baseline: Observation,
+        rollback: Observation,
+        readback: Observation,
+        check_readback_order: bool = True,
+    ) -> str | None:
+        ids = (
+            baseline.observation_id,
+            mutation_observation.observation_id,
+            rollback.observation_id,
+            readback.observation_id,
+        )
+        if any(not item for item in ids) or len(set(ids)) != len(ids):
+            return "cleanup proof observations must be distinct"
+        targets = {
+            baseline.target,
+            mutation_observation.target,
+            rollback.target,
+            readback.target,
+        }
+        if "" in targets or targets != {mutation_target}:
+            return "cleanup evidence targets do not match the mutation target"
+        if any(
+            item.status != "ok" or item.error_code is not None
+            for item in (baseline, rollback, readback)
+        ):
+            return "cleanup proof contains a failed baseline, rollback or readback"
+        if any(
+            item.trust_level != "capability"
+            for item in (baseline, mutation_observation, rollback, readback)
+        ):
+            return "cleanup evidence must come from capability observations"
+        if not self._valid_cleanup_baseline(baseline):
+            return "baseline observation lacks comparable restoration state"
+        if (
+            not mutation_observation.side_effect_possible
+            or not mutation_observation.cleanup_required
+            or mutation_observation.payload.get("mutation_id") != mutation_id
+            or mutation_observation.payload.get("effect_class")
+            == EffectClass.READ_ONLY.value
+        ):
+            return "mutation observation is not bound to a cleanup-required side effect"
+        if (
+            str(rollback.payload.get("cleanup_for") or "") != mutation_id
+            or not rollback.side_effect_possible
+            or rollback.cleanup_required
+            or rollback.payload.get("effect_class") == EffectClass.READ_ONLY.value
+        ):
+            return "rollback observation is not bound to this mutation"
+        if (
+            readback.side_effect_possible
+            or readback.cleanup_required
+            or readback.payload.get("effect_class") != EffectClass.READ_ONLY.value
+            or readback.source_capability in _NON_STATE_READ_CAPABILITIES
+        ):
+            return "readback observation cannot prove target restoration"
+        baseline_rank = self._observation_rank_of(baseline.observation_id)
+        mutation_rank = self._observation_rank_of(mutation_observation.observation_id)
+        rollback_rank = self._observation_rank_of(rollback.observation_id)
+        readback_rank = self._observation_rank_of(readback.observation_id)
+        if not (baseline_rank < mutation_rank < rollback_rank):
+            return "cleanup evidence is not ordered baseline -> mutation -> rollback"
+        if check_readback_order and not (rollback_rank < readback_rank):
+            return "cleanup readback is not ordered after rollback"
+        baseline_fingerprint = self._restoration_fingerprint_from_observation(baseline)
+        readback_fingerprint = self._restoration_fingerprint_from_observation(readback)
+        if not self._restoration_fingerprints_match(
+            baseline_fingerprint,
+            readback_fingerprint,
+        ):
+            return "readback observation does not establish baseline restoration state"
+        return None
+
     def execute_batch(
         self,
         *,
@@ -1025,22 +1250,6 @@ class ToolRuntime:
                 )
             observations.append(observation)
         return tuple(observations)
-
-    def complete_mutation(
-        self,
-        mutation_id: str,
-        *,
-        baseline_observation_id: str,
-        rollback_observation_id: str,
-        readback_observation_id: str,
-    ) -> MutationRecord:
-        with self._state_lock:
-            return self._complete_mutation_locked(
-                mutation_id,
-                baseline_observation_id=baseline_observation_id,
-                rollback_observation_id=rollback_observation_id,
-                readback_observation_id=readback_observation_id,
-            )
 
     def _complete_mutation_locked(
         self,
@@ -1159,96 +1368,29 @@ class ToolRuntime:
                 ActionErrorCode.INVALID_ARGUMENT,
                 "mutation observation is unavailable",
             )
-        baseline_rank = self._observation_rank_of(baseline.observation_id)
-        mutation_rank = self._observation_rank_of(mutation_observation.observation_id)
-        rollback_rank = self._observation_rank_of(rollback.observation_id)
-        readback_rank = self._observation_rank_of(readback.observation_id)
-        if not (baseline_rank < mutation_rank < rollback_rank < readback_rank):
-            return self._error(
-                run_id,
-                step,
-                "mutation.verify_cleanup",
-                ActionErrorCode.INVALID_ARGUMENT,
-                "cleanup evidence is not ordered baseline -> mutation -> rollback -> readback",
-            )
-        if str(rollback.payload.get("cleanup_for") or "") != mutation_id:
-            return self._error(
-                run_id,
-                step,
-                "mutation.verify_cleanup",
-                ActionErrorCode.INVALID_ARGUMENT,
-                "rollback observation is not bound to this mutation",
-            )
-        targets = {
-            baseline.target,
-            mutation.target,
-            rollback.target,
-            readback.target,
-        }
-        if "" in targets or len(targets) != 1:
-            return self._error(
-                run_id,
-                step,
-                "mutation.verify_cleanup",
-                ActionErrorCode.INVALID_ARGUMENT,
-                "cleanup evidence targets do not match the mutation target",
-            )
-        if any(
-            item.status != "ok"
-            for item in (baseline, mutation_observation, rollback, readback)
-        ):
-            return self._error(
-                run_id,
-                step,
-                "mutation.verify_cleanup",
-                ActionErrorCode.INVALID_ARGUMENT,
-                "cleanup evidence contains a failed observation",
-            )
-        if (
-            baseline.payload.get("effect_class") != EffectClass.READ_ONLY.value
-            or readback.payload.get("effect_class") != EffectClass.READ_ONLY.value
-        ):
-            return self._error(
-                run_id,
-                step,
-                "mutation.verify_cleanup",
-                ActionErrorCode.INVALID_ARGUMENT,
-                "baseline and readback must be read-only observations",
-            )
-        if readback.source_capability in _NON_STATE_READ_CAPABILITIES:
-            return self._error(
-                run_id,
-                step,
-                "mutation.verify_cleanup",
-                ActionErrorCode.INVALID_ARGUMENT,
-                "readback capability cannot prove target restoration",
-            )
-        baseline_fingerprint = self._restoration_fingerprint_from_observation(
-            baseline
+        proof_error = self._cleanup_proof_error(
+            mutation_id=mutation_id,
+            mutation_target=mutation.target,
+            mutation_observation=mutation_observation,
+            baseline=baseline,
+            rollback=rollback,
+            readback=readback,
         )
-        readback_fingerprint = self._restoration_fingerprint_from_observation(
-            readback
-        )
-        if not self._restoration_fingerprints_match(
-            baseline_fingerprint,
-            readback_fingerprint,
-        ):
+        if proof_error is not None:
             return self._error(
                 run_id,
                 step,
                 "mutation.verify_cleanup",
                 ActionErrorCode.INVALID_ARGUMENT,
-                (
-                    "readback observation does not establish baseline "
-                    "restoration state"
-                ),
+                proof_error,
             )
-        self.complete_mutation(
-            mutation_id,
-            baseline_observation_id=baseline.observation_id,
-            rollback_observation_id=rollback.observation_id,
-            readback_observation_id=readback.observation_id,
-        )
+        with self._state_lock:
+            self._complete_mutation_locked(
+                mutation_id,
+                baseline_observation_id=baseline.observation_id,
+                rollback_observation_id=rollback.observation_id,
+                readback_observation_id=readback.observation_id,
+            )
         return Observation(
             observation_id=f"obs-{run_id}-{step}-mutation-cleanup-verified",
             run_id=run_id,

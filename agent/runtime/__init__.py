@@ -92,7 +92,11 @@ from agent.verification.reporting import RuntimeReportBuilder
 from agent.verification.viewmodel import RuntimeV3ViewModelProjector
 from agent.kernel.termination import RuntimeTerminationEvaluator
 from agent.runtime.scope import PolicyEngine, ResourceScopeEnvelope, ScopeEnvelope
-from agent.tools.tool_runtime import ToolRuntime, ToolRuntimeAdapter
+from agent.tools.tool_runtime import (
+    TargetExecutionGate,
+    ToolRuntime,
+    ToolRuntimeAdapter,
+)
 from agent.providers.ports import (
     CheckpointPort,
     DelegationPort,
@@ -163,6 +167,7 @@ __all__ = [
     "ScopeEnvelope",
     "ResourceScopeEnvelope",
     "TerminalStateConflict",
+    "TargetExecutionGate",
     "ToolRuntime",
     "ToolRuntimeAdapter",
     "outcome_contract_for_task",

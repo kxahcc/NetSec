@@ -239,6 +239,20 @@ class LocalProcessRunner:
                 pass
 
 
+def _validate_staging_archive(archive_path: Path) -> None:
+    """Reject archive members that could escape the remote workspace boundary."""
+
+    with tarfile.open(archive_path, "r:gz") as archive:
+        for member in archive.getmembers():
+            if member.issym() or member.islnk() or not (
+                member.isfile() or member.isdir()
+            ):
+                raise ValueError(
+                    "SSH workspace staging archive may contain only regular files "
+                    "and directories"
+                )
+
+
 class SshProcessRunner:
     """Execute an argv command through strict, non-interactive SSH."""
 
@@ -345,17 +359,35 @@ class SshProcessRunner:
 
         if self.workspace is None or not self.workspace.is_dir():
             raise ValueError("SSH workspace staging requires a local workspace directory")
+        for current_root, directory_names, file_names in os.walk(
+            self.workspace,
+            followlinks=False,
+        ):
+            current = Path(current_root)
+            for name in (*directory_names, *file_names):
+                item = current / name
+                if item.is_symlink():
+                    raise ValueError(
+                        "SSH workspace staging must not contain symbolic links"
+                    )
+                if not (item.is_dir() or item.is_file()):
+                    raise ValueError(
+                        "SSH workspace staging may contain only regular files and directories"
+                    )
         digest = hashlib.sha256()
         with tempfile.TemporaryDirectory(prefix="netsec-workspace-") as temporary:
             archive_path = Path(temporary) / "workspace.tar.gz"
             with tarfile.open(archive_path, "w:gz") as archive:
                 for item in sorted(self.workspace.iterdir(), key=lambda entry: entry.name):
                     archive.add(item, arcname=item.name, recursive=True)
+            _validate_staging_archive(archive_path)
             with archive_path.open("rb") as handle:
                 for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                     digest.update(chunk)
             expected_sha = digest.hexdigest()
-            remote_archive = f"/tmp/netsec-workspace-{expected_sha[:24]}.tar.gz"
+            remote_archive = (
+                f"/tmp/netsec-workspace-{expected_sha[:24]}-{uuid.uuid4().hex[:12]}.tar.gz"
+            )
             target = f"{self.user}@{self.host}" if self.user else self.host
             scp_command = [
                 "scp",
@@ -375,16 +407,42 @@ class SshProcessRunner:
             copied = self.runner.run(scp_command)
             if int(copied.exit_code) != 0:
                 detail = str(copied.stderr or copied.stdout or "").strip()[:500]
+                cleanup_command = f"rm -f -- {shlex.quote(remote_archive)}"
+                self.runner.run(
+                    [
+                        "ssh",
+                        "-T",
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        "StrictHostKeyChecking=yes",
+                        "-o",
+                        f"UserKnownHostsFile={self.known_hosts_file}",
+                        "-p",
+                        str(self.port),
+                        *(
+                            ("-i", self.identity_file)
+                            if self.identity_file
+                            else ()
+                        ),
+                        "--",
+                        target,
+                        cleanup_command,
+                    ]
+                )
                 raise RuntimeError(f"SSH workspace upload failed: {detail or 'scp failed'}")
             quoted_remote_dir = shlex.quote(self.remote_workspace)
             quoted_archive = shlex.quote(remote_archive)
+            cleanup_command = shlex.quote(
+                f"rm -f -- {shlex.quote(remote_archive)}"
+            )
             remote_command = (
                 "set -e; "
+                f"trap {cleanup_command} EXIT; "
                 f"mkdir -p -- {quoted_remote_dir}; "
                 f"actual=$(sha256sum -- {quoted_archive} | awk '{{print $1}}'); "
                 f"test \"$actual\" = {shlex.quote(expected_sha)}; "
-                f"tar -xzf {quoted_archive} -C {quoted_remote_dir}; "
-                f"rm -f -- {quoted_archive}"
+                f"tar -xzf {quoted_archive} -C {quoted_remote_dir}"
             )
             ssh_command = [
                 "ssh",

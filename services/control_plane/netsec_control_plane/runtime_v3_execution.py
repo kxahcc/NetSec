@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
 import shutil
+import tempfile
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -31,6 +33,7 @@ from agent.runtime import (
     RuntimeV3ContextBuilder,
     RuntimeV3ViewModelProjector,
     ScopeEnvelope,
+    TargetExecutionGate,
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
@@ -372,6 +375,7 @@ class RuntimeV3RunManager:
         self._terminal_observers: list[Callable[[str], None]] = []
         self._maintenance_callbacks: list[Callable[[], None]] = []
         self._lock = threading.RLock()
+        self.target_execution_gate = TargetExecutionGate()
         self.operation_store = RuntimeV3OperationStore(self.store.path)
         self._operation_coordinator = SustainedOperationCoordinator(
             operation_store=self.operation_store,
@@ -1738,11 +1742,11 @@ class RuntimeV3RunManager:
         )
         stage_workspace = getattr(process_runner, "stage_workspace", None)
         if callable(stage_workspace):
-            marker = workspace / ".netsec" / "remote-staged"
-            if not marker.exists():
-                stage_workspace()
-                marker.parent.mkdir(parents=True, exist_ok=True)
-                marker.write_text("staged\n", encoding="utf-8")
+            self._stage_remote_workspace(
+                process_runner=process_runner,
+                workspace=workspace,
+                task=task,
+            )
         scope_targets = tuple(
             dict.fromkeys(
                 item
@@ -1808,6 +1812,7 @@ class RuntimeV3RunManager:
             policy=policy,
             artifacts=ArtifactStore(self.artifact_directory / _spec_safe(task.task_id)),
             approvals=approval_gate,
+            target_gate=self.target_execution_gate,
         )
         planner_model = ModelProviderAdapter(
             call=OpenAICompatibleModelCall(
@@ -2016,6 +2021,69 @@ class RuntimeV3RunManager:
                 shutil.copytree(item, destination, dirs_exist_ok=True)
             else:
                 shutil.copy2(item, destination)
+
+    def _stage_remote_workspace(
+        self,
+        *,
+        process_runner: Any,
+        workspace: Path,
+        task: TaskSpec,
+    ) -> None:
+        stage_workspace = getattr(process_runner, "stage_workspace", None)
+        if not callable(stage_workspace):
+            return
+        marker_directory = self.workspace_directory / ".remote-staging"
+        marker = marker_directory / f"{_spec_safe(task.task_id)}.json"
+        identity = {
+            "schema_version": "netsec.runtime_v3_remote_staging/1",
+            "task_id": task.task_id,
+            "environment_id": task.environment_id,
+            "local_workspace": str(workspace),
+            "runner": f"{type(process_runner).__module__}.{type(process_runner).__qualname__}",
+            "host": str(getattr(process_runner, "host", "") or ""),
+            "user": str(getattr(process_runner, "user", "") or ""),
+            "port": int(getattr(process_runner, "port", 0) or 0),
+            "remote_workspace": str(
+                getattr(process_runner, "remote_workspace", "") or ""
+            ),
+        }
+        if marker.is_symlink():
+            raise ValueError("remote staging marker must not be a symbolic link")
+        if marker.exists():
+            try:
+                existing = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ValueError("remote staging marker is unreadable") from exc
+            if existing != identity:
+                raise ValueError("remote staging identity mismatch")
+            return
+        stage_workspace()
+        self._write_staging_marker(marker, identity)
+
+    @staticmethod
+    def _write_staging_marker(path: Path, identity: Mapping[str, Any]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=f".{path.name}.",
+            dir=path.parent,
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(
+                    json.dumps(
+                        identity,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        indent=2,
+                    )
+                    + "\n"
+                )
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
     def _provider_from_binding(
         self,
