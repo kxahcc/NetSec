@@ -1,0 +1,57 @@
+{
+  "schema_version": "netsec.runtime_v3_g51a_golden_trace_manifest/1",
+  "mode": "offline_only",
+  "scenarios": [
+    {
+      "scenario_id": "multi_agent_web_recon_osint",
+      "domains": ["recon", "web", "osint"],
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py::test_g51a_multi_agent_web_recon_osint_trace_replays_deterministically"
+      ],
+      "fault_tests": [
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py::test_g51a_delegation_budget_fault_is_truthful"
+      ]
+    },
+    {
+      "scenario_id": "competition_crypto_reverse_web",
+      "domains": ["crypto", "reverse", "web", "competition"],
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py::test_g51a_competition_crypto_reverse_web_trace_handles_rejected_feedback"
+      ],
+      "fault_tests": [
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py::test_g51a_competition_unknown_role_fault_is_isolated"
+      ]
+    },
+    {
+      "scenario_id": "live_assessment_cleanup_readback",
+      "domains": ["web", "live", "cleanup"],
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py::test_g51a_live_assessment_trace_cleans_and_reads_back"
+      ],
+      "fault_tests": [
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py::test_g51a_live_cleanup_failure_blocks_success"
+      ]
+    },
+    {
+      "scenario_id": "sustained_cancel_recovery",
+      "domains": ["sustained", "cancel", "recovery"],
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_live_sustained_h52.py::test_live_sustained_operation_golden_approval_cleanup_and_continuation",
+        "tests/unit/test_runtime_v3_sustained_operation.py::test_reserved_run_is_reused_after_a_crash_before_start"
+      ],
+      "fault_tests": [
+        "tests/unit/test_runtime_v3_agent_concurrency.py::test_parent_cancellation_is_propagated_to_child_agent_loop",
+        "tests/unit/test_runtime_v3_fault_recovery.py::test_restart_never_replays_a_pending_mutating_tool"
+      ]
+    }
+  ],
+  "required_outcomes": [
+    "truthful_terminal",
+    "evidence_binding",
+    "steady_state_cache_floor",
+    "context_sample_coverage",
+    "cleanup_readback",
+    "no_secret_leak",
+    "no_domain_workflow_branch"
+  ]
+}
