@@ -87,10 +87,11 @@ Role，由 `vulnerability_research_analyst` 的 `supply-chain` supporting packin
   适当结构化投影；
 - 不把 stdout/stderr、源码正文、Git 输出、环境变量值或秘密值直接复制进项目读模型。
 
-G5.1B 实现前审计发现 19 个 declared output kind 仍会落入 `unclassified`：
-`process`、`process_result`、`shell_result`、`python_result`、`quickjs_result`、
-`source_file`、`workspace_file`、`workspace_patch`、6 个 `workspace.git.*` 和
-`container_dockerfile`/`container_compose`。它们以最小生产修复接入统一 normalizer：
+G5.1B 实现前审计发现 19 个 capability/output-kind 声明（覆盖 16 个唯一 output kind）
+仍会落入 `unclassified`：`process`、`process_result`、`shell_result`、`python_result`、
+`quickjs_result`、`source_file`、`workspace_file`、`workspace_patch`、6 个
+`workspace.git.*` 和 `container_dockerfile`/`container_compose`。它们以最小生产修复接入
+统一 normalizer：
 
 - process/execution 结果只投影状态、退出码、输出长度和截断信息；
 - source/workspace 结果只投影路径、digest、字节数、hunk/occurrence 与覆盖；

@@ -77,5 +77,8 @@ This directory contains maintained design documents that support the root
 - `g51a-cross-domain-golden-trace-design.md`: G5.1A offline cross-domain
   golden trace and fault-injection design for Web/Recon/OSINT, competition,
   live cleanup/readback and sustained/cancel/recovery oracle reuse.
+- `g51b-domain-holdout-and-agent-path-design.md`: G5.1B fourteen-domain
+  holdout, nineteen-Role Agent path, registry-count truth, output normalizer
+  coverage and workspace-scope boundary design.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.
