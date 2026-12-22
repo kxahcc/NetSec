@@ -41,9 +41,9 @@ G5.2B 验证的是统一平台执行边界的并发与恢复正确性，而不�
 - 在 capability result 归一化时剥离 provider 提供的平台字段与 provenance 字段；
 - 在 `ToolRuntime` 进入平台生命周期逻辑前再次净化，只保留真实目标状态和 provider 可声明的
   执行结果；合法的 browser `artifact_refs` 保留并由 `ArtifactStore` 校验内容身份；
-- provider 返回的 evidence ref 只能保留内容语义，`evidence_id`、`observation_id` 与
-  `target` 由平台重新规范化绑定；mutation、cleanup、approval、effect、live policy 和
-  restoration fingerprint 只由平台生成。
+- provider 返回的 evidence ref 可保留明确 evidence ID（缺失时由平台生成），但
+  `observation_id` 与 `target` 必须由平台重新规范化绑定，并由 EvidenceLedger 校验身份冲突；
+  mutation、cleanup、approval、effect、live policy 和 restoration fingerprint 只由平台生成。
 
 ### 2.2 恢复时信任持久化 cleanup 标志
 

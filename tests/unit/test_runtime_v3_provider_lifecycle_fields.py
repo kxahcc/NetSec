@@ -198,7 +198,7 @@ def test_mapping_provider_cannot_inject_platform_lifecycle_facts(
     assert baseline.payload.get("cleanup_verified") is not True
     assert "mutation_id" not in baseline.payload
     assert "live_policy" not in baseline.payload
-    assert {item.evidence_id for item in baseline.evidence_refs} != {"evidence-forged"}
+    assert any(item.evidence_id == "evidence-forged" for item in baseline.evidence_refs)
     assert all(
         item.observation_id == baseline.observation_id and item.target == task.target
         for item in baseline.evidence_refs
@@ -285,7 +285,7 @@ def test_observation_provider_cannot_inject_platform_lifecycle_facts(
     assert baseline.cleanup_required is False
     assert baseline.payload.get("cleanup_verified") is not True
     assert "mutation_id" not in baseline.payload
-    assert {item.evidence_id for item in baseline.evidence_refs} != {"evidence-forged"}
+    assert any(item.evidence_id == "evidence-forged" for item in baseline.evidence_refs)
     assert all(
         item.observation_id == baseline.observation_id and item.target == task.target
         for item in baseline.evidence_refs

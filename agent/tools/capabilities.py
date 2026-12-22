@@ -122,19 +122,22 @@ def bind_provider_evidence(
         )
         kind = ref.kind or observation.kind
         summary = ref.summary or observation.summary
-        canonical = "|".join(
-            (
-                observation.observation_id,
-                bound_target,
-                artifact_identity,
-                kind,
-                summary,
-                str(ordinal),
+        evidence_id = ref.evidence_id
+        if not evidence_id:
+            canonical = "|".join(
+                (
+                    observation.observation_id,
+                    bound_target,
+                    artifact_identity,
+                    kind,
+                    summary,
+                    str(ordinal),
+                )
             )
-        )
-        evidence_id = (
-            "evidence-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
-        )
+            evidence_id = (
+                "evidence-"
+                + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+            )
         refs.append(
             ref.model_copy(
                 update={
@@ -902,6 +905,7 @@ class CapabilityRegistry:
                     summary=str(result.get("summary") or "")[:4000],
                     target=str(result.get("target") or ""),
                     artifact_refs=tuple(result.get("artifact_refs") or ()),
+                    evidence_refs=tuple(result.get("evidence_refs") or ()),
                     payload=payload,
                 )
             )
