@@ -144,10 +144,13 @@ Kali `/home/kali/netsec` 已同步到 `c660a003f`，worktree clean；使用项�
 
 ### 4.4 临时产物清理
 
-- 本机阶段清理释放 `26,414,427` bytes（约 25.2 MiB），`errors=[]`；13 个既有
-  `.tmp/pytest-*` 0-byte ACL 锁定空目录按策略保留登记，无有效占用。
-- Kali 阶段清理释放 `78,536,223` bytes（约 74.9 MiB，包含 `/tmp/netsec-sync.git` 与
-  `.pytest-tmp`），`errors=[]`；清理后根盘约 29.1 GB 可用。
+- 首次阶段清理：本机释放 `26,414,427` bytes（约 25.2 MiB）；Kali 释放
+  `78,536,223` bytes（约 74.9 MiB）。
+- 最终 clean gate、文档提交与远端同步后的复核清理：本机再次释放 `5,310,287` bytes，
+  Kali 再次释放 `78,543,094` bytes（其中 `/tmp/netsec-sync.git` 73,232,934 bytes、
+  `.pytest-tmp` 5,310,160 bytes）；本机与 Kali 均 `errors=[]`，清理后 Kali 根盘约
+  29.06 GB 可用。
+- 本机 13 个既有 `.tmp/pytest-*` 0-byte ACL 锁定空目录按策略保留登记，无有效占用。
 - 不设置定时清理任务或 daemon；未删除 runtime、`output/`、`skills/`、`knowledge/` 或未知文件。
 
 ## 5. 架构与诚实边界
