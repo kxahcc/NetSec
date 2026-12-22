@@ -90,5 +90,8 @@ This directory contains maintained design documents that support the root
 - `g53a-performance-cache-context-cost-baseline-design.md`: G5.3A canonical
   performance/cache/context-watermark/compaction-target/tool-latency/cost
   measurement baseline, missing-telemetry semantics and regression gate.
+- `g53b-sustained-pressure-and-slo-ratchet-design.md`: G5.3B sustained background
+  continuation admission, multi-project/multi-session pressure, restart
+  takeover, long-history recovery/retention and SLO ratchet design.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.

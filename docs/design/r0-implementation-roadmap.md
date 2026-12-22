@@ -19,8 +19,8 @@ R4 页面接入已由 `ea7cd8ef4` 回退。R4 主体任务仍保留原编号 V4.
 `docs/audit/v4.5-implementation-audit-2026-12-21.md`、V4.6 已按
 `docs/audit/v4.6-implementation-audit-2026-12-21.md` 收口 `VERIFIED`，V4.7 已按
 `docs/audit/v4.7-implementation-audit-2026-12-22.md` 收口 `VERIFIED`；R4 主体任务
-V4.1–V4.7 已全部完成。当前已进入 R5：G5.1A/G5.1B/G5.2A/G5.2B/G5.3A 已 `VERIFIED`，
-继续推进 G5.3B–G5.5B。2026-12-21 的
+V4.1–V4.7 已全部完成。当前已进入 R5：G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B 已
+`VERIFIED`，继续推进 G5.4A–G5.5B。2026-12-21 的
 [`V4.1–V4.4 收口交叉复核`](../audit/v4.1-v4.4-closure-recheck-2026-12-21.md) 已确认四个
 阶段无未闭合功能/证据链缺口，复核补口 clean gate 为 `11c083df9`。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
@@ -435,8 +435,8 @@ R4 退出条件：每个页面元素都能映射到 producer/read model/API/test
   `/tool-inventory` 为 `117/117`，`/app/` HTTP 200，设置页与报告页真实浏览器烟测通过。
 - R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1–V4.7 均已完成并有 clean gate、
   Kali API 回读和真实浏览器证据，R4 主体任务已全部收口；R5.0 设计门与 G5.1A
-  / G5.1B / G5.2A / G5.2B / G5.3A 已 VERIFIED，并已完成进入 G5.3 前的 G5.1–G5.2
-  独立复核（`cd62cba96`）；G5.3B–G5.5B 仍为 TODO。
+  / G5.1B / G5.2A / G5.2B / G5.3A / G5.3B 已 VERIFIED，并已完成进入 G5.3 前的
+  G5.1–G5.2 独立复核（`cd62cba96`）；G5.4A–G5.5B 仍为 TODO。
 
 ### R5 — 跨领域成熟与发布基线
 
@@ -465,7 +465,7 @@ Definition of Done 提交测试、Kali 回读、真实浏览器（如涉及 UI�
 | G5.2A | G5.2 | 安全/隔离/记忆/秘密/资源边界审计与负例 | R5.0/R1–R4 | 六组边界矩阵、74 节点 / pytest 77/77；scope 跨 IP 版本与 scope-hash、SecretStore rapid-rotation 根因修复；`runtime_v3_g52a_gate` 77/77；clean commit `c660a003f`，复核 `cd62cba96` | VERIFIED |
 | G5.2B | G5.2 | 并发/写锁/lease/幂等/cleanup/readback 负例与跨 VM staging 审计 | G5.2A | 五组边界矩阵、56 节点 / 56/56；per-target 读写门、恢复 cleanup 证明重验、provider 生命周期净化、材料 seed 中断续跑、marker/SSH archive 边界；clean commit `9b55090c1`，复核 `cd62cba96` | VERIFIED |
 | G5.3A | G5.3 | 性能、缓存、上下文水位、工具延迟、成本测量基线与回归对比 | G5.1A/R1/R4 | 真实 Kernel/ToolRuntime/compaction/event workload；context watermark、0.25 retained target、tool latency、缺测语义与 measured baseline；`runtime_v3_g53a_gate` 19/19；clean commit `6e35493a6`，本机/Kali 同提交通过 | VERIFIED |
-| G5.3B | G5.3 | 持续作业、多项目/多会话压力、重启接管与 SLO ratchet | G5.3A | steady-state cache≥90%、上下文水位、并发/延迟/成本/retention 对比 | TODO |
+| G5.3B | G5.3 | 持续作业、多项目/多会话压力、重启接管与 SLO ratchet | G5.3A | 真实 RunManager/coordinator/admission/SQLite 压力 suite；PLANNED admission、后台续跑、取消隔离、501/505 长历史恢复与 retention、WAL 争用修复；`runtime_v3_g53b_gate` 33/33、G5.3A ratchet 只紧不松；clean commit `2a66c8f9c`，本机/Kali 同提交通过 | VERIFIED |
 | G5.4A | G5.4 | 本地授权 lab 真实模型 live acceptance（DeepSeek Flash） | G5.1–G5.3 | 真实模型完整终态、证据/报告、预算/cache/恢复、cleanup/readback | TODO |
 | G5.4B | G5.4 | 官方平台/云/OSINT 外部 live acceptance 与 Adapter 就绪 | G5.4A | 操作员授权、真实凭据脱敏、官方 Evaluator/平台反馈与 truthful terminal | TODO |
 | G5.4C | G5.4 | 领域深度与最终展示面收口：专业 result/inspector/view、双语/窄屏/空错状态 | G5.4A/G5.1B | 14 域 Capability Ready + Presentation Ready 浏览器矩阵 | TODO |

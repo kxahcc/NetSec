@@ -16,6 +16,9 @@ This directory contains the maintained Runtime V3 audit trail:
 - `g53a-performance-cache-context-cost-audit.md`: R5 G5.3A measured offline
   performance, cache, context watermark/compaction target, tool latency and
   cost baseline, missing-telemetry semantics and regression-gate evidence;
+- `g53b-sustained-pressure-slo-ratchet-audit.md`: R5 G5.3B sustained-operation,
+  multi-project/multi-session admission pressure, cancellation isolation,
+  restart takeover, long-history recovery and retention SLO-ratchet evidence;
 - `r5-g51-g52-recheck-2026-12-22.md`: independent pre-G5.3 re-audit of
   G5.1A/G5.1B/G5.2A/G5.2B, including ToolRuntime path, manifest enforcement,
   cross-IP-version scope, secret rotation and material-seed resume fixes;

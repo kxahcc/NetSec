@@ -78,8 +78,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
-G5.3B–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
+状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
+G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -99,8 +99,8 @@ G5.3B–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
   `unavailable`；使用独立 venv/容器/快照并记录卸载与回滚；运行中不安装包。
 - 当前能力基线：47 packs / 110 pack-declared / 114 个已注册唯一能力 ID；17 个内置能力、
   97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
-- 后续门：继续按 R5.0 完成 G5.3B 持续作业/多会话压力与 SLO ratchet，再允许
-  G5.4A 真实模型 live；最后完成 G5.4C 领域/展示收口与 G5.5A/B 无遗留审计和发布冻结。
+- 后续门：G5.3 已全部收口；现在进入 G5.4A 真实 DeepSeek Flash live acceptance，随后完成
+  G5.4B/C 与 G5.5A/B 的发布冻结。
 
 ### G5.1A 跨领域 Golden Trace 与故障注入收口（2026-12-22）
 
@@ -264,6 +264,37 @@ G5.3B–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
 - 控制面重启后 `/health` 回读 `status=ok`、`build_revision=6e35493a6`；阶段清理本机释放
   `14,689,319` bytes、Kali 释放 `516,764` bytes，`errors=[]`（本机 13 个既有 0-byte ACL
   目录按策略保留）。本阶段是 offline 测量基线，不冒充 G5.4A/B 真实模型或官方平台 live。
+
+### G5.3B 持续作业、多项目/多会话压力与 SLO Ratchet 收口（2026-12-22）
+
+状态：**VERIFIED**。设计卡与审计见
+`docs/design/g53b-sustained-pressure-and-slo-ratchet-design.md`、
+`docs/audit/g53b-sustained-pressure-slo-ratchet-audit.md`；实现/测试 clean commit 为
+`2a66c8f9cb23fa3e1b78118de47bcff6fc352d9a`。
+
+- Sustained 后台续跑现在共用 ProductService 的同一个 `RuntimeV3AdmissionService`，每次启动
+  reserved Run 都重新读取 live global/project/session/resource 容量；`planned/running/paused`
+  都计入占用，恢复同一 Run 使用 `exclude_run_id` 防止自锁。容量阻塞保留原 `run_id` 并等待
+  后续重试，不复制 Run 或伪造终态。
+- `runtime_v3_operations` 新增持久 `status` 列与索引，旧库事务回填；非终态查询在 SQL 先过滤，
+  coordinator tick 不再被终态历史饿死且不再固定截断 2000 条。
+- Runtime store 新增 `(status, updated_at)` 索引与无 500 条窗口的 `runs_by_statuses`；admission
+  只查 active 状态，`recover_running` 可接管 505 条终态历史后的旧 orphan，retention 可清理
+  501/505 条历史之外的所有旧终态文件，同时保留 event/checkpoint 真值与 active/cutoff 内文件。
+- 修复取消尚未创建 runtime row 的 reserved Run 时 operation 卡在 waiting/cancel_requested 的
+  根因；现在未创建 link 诚实标记 cancelled，后续 tick 永不重启。SQLite WAL 只在初始化时设置，
+  避免并发连接重复切换 WAL 的写锁争用。
+- 压力 suite 以真实 RunManager/coordinator/admission/SQLite 覆盖 3 项目 × 2 会话 × 2 有界
+  Run：12/12 唯一 Run 完成、peak active=3、active/project/session overcommit 全 0、capacity
+  block 真实发生、跨项目/会话与前驱串链全 0；另覆盖取消隔离、501/505 长历史重启接管与
+  retention。G5.3B baseline 绑定 G5.3A cache/context/latency ratchet，只允许收紧。
+- clean commit 本机与 Kali G5.3B 门均为 `33 passed, 0 failed, 0 skipped`、`dirty=false`、
+  `failures=[]`；本机完整 release gate：unit `1372 passed, 2 skipped`、guard `42`、R1
+  `322`、前端全通过。Kali 报告回读为 `output/audit-g53b-kali-gate.json`；控制面重启后
+  `/health` 为 `status=ok`、`build_revision=2a66c8f9c`。
+- 阶段清理本机释放 `52,169,640` bytes（另清理 10 个已知 g53b 临时目录 `24,099,622` bytes），
+  Kali 释放 `6,879,201` bytes，`errors=[]`；本机 13 个既有 0-byte ACL 目录按策略保留。
+  本阶段仍为 offline 真实组件压力验收，不冒充 G5.4A/B 外部模型或平台 live。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到
