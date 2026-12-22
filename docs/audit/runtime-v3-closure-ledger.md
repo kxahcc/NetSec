@@ -88,6 +88,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
   `tests/unit/test_cleanup_dev_tmp.py`。默认 dry-run，只有 `--apply` 才删除；只匹配仓库
   `.pytest-tmp` / `.pytest-tmp-*`、`.tmp/*` 与系统临时目录中 NETSec 已知 bundle/patch/fixture 模式，
   永不匹配 `netsec-control.log`/pid、runtime 状态、`output/` 审计证据、`skills/`、`knowledge/`。
+- 清理节奏：不设常驻定时任务；每个较大阶段（G5.x）收口时、以及大批量测试/live/打包/同步后，
+  由阶段收口者在本机与 Kali 执行清理巡检并记录结果。
 - 本轮实清理：本机释放约 `1.87 GB`（C 盘可用约 `71.7 GB`）；Kali `/tmp` 释放约
   `1.39 GB`，tmpfs 占用降至约 `78 MB`、错误为 0。本机仍有 13 个旧 ACL 锁定空目录与一个
   `netsec-v3-git-*` 约 13 MB 的旧 V2 临时缓存无法在当前用户 ACL 下删除，已如实登记为

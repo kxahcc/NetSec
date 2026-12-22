@@ -165,7 +165,7 @@ python tests/gates/release_regression_gate.py --output artifacts/release-regress
 
 ## 9. 临时产物清理与磁盘巡检
 
-大批量测试、同步、live acceptance、打包后，以及日常运行巡检时，执行安全清理脚本：
+每个较大阶段完成后，以及大批量测试、同步、live acceptance、打包后，执行安全清理脚本：
 
 ```bash
 # 默认 dry-run，先看会清理哪些内容
@@ -182,6 +182,7 @@ python3 scripts/cleanup_dev_tmp.py --apply --older-than-hours 24
 
 - 预警线：本机 C 盘 < 20 GB、Kali `/` < 10 GB、Kali `/tmp` < 1 GB 时，暂停大型测试/安装，
   先清理并检查磁盘。
+- 不设置常驻定时任务；由阶段收口者在本机与 Kali 各执行一次清理巡检并记录空间状态。
 - 重型工具安装前确认目标根盘 ≥ 15 GB 且临时目录 ≥ 3 GB；无候选包的工具保持
   `unavailable`（如当前 Kali 的 SageMath）。
 - 终态 Run 的旧 workspace/artifacts 仍由 `scripts/runtime_v3_retention.py` 显式 dry-run/

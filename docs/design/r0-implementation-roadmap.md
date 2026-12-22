@@ -443,23 +443,31 @@ R5 是最后一个大阶段，必须先通过 **R5.0 最终成熟化、专业展
 展示面、T5 live 策略、重型工具与 VM 空间策略以及本机/Kali 临时产物清理制度。
 没有 R5.0 的 DoR 与最终无遗留标准，不允许直接开始 live 或发布冻结。
 
+#### R5.0 前置设计门
+
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
 | R5.0 | 最终 DoD、G5 子阶段拆分、领域/前端最终展示蓝图、T5 live 策略、VM 资源与临时产物清理基线 | R1–R4 | `r5.0-final-maturation-and-release-design.md`、cleanup 脚本/测试、资源基线、路线与台账更新 | VERIFIED（设计门） |
 
-| Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
-| --- | --- | --- | --- | --- |
-| G5.1A | 跨领域 offline golden traces 与故障注入：多 Agent Web/Recon/OSINT、Crypto/RE/Web 竞赛、live assessment、持续作业 | R5.0/R1–R4 | 可 replay trace、预算/取消/恢复/清理/终态结果、失败注入 | TODO |
-| G5.1B | 领域 holdout 与 Agent path 回归：真实 handler/provider、normalizer、Role/Skill、fixture/holdout | G5.1A | capability depth matrix、holdout 结果、无解析器/workflow 偏差 | TODO |
-| G5.2A | 安全/隔离/记忆/秘密/资源边界审计与负例 | R5.0/R1–R4 | scope/RoE/审批/跨项目 memory/secret/资源越权 fail-closed 测试 | TODO |
-| G5.2B | 并发/写锁/lease/幂等/cleanup/readback 负例与跨 VM staging 审计 | G5.2A | 多 Agent 并发、取消传播、未验证清理、baseline/readback 测试 | TODO |
-| G5.3A | 性能、缓存、上下文水位、工具延迟、成本测量基线与回归对比 | G5.1A/R1/R4 | 真实 metrics/event/plan 样本、缺测语义、失败阈值 | TODO |
-| G5.3B | 持续作业、多项目/多会话压力、重启接管与 SLO ratchet | G5.3A | steady-state cache≥90%、上下文水位、并发/延迟/成本/retention 对比 | TODO |
-| G5.4A | 本地授权 lab 真实模型 live acceptance（DeepSeek Flash） | G5.1–G5.3 | 真实模型完整终态、证据/报告、预算/cache/恢复、cleanup/readback | TODO |
-| G5.4B | 官方平台/云/OSINT 外部 live acceptance 与 Adapter 就绪 | G5.4A | 操作员授权、真实凭据脱敏、官方 Evaluator/平台反馈与 truthful terminal | TODO |
-| G5.4C | 领域深度与最终展示面收口：专业 result/inspector/view、双语/窄屏/空错状态 | G5.4A/G5.1B | 14 域 Capability Ready + Presentation Ready 浏览器矩阵 | TODO |
-| G5.5A | 能力矩阵、架构边界、扩展规范与无遗留审计 | G5.4C/G5.2B/G5.3B | 14 域矩阵、禁止 Kernel/UI 业务分支审计、扩展演练、无未归属 TODO/PARTIAL | TODO |
-| G5.5B | 发布冻结、打包、升级/回滚、SBOM、运维与清理交付 | G5.4B/G5.5A | clean gate、manifest/SBOM、Kali 回读、部署/回滚文档、最终干净提交 | TODO |
+#### R5 执行子阶段与验收门
+
+原任务映射：G5.1→G5.1A/B；G5.2→G5.2A/B；G5.3→G5.3A/B；G5.4→G5.4A/B/C；
+G5.5→G5.5A/B。每个子阶段进入实现前仍须先完成对应模块级小设计卡，完成后按 R5.0
+Definition of Done 提交测试、Kali 回读、真实浏览器（如涉及 UI）与阶段审计。
+
+| Task ID | 上游任务 | 任务 | 依赖 | 必须提交的证据 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| G5.1A | G5.1 | 跨领域 offline golden traces 与故障注入：多 Agent Web/Recon/OSINT、Crypto/RE/Web 竞赛、live assessment、持续作业 | R5.0/R1–R4 | 可 replay trace、预算/取消/恢复/清理/终态结果、失败注入 | TODO |
+| G5.1B | G5.1 | 领域 holdout 与 Agent path 回归：真实 handler/provider、normalizer、Role/Skill、fixture/holdout | G5.1A | capability depth matrix、holdout 结果、无解析器/workflow 偏差 | TODO |
+| G5.2A | G5.2 | 安全/隔离/记忆/秘密/资源边界审计与负例 | R5.0/R1–R4 | scope/RoE/审批/跨项目 memory/secret/资源越权 fail-closed 测试 | TODO |
+| G5.2B | G5.2 | 并发/写锁/lease/幂等/cleanup/readback 负例与跨 VM staging 审计 | G5.2A | 多 Agent 并发、取消传播、未验证清理、baseline/readback 测试 | TODO |
+| G5.3A | G5.3 | 性能、缓存、上下文水位、工具延迟、成本测量基线与回归对比 | G5.1A/R1/R4 | 真实 metrics/event/plan 样本、缺测语义、失败阈值 | TODO |
+| G5.3B | G5.3 | 持续作业、多项目/多会话压力、重启接管与 SLO ratchet | G5.3A | steady-state cache≥90%、上下文水位、并发/延迟/成本/retention 对比 | TODO |
+| G5.4A | G5.4 | 本地授权 lab 真实模型 live acceptance（DeepSeek Flash） | G5.1–G5.3 | 真实模型完整终态、证据/报告、预算/cache/恢复、cleanup/readback | TODO |
+| G5.4B | G5.4 | 官方平台/云/OSINT 外部 live acceptance 与 Adapter 就绪 | G5.4A | 操作员授权、真实凭据脱敏、官方 Evaluator/平台反馈与 truthful terminal | TODO |
+| G5.4C | G5.4 | 领域深度与最终展示面收口：专业 result/inspector/view、双语/窄屏/空错状态 | G5.4A/G5.1B | 14 域 Capability Ready + Presentation Ready 浏览器矩阵 | TODO |
+| G5.5A | G5.5 | 能力矩阵、架构边界、扩展规范与无遗留审计 | G5.4C/G5.2B/G5.3B | 14 域矩阵、禁止 Kernel/UI 业务分支审计、扩展演练、无未归属 TODO/PARTIAL | TODO |
+| G5.5B | G5.5 | 发布冻结、打包、升级/回滚、SBOM、运维与清理交付 | G5.4B/G5.5A | clean gate、manifest/SBOM、Kali 回读、部署/回滚文档、最终干净提交 | TODO |
 
 R5 退出条件：G5.1A–G5.5B 全部通过并满足 R5.0 §3.8 的“无遗留”关闭条件；离线门禁全部通过后
 才允许 live acceptance；capability floor/recall 不退化；所有结果和页面可从同一 Runtime V3
