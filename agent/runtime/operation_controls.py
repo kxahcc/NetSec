@@ -14,7 +14,7 @@ from agent.runtime.operation_contracts import (
     OperationWaitKind,
     SustainedOperationSnapshot,
 )
-from agent.runtime.operation_run_view import apply_run_view, read_run
+from agent.runtime.operation_run_view import RunView, apply_run_view, read_run
 from agent.runtime.operation_store import RuntimeV3OperationStore
 
 
@@ -250,6 +250,16 @@ class OperationControlPlane:
         if run is None:
             return self._terminalize(snapshot, lease, reason, now)
         data = read_run(self.run_store, run.run_id)
+        if data is None:
+            cancelled = RunView(
+                status=RunStatus.CANCELLED,
+                reason=reason,
+                cursor=run.event_cursor,
+                step_count=run.step_count,
+                events=(),
+            )
+            snapshot = apply_run_view(snapshot, run, cancelled, now)
+            return self._terminalize(snapshot, lease, reason, now)
         if data is not None and data.status in {
             RunStatus.SUCCEEDED,
             RunStatus.PARTIAL,

@@ -129,3 +129,19 @@ def test_fast_gate_uses_an_isolated_existing_basetemp(tmp_path: Path) -> None:
     )
     assert command[-1] == f"--basetemp={tmp_path}"
     assert tmp_path.is_dir()
+
+
+def test_g53b_pressure_assets_select_g53b_pressure_and_gate_tests() -> None:
+    tests = set(
+        _module().select_tests(
+            [
+                "tests/unit/g53b_pressure_support.py",
+                "tests/fixtures/runtime-v3/g53b-pressure-baseline.json",
+            ]
+        )
+    )
+    assert {
+        "tests/unit/test_runtime_v3_g53b_sustained_pressure.py",
+        "tests/unit/test_runtime_v3_g53b_pressure.py",
+        "tests/unit/test_runtime_v3_g53b_gate.py",
+    }.issubset(tests)

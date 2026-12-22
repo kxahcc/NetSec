@@ -21,12 +21,12 @@ from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
 from netsec_runtime_v3_contracts import RunStatus  # noqa: E402
 
 
-TERMINAL = {
-    RunStatus.SUCCEEDED.value,
-    RunStatus.PARTIAL.value,
-    RunStatus.FAILED.value,
-    RunStatus.CANCELLED.value,
-}
+TERMINAL = (
+    RunStatus.SUCCEEDED,
+    RunStatus.PARTIAL,
+    RunStatus.FAILED,
+    RunStatus.CANCELLED,
+)
 
 
 def _safe_task_name(task_id: str) -> str:
@@ -60,12 +60,7 @@ def prune_terminal_runtime_files(
     artifact_base = Path(artifact_root).resolve()
     workspace_base = Path(workspace_root).resolve()
     rows: list[dict[str, Any]] = []
-    for row in store.list_runs(limit=500):
-        if str(row.get("status") or "") not in TERMINAL:
-            continue
-        updated = datetime.fromisoformat(str(row["updated_at"]))
-        if updated >= cutoff:
-            continue
+    for row in store.runs_by_statuses(TERMINAL, updated_before=cutoff):
         run_id = str(row["run_id"])
         task = store.task(run_id)
         name = _safe_task_name(task.task_id)

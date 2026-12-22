@@ -734,16 +734,33 @@ class RuntimeV3RunManager:
         run: OperationRunRecord,
     ) -> None:
         request = self._request_from_operation(operation, run)
-        self.start(
-            request,
-            run_id=run.run_id,
-            on_finished=self._operation_finished_callbacks.get(
+        start_kwargs = {
+            "run_id": run.run_id,
+            "on_finished": self._operation_finished_callbacks.get(
                 operation.spec.operation_id
             ),
-            bundle_factory=self._operation_bundle_factories.get(
+            "bundle_factory": self._operation_bundle_factories.get(
                 operation.spec.operation_id
             ),
-        )
+        }
+        admission = getattr(self, "_admission_service", None)
+        if admission is None:
+            self.start(request, **start_kwargs)
+            return
+        with admission.hold_start():
+            admission.ensure_can_start(
+                project_id=request.project_id
+                or str(request.metadata.get("project_id") or ""),
+                work_session_id=str(
+                    request.metadata.get("work_session_id") or ""
+                ),
+                environment_profile=request.environment_profile,
+                exclude_run_id=run.run_id,
+            )
+            self.start(request, **start_kwargs)
+
+    def attach_admission_service(self, admission_service: Any) -> None:
+        self._admission_service = admission_service
 
     def resume_sustained_run(
         self,
@@ -1095,7 +1112,9 @@ class RuntimeV3RunManager:
     def recover_running(self) -> tuple[str, ...]:
         recovered: list[str] = []
         projector = RuntimeV3ViewModelProjector()
-        for row in self.store.list_runs(limit=500):
+        for row in self.store.runs_by_statuses(
+            (RunStatus.PLANNED, RunStatus.RUNNING)
+        ):
             run_id = str(row["run_id"])
             try:
                 status = projector.project(run_id, self.store).summary.status

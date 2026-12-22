@@ -510,6 +510,7 @@ def install_runtime_v3_product_surface(
         workspace_directory=active_settings.runtime_v3_workspace_directory,
     )
     service_holder["service"] = product_service
+    manager.attach_admission_service(product_service.admission_service)
     product_service.attach_start_run(start_runtime_v3_run)
     assessment_service = RuntimeV3AssessmentService(
         product_service=product_service,

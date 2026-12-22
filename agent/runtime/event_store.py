@@ -137,7 +137,6 @@ class RuntimeV3SQLiteStore:
             isolation_level=None,
         )
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
 
@@ -151,6 +150,7 @@ class RuntimeV3SQLiteStore:
 
     def _initialize(self) -> None:
         with self._lock, self._connection() as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS runtime_v3_runs (
@@ -198,6 +198,8 @@ class RuntimeV3SQLiteStore:
                     expires_at TEXT NOT NULL,
                     FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
                 );
+                CREATE INDEX IF NOT EXISTS ix_runtime_v3_runs_status_updated
+                ON runtime_v3_runs(status, updated_at);
                 """
             )
             columns = {
@@ -927,6 +929,45 @@ class RuntimeV3SQLiteStore:
                 LIMIT ?
                 """,
                 (max(1, min(int(limit), 500)),),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def runs_by_statuses(
+        self,
+        statuses: Sequence[RunStatus | str],
+        *,
+        updated_before: datetime | None = None,
+    ) -> tuple[dict[str, object], ...]:
+        """Return every matching Run without a silent recency-window truncation."""
+
+        values = tuple(
+            dict.fromkeys(
+                str(getattr(item, "value", item) or "").strip()
+                for item in statuses
+                if str(getattr(item, "value", item) or "").strip()
+            )
+        )
+        if not values:
+            return ()
+        placeholders = ",".join("?" for _ in values)
+        clause = f"status IN ({placeholders})"
+        parameters: list[object] = list(values)
+        if updated_before is not None:
+            cutoff = (
+                updated_before
+                if updated_before.tzinfo is not None
+                else updated_before.replace(tzinfo=timezone.utc)
+            ).astimezone(timezone.utc)
+            clause += " AND updated_at < ?"
+            parameters.append(cutoff.isoformat())
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT * FROM runtime_v3_runs
+                WHERE {clause}
+                ORDER BY updated_at, run_id
+                """,
+                parameters,
             ).fetchall()
         return tuple(dict(row) for row in rows)
 

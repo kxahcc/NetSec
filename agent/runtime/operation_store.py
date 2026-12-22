@@ -39,12 +39,14 @@ class RuntimeV3OperationStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         with self._connection() as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS runtime_v3_operations (
                     operation_id TEXT PRIMARY KEY,
                     spec_json TEXT NOT NULL,
                     state_json TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active',
                     version INTEGER NOT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -59,11 +61,35 @@ class RuntimeV3OperationStore:
                 );
                 """
             )
+            columns = {
+                str(row["name"])
+                for row in connection.execute(
+                    "PRAGMA table_info(runtime_v3_operations)"
+                ).fetchall()
+            }
+            if "status" not in columns:
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    connection.execute(
+                        "ALTER TABLE runtime_v3_operations "
+                        "ADD COLUMN status TEXT NOT NULL DEFAULT 'active'"
+                    )
+                    connection.execute(
+                        "UPDATE runtime_v3_operations SET status = "
+                        "COALESCE(json_extract(state_json, '$.status'), 'active')"
+                    )
+                    connection.commit()
+                except Exception:
+                    connection.rollback()
+                    raise
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS ix_runtime_v3_operations_status_updated "
+                "ON runtime_v3_operations(status, updated_at)"
+            )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
 
@@ -104,11 +130,18 @@ class RuntimeV3OperationStore:
                 connection.execute(
                     """
                     INSERT INTO runtime_v3_operations
-                        (operation_id, spec_json, state_json, version,
+                        (operation_id, spec_json, state_json, status, version,
                          created_at, updated_at)
-                    VALUES (?, ?, ?, 1, ?, ?)
+                    VALUES (?, ?, ?, ?, 1, ?, ?)
                     """,
-                    (spec.operation_id, spec_json, state_json, now, now),
+                    (
+                        spec.operation_id,
+                        spec_json,
+                        state_json,
+                        "active",
+                        now,
+                        now,
+                    ),
                 )
                 row = connection.execute(
                     "SELECT * FROM runtime_v3_operations WHERE operation_id = ?",
@@ -134,27 +167,32 @@ class RuntimeV3OperationStore:
         self,
         *,
         include_terminal: bool = False,
-        limit: int = 500,
+        limit: int | None = 500,
     ) -> tuple[SustainedOperationSnapshot, ...]:
+        clauses: list[str] = []
+        parameters: list[object] = []
+        if not include_terminal:
+            terminal = tuple(
+                sorted(str(status.value) for status in TERMINAL_OPERATION_STATUSES)
+            )
+            clauses.append(f"status NOT IN ({','.join('?' for _ in terminal)})")
+            parameters.extend(terminal)
+        query = "SELECT * FROM runtime_v3_operations"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY updated_at DESC, operation_id"
+        if limit is not None:
+            query += " LIMIT ?"
+            parameters.append(max(1, min(int(limit), 2000)))
         with self._connection() as connection:
-            rows = connection.execute(
-                "SELECT * FROM runtime_v3_operations ORDER BY updated_at DESC LIMIT ?",
-                (max(1, min(limit, 2000)),),
-            ).fetchall()
-        snapshots = (self._snapshot(row) for row in rows)
-        if include_terminal:
-            return tuple(snapshots)
-        return tuple(
-            item
-            for item in snapshots
-            if item.state.status not in TERMINAL_OPERATION_STATUSES
-        )
+            rows = connection.execute(query, parameters).fetchall()
+        return tuple(self._snapshot(row) for row in rows)
 
     def find_operation_for_run(
         self,
         run_id: str,
     ) -> SustainedOperationSnapshot | None:
-        for snapshot in self.list_operations(limit=2000):
+        for snapshot in self.list_operations(limit=None):
             if snapshot.state.find_run(run_id) is not None:
                 return snapshot
         return None
@@ -286,13 +324,14 @@ class RuntimeV3OperationStore:
                 connection.execute(
                     """
                     UPDATE runtime_v3_operations
-                    SET spec_json = ?, state_json = ?, version = version + 1,
-                        updated_at = ?
+                    SET spec_json = ?, state_json = ?, status = ?,
+                        version = version + 1, updated_at = ?
                     WHERE operation_id = ?
                     """,
                     (
                         spec_json,
                         _json(state.model_dump(mode="json")),
+                        state.status.value,
                         current_time.isoformat(),
                         operation_id,
                     ),

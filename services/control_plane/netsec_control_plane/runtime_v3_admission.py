@@ -56,7 +56,11 @@ class RuntimeV3AdmissionService:
     """
 
     _ACTIVE_STATUSES = frozenset(
-        {RunStatus.RUNNING.value, RunStatus.PAUSED.value}
+        {
+            RunStatus.PLANNED.value,
+            RunStatus.RUNNING.value,
+            RunStatus.PAUSED.value,
+        }
     )
 
     def __init__(
@@ -145,13 +149,17 @@ class RuntimeV3AdmissionService:
             str(metadata.get("environment_profile") or "")
         )
 
-    def active_runs(self) -> tuple[dict[str, Any], ...]:
+    def active_runs(self, *, exclude_run_id: str = "") -> tuple[dict[str, Any], ...]:
         active: list[dict[str, Any]] = []
-        for row in self.runtime_store.scan_runs():
+        for row in self.runtime_store.runs_by_statuses(
+            tuple(sorted(self._ACTIVE_STATUSES))
+        ):
             status = str(row.get("status") or "")
             if status not in self._ACTIVE_STATUSES:
                 continue
             run_id = str(row.get("run_id") or "")
+            if exclude_run_id and run_id == exclude_run_id:
+                continue
             try:
                 task = self.runtime_store.task(run_id)
             except Exception:  # noqa: BLE001 - corrupt/incomplete rows stay excluded
@@ -194,8 +202,9 @@ class RuntimeV3AdmissionService:
         project_id: str = "",
         work_session_id: str = "",
         environment_profile: str = "",
+        exclude_run_id: str = "",
     ) -> dict[str, Any]:
-        active = self.active_runs()
+        active = self.active_runs(exclude_run_id=exclude_run_id)
         active_project = sum(
             1
             for item in active
@@ -327,11 +336,13 @@ class RuntimeV3AdmissionService:
         project_id: str,
         work_session_id: str = "",
         environment_profile: str = "",
+        exclude_run_id: str = "",
     ) -> dict[str, Any]:
         snapshot = self.snapshot(
             project_id=project_id,
             work_session_id=work_session_id,
             environment_profile=environment_profile,
+            exclude_run_id=exclude_run_id,
         )
         blocked_scope = str(snapshot.get("blocked_scope") or "")
         if blocked_scope:

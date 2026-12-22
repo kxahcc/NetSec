@@ -111,7 +111,7 @@ class SustainedOperationCoordinator:
     ) -> tuple[SustainedOperationSnapshot, ...]:
         current = self._now(now)
         changed: list[SustainedOperationSnapshot] = []
-        for candidate in self.operation_store.list_operations(limit=2000):
+        for candidate in self.operation_store.list_operations(limit=None):
             if candidate.state.status == OperationStatus.PAUSED:
                 continue
             wait = candidate.state.wait

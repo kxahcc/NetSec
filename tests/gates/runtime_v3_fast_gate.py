@@ -162,6 +162,9 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_g52a_gate.py",
             "tests/unit/test_runtime_v3_g53a_metrics.py",
             "tests/unit/test_runtime_v3_g53a_gate.py",
+            "tests/unit/test_runtime_v3_g53b_sustained_pressure.py",
+            "tests/unit/test_runtime_v3_g53b_pressure.py",
+            "tests/unit/test_runtime_v3_g53b_gate.py",
         ),
     ),
     (
@@ -385,6 +388,18 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         (
             "tests/unit/test_runtime_v3_g53a_metrics.py",
             "tests/unit/test_runtime_v3_g53a_gate.py",
+        ),
+    ),
+    (
+        (
+            "tests/unit/g53b_pressure_support.py",
+            "tests/gates/runtime_v3_g53b_gate.py",
+            "tests/fixtures/runtime-v3/g53b-pressure-baseline.json",
+        ),
+        (
+            "tests/unit/test_runtime_v3_g53b_sustained_pressure.py",
+            "tests/unit/test_runtime_v3_g53b_pressure.py",
+            "tests/unit/test_runtime_v3_g53b_gate.py",
         ),
     ),
     (
