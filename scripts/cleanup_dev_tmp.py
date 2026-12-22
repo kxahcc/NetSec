@@ -146,6 +146,7 @@ def cleanup_temp(
     cutoff = datetime.now(timezone.utc) - timedelta(hours=max(0.0, float(older_than_hours)))
     entries: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
+    protected: list[dict[str, str]] = []
 
     # Repository-owned generated directories. Never touch output/, runtime/, skills/ or knowledge/.
     protect = {(root_path / "output").resolve(), (root_path / "runtime").resolve(), (root_path / "skills").resolve(), (root_path / "knowledge").resolve()}
@@ -186,7 +187,12 @@ def cleanup_temp(
                 _remove_file(path)
             freed_bytes += int(entry["bytes"])
         except OSError as exc:
-            errors.append({"path": str(path), "error": str(exc)})
+            if path.exists() and _tree_bytes(path) == 0:
+                # A zero-byte ACL-locked leftover cannot fill the disk; keep it visible
+                # without turning every scheduled cleanup into a false hard failure.
+                protected.append({"path": str(path), "reason": str(exc)})
+            else:
+                errors.append({"path": str(path), "error": str(exc)})
 
     free_bytes = shutil.disk_usage(root_path).free if root_path.exists() else 0
     return {
@@ -198,6 +204,7 @@ def cleanup_temp(
         "entries": entries,
         "freed_bytes": freed_bytes,
         "remaining_free_bytes": free_bytes,
+        "protected": protected,
         "errors": errors,
     }
 
