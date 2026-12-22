@@ -187,7 +187,8 @@ live acceptance**。
 状态：**VERIFIED**。设计卡与审计见
 `docs/design/g52b-concurrency-lease-cleanup-and-staging-boundary-design.md`、
 `docs/audit/g52b-concurrency-staging-audit.md`；最终实现/测试 clean commit 为
-`9b55090c1f855e4e65d9304914d79c034f0f7590`。
+`9b55090c1f855e4e65d9304914d79c034f0f7590`；最终文档/clean gate commit 为
+`7afef44882db4efa0598cf5ff21af5a52e2b92fa`。
 
 - 新增统一 manifest `tests/fixtures/runtime-v3/g52b-concurrency-staging-boundaries.json` 与门禁
   `tests/gates/runtime_v3_g52b_gate.py`，绑定 `concurrency_and_target_arbitration`、
@@ -207,7 +208,10 @@ live acceptance**。
 - Kali `/home/kali/netsec` 同步到 `9b55090c1` 后使用项目 `.venv/bin/python` 执行同一
   G5.2B 门禁，得到 `54 passed, 0 failed, 0 skipped`、`dirty=false`、`failures=[]`；报告回读
   至 `output/audit-g52b-kali-gate.json`。首次阶段清理本机释放 `7,142,750` bytes、Kali 释放
-  `1,359,246` bytes，13 个既有 0-byte ACL 目录按策略保留登记。
+  `1,359,246` bytes，13 个既有 0-byte ACL 目录按策略保留登记。最终文档提交同步后，本机与
+  Kali 再次执行同一 G5.2B 门禁均为 `54/54`、`dirty=false`；控制面重启后 `/health` 为
+  `status=ok`、`build_revision=7afef4488`。最终复核清理本机再次释放 `1,366,308` bytes、
+  Kali 再次释放 `1,359,246` bytes。
 - 本阶段仍为 offline deterministic provider/runner fixture；SSH staging 命令与清理路径不冒充
   真实跨 VM live acceptance，真实模型/平台 live 仍归 G5.3–G5.4。
 

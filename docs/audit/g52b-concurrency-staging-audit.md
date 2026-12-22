@@ -1,8 +1,9 @@
 # G5.2B 并发、清理证明与跨 VM staging 边界审计（2026-12-22）
 
-状态：**VERIFIED**。  
-设计卡：`docs/design/g52b-concurrency-lease-cleanup-and-staging-boundary-design.md`。  
-最终实现/测试提交：`9b55090c1f855e4e65d9304914d79c034f0f7590`。
+- 状态：**VERIFIED**。
+- 设计卡：`docs/design/g52b-concurrency-lease-cleanup-and-staging-boundary-design.md`。
+- 最终实现/测试提交：`9b55090c1f855e4e65d9304914d79c034f0f7590`。
+- 最终文档/clean gate 提交：`7afef44882db4efa0598cf5ff21af5a52e2b92fa`。
 
 ## 1. 收口结论
 
@@ -111,11 +112,14 @@ observation identity。
 python tests/gates/runtime_v3_g52b_gate.py --output output/audit-g52b-gate.json
 ```
 
-- clean commit `9b55090c1f855e4e65d9304914d79c034f0f7590`
+- 实现/测试 clean commit `9b55090c1f855e4e65d9304914d79c034f0f7590`
 - `passed=true`、`dirty=false`、`failures=[]`
 - pytest：`54 passed, 0 failed, 0 skipped`
 - 五组 control group 全部 `passed=true`
 - 缺 group、缺 outcome、失败、skip、missing node 与 dirty 均由 gate fail-closed 拒绝
+- 文档审计提交 `7afef44882db4efa0598cf5ff21af5a52e2b92fa` 上再次以 clean worktree
+  执行同一门禁，仍为 `54 passed, 0 failed, 0 skipped`、`failures=[]`；当前
+  `output/audit-g52b-gate.json` 绑定该最终 clean commit。
 
 ### 4.2 完整离线发布门
 
@@ -132,19 +136,26 @@ python tests/gates/release_regression_gate.py --output output/audit-g52b-release
 
 ### 4.3 Kali 远端回读
 
-Kali `/home/kali/netsec` 已同步到 `9b55090c1f855e4e65d9304914d79c034f0f7590`，worktree clean；
-使用项目 `.venv/bin/python` 执行同一 G5.2B 门禁：
+Kali `/home/kali/netsec` 先同步到实现提交 `9b55090c1f855e4e65d9304914d79c034f0f7590`，
+随后同步最终文档提交 `7afef44882db4efa0598cf5ff21af5a52e2b92fa`，worktree clean；使用项目
+`.venv/bin/python` 执行同一 G5.2B 门禁：
 
 - `passed=true`、`dirty=false`、`failures=[]`
 - `54 passed, 0 failed, 0 skipped`
 - 五组边界全部通过
-- 远端报告已回读至 `output/audit-g52b-kali-gate.json`
+- 远端报告已回读至 `output/audit-g52b-kali-gate.json`，commit 为
+  `7afef44882db4efa0598cf5ff21af5a52e2b92fa`
+- 控制面已按 `deploy/scripts/kali/start-control-plane.sh` 重启，`/health` 回读
+  `status=ok`、`build_revision=7afef4488`
 
 ### 4.4 临时产物清理
 
 - 首次阶段清理：本机释放 `7,142,750` bytes（约 6.81 MiB，清理 `.pytest-tmp` 与临时
   sync bundle），清理后 C 盘可用约 63.69 GiB；Kali 释放 `1,359,246` bytes（约 1.30 MiB，
   清理 `.pytest-tmp`），清理后 `/` 可用约 27.06 GiB。
+- 最终 clean gate、文档同步与服务重启后的复核清理：本机再次释放 `1,366,308` bytes
+  （`.pytest-tmp` 与文档 sync bundle），清理后 C 盘可用约 63.68 GiB；Kali 再次释放
+  `1,359,246` bytes，清理后 `/` 可用约 27.06 GiB。
 - 本机 13 个既有 0-byte ACL 锁定 `.tmp/pytest-*` 目录被清理工具标记为 protected，按策略保留
   登记，无有效空间占用；本机与 Kali `errors=[]`。
 - 不设置定时清理任务或 daemon；未删除 runtime、`output/`、`skills/`、`knowledge/` 或未知文件。
