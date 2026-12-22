@@ -122,7 +122,7 @@ _TECHNICAL_PREFIXES = (
     "archive_listing",
     "supply_chain_",
     "vuln_",
-    "adversarial_",
+    "adversarial_", "process", "shell_result", "python_result", "quickjs_result", "source_file", "workspace", "container_",
 )
 _TECHNICAL_KINDS = frozenset(
     {

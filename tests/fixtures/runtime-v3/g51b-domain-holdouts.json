@@ -1,0 +1,494 @@
+{
+  "schema_version": "netsec.runtime_v3_g51b_domain_holdout_manifest/1",
+  "mode": "offline_only",
+  "registry_baseline": {
+    "pack_count": 47,
+    "pack_declared_capability_count": 110,
+    "registered_unique_capability_count": 114,
+    "resident_base_capability_count": 16,
+    "builtin_descriptor_count": 17,
+    "unclassified_pack_output_kind_count": 0
+  },
+  "global_contract_tests": [
+    "tests/unit/test_runtime_v3_domain_agents.py::test_domain_agent_config_covers_every_vertical_slice_without_workflow",
+    "tests/unit/test_runtime_v3_architecture_contract.py::test_capability_providers_do_not_depend_on_task_type_or_kernel",
+    "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_domain_matrix_matches_installed_registry_and_roles",
+    "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_installed_capabilities_have_handlers_and_normalizers",
+    "tests/unit/test_runtime_v3_capability_results_workspace.py::test_process_and_source_outputs_are_classified_without_leaking_content",
+    "tests/unit/test_runtime_v3_capability_results_workspace.py::test_workspace_patch_file_and_git_results_project_typed_coverage",
+    "tests/unit/test_runtime_v3_capability_results_workspace.py::test_container_results_preserve_security_signal_counts_without_values",
+    "tests/unit/test_runtime_v3_workspace_scope_targets.py::test_workspace_scope_resolves_relative_path_inside_task_workspace",
+    "tests/unit/test_runtime_v3_workspace_scope_targets.py::test_workspace_scope_allows_inline_input_without_fabricating_a_path",
+    "tests/unit/test_runtime_v3_workspace_scope_targets.py::test_workspace_scope_still_denies_relative_parent_escape"
+  ],
+  "domains": [
+    {
+      "domain_id": "reconnaissance",
+      "pack_ids": ["recon", "recon-intel", "recon-active", "recon-results"],
+      "holdout_capability_ids": [
+        "recon.nmap.xml.inspect",
+        "recon.rdap.lookup",
+        "recon.asn.inspect",
+        "recon.network.expand"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_v46_recon_osint.py::test_recon_rdap_asn_and_nmap_providers_use_real_registry_and_normalizers"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_v46_recon_osint.py::test_recon_rdap_asn_and_nmap_providers_use_real_registry_and_normalizers"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[reconnaissance_analyst]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_v46_recon_osint.py::test_recon_scope_is_enforced_before_provider_execution"
+      ],
+      "known_boundary": "Offline registry/Nmap/expansion holdouts are verified; live external providers remain G5.4B."
+    },
+    {
+      "domain_id": "web_api",
+      "pack_ids": ["web-api", "api-schema", "api-graphql", "api-contract", "api-transports"],
+      "holdout_capability_ids": [
+        "web.http.request",
+        "api.graphql.inspect",
+        "api.openapi.diff",
+        "api.grpc.proto.inspect"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py::test_web_pack_uses_same_kernel",
+        "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_graphql_sdl_and_introspection_are_real_schema_evidence"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[web_security_analyst]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[api_security_analyst]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[web_security_analyst]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[api_security_analyst]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[exploitation_analyst]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py::test_http_host_header_cannot_rebind_the_authorized_authority"
+      ],
+      "known_boundary": "Deterministic transport and schema fixtures are verified; authenticated external web/API live acceptance remains G5.4B."
+    },
+    {
+      "domain_id": "whitebox_vuln_repair",
+      "pack_ids": [
+        "exec-whitebox",
+        "whitebox-sourcegraph",
+        "vulnerability-discovery",
+        "vuln-reports",
+        "repair",
+        "repair-projectgraph",
+        "repair-evidence"
+      ],
+      "holdout_capability_ids": [
+        "discovery.source.graph",
+        "repair.patch.apply",
+        "vuln.sarif.inspect",
+        "supply_chain.osv.inspect"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_source_graph_resolves_python_imports_calls_and_javascript_modules",
+        "tests/unit/test_runtime_v3_extended_security_packs.py::test_repair_provider_applies_a_validated_unified_diff",
+        "tests/unit/test_runtime_v3_capability_depth_wave7.py::test_sarif_inspection_projects_rules_locations_codeflows_and_suppressions"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[whitebox_code_analyst]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[vulnerability_research_analyst]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[repair_engineer]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[whitebox_code_analyst]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[vulnerability_research_analyst]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[repair_engineer]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_source_graph_rejects_oversized_source_as_structured_file_error",
+        "tests/unit/test_runtime_v3_capability_depth_wave7.py::test_sarif_and_osv_report_projection_truncation_and_schema_errors"
+      ],
+      "known_boundary": "Bounded parsers, source graph, repair graph and SARIF/OSV projections are verified; cross-language taint/fuzz providers remain tracked in the capability matrix."
+    },
+    {
+      "domain_id": "cryptography",
+      "pack_ids": ["crypto", "crypto-rsa", "crypto-analysis", "crypto-solvers"],
+      "holdout_capability_ids": [
+        "crypto.hash.identify",
+        "crypto.rsa.inspect",
+        "crypto.classical.analyze",
+        "crypto.xor.analyze"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_v46_api_crypto.py::test_crypto_analysis_handlers_rank_candidates_without_leaking_material"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[cryptography_analyst]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[cryptography_analyst]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_v46_api_crypto.py::test_z3_and_sage_solver_contracts_and_python_dependency_preflight"
+      ],
+      "known_boundary": "Deterministic crypto transforms/analysis are verified; unavailable optional solver dependencies remain explicit."
+    },
+    {
+      "domain_id": "reverse_pwn",
+      "pack_ids": ["binary-re", "binary-formats", "mobile-apk", "binary-pwn", "pwn-core", "pwn-interactive"],
+      "holdout_capability_ids": [
+        "binary.inspect",
+        "binary.pe.inspect",
+        "pwn.pattern.generate",
+        "pwn.core.inspect"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_pe_and_macho_parsers_return_structural_metadata",
+        "tests/unit/test_runtime_v3_capability_depth_wave6.py::test_elf_core_inspection_projects_registers_signal_and_file_mappings"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[reverse_engineer]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[binary_and_pwn_analyst]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[reverse_engineer]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[binary_and_pwn_analyst]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave6.py::test_elf_core_inspection_rejects_non_core_input"
+      ],
+      "known_boundary": "Bounded binary/core inspection and cyclic patterns are verified; decompiler and heap-reliability providers remain tracked as capability depth gaps."
+    },
+    {
+      "domain_id": "forensics",
+      "pack_ids": [
+        "forensics",
+        "forensics-timeline",
+        "forensics-sqlite",
+        "forensics-disk",
+        "forensics-browser",
+        "forensics-artifacts"
+      ],
+      "holdout_capability_ids": [
+        "forensics.sqlite.inspect",
+        "forensics.disk.layout.inspect",
+        "forensics.browser.history.inspect",
+        "forensics.volatility.inspect"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_sqlite_forensics_uses_an_isolated_copy_and_bounds_samples"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[digital_forensics_analyst]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[digital_forensics_analyst]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_audit_closure.py::test_corrupt_sqlite_is_invalid_argument_not_tool_crash"
+      ],
+      "known_boundary": "Bounded forensic artifacts are verified; live acquisition connectors remain out of the offline gate."
+    },
+    {
+      "domain_id": "host_ad",
+      "pack_ids": ["host-ad", "host-baseline", "host-ad-deep", "host-ad-ldif", "host-ad-protocols"],
+      "holdout_capability_ids": [
+        "ad.ldap.ldif.inspect",
+        "ad.identity.analyze",
+        "host.linux.config.inspect",
+        "ad.smb.negotiate.inspect"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave4.py::test_ldif_inspection_projects_directory_attributes_and_redacts_passwords"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[host_and_directory_security_analyst]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[host_and_directory_security_analyst]",
+        "tests/unit/test_runtime_v3_v46_host_ad_adapters.py::test_host_ad_capability_runs_through_same_agent_kernel"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave4.py::test_ldif_redacts_common_ad_secrets_urls_and_reports_truncation"
+      ],
+      "known_boundary": "Directory exports and bounded protocol observations are verified; authorized live AD operations remain policy-gated."
+    },
+    {
+      "domain_id": "cloud",
+      "pack_ids": ["cloud", "cloud-iac", "container-config"],
+      "holdout_capability_ids": [
+        "cloud.readonly.inventory",
+        "cloud.iam.relationship.analyze",
+        "cloud.exposure.graph",
+        "container.dockerfile.inspect"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_v47_cloud_supply_chain.py::test_cloud_inventory_and_iam_relationships_are_scoped_and_graph_projectable"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_v47_cloud_supply_chain.py::test_cloud_inventory_and_iam_relationships_are_scoped_and_graph_projectable",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[cloud_security_analyst]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[cloud_security_analyst]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_extended_security_packs.py::test_cloud_capability_is_denied_before_provider_execution_outside_scope"
+      ],
+      "known_boundary": "Resource-scoped exports and graph normalization are verified; live authenticated cloud connectors remain G5.4B."
+    },
+    {
+      "domain_id": "supply_chain",
+      "pack_ids": ["supply-chain", "vuln-reports"],
+      "holdout_capability_ids": [
+        "supply_chain.entity.project",
+        "supply_chain.relation.dependsOn",
+        "supply_chain.build.provenance",
+        "supply_chain.lock.inspect"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_v47_cloud_supply_chain.py::test_supply_chain_entities_relations_and_provenance_close_the_graph"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_v47_cloud_supply_chain.py::test_supply_chain_entities_relations_and_provenance_close_the_graph"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_v47_cloud_supply_chain.py::test_supply_chain_capability_runs_through_shared_agent_kernel"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave5.py::test_dependency_lock_and_sbom_reject_malformed_inputs"
+      ],
+      "known_boundary": "Lockfile/SBOM/entity/relation/provenance fixtures are verified; external registry/network ingestion remains external-live scope."
+    },
+    {
+      "domain_id": "osint",
+      "pack_ids": ["osint", "osint-registry", "osint-corroboration"],
+      "holdout_capability_ids": [
+        "osint.entity.extract",
+        "osint.source.registry.lookup",
+        "osint.source.profile",
+        "osint.source.correlate"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_v46_recon_osint.py::test_osint_source_registry_matches_boundaries_and_keeps_unknown_truthful"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[osint_analyst]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[osint_analyst]",
+        "tests/unit/test_runtime_v3_v46_recon_osint.py::test_recon_and_osint_capabilities_run_through_same_agent_kernel"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_v46_recon_osint.py::test_osint_source_registry_matches_boundaries_and_keeps_unknown_truthful"
+      ],
+      "known_boundary": "Source-attributed extraction and registry boundaries are verified; public-source live collection remains G5.4B."
+    },
+    {
+      "domain_id": "adversarial",
+      "pack_ids": ["adversarial", "adversarial-telemetry", "container-config"],
+      "holdout_capability_ids": [
+        "adversarial.telemetry.jsonl",
+        "adversarial.telemetry.timeline",
+        "adversarial.command.run"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_advanced_security_packs.py::test_adversarial_telemetry_and_directory_identity_analysis"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_v47_wave_b_graph.py::test_source_graph_and_adversarial_telemetry_are_not_unclassified"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[adversarial_security_analyst]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_adversarial_malformed_telemetry_is_truthful"
+      ],
+      "known_boundary": "Bounded telemetry summarization is verified; detection connectors and active C2/tunnel simulation remain tracked capability depth."
+    },
+    {
+      "domain_id": "misc",
+      "pack_ids": ["ctf"],
+      "holdout_capability_ids": [
+        "ctf.archive.list",
+        "ctf.flag.scan"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_domain_primitives.py::test_archive_list_reads_zip_without_extracting"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[miscellaneous_challenge_solver]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[miscellaneous_challenge_solver]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_domain_primitives.py::test_flag_scan_returns_candidates_without_claiming_acceptance"
+      ],
+      "known_boundary": "Generic archive inspection and flag-candidate discovery are verified; candidates are never treated as accepted answers."
+    },
+    {
+      "domain_id": "integrated_pentest_e2e",
+      "pack_ids": [
+        "web-api",
+        "host-ad",
+        "host-baseline",
+        "exec-whitebox",
+        "binary-pwn",
+        "repair",
+        "repair-projectgraph"
+      ],
+      "holdout_capability_ids": [
+        "web.http.request",
+        "host.linux.config.inspect",
+        "pwn.pattern.generate",
+        "repair.project.inspect"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave6.py::test_linux_host_baseline_inspects_ssh_sudo_keys_accounts_without_secrets",
+        "tests/unit/test_runtime_v3_domain_packs.py::test_web_pack_uses_same_kernel"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[end_to_end_pentesting_analyst]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[end_to_end_pentesting_analyst]"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py::test_http_host_header_cannot_rebind_the_authorized_authority"
+      ],
+      "known_boundary": "Multi-capability same-run composition is verified; authorized multi-identity and pivot live chains remain G5.4A/B."
+    },
+    {
+      "domain_id": "competition_benchmark",
+      "pack_ids": ["ctf"],
+      "holdout_capability_ids": [
+        "ctf.flag.scan",
+        "ctf.archive.list"
+      ],
+      "handler_tests": [
+        "tests/unit/test_runtime_v3_v46_host_ad_adapters.py::test_declarative_ctf_adapter_loads_from_config_and_official_endpoint_is_authoritative"
+      ],
+      "normalizer_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[ctf_solver]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[evaluated_challenge_solver]"
+      ],
+      "agent_path_tests": [
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[ctf_solver]",
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[evaluated_challenge_solver]",
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py::test_g51a_competition_crypto_reverse_web_trace_handles_rejected_feedback"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py::test_g51a_competition_unknown_role_fault_is_isolated",
+        "tests/unit/test_runtime_v3_domain_primitives.py::test_flag_scan_returns_candidates_without_claiming_acceptance"
+      ],
+      "known_boundary": "Offline evaluator/feedback/role isolation is verified; official platform credentials and live submissions remain G5.4B."
+    }
+  ],
+  "role_surfaces": [
+    {
+      "role_id": "web_security_analyst",
+      "domain_id": "web_api",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[web_security_analyst]"
+    },
+    {
+      "role_id": "api_security_analyst",
+      "domain_id": "web_api",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[api_security_analyst]"
+    },
+    {
+      "role_id": "whitebox_code_analyst",
+      "domain_id": "whitebox_vuln_repair",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[whitebox_code_analyst]"
+    },
+    {
+      "role_id": "cryptography_analyst",
+      "domain_id": "cryptography",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[cryptography_analyst]"
+    },
+    {
+      "role_id": "reverse_engineer",
+      "domain_id": "reverse_pwn",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[reverse_engineer]"
+    },
+    {
+      "role_id": "digital_forensics_analyst",
+      "domain_id": "forensics",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[digital_forensics_analyst]"
+    },
+    {
+      "role_id": "ctf_solver",
+      "domain_id": "competition_benchmark",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[ctf_solver]"
+    },
+    {
+      "role_id": "reconnaissance_analyst",
+      "domain_id": "reconnaissance",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[reconnaissance_analyst]"
+    },
+    {
+      "role_id": "osint_analyst",
+      "domain_id": "osint",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[osint_analyst]"
+    },
+    {
+      "role_id": "binary_and_pwn_analyst",
+      "domain_id": "reverse_pwn",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[binary_and_pwn_analyst]"
+    },
+    {
+      "role_id": "vulnerability_research_analyst",
+      "domain_id": "whitebox_vuln_repair",
+      "secondary_domain_ids": ["supply_chain"],
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[vulnerability_research_analyst]"
+    },
+    {
+      "role_id": "repair_engineer",
+      "domain_id": "whitebox_vuln_repair",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[repair_engineer]"
+    },
+    {
+      "role_id": "exploitation_analyst",
+      "domain_id": "web_api",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[exploitation_analyst]"
+    },
+    {
+      "role_id": "end_to_end_pentesting_analyst",
+      "domain_id": "integrated_pentest_e2e",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[end_to_end_pentesting_analyst]"
+    },
+    {
+      "role_id": "cloud_security_analyst",
+      "domain_id": "cloud",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[cloud_security_analyst]"
+    },
+    {
+      "role_id": "adversarial_security_analyst",
+      "domain_id": "adversarial",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[adversarial_security_analyst]"
+    },
+    {
+      "role_id": "miscellaneous_challenge_solver",
+      "domain_id": "misc",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[miscellaneous_challenge_solver]"
+    },
+    {
+      "role_id": "host_and_directory_security_analyst",
+      "domain_id": "host_ad",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[host_and_directory_security_analyst]"
+    },
+    {
+      "role_id": "evaluated_challenge_solver",
+      "domain_id": "competition_benchmark",
+      "agent_path_test": "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[evaluated_challenge_solver]"
+    }
+  ],
+  "required_outcomes": [
+    "fourteen_domain_holdout_coverage",
+    "nineteen_role_agent_path_coverage",
+    "real_handlers_without_core_branches",
+    "structured_normalizer_coverage",
+    "truthful_negative_boundaries",
+    "registry_count_truth"
+  ]
+}

@@ -22,6 +22,7 @@ from agent.tools.base_tools import browser_base_capabilities, python_base_capabi
 from agent.runtime.session_scope import session_scope_id
 from agent.tools.capability_packs import CapabilityPack, CapabilityPackRegistry
 from agent.tools.capability_outputs import apply_capability_output_kinds
+from agent.tools.capability_pack_support import workspace_path
 from agent.tools.advanced_security_packs import build_advanced_security_packs
 from agent.tools.ad_ldif_pack import build_ad_ldif_pack
 from agent.tools.api_transport_pack import build_api_transport_pack
@@ -413,6 +414,27 @@ def build_domain_pack_registry(
     )
     http_sessions: dict[str, dict[str, dict[str, str]]] = {}
     http_sessions_lock = RLock()
+
+    def workspace_primitive(handler):
+        def wrapped(
+            arguments: Mapping[str, Any],
+            task: TaskSpec,
+            provider: CapabilityProviderKind,
+        ):
+            normalized = dict(arguments)
+            if normalized.get("path"):
+                resolved = workspace_path(workspace, normalized["path"])
+                assert resolved is not None
+                normalized["path"] = str(resolved)
+            return handler(normalized, task, provider)
+
+        return wrapped
+
+    binary_inspect_handler = workspace_primitive(binary_inspect)
+    binary_strings_handler = workspace_primitive(binary_strings)
+    forensics_inspect_handler = workspace_primitive(forensics_inspect)
+    archive_list_handler = workspace_primitive(archive_list)
+    ctf_flag_scan_handler = workspace_primitive(ctf_flag_scan)
 
     def http_origin(url: str) -> str:
         parsed = urlsplit(url)
@@ -998,8 +1020,12 @@ def build_domain_pack_registry(
             ),
             {},
             capability_handlers={
-                "binary.inspect": {CapabilityProviderKind.PYTHON_RUNTIME: binary_inspect},
-                "binary.strings": {CapabilityProviderKind.PYTHON_RUNTIME: binary_strings},
+                "binary.inspect": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: binary_inspect_handler
+                },
+                "binary.strings": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: binary_strings_handler
+                },
                 **(
                     {
                         "binary.disassemble": {
@@ -1058,7 +1084,9 @@ def build_domain_pack_registry(
             ),
             {},
             capability_handlers={
-                "forensics.inspect": {CapabilityProviderKind.PYTHON_RUNTIME: forensics_inspect},
+                "forensics.inspect": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: forensics_inspect_handler
+                },
                 **(
                     {
                         "forensics.metadata": {
@@ -1111,8 +1139,12 @@ def build_domain_pack_registry(
             ),
             {},
             capability_handlers={
-                "ctf.archive.list": {CapabilityProviderKind.PYTHON_RUNTIME: archive_list},
-                "ctf.flag.scan": {CapabilityProviderKind.PYTHON_RUNTIME: ctf_flag_scan},
+                "ctf.archive.list": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: archive_list_handler
+                },
+                "ctf.flag.scan": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: ctf_flag_scan_handler
+                },
             },
         ),
         *(

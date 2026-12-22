@@ -5,6 +5,7 @@ import json
 from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
 from datetime import datetime
+from pathlib import Path
 from threading import RLock
 from typing import Any
 
@@ -1497,14 +1498,26 @@ class ToolRuntime:
             else CapabilityAccessPolicy()
         )
 
-    @staticmethod
     def _target(
+        self,
         arguments: Mapping[str, Any],
         capability: CapabilityDescriptor,
         task: TaskSpec,
     ) -> str:
         declared_target = resolve_declared_target_argument(capability, arguments)
         if declared_target:
+            if (
+                capability.requires_scope
+                and capability.scope_type == "workspace"
+                and self.policy.workspace is not None
+            ):
+                normalized_target = declared_target.replace("\\", "/")
+                if normalized_target.startswith("/workspace/"):
+                    normalized_target = normalized_target.split("/workspace/", 1)[1]
+                candidate = Path(normalized_target)
+                if not candidate.is_absolute():
+                    candidate = self.policy.workspace / candidate
+                return str(candidate.resolve())
             return declared_target
         if capability.metadata.get("implicit_session"):
             return task.target
@@ -1518,6 +1531,12 @@ class ToolRuntime:
             and operation in {str(item) for item in target_free_operations}
         ):
             return task.target
+        if (
+            capability.requires_scope
+            and capability.scope_type == "workspace"
+            and self.policy.workspace is not None
+        ):
+            return str(self.policy.workspace)
         if capability.requires_scope and capability.scope_type != "none":
             return ""
         return task.target

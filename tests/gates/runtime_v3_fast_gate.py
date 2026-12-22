@@ -146,6 +146,10 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_v46_host_ad_adapters.py",
             "tests/unit/test_runtime_v3_v47_cloud_supply_chain.py",
             "tests/unit/test_runtime_v3_v47_wave_b_graph.py",
+            "tests/unit/test_runtime_v3_capability_results_workspace.py",
+            "tests/unit/test_runtime_v3_workspace_scope_targets.py",
+            "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py",
+            "tests/unit/test_runtime_v3_g51b_gate.py",
         ),
     ),
     (
@@ -338,6 +342,13 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         ("tests/gates/runtime_v3_container_smoke.py",),
         ("tests/unit/test_runtime_v3_portable_bundle.py",),
+    ),
+    (
+        (
+            "tests/gates/runtime_v3_g51b_gate.py",
+            "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        ),
+        ("tests/unit/test_runtime_v3_g51b_gate.py",),
     ),
     (
         ("services/control_plane/netsec_agent_framework/",),

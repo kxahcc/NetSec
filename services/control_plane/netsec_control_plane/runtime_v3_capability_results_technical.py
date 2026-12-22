@@ -19,6 +19,10 @@ from netsec_runtime_v3_contracts import (
     capability_signal as _signal,
     mapping_rows as _mapping_list,
 )
+from .runtime_v3_capability_results_workspace import (
+    _normalize_workspace_result,
+    is_workspace_result_kind,
+)
 
 
 def _normalize_technical(
@@ -31,6 +35,8 @@ def _normalize_technical(
     list[CapabilitySignal],
     list[CapabilityRelation],
 ]:
+    if is_workspace_result_kind(kind):
+        return _normalize_workspace_result(kind, payload, observation)
     assets: list[CapabilityAsset] = []
     coverage: list[CapabilityCoverage] = []
     signals: list[CapabilitySignal] = []

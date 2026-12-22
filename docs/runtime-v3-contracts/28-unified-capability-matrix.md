@@ -109,8 +109,11 @@ automatically becomes a vulnerability, exploitability or repair-success verdict.
 Wave 8 (V4.6) adds `recon-intel`, `recon-active`, `osint-registry`,
 `api-transports`, `crypto-analysis`, `crypto-solvers` and
 `host-ad-protocols`. At Wave 8 close the registry contained 47 packs / 104
-pack-declared capabilities (108 capability IDs including four resident base
-capabilities).
+pack-declared capabilities and 108 unique capability IDs. The non-pack portion
+is four builtin IDs, not four resident base IDs: 16 IDs are in
+`RESIDENT_BASE_CAPABILITY_IDS`, 13 of them also occur in packs, and the four
+non-pack IDs are `artifact.read`, `capability.search`, `skill.search` and
+`mutation.verify_cleanup`.
 Every added capability has a real handler, bounded inputs/outputs, scope and
 effect semantics, a shared normalizer, a preflight dependency check where
 applicable, and local fixture/holdout coverage. Optional Python modules report
@@ -126,8 +129,12 @@ Wave 9 (V4.7) adds `cloud.readonly.inventory`,
 `cloud.iam.relationship.analyze`, `cloud.exposure.graph`,
 `supply_chain.entity.project`, `supply_chain.relation.dependsOn` and
 `supply_chain.build.provenance`. The production registry now contains 47 packs
-/ 110 pack-declared capabilities (114 capability IDs including four resident
-base capabilities). The new producers project typed cloud scope/resource/
+/ 110 pack-declared capabilities and 114 unique capability IDs: 110
+pack-declared IDs plus four non-pack builtin IDs. The 16-ID resident base
+surface overlaps 13 pack IDs and contributes three non-pack IDs; the fourth
+non-pack builtin is `mutation.verify_cleanup`. G5.1B corrected the earlier
+"four resident base capabilities" wording and verified every pack output kind
+through the structured normalizer. The new producers project typed cloud scope/resource/
 policy/exposure assets, package/manifest/SBOM/build-provenance entities and
 only input-supported containment, IAM, ingress, dependency and build relations.
 Source graph, SARIF/OSV, binary/pwn/forensics and adversarial telemetry outputs
