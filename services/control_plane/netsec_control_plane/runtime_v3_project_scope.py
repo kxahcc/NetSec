@@ -5,6 +5,8 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Sequence
+from urllib.parse import unquote, urlsplit
+
 from agent.runtime.scope import ScopeEnvelope
 from netsec_web_intel_service import (
     is_asn as _is_asn,
@@ -15,41 +17,85 @@ from netsec_web_intel_service import (
     looks_like_truncated_ip as _looks_like_truncated_ip,
     normalize_asn as _normalize_asn,
     normalize_domain as _normalize_domain,
-    normalize_url as _normalize_url,
 )
+
+
+def _canonical_network_root(value: str) -> str:
+    if any(character.isspace() or ord(character) < 32 for character in value):
+        raise ValueError("contains whitespace or control characters")
+    if "\\" in value or value.startswith("/"):
+        raise ValueError("must not be a filesystem path or contain backslashes")
+    candidate = value if "://" in value else "//" + value
+    parsed = urlsplit(candidate)
+    _ = parsed.port
+    if ".." in unquote(parsed.path).replace("\\", "/").split("/"):
+        raise ValueError("must not contain parent path references")
+    decision = ScopeEnvelope((value,)).authorize(value)
+    if not decision.allowed:
+        raise ValueError(decision.reason or "is not an authorized target")
+    return decision.normalized_target.split("?", 1)[0].split("#", 1)[0]
+
+
+def _looks_like_cidr_or_invalid_cidr(value: str) -> bool:
+    if "/" not in value or "://" in value or value.startswith("*."):
+        return False
+    try:
+        ipaddress.ip_network(value, strict=False)
+        return True
+    except ValueError:
+        head = value.split("/", 1)[0]
+        return _is_bare_ip(head)
 
 
 def classify_scope_roots(
     roots: Sequence[str],
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    """Validate and normalize root domains, URLs, CIDRs and ASNs."""
+    """Validate root domains/IPs, URL/schemeless endpoints, CIDRs and ASNs."""
 
     root_domains: list[str] = []
-    root_urls: list[str] = []
+    root_endpoints: list[str] = []
     cidrs: list[str] = []
     asns: list[str] = []
+    problems: list[str] = []
     for raw in roots:
         value = str(raw or "").strip()
         if not value:
             continue
         upper = value.upper()
         if "://" in value:
-            root_urls.append(value)
+            if not _is_http_url(value):
+                problems.append(f"{value!r} is not a canonical http/https URL")
+            else:
+                root_endpoints.append(value)
         elif (upper.startswith("AS") and upper[2:].isdigit()) or value.isdigit():
             asns.append(value)
-        elif "/" in value:
+        elif _looks_like_cidr_or_invalid_cidr(value):
             cidrs.append(value)
+        elif _is_bare_ip(value):
+            root_domains.append(value)
+        elif value.startswith("*.") or ":" in value or "/" in value:
+            root_endpoints.append(value)
         else:
             root_domains.append(value)
-    problems: list[str] = []
-    for value in root_urls:
-        if not _is_http_url(value):
-            problems.append(f"{value!r} is not a canonical http/https URL")
+
+    normalized_domains: list[str] = []
     for value in root_domains:
-        if _looks_like_truncated_ip(value):
+        if _is_bare_ip(value):
+            normalized_domains.append(str(ipaddress.ip_address(value)))
+        elif _looks_like_truncated_ip(value):
             problems.append(f"{value!r} looks like a truncated IP address")
-        elif not _is_bare_ip(value) and not _is_domain_name(value):
+        elif not _is_domain_name(value):
             problems.append(f"{value!r} is not a canonical domain or IP address")
+        else:
+            normalized_domains.append(_normalize_domain(value))
+
+    normalized_endpoints: list[str] = []
+    for value in root_endpoints:
+        try:
+            normalized_endpoints.append(_canonical_network_root(value))
+        except ValueError as exc:
+            problems.append(f"{value!r} is not a canonical scope endpoint: {exc}")
+
     for value in cidrs:
         if not _is_canonical_cidr(value):
             problems.append(f"{value!r} is not a canonical CIDR")
@@ -59,8 +105,8 @@ def classify_scope_roots(
     if problems:
         raise ValueError("target roots are not canonical: " + " | ".join(problems))
     return (
-        tuple(sorted(set(_normalize_domain(value) for value in root_domains))),
-        tuple(sorted(set(_normalize_url(value) for value in root_urls))),
+        tuple(sorted(set(normalized_domains))),
+        tuple(sorted(set(normalized_endpoints))),
         tuple(sorted(set(str(ipaddress.ip_network(value, strict=False)) for value in cidrs))),
         tuple(sorted(set(_normalize_asn(value) for value in asns))),
     )
@@ -108,6 +154,8 @@ def _looks_like_network_scope_target(value: str) -> bool:
     lower = raw.casefold()
     if "://" in raw:
         return lower.startswith(("http://", "https://"))
+    if raw.startswith("["):
+        return True
     if re.fullmatch(r"as\d+", lower):
         return True
     try:

@@ -23,10 +23,12 @@ def authorize_product_scope(
     requested = tuple(
         dict.fromkeys(item for item in requested_targets if item)
     )
+    normalized_targets: list[str] = []
     for requested_target in requested:
         decision = envelope.authorize(requested_target)
         if not decision.allowed:
             raise ControlPlaneContractError(
                 f"requested target is outside project scope: {requested_target}"
             )
-    return (requested[0] if requested else roots[0]), roots
+        normalized_targets.append(decision.normalized_target)
+    return (normalized_targets[0] if normalized_targets else roots[0]), roots

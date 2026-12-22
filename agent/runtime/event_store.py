@@ -19,6 +19,8 @@ from netsec_runtime_v3_contracts import (
     TerminationReason,
 )
 
+from agent.verification.persisted_redaction import redact_persisted_value
+
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -266,7 +268,9 @@ class RuntimeV3SQLiteStore:
                     ).fetchone()["count"]
                 )
                 if event_count == 0:
-                    payload = {"task": task.model_dump(mode="json")}
+                    payload = {
+                        "task": redact_persisted_value(task.model_dump(mode="json"))
+                    }
                     payload_json = _canonical_json(payload)
                     payload_sha256 = _sha256(payload_json)
                     event_id = _sha256(

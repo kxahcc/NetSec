@@ -16,7 +16,17 @@ from netsec_runtime_v3_contracts import (
     Verdict,
 )
 
-from agent.harness.context import _redact
+from agent.verification.evidence_redaction import redact_evidence_text
+from agent.verification.persisted_redaction import (
+    redact_action_for_persistence as redact_action,
+    redact_event_for_persistence as redact_event,
+    redact_observation_for_persistence as redact_observation,
+)
+
+
+def _redact(value: object) -> str:
+    text = str(value or "")
+    return redact_evidence_text(text, max(4096, len(text) * 2))
 
 
 def _digest(value: str, prefix: str) -> str:
@@ -46,7 +56,7 @@ class EvidenceLedger:
                     observation_id=(
                         evidence.observation_id or observation.observation_id
                     ),
-                    target=evidence.target or observation.target,
+                    target=_redact(evidence.target or observation.target),
                     kind=evidence.kind or observation.kind,
                     summary=_redact(evidence.summary or observation.summary),
                     artifact=artifact,
@@ -79,7 +89,7 @@ class EvidenceLedger:
                     record = EvidenceRecord(
                         evidence_id=evidence_id,
                         observation_id=observation.observation_id,
-                        target=observation.target,
+                        target=_redact(observation.target),
                         kind=observation.kind,
                         summary=_redact(observation.summary),
                         artifact=artifact,
@@ -108,7 +118,7 @@ class EvidenceLedger:
                 record = EvidenceRecord(
                     evidence_id=evidence_id,
                     observation_id=observation.observation_id,
-                    target=observation.target,
+                    target=_redact(observation.target),
                     kind=observation.kind,
                     summary=_redact(observation.summary),
                     observed_at=observation.observed_at,
@@ -137,7 +147,7 @@ class EvidenceLedger:
                 record = EvidenceRecord(
                     evidence_id=evidence.evidence_id,
                     observation_id=evidence.observation_id,
-                    target=evidence.target,
+                    target=_redact(evidence.target),
                     kind=evidence.kind,
                     summary=_redact(evidence.summary),
                     artifact=evidence.artifact,

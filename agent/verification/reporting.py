@@ -15,7 +15,12 @@ from netsec_runtime_v3_contracts import (
     TerminationReason,
 )
 
-from agent.harness.context import _redact
+from agent.verification.evidence_redaction import redact_evidence_text
+
+
+def _redact(value: object, limit: int = 4000) -> str:
+    text = str(value or "")
+    return redact_evidence_text(text, max(limit, len(text) * 2))
 
 
 class RuntimeReportBuilder:
@@ -52,7 +57,7 @@ class RuntimeReportBuilder:
         lines = [
             f"# Run {run_id}",
             "",
-            f"Objective: {_redact(task.objective)}",
+            f"Objective: {_redact(task.objective, 4000)}",
             f"Status: {status.value}",
             f"Termination: {reason.value}",
             "",
@@ -63,7 +68,7 @@ class RuntimeReportBuilder:
                 lines.extend(
                     (
                         f"### {finding.finding_id}",
-                        _redact(finding.summary),
+                        _redact(finding.summary, 2000),
                         "Evidence: " + ", ".join(finding.evidence_refs),
                         "Aliases: " + ", ".join(finding.aliases),
                         "Verdicts: " + ", ".join(finding.verdict_ids),
@@ -76,8 +81,8 @@ class RuntimeReportBuilder:
         if evidence_records:
             for item in evidence_records:
                 lines.append(
-                    f"- {item.evidence_id} [{item.kind}] target={item.target}: "
-                    f"{_redact(item.summary)}"
+                    f"- {item.evidence_id} [{item.kind}] target={_redact(item.target, 2048)}: "
+                    f"{_redact(item.summary, 2000)}"
                 )
         else:
             lines.append("No normalized evidence was recorded.")
@@ -87,7 +92,7 @@ class RuntimeReportBuilder:
         for item in observations:
             lines.append(
                 f"- {item.observation_id} [{item.kind}/{item.status}/"
-                f"{item.trust_level}]: {_redact(item.summary)}"
+                f"{item.trust_level}]: {_redact(item.summary, 2000)}"
             )
         generated_at = datetime.now(timezone.utc)
         report_payload = {

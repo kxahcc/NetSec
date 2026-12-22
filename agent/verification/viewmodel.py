@@ -29,11 +29,16 @@ from netsec_runtime_v3_contracts import (
     VerdictView,
 )
 
-from agent.harness.context import _redact
+from agent.verification.evidence_redaction import redact_evidence_text
 from agent.verification.evidence import EvidenceLedger
 from agent.harness.harness_metrics import project_harness_metrics
 from agent.providers.ports import EventStorePort
 from agent.runtime.task_context_projection import project_material_context_entries
+
+
+def _redact(value: object) -> str:
+    text = str(value or "")
+    return redact_evidence_text(text, max(4096, len(text) * 2))
 
 
 class RuntimeV3ViewModelProjector:
@@ -180,7 +185,7 @@ class RuntimeV3ViewModelProjector:
                             kind=observation.kind,
                             status=observation.status,
                             summary=_redact(observation.summary),
-                            target=observation.target,
+                            target=_redact(observation.target),
                             trust_level=observation.trust_level,
                             occurred_at=observation.observed_at,
                         )
@@ -272,7 +277,7 @@ class RuntimeV3ViewModelProjector:
                     approval_id=str(event.payload.get("approval_id") or ""),
                     action_id=str(event.payload.get("action_id") or event.action_id),
                     action_sha256=str(event.payload.get("action_sha256") or ""),
-                    target=str(event.payload.get("target") or ""),
+                    target=_redact(str(event.payload.get("target") or "")),
                     risk=str(event.payload.get("risk") or ""),
                     scope_hash=str(event.payload.get("scope_hash") or ""),
                     expires_at=(
@@ -315,7 +320,7 @@ class RuntimeV3ViewModelProjector:
                 observation_id=item.observation_id,
                 kind=item.kind,
                 summary=_redact(item.summary),
-                target=item.target,
+                target=_redact(item.target),
                 artifact_id=item.artifact.artifact_id if item.artifact else "",
                 observed_at=item.observed_at,
             )
@@ -580,7 +585,7 @@ class RuntimeV3ViewModelProjector:
             observation_id=evidence.observation_id,
             kind=evidence.kind,
             summary=_redact(evidence.summary),
-            target=evidence.target,
+            target=_redact(evidence.target),
             artifact_id=evidence.artifact.artifact_id if evidence.artifact else "",
             observed_at=evidence.observed_at,
         )

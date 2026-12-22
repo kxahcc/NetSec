@@ -2167,8 +2167,12 @@ class RuntimeV3RunManager:
         digest = artifact.sha256
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("invalid artifact digest")
+        if artifact.artifact_id != f"artifact-{digest[:24]}":
+            raise ValueError("artifact identity does not match content digest")
         task = self.store.task(run_id)
         path = self.artifact_directory / _spec_safe(task.task_id) / digest
+        if path.is_symlink():
+            raise ValueError("artifact path must not be a symbolic link")
         content = path.read_bytes()
         if hashlib.sha256(content).hexdigest() != digest:
             raise ValueError("artifact content failed integrity verification")

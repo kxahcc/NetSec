@@ -1441,7 +1441,7 @@ class ToolRuntime:
         artifact: ArtifactRef = self.artifacts.write(
             content,
             media_type="application/octet-stream",
-            summary=observation.summary[:500],
+            summary=_redact(observation.summary)[:500],
         )
         with self._state_lock:
             self._artifacts[artifact.artifact_id] = artifact
@@ -1459,7 +1459,7 @@ class ToolRuntime:
             artifact=artifact,
             target=target,
             kind=observation.kind,
-            summary=observation.summary[:500],
+            summary=_redact(observation.summary)[:500],
         )
         payload["artifact_ids"] = [artifact.artifact_id]
         payload["capture_truncated"] = len(combined) > len(content)

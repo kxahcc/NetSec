@@ -42,6 +42,16 @@ _SECRET_CLI_FLAG = re.compile(
 _AUTH_SCHEME = re.compile(
     r"(?i)\b(?P<scheme>bearer|basic)\s+(?P<token>[A-Za-z0-9._~+/\-=]+)"
 )
+_SECRET_VALUE_PATTERNS = (
+    re.compile(r"(?<![A-Za-z0-9])(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{12,}"),
+    re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}"),
+    re.compile(
+        r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?"
+        r"-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+        re.DOTALL,
+    ),
+)
 _SENSITIVE_KEY_PARTS = (
     "apikey",
     "accesskey",
@@ -110,6 +120,8 @@ def redact_evidence_text(value: Any, limit: int = 1024) -> str:
         lambda match: f"{match.group('scheme')} [REDACTED]",
         text,
     )
+    for pattern in _SECRET_VALUE_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
     return bounded_text(text, limit)
 
 

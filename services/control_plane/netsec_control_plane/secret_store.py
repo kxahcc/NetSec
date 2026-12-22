@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -10,6 +13,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 
 SECRET_STORE_SCHEMA = "netsec.secret_store/1"
+_SAFE_OWNER_NAME = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
 
 
 def normalize_owner(owner: str | None) -> str:
@@ -39,6 +43,7 @@ class SecretStore:
         self.key_path = self.directory / ".master.key"
         self.owner_directory = self.directory / "owners"
         self.directory.mkdir(parents=True, exist_ok=True)
+        self._set_private_directory(self.directory)
         self._fernet = self._load_or_create_key()
         self._set_private_permissions(self.data_path)
 
@@ -58,23 +63,39 @@ class SecretStore:
         except OSError:
             pass
 
+    @staticmethod
+    def _set_private_directory(path: Path) -> None:
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+
     def owner_path(self, owner: str | None = None) -> Path:
         """Path of one scope's document; the default scope keeps its old path."""
 
         scope = normalize_owner(owner)
         if not scope:
             return self.data_path
-        safe = "".join(character if character.isalnum() or character in "-_." else "_" for character in scope)
-        return self.owner_directory / f"encrypted.{safe or 'scope'}.json"
+        if len(scope) <= 120 and _SAFE_OWNER_NAME.fullmatch(scope):
+            return self.owner_directory / f"encrypted.{scope}.json"
+        digest = hashlib.sha256(scope.encode("utf-8")).hexdigest()
+        return self.owner_directory / f"encrypted.~{digest}.json"
 
     def _document(self, owner: str | None = None) -> dict[str, Any]:
         path = self.owner_path(owner)
         if not path.exists():
             return {"schema_version": SECRET_STORE_SCHEMA, "secrets": {}, "key_id": "v1"}
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {"schema_version": SECRET_STORE_SCHEMA, "secrets": {}, "key_id": "v1"}
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("secret store document is unreadable") from exc
+        if not isinstance(document, dict):
+            raise ValueError("secret store document is invalid")
+        scope = normalize_owner(owner)
+        stored_owner = str(document.get("owner") or "").strip()
+        if scope and stored_owner and stored_owner != scope:
+            raise ValueError("secret store owner does not match the requested scope")
+        return document
 
     def set_secret(self, name: str, value: str, *, owner: str | None = None) -> None:
         document = self._document(owner)
@@ -104,9 +125,20 @@ class SecretStore:
             return ()
         owners = []
         for path in sorted(self.owner_directory.glob("encrypted.*.json")):
-            name = path.name[len("encrypted.") : -len(".json")]
-            owners.append(name)
-        return tuple(owners)
+            try:
+                document = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            stored_owner = str(document.get("owner") or "").strip() if isinstance(document, dict) else ""
+            if stored_owner:
+                owner = stored_owner
+            elif not path.name.startswith("encrypted.~"):
+                owner = path.name[len("encrypted.") : -len(".json")]
+            else:
+                continue
+            if owner and self.owner_path(owner) == path:
+                owners.append(owner)
+        return tuple(sorted(set(owners)))
 
     def delete(self, name: str, *, owner: str | None = None) -> bool:
         document = self._document(owner)
@@ -176,5 +208,27 @@ class SecretStore:
     def _write(self, document: dict[str, Any], owner: str | None = None) -> None:
         path = self.owner_path(owner)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+        if path.parent == self.owner_directory:
+            self._set_private_directory(path.parent)
+        output = dict(document)
+        scope = normalize_owner(owner)
+        if scope:
+            output["owner"] = scope
+        else:
+            output.pop("owner", None)
+        rendered = json.dumps(output, ensure_ascii=False, indent=2) + "\n"
+        handle, temporary = tempfile.mkstemp(
+            prefix=f".{path.name}-",
+            dir=path.parent,
+        )
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(rendered)
+                stream.flush()
+                os.fsync(stream.fileno())
+            self._set_private_permissions(Path(temporary))
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
         self._set_private_permissions(path)

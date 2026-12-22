@@ -1,0 +1,128 @@
+{
+  "schema_version": "netsec.runtime_v3_g52a_security_boundary_manifest/1",
+  "mode": "offline_only",
+  "global_contract_tests": [
+    "tests/unit/test_runtime_v3_architecture_contract.py::test_runtime_v3_control_plane_modules_stay_under_mechanical_limits",
+    "tests/unit/test_runtime_v3_architecture_contract.py::test_runtime_v3_harness_modules_stay_under_mechanical_boundaries"
+  ],
+  "control_groups": [
+    {
+      "control_group_id": "scope_and_roe",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_scope_policy.py::test_network_scope_binds_scheme_host_port_and_path_prefix",
+        "tests/unit/test_runtime_v3_scope_policy.py::test_cidr_scope_allows_only_addresses_inside_the_network",
+        "tests/unit/test_runtime_v3_scope_policy.py::test_bare_host_scope_authorizes_same_host_any_scheme_port_without_widening",
+        "tests/unit/test_runtime_v3_project_scope_normalization.py::test_project_scope_preserves_schemeless_endpoints_ipv6_and_wildcards",
+        "tests/unit/test_runtime_v3_project_scope_normalization.py::test_product_scope_authorization_returns_canonical_redacted_target",
+        "tests/unit/test_runtime_v3_scope_api.py::test_project_v3_run_uses_control_plane_scope_and_links_task",
+        "tests/unit/test_runtime_v3_live_context_h52.py::test_live_conservative_policy_blocks_mutations_auth_raw_and_windows"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_scope_policy.py::test_scheme_less_host_port_scope_is_parsed_without_collapsing_port",
+        "tests/unit/test_runtime_v3_scope_policy.py::test_wildcard_domain_scope_does_not_authorize_the_apex_or_suffix_tricks",
+        "tests/unit/test_runtime_v3_scope_policy.py::test_empty_scope_denies_all_scoped_targets",
+        "tests/unit/test_runtime_v3_project_scope_normalization.py::test_project_scope_rejects_credentials_parent_paths_and_invalid_endpoints",
+        "tests/unit/test_runtime_v3_project_scope_normalization.py::test_scope_canonical_target_redacts_sensitive_query_and_rejects_userinfo",
+        "tests/unit/test_runtime_v3_live_context_h52.py::test_live_policy_enforces_method_score_auth_and_validates_contract",
+        "tests/unit/test_runtime_v3_r5_g52a_security_boundaries.py::test_g52a_live_policy_negative_matrix_never_calls_handler"
+      ]
+    },
+    {
+      "control_group_id": "approval_and_authorization",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_approval_request_decision_and_resume_are_durable",
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_preauthorized_environment_auto_approves_with_durable_audit",
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_restored_approval_preserves_scope_identity_and_expiry"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_pending_approval_pauses_before_any_next_model_action",
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_approval_expiry_is_stable_and_cannot_be_bypassed",
+        "tests/unit/test_runtime_v3_live_context_h52.py::test_live_manual_policy_overrides_environment_auto_approval",
+        "tests/unit/test_runtime_v3_live_context_h52.py::test_live_raw_execution_mode_is_blocked_operator_gated_or_authorized"
+      ]
+    },
+    {
+      "control_group_id": "memory_isolation_and_redaction",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_four_memory_layers_respect_scope_and_global_is_explicit",
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_successful_finalize_writes_only_authoritative_cross_run_memory",
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_memory_projection_preserves_provenance_without_rewriting_cache_prefix",
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_in_process_delegation_passes_only_shared_memory_to_child"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_memory_mode_and_max_records_are_enforced",
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_project_promotion_requires_authority_evidence_and_same_project",
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_competition_defaults_block_cross_run_until_explicit_opt_in",
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_memory_redacts_secrets_and_never_stores_raw_submission",
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_memory_expiry_delete_tombstone_and_audit_are_enforced",
+        "tests/unit/test_runtime_v3_memory_isolation.py::test_parent_and_child_agent_instances_have_private_working_memory"
+      ]
+    },
+    {
+      "control_group_id": "secret_and_credential_handling",
+      "golden_tests": [
+        "tests/unit/test_secret_owner_scope.py::test_default_scope_keeps_its_path_and_named_scopes_are_isolated",
+        "tests/unit/test_secret_owner_scope.py::test_rotation_covers_every_scope",
+        "tests/unit/test_mcp_secret_chain.py::test_a_saved_mcp_key_is_mirrored_into_the_launcher_dotenv",
+        "tests/unit/test_credential_providers.py::test_public_sources_are_ready_and_named_as_public",
+        "tests/unit/test_mcp_secret_chain.py::test_connector_checks_report_which_credentials_are_present"
+      ],
+      "negative_tests": [
+        "tests/unit/test_secret_owner_scope.py::test_unsafe_owner_names_are_collision_free_and_rotatable",
+        "tests/unit/test_secret_owner_scope.py::test_secret_document_owner_mismatch_and_corruption_fail_closed",
+        "tests/unit/test_runtime_v3_persisted_redaction.py::test_action_v1_projection_redacts_credentials_and_submission_fields",
+        "tests/unit/test_runtime_v3_persisted_redaction.py::test_kernel_event_checkpoint_and_transcript_never_persist_secret_markers",
+        "tests/unit/test_runtime_v3_persisted_redaction.py::test_rejected_submission_never_persists_raw_answer",
+        "tests/unit/test_mcp_secret_chain.py::test_tool_level_credential_verdict_never_pretends_availability",
+        "tests/unit/test_credential_providers.py::test_an_unknown_server_that_names_a_credential_is_detected_not_passed",
+        "tests/unit/test_credential_providers.py::test_a_tool_that_only_claims_to_need_a_credential_is_not_ready"
+      ]
+    },
+    {
+      "control_group_id": "artifact_object_material_isolation",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_artifact_store.py::test_artifact_store_is_content_addressed_and_readable",
+        "tests/unit/test_runtime_v3_artifact_store.py::test_artifact_store_fsyncs_and_verifies_before_returning",
+        "tests/unit/test_runtime_v3_project_materials.py::test_project_material_upload_archive_manifest_and_seed",
+        "tests/unit/test_runtime_v3_project_materials.py::test_project_material_git_import_records_resolved_commit",
+        "tests/unit/test_runtime_v3_project_materials.py::test_project_materials_enter_stable_context_without_internal_ids"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_artifact_store.py::test_artifact_store_rejects_unsafe_reference",
+        "tests/unit/test_runtime_v3_artifact_store.py::test_artifact_store_rejects_tampering_on_read",
+        "tests/unit/test_runtime_v3_material_artifact_security.py::test_artifact_store_rejects_noncanonical_identity_and_symlink_paths",
+        "tests/unit/test_runtime_v3_project_materials.py::test_project_material_upload_rejects_archive_path_escape",
+        "tests/unit/test_runtime_v3_project_materials.py::test_project_material_git_import_rejects_unsafe_urls",
+        "tests/unit/test_runtime_v3_material_artifact_security.py::test_project_material_seed_rejects_symlink_without_copying",
+        "tests/unit/test_runtime_v3_material_artifact_security.py::test_git_material_import_rejects_symlink_before_commit",
+        "tests/unit/test_runtime_v3_scope_api.py::test_runtime_v3_task_package_upload_rejects_escape_and_non_owner"
+      ]
+    },
+    {
+      "control_group_id": "resource_and_project_policy",
+      "golden_tests": [
+        "tests/unit/test_runtime_v3_resource_policy.py::test_default_policy_enables_core_capabilities_and_requires_external_opt_in",
+        "tests/unit/test_runtime_v3_resource_policy.py::test_run_selection_is_strictly_narrowed_inside_project_policy",
+        "tests/unit/test_runtime_v3_assessment_foundation.py::test_default_admission_is_resource_aware_not_a_small_count_cap",
+        "tests/unit/test_runtime_v3_v45_runtime_policy.py::test_admission_service_reads_policy_changes_live",
+        "tests/unit/test_runtime_v3_assessment_foundation.py::test_work_item_view_reports_capacity_blocked_from_live_admission"
+      ],
+      "negative_tests": [
+        "tests/unit/test_runtime_v3_resource_policy.py::test_policy_cannot_reference_global_unknown_resources",
+        "tests/unit/test_runtime_v3_policy_enforcement.py::test_project_policy_rejects_disallowed_initial_pack",
+        "tests/unit/test_runtime_v3_policy_enforcement.py::test_mcp_tools_and_skill_adapter_honor_project_allowlists",
+        "tests/unit/test_runtime_v3_policy_enforcement.py::test_stored_run_keeps_frozen_project_policy_and_rejects_widening",
+        "tests/unit/test_runtime_v3_assessment_foundation.py::test_admission_enforces_global_project_and_session_limits",
+        "tests/unit/test_runtime_v3_v45_runtime_policy.py::test_global_trigger_daily_and_active_quotas_block_and_audit"
+      ]
+    }
+  ],
+  "required_outcomes": [
+    "scope_and_roe_fail_closed",
+    "approval_binding_and_expiry",
+    "memory_layer_and_secret_isolation",
+    "secret_owner_and_persistence_redaction",
+    "artifact_and_material_integrity",
+    "resource_policy_non_widening"
+  ]
+}

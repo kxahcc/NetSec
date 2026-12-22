@@ -150,6 +150,11 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_workspace_scope_targets.py",
             "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py",
             "tests/unit/test_runtime_v3_g51b_gate.py",
+            "tests/unit/test_runtime_v3_project_scope_normalization.py",
+            "tests/unit/test_runtime_v3_material_artifact_security.py",
+            "tests/unit/test_runtime_v3_persisted_redaction.py",
+            "tests/unit/test_runtime_v3_r5_g52a_security_boundaries.py",
+            "tests/unit/test_runtime_v3_g52a_gate.py",
         ),
     ),
     (
@@ -349,6 +354,27 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         ),
         ("tests/unit/test_runtime_v3_g51b_gate.py",),
+    ),
+    (
+        (
+            "tests/gates/runtime_v3_g52a_gate.py",
+            "tests/fixtures/runtime-v3/g52a-security-boundaries.json",
+        ),
+        ("tests/unit/test_runtime_v3_g52a_gate.py",),
+    ),
+    (
+        (
+            "services/control_plane/netsec_control_plane/secret_store.py",
+            "services/control_plane/netsec_control_plane/mcp_secrets.py",
+            "services/control_plane/netsec_control_plane/route_secrets.py",
+            "services/control_plane/netsec_control_plane/credential_providers.py",
+        ),
+        (
+            "tests/unit/test_secret_owner_scope.py",
+            "tests/unit/test_mcp_secret_chain.py",
+            "tests/unit/test_credential_providers.py",
+            "tests/unit/test_runtime_v3_persisted_redaction.py",
+        ),
     ),
     (
         ("services/control_plane/netsec_agent_framework/",),

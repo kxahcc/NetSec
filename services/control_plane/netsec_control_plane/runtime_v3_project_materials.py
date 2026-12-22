@@ -129,13 +129,11 @@ def _material_workspace_path(
 def _scan_tree(
     root: Path,
     *,
-    allow_internal_symlinks: bool,
     max_files: int,
     max_bytes: int,
 ) -> tuple[int, int]:
     files = 0
     byte_count = 0
-    root_resolved = root.resolve()
     for current_root, directory_names, file_names in os.walk(root, followlinks=False):
         current = Path(current_root)
         for name in (*directory_names, *file_names):
@@ -145,16 +143,7 @@ def _scan_tree(
             except OSError as exc:
                 raise ValueError("project material contains an unreadable file") from exc
             if item.is_symlink():
-                if not allow_internal_symlinks:
-                    raise ValueError("project material must not contain symbolic links")
-                try:
-                    target = item.resolve(strict=True)
-                    target.relative_to(root_resolved)
-                except (OSError, ValueError) as exc:
-                    raise ValueError(
-                        "Git repository contains an unsafe symbolic link"
-                    ) from exc
-                continue
+                raise ValueError("project material must not contain symbolic links")
             if item.is_dir():
                 continue
             if not item.is_file():
@@ -347,7 +336,6 @@ class ProjectMaterialService:
                 raise ValueError(f"Git clone failed: {detail.strip()[:600] or 'unknown error'}")
             file_count, byte_count = _scan_tree(
                 content_dir,
-                allow_internal_symlinks=True,
                 max_files=MAX_GIT_REPOSITORY_FILES,
                 max_bytes=min(
                     MAX_GIT_REPOSITORY_BYTES,
@@ -530,7 +518,6 @@ def seed_project_materials(
         if source.is_dir():
             file_count, byte_count = _scan_tree(
                 source,
-                allow_internal_symlinks=True,
                 max_files=MAX_MATERIAL_FILES,
                 max_bytes=MAX_MATERIAL_EXTRACTED_BYTES,
             )
@@ -539,7 +526,7 @@ def seed_project_materials(
             if total_files > MAX_MATERIAL_FILES or total_bytes > MAX_PROJECT_MATERIAL_BYTES:
                 raise ValueError("project material workspace exceeds the staging limit")
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(source, destination, symlinks=True, dirs_exist_ok=False)
+            shutil.copytree(source, destination, symlinks=False, dirs_exist_ok=False)
         else:
             size = source.stat().st_size
             total_files += 1

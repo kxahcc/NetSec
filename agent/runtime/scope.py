@@ -4,9 +4,10 @@ import hashlib
 import ipaddress
 import json
 import posixpath
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 from netsec_runtime_v3_contracts import CapabilityDescriptor
 
@@ -27,6 +28,64 @@ class _Target:
     network: ipaddress.IPv4Network | ipaddress.IPv6Network | None = None
     wildcard_suffix: str = ""
     host_only: bool = False
+    query: str = ""
+
+
+_SENSITIVE_QUERY_KEYS = frozenset(
+    {
+        "auth",
+        "authorization",
+        "cookie",
+        "credential",
+        "credentials",
+        "key",
+        "password",
+        "passwd",
+        "secret",
+        "signature",
+        "sig",
+        "token",
+    }
+)
+_CREDENTIAL_QUERY_VALUE = re.compile(r"(?i)^(?:bearer|basic)\s+\S+$")
+
+
+def _sensitive_query_key(value: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]+", "_", value.casefold()).strip("_")
+    return normalized in _SENSITIVE_QUERY_KEYS or normalized.endswith(
+        (
+            "_api_key",
+            "_access_key",
+            "_auth",
+            "_cookie",
+            "_credential",
+            "_credentials",
+            "_key",
+            "_password",
+            "_passwd",
+            "_secret",
+            "_sig",
+            "_signature",
+            "_token",
+        )
+    )
+
+
+def _redact_query(query: str) -> str:
+    if not query:
+        return ""
+    redacted: list[str] = []
+    for part in query.split("&"):
+        raw_key, _, raw_value = part.partition("=")
+        decoded_key = unquote_plus(raw_key)
+        decoded_value = unquote_plus(raw_value)
+        if _sensitive_query_key(decoded_key) or _CREDENTIAL_QUERY_VALUE.fullmatch(
+            decoded_value.strip()
+        ):
+            redacted.append(f"{raw_key}=[REDACTED]")
+        else:
+            redacted.append(part)
+    return "&".join(redacted)
 
 
 def _target(value: str) -> _Target:
@@ -53,6 +112,8 @@ def _target(value: str) -> _Target:
             )
     candidate = raw if "://" in raw else "//" + raw
     parsed = urlsplit(candidate)
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("target must not embed credentials")
     host = (parsed.hostname or "").casefold()
     try:
         port = parsed.port
@@ -73,6 +134,7 @@ def _target(value: str) -> _Target:
         path=path,
         wildcard_suffix=(host[2:] if host.startswith("*.") else ""),
         host_only=host_only,
+        query=_redact_query(parsed.query),
     )
 
 
@@ -93,10 +155,8 @@ def _canonical_target(target: _Target, *, raw: str) -> str:
     if target.port is not None and target.port != default_port:
         authority = f"{host}:{target.port}"
     prefix = f"{target.scheme}://{authority}" if target.scheme else authority
-    candidate = raw.strip() if "://" in raw.strip() else "//" + raw.strip()
-    query = urlsplit(candidate).query
     path = "" if target.path == "/" else target.path
-    return prefix + path + (f"?{query}" if query else "")
+    return prefix + path + (f"?{target.query}" if target.query else "")
 
 
 class ScopeEnvelope:

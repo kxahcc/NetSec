@@ -71,7 +71,7 @@ from agent.kernel.errors import (
     ScopeDeniedError,
     ToolTimeoutError,
 )
-from agent.verification.evidence import EvidenceLedger
+from agent.verification.evidence import EvidenceLedger, redact_action, redact_event, redact_observation
 from agent.providers.provider import decode_model_action
 from agent.verification.reporting import RuntimeReportBuilder
 from agent.kernel.termination import RuntimeTerminationEvaluator
@@ -368,7 +368,7 @@ class AgentKernel:
                 "_id": action_id,
                 "entry_type": "action",
                 "turn": step,
-                "action": action.model_dump(mode="json"),
+                "action": redact_action(action),
             }
         )
 
@@ -385,7 +385,7 @@ class AgentKernel:
                 "_id": observation.observation_id,
                 "entry_type": "observation",
                 "turn": observation.step,
-                "observation": observation.model_dump(mode="json"),
+                "observation": redact_observation(observation),
             }
         )
 
@@ -438,6 +438,7 @@ class AgentKernel:
     ) -> RunEvent | None:
         if self.event_store is None:
             return None
+        payload, checkpoint = redact_event(event_type, payload, checkpoint)
         return self.event_store.append_event(
             run_id,
             event_type,
@@ -3311,7 +3312,7 @@ class AgentKernel:
                     "action_id": action_id,
                     "call_id": f"tool-{action_id}",
                     "capability_id": action.tool_id,
-                    "action": action.model_dump(mode="json"),
+                    "action": redact_action(action),
                     "invocation": invocation.model_dump(mode="json"),
                 }
             elif not rejected and action.kind == ActionKind.SUBMIT_SOLUTION:
@@ -3319,7 +3320,7 @@ class AgentKernel:
                     "kind": "evaluator_submission",
                     "step": step,
                     "action_id": action_id,
-                    "action": action.model_dump(mode="json"),
+                    "action": redact_action(action),
                 }
             elif not rejected and action.kind == ActionKind.DELEGATE:
                 pending = {
@@ -3327,7 +3328,7 @@ class AgentKernel:
                     "step": step,
                     "action_id": action_id,
                     "role": action.role,
-                    "action": action.model_dump(mode="json"),
+                    "action": redact_action(action),
                 }
             self._append_event(
                 run_id,

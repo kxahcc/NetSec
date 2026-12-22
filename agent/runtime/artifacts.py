@@ -28,6 +28,8 @@ class ArtifactStore:
         digest = hashlib.sha256(content).hexdigest()
         path = self.root / digest
         with self._lock:
+            if path.is_symlink():
+                raise IOError("artifact store path must not be a symbolic link")
             if not path.exists():
                 fd, temporary = tempfile.mkstemp(
                     prefix=".artifact-",
@@ -50,6 +52,8 @@ class ArtifactStore:
                     if os.path.exists(temporary):
                         os.unlink(temporary)
         durable = path.read_bytes()
+        if path.is_symlink():
+            raise IOError("artifact store path must not be a symbolic link")
         if hashlib.sha256(durable).hexdigest() != digest or len(durable) != len(content):
             raise IOError("artifact readback verification failed")
         return ArtifactRef(
@@ -65,7 +69,11 @@ class ArtifactStore:
         digest = artifact.uri.removeprefix("artifact://")
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("unsafe artifact URI")
+        if artifact.artifact_id != f"artifact-{digest[:24]}":
+            raise ValueError("artifact identity does not match content digest")
         path = self.root / digest
+        if path.is_symlink():
+            raise ValueError("artifact path is not a regular content-addressed file")
         if not path.is_file():
             raise FileNotFoundError(path)
         expected_size = int(artifact.size)
