@@ -87,5 +87,8 @@ This directory contains maintained design documents that support the root
   concurrency, per-target read/write arbitration, durable lease/fencing,
   provider lifecycle sanitization, cleanup-proof recovery and cross-VM
   staging boundaries.
+- `g53a-performance-cache-context-cost-baseline-design.md`: G5.3A canonical
+  performance/cache/context-watermark/compaction-target/tool-latency/cost
+  measurement baseline, missing-telemetry semantics and regression gate.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.

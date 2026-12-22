@@ -78,8 +78,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
-G5.3A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
+状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
+G5.3B–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -99,7 +99,7 @@ G5.3A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
   `unavailable`；使用独立 venv/容器/快照并记录卸载与回滚；运行中不安装包。
 - 当前能力基线：47 packs / 110 pack-declared / 114 个已注册唯一能力 ID；17 个内置能力、
   97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
-- 后续门：继续按 R5.0 的 G5.3A–G5.3B 完成性能/缓存门，再允许
+- 后续门：继续按 R5.0 完成 G5.3B 持续作业/多会话压力与 SLO ratchet，再允许
   G5.4A 真实模型 live；最后完成 G5.4C 领域/展示收口与 G5.5A/B 无遗留审计和发布冻结。
 
 ### G5.1A 跨领域 Golden Trace 与故障注入收口（2026-12-22）
@@ -232,6 +232,38 @@ G5.3A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
   `failures=[]`。Kali 同提交四门同结果且 `dirty=false`。
 - 阶段清理本机释放 `7,116,401` bytes、Kali 释放 `1,359,606` bytes，`errors=[]`；本机 13 个
   既有 0-byte ACL 目录按策略保留登记。复核未改变统一 Agent 架构或放宽任何 oracle。
+
+### G5.3A 性能、缓存、上下文与成本测量基线收口（2026-12-22）
+
+状态：**VERIFIED**。设计卡与审计见
+`docs/design/g53a-performance-cache-context-cost-baseline-design.md`、
+`docs/audit/g53a-performance-cache-context-cost-audit.md`；实现/测试 clean commit 为
+`6e35493a6c0884a2443ffbd42369f1e86600dacd`。
+
+- 在既有 canonical `HarnessMetricsReport` 上新增 `tool_latency`，并为 context 增加
+  window/watermark、超水位样本、prompt 水位比、compaction retained ratio 与 target
+  overrun；`RunContextCompaction` 持久化 watermark/target/retained tokens、`target_met`
+  与 `overrun_reason`，旧 `/1` 事件保持可恢复，不补造缺测字段。
+- `0.25` 明确为“压缩后保留到水位的 25% 以内”，不是“压缩掉 25%”；900K profile 的
+  watermark/target 为 `316,800/79,200`，1M 的 watermark 为 `320,000`。不可拆分最小 pair
+  超 target 时完整保留并记录 `unsplittable_minimum_tail`。
+- 工具延迟只由 canonical `ToolInvocation.started_at/completed_at` 投影；缺测、缺 identity、
+  重复 start、非法或倒序时间戳不折成 0，也不产生负延迟；无样本时统计字段保持 `None`。
+- 新增独立 measured baseline（`netsec.runtime_v3_g53a_metrics_baseline/1`）与
+  `runtime_v3_g53a_gate`，绑定 19 个 unit/contract 节点；hard contract 固定 cache floor
+  `0.90`、retained ceiling `0.25`、context/stable-prefix/latency missing 均为 `0`，并以
+  500ms 作保守离线 p95 ceiling；未替换或放宽既有 bootstrap `metrics-baseline.json`。
+- 真实 Kernel/ToolRuntime steady workload 产出 7 次模型调用、6 次工具调用、1 次 compaction、
+  steady cache `0.95`、contract/duplicate failure `0`；修掉重复动作为缓存复用而少测的真实
+  问题，并把 compaction 测量拆到独立模块以守住 900 行边界；同时修复 fast gate 在干净工作区
+  硬编码不存在 `.pytest-tmp` 父目录的问题。
+- 本机与 Kali 在该 clean commit 上 G5.3A 门均为 `19 passed, 0 failed, 0 skipped`、
+  `dirty=false`、`failures=[]`；Kali 报告回读为 `output/audit-g53a-kali-gate.json`。本机完整
+  release gate：unit `1359 passed, 2 skipped`、guard `42`、R1 `322`、前端 typecheck/build/
+  bundle-budget 全通过，`failures=[]`。
+- 控制面重启后 `/health` 回读 `status=ok`、`build_revision=6e35493a6`；阶段清理本机释放
+  `14,689,319` bytes、Kali 释放 `516,764` bytes，`errors=[]`（本机 13 个既有 0-byte ACL
+  目录按策略保留）。本阶段是 offline 测量基线，不冒充 G5.4A/B 真实模型或官方平台 live。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到

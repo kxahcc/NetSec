@@ -13,6 +13,9 @@ This directory contains the maintained Runtime V3 audit trail:
 - `g52b-concurrency-staging-audit.md`: R5 G5.2B concurrency, target lock,
   lease/fencing, cleanup proof, provider lifecycle and cross-VM staging
   closure evidence;
+- `g53a-performance-cache-context-cost-audit.md`: R5 G5.3A measured offline
+  performance, cache, context watermark/compaction target, tool latency and
+  cost baseline, missing-telemetry semantics and regression-gate evidence;
 - `r5-g51-g52-recheck-2026-12-22.md`: independent pre-G5.3 re-audit of
   G5.1A/G5.1B/G5.2A/G5.2B, including ToolRuntime path, manifest enforcement,
   cross-IP-version scope, secret rotation and material-seed resume fixes;
