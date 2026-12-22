@@ -74,5 +74,8 @@ This directory contains maintained design documents that support the root
 - `r5.0-final-maturation-and-release-design.md`: R5.0 final DoD, G5
   sub-stage decomposition, final domain/display blueprint, T5 live policy,
   VM resource limits and workstation/Kali temp-artifact cleanup rules.
+- `g51a-cross-domain-golden-trace-design.md`: G5.1A offline cross-domain
+  golden trace and fault-injection design for Web/Recon/OSINT, competition,
+  live cleanup/readback and sustained/cancel/recovery oracle reuse.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.

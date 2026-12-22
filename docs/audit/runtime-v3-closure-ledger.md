@@ -78,7 +78,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**设计门 VERIFIED；G5.1A–G5.5B 仍为 TODO，尚未开始 R5 实现或 live acceptance**。
+状态：**R5.0 设计门与 G5.1A 已 VERIFIED；G5.1B–G5.5B 仍为 TODO，尚未开始真实外部
+live acceptance**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -100,6 +101,29 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
   97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
 - 后续门：先按 R5.0 的 G5.1A–G5.3B 完成离线 trace/holdout、安全边界和性能/缓存门，再允许
   G5.4A 真实模型 live；最后完成 G5.4C 领域/展示收口与 G5.5A/B 无遗留审计和发布冻结。
+
+### G5.1A 跨领域 Golden Trace 与故障注入收口（2026-12-22）
+
+状态：**VERIFIED**。设计卡与审计见 `docs/design/g51a-cross-domain-golden-trace-design.md`、
+`docs/audit/g51a-golden-trace-audit.md`；实现/测试 clean commit 为
+`34933ef3244081b78e5f2ecd534150efda4bc1d4`。
+
+- 新增统一离线 manifest `tests/fixtures/runtime-v3/g51a-golden-traces.json`、门禁
+  `tests/gates/runtime_v3_g51a_gate.py`、跨领域 trace 测试与 gate fail-closed 测试；
+  四个 scenario 族覆盖 Multi-Agent Web/Recon/OSINT、Crypto/RE/Web Competition、
+  Live Assessment cleanup/readback、Sustained/Cancel/Recovery 既有 oracle。
+- 新测试验证：三角色共享同一 Kernel/EvidenceLedger 并重放一致；预算耗尽进入
+  partial/verification_pending 不产生假成功；官方 Evaluator rejected→accepted 权威链；
+  未知 Role fault 隔离；rollback 失败保留 pending mutation 与 cleanup_required；
+  H6 steady-state cache≥90%、context coverage、stable prefix 与 memory gates 成立。
+- G5.1A 专项门在 clean commit `34933ef32` 上 `dirty=false`、`passed=true`、`failures=[]`，
+  pytest `10 passed, 0 failed, 0 skipped`；完整 release gate 同一提交通过：unit `1271 passed,
+  2 skipped`、guard `42 passed`、R1 gate `320 passed`、golden/fault `19/19`、前端合同与构建
+  全通过。
+- Kali `/home/kali/netsec` 同步到 `34933ef32`（clean worktree），远端执行同一 G5.1A 门禁
+  得到 `10 passed, 0 failed, 0 skipped`、`failures=[]`。
+- 本阶段只新增测试/fixture/门禁/设计审计，未修改生产 Kernel/Harness/Policy/Judge/Evaluator
+  或前端业务分支；是纯离线验证，不冒充 G5.4 的真实模型/外部平台 live acceptance。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到

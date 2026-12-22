@@ -3734,6 +3734,35 @@
       "blocking": true,
       "notes": "V4.7 Wave B adds cloud inventory/IAM/exposure graph producers and supply-chain entity/dependency/provenance producers, plus source graph, SARIF/OSV, binary/pwn/forensics and adversarial result projection through the same Kernel, ToolRuntime, EvidenceLedger, coverage blueprints and project read model. Production registry is 47 packs / 110 pack-declared / 114 capability IDs. Project assets/relations carry additive result_kinds and the shared Assets UI switches five active perspectives without domain-specific frontend workflows. Final clean gate passed on 104725093 with unit 1254/2 skipped, guard 42, R1 320, golden/fault 19/19 and full frontend build; Kali API and Edge browser readback passed, with SageMath and real-model/account live acceptance explicitly left to R5.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-R51A-CROSS-DOMAIN-GOLDEN-TRACES",
+      "phase": "5.1A",
+      "owner": "runtime-kernel-and-test-gates",
+      "status": "verified",
+      "design_section": "docs/design/r5.0-final-maturation-and-release-design.md; docs/design/g51a-cross-domain-golden-trace-design.md; docs/design/r0-implementation-roadmap.md G5.1A",
+      "tests": [
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py",
+        "tests/unit/test_runtime_v3_g51a_gate.py",
+        "tests/unit/test_runtime_v3_live_sustained_h52.py",
+        "tests/unit/test_runtime_v3_sustained_operation.py",
+        "tests/unit/test_runtime_v3_agent_concurrency.py",
+        "tests/unit/test_runtime_v3_fault_recovery.py"
+      ],
+      "evidence": [
+        "tests/fixtures/runtime-v3/g51a-golden-traces.json",
+        "tests/gates/runtime_v3_g51a_gate.py",
+        "tests/unit/r5_g51a_support.py",
+        "tests/unit/test_runtime_v3_r5_g51a_golden_traces.py",
+        "tests/unit/test_runtime_v3_g51a_gate.py",
+        "docs/design/g51a-cross-domain-golden-trace-design.md",
+        "docs/audit/g51a-golden-trace-audit.md",
+        "docs/audit/runtime-v3-closure-ledger.md",
+        "docs/design/r0-implementation-roadmap.md"
+      ],
+      "blocking": true,
+      "notes": "G5.1A adds an offline cross-domain golden/fault manifest and gate covering multi-agent Web/Recon/OSINT replay, Crypto/RE/Web competition rejection-to-acceptance with unknown-role fault isolation, live assessment cleanup/readback with rollback failure injection, and existing sustained/cancel/recovery oracles. All 10 required nodes passed on clean commit 34933ef32 and on Kali; full release gate passed with unit 1271/2 skipped, guard 42, R1 320, golden/fault 19/19 and frontend contracts. No production Kernel/Harness/Policy/Judge/Evaluator/frontend workflow code was changed; real-model T5 live remains G5.4.",
+      "verification_scope": "kernel"
     }
   ]
 }
