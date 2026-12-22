@@ -80,5 +80,8 @@ This directory contains maintained design documents that support the root
 - `g51b-domain-holdout-and-agent-path-design.md`: G5.1B fourteen-domain
   holdout, nineteen-Role Agent path, registry-count truth, output normalizer
   coverage and workspace-scope boundary design.
+- `g52a-security-isolation-and-resource-boundary-design.md`: G5.2A six-group
+  security/isolation gate covering scope/RoE, approvals, memory, secrets,
+  artifacts/materials and resource-policy fail-closed boundaries.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.

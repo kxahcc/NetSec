@@ -434,7 +434,7 @@ R4 退出条件：每个页面元素都能映射到 producer/read model/API/test
   `/tool-inventory` 为 `117/117`，`/app/` HTTP 200，设置页与报告页真实浏览器烟测通过。
 - R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1–V4.7 均已完成并有 clean gate、
   Kali API 回读和真实浏览器证据，R4 主体任务已全部收口；R5.0 设计门与 G5.1A
-  / G5.1B 已 VERIFIED，G5.2A–G5.5B 仍为 TODO。
+  / G5.1B / G5.2A 已 VERIFIED，G5.2B–G5.5B 仍为 TODO。
 
 ### R5 — 跨领域成熟与发布基线
 
@@ -460,7 +460,7 @@ Definition of Done 提交测试、Kali 回读、真实浏览器（如涉及 UI�
 | --- | --- | --- | --- | --- | --- |
 | G5.1A | G5.1 | 跨领域 offline golden traces 与故障注入：多 Agent Web/Recon/OSINT、Crypto/RE/Web 竞赛、live assessment、持续作业 | R5.0/R1–R4 | 可 replay trace、预算/取消/恢复/清理/终态结果、失败注入；`g51a-golden-traces.json` + `runtime_v3_g51a_gate` 10/10，clean code commit `34933ef32` | VERIFIED |
 | G5.1B | G5.1 | 领域 holdout 与 Agent path 回归：真实 handler/provider、normalizer、Role/Skill、fixture/holdout | G5.1A | 14 域 / 19 Role / 47 packs / 110 capability output 声明矩阵；`g51b-domain-holdouts.json` + `runtime_v3_g51b_gate` 65/65；normalizer 与 workspace scope 根因修复；clean code commit `22b6b4195` | VERIFIED |
-| G5.2A | G5.2 | 安全/隔离/记忆/秘密/资源边界审计与负例 | R5.0/R1–R4 | scope/RoE/审批/跨项目 memory/secret/资源越权 fail-closed 测试 | TODO |
+| G5.2A | G5.2 | 安全/隔离/记忆/秘密/资源边界审计与负例 | R5.0/R1–R4 | 六组安全边界矩阵、`g52a-security-boundaries.json`、`runtime_v3_g52a_gate` 73/73；scope/owner/symlink/persisted-redaction/artifact 根因修复；clean code commit `c660a003f` | VERIFIED |
 | G5.2B | G5.2 | 并发/写锁/lease/幂等/cleanup/readback 负例与跨 VM staging 审计 | G5.2A | 多 Agent 并发、取消传播、未验证清理、baseline/readback 测试 | TODO |
 | G5.3A | G5.3 | 性能、缓存、上下文水位、工具延迟、成本测量基线与回归对比 | G5.1A/R1/R4 | 真实 metrics/event/plan 样本、缺测语义、失败阈值 | TODO |
 | G5.3B | G5.3 | 持续作业、多项目/多会话压力、重启接管与 SLO ratchet | G5.3A | steady-state cache≥90%、上下文水位、并发/延迟/成本/retention 对比 | TODO |

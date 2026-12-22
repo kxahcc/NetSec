@@ -78,7 +78,7 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**R5.0 设计门与 G5.1A/G5.1B 已 VERIFIED；G5.2A–G5.5B 仍为 TODO，尚未开始真实外部
+状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A 已 VERIFIED；G5.2B–G5.5B 仍为 TODO，尚未开始真实外部
 live acceptance**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
@@ -99,7 +99,7 @@ live acceptance**。
   `unavailable`；使用独立 venv/容器/快照并记录卸载与回滚；运行中不安装包。
 - 当前能力基线：47 packs / 110 pack-declared / 114 个已注册唯一能力 ID；17 个内置能力、
   97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
-- 后续门：继续按 R5.0 的 G5.2A–G5.3B 完成安全、并发、性能/缓存门，再允许
+- 后续门：继续按 R5.0 的 G5.2B–G5.3B 完成并发、性能/缓存门，再允许
   G5.4A 真实模型 live；最后完成 G5.4C 领域/展示收口与 G5.5A/B 无遗留审计和发布冻结。
 
 ### G5.1A 跨领域 Golden Trace 与故障注入收口（2026-12-22）
@@ -153,6 +153,34 @@ live acceptance**。
   本地既有 0-byte ACL 目录按策略保留登记，未写伪结果。
 - 本阶段仍为 offline fixture/provider；真实模型、官方平台、云/OSINT 外部 live
   acceptance 继续属于 G5.4A/B，不在本审计中冒充完成。
+
+### G5.2A 安全、隔离、记忆、秘密与资源边界收口（2026-12-22）
+
+状态：**VERIFIED**。设计卡与审计见
+`docs/design/g52a-security-isolation-and-resource-boundary-design.md`、
+`docs/audit/g52a-security-boundary-audit.md`；实现/测试 clean commit 为
+`c660a003f9d625d509287d40e476d3a1ebc68bd8`。
+
+- 新增统一 manifest `tests/fixtures/runtime-v3/g52a-security-boundaries.json` 与门禁
+  `tests/gates/runtime_v3_g52a_gate.py`，绑定 `scope_and_roe`、
+  `approval_and_authorization`、`memory_isolation_and_redaction`、
+  `secret_and_credential_handling`、`artifact_object_material_isolation`、
+  `resource_and_project_policy` 六组正反边界；70 个 manifest 节点、pytest 展开 73 个 case。
+- 修复 scope canonicalization（无 scheme endpoint、IPv6、wildcard、URL credentials/敏感
+  query）；修复 SecretStore owner 文件名碰撞与轮换；项目材料/Git 导入和 seed 统一拒绝
+  symlink；ArtifactStore/下载检查 canonical identity、digest 与 symlink；Kernel 持久化
+  action/observation/evidence/approval/tool summary/checkpoint 统一红化，report 内容 hash
+  保持稳定，official accepted answer 仍作为最终 delivery。
+- G5.2A 专项门在 clean commit `c660a003f` 上 `dirty=false`、`passed=true`、
+  `failures=[]`，pytest `73 passed, 0 failed, 0 skipped`，六组全部通过；完整 release gate
+  同一提交通过：unit `1318 passed, 2 skipped`、guard `42 passed`、R1 `320 passed`、
+  golden/fault `19/19`、前端 typecheck/build/bundle-budget 全通过。
+- Kali `/home/kali/netsec` 同步到 `c660a003f` 后使用项目 `.venv/bin/python` 执行同一
+  G5.2A 门禁，得到 `73 passed, 0 failed, 0 skipped`、`dirty=false`、`failures=[]`。本机清理
+  释放 `26,414,427` bytes，Kali 清理释放 `78,536,223` bytes，错误为 0；本地既有 0-byte ACL
+  空目录按策略保留登记。
+- 本阶段验证为 offline/canonical fixture；不调用真实外部模型、云账户或官方平台。G5.2B
+  继续处理并发/写锁/lease/幂等/cleanup/readback 与跨 VM staging。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到

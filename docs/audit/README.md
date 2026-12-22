@@ -8,6 +8,8 @@ This directory contains the maintained Runtime V3 audit trail:
   V4.1–V4.7 缺口清单；
 - `g51a-golden-trace-audit.md` and `g51b-domain-holdout-audit.md`: R5 G5.1A/B
   offline golden-trace and domain/Agent-path closure evidence;
+- `g52a-security-boundary-audit.md`: R5 G5.2A six-group security, isolation,
+  secret, material and resource-boundary closure evidence;
 - `product-blueprint-audit-2026-12-18.md` and `r0-design-audit-2026-12-18.md`:
   the R0 product/design audits.
 
