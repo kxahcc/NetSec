@@ -162,3 +162,27 @@ python tests/gates/release_regression_gate.py --output artifacts/release-regress
 升级只替换代码与只读配置，保留 `runtime/`、`artifacts/`、`knowledge/objects/`。升级前记录当前提交、执行 gate、备份 SQLite 与运行配置；升级后按“基础服务 → 控制面与 Web → Knowledge → 工具面 → 端到端任务”的顺序分层验证。
 
 生产配置与测试资产必须分离：`configs/runtime-v3/` 只放运行时声明；门禁工具放 `tests/gates/`，验收工具放 `tests/tools/`，门禁清单、基线及机器可读验收产物统一放 `tests/fixtures/runtime-v3/`。
+
+## 9. 临时产物清理与磁盘巡检
+
+大批量测试、同步、live acceptance、打包后，以及日常运行巡检时，执行安全清理脚本：
+
+```bash
+# 默认 dry-run，先看会清理哪些内容
+python3 scripts/cleanup_dev_tmp.py --older-than-hours 24
+
+# 确认后只清理 NETSec 已知临时产物
+python3 scripts/cleanup_dev_tmp.py --apply --older-than-hours 24
+```
+
+脚本只匹配仓库 `.pytest-tmp-*`、`.tmp/*` 及系统临时目录中 NETSec bundle/patch/R4 fixture/
+旧同步仓库等已知模式；不会触碰 `netsec-control.log`、`netsec-control.pid`、`runtime/` 状态、
+`output/` 审计证据、`skills/`、`knowledge/` 或未知用户文件。同一条命令可在本机与 Kali
+执行（Kali 上指定 `--root /home/kali/netsec --system-temp /tmp`）。
+
+- 预警线：本机 C 盘 < 20 GB、Kali `/` < 10 GB、Kali `/tmp` < 1 GB 时，暂停大型测试/安装，
+  先清理并检查磁盘。
+- 重型工具安装前确认目标根盘 ≥ 15 GB 且临时目录 ≥ 3 GB；无候选包的工具保持
+  `unavailable`（如当前 Kali 的 SageMath）。
+- 终态 Run 的旧 workspace/artifacts 仍由 `scripts/runtime_v3_retention.py` 显式 dry-run/
+  `--apply` 管理，事件真值和证据身份不自动删除。

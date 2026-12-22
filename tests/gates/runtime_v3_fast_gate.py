@@ -285,6 +285,10 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ("tests/unit/test_runtime_v3_retention.py",),
     ),
     (
+        ("scripts/cleanup_dev_tmp.py",),
+        ("tests/unit/test_cleanup_dev_tmp.py",),
+    ),
+    (
         (
             "tests/fixtures/netsec_legacy_v2_runtime/host_target_loop.py",
             "tests/fixtures/netsec_legacy_v2_runtime/host_target_context.py",

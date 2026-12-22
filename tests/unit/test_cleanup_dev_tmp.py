@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+from scripts.cleanup_dev_tmp import cleanup_temp
+
+
+def _age(path: Path, seconds: int) -> None:
+    timestamp = time.time() - seconds
+    os.utime(path, (timestamp, timestamp))
+
+
+def test_cleanup_is_dry_run_then_only_removes_old_generated_artifacts(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    system = tmp_path / "system-temp"
+    root.mkdir()
+    system.mkdir()
+
+    old_pytest = root / ".pytest-tmp-old"
+    old_pytest.mkdir()
+    (old_pytest / "case.log").write_text("old", encoding="utf-8")
+    recent_pytest = root / ".pytest-tmp-recent"
+    recent_pytest.mkdir()
+    (recent_pytest / "case.log").write_text("new", encoding="utf-8")
+
+    old_tmp = root / ".tmp" / "old-artifact.bin"
+    old_tmp.parent.mkdir()
+    old_tmp.write_bytes(b"old")
+    recent_tmp = root / ".tmp" / "recent-artifact.bin"
+    recent_tmp.write_bytes(b"new")
+
+    old_bundle = system / "netsec-v41-test.bundle"
+    old_bundle.write_bytes(b"bundle-old")
+    recent_bundle = system / "netsec-recent.bundle"
+    recent_bundle.write_bytes(b"bundle-new")
+    old_sync_repo = system / "netsec-sync.git"
+    old_sync_repo.mkdir()
+    (old_sync_repo / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    keep_log = system / "netsec-control.log"
+    keep_log.write_text("production log\n", encoding="utf-8")
+    unrelated = system / "someone-else.tmp"
+    unrelated.write_text("keep\n", encoding="utf-8")
+
+    for path in (old_pytest, old_pytest / "case.log", old_tmp, old_bundle, old_sync_repo, old_sync_repo / "HEAD", keep_log, unrelated):
+        _age(path, 7200)
+    for path in (recent_pytest, recent_pytest / "case.log", recent_tmp, recent_bundle):
+        _age(path, 60)
+
+    dry = cleanup_temp(root=root, system_temp=system, older_than_hours=1, dry_run=True)
+    assert dry["dry_run"] is True
+    assert dry["freed_bytes"] > 0
+    assert old_bundle.exists() and old_pytest.exists() and old_tmp.exists()
+
+    applied = cleanup_temp(root=root, system_temp=system, older_than_hours=1, dry_run=False)
+    assert applied["errors"] == []
+    assert not old_pytest.exists()
+    assert not old_tmp.exists()
+    assert not old_bundle.exists()
+    assert not old_sync_repo.exists()
+    assert recent_pytest.exists() and recent_tmp.exists() and recent_bundle.exists()
+    assert keep_log.exists() and unrelated.exists()
+
+
+def test_cleanup_never_removes_runtime_output_or_external_corpora(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    protected_files = []
+    for relative in ("runtime/state.sqlite3", "output/audit.json", "skills/demo.md", "knowledge/doc.md"):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("keep", encoding="utf-8")
+        _age(path, 7200)
+        protected_files.append(path)
+
+    result = cleanup_temp(root=root, system_temp=root / "unused", older_than_hours=1, dry_run=False)
+    assert result["entries"] == []
+    assert all(path.exists() for path in protected_files)

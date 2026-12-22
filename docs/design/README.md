@@ -71,5 +71,8 @@ This directory contains maintained design documents that support the root
 - `r4.0-model-and-project-input-foundation.md`: R4.0–R4.2 model gateway,
   cache-aware context accounting, project material/Git workspace and product
   UI foundation.
+- `r5.0-final-maturation-and-release-design.md`: R5.0 final DoD, G5
+  sub-stage decomposition, final domain/display blueprint, T5 live policy,
+  VM resource limits and workstation/Kali temp-artifact cleanup rules.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.

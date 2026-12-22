@@ -76,6 +76,29 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
   只证明平台链路、展示与离线门禁，真实模型/官方平台验收仍归 R5。Kali 的 `crypto.sage.factor`
   因 SageMath 在 Kali 软件源无候选包继续如实显示 unavailable，不以伪实现替代。
 
+## R5.0 设计门与 VM/临时产物基线（2026-12-22）
+
+状态：**设计门 VERIFIED；G5.1A–G5.5B 仍为 TODO，尚未开始 R5 实现或 live acceptance**。
+
+- 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
+  G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
+  与本机/Kali 临时产物清理制度；`docs/design/r0-implementation-roadmap.md` 与
+  `docs/design/README.md` 已同步。
+- 临时产物清理工具：新增 `scripts/cleanup_dev_tmp.py` 与
+  `tests/unit/test_cleanup_dev_tmp.py`。默认 dry-run，只有 `--apply` 才删除；只匹配仓库
+  `.pytest-tmp-*`、`.tmp/*` 与系统临时目录中 NETSec 已知 bundle/patch/fixture 模式，
+  永不匹配 `netsec-control.log`/pid、runtime 状态、`output/` 审计证据、`skills/`、`knowledge/`。
+- 本轮实清理：本机释放约 `1.87 GB`（C 盘可用约 `71.7 GB`）；Kali `/tmp` 释放约
+  `1.39 GB`，tmpfs 占用降至约 `78 MB`、错误为 0。本机仍有 13 个旧 ACL 锁定空目录与一个
+  `netsec-v3-git-*` 约 13 MB 的旧 V2 临时缓存无法在当前用户 ACL 下删除，已如实登记为
+  非 runtime 残余，不占有效空间且不触碰项目/运行数据。
+- 资源策略：重型工具安装前检查目标根盘 ≥15 GB、临时目录 ≥3 GB；无候选包保持
+  `unavailable`；使用独立 venv/容器/快照并记录卸载与回滚；运行中不安装包。
+- 当前能力基线：47 packs / 110 pack-declared / 114 个已注册唯一能力 ID；17 个内置能力、
+  97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
+- 后续门：先按 R5.0 的 G5.1A–G5.3B 完成离线 trace/holdout、安全边界和性能/缓存门，再允许
+  G5.4A 真实模型 live；最后完成 G5.4C 领域/展示收口与 G5.5A/B 无遗留审计和发布冻结。
+
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到
 Reports 的选中 Run handoff、离线错误文案和文档字段漂移均已修正；复核 clean gate 提交
