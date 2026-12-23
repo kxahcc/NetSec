@@ -359,6 +359,44 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
 - 诚实边界：既有 fixture 的任务正文、证据、报告和历史数据保留源语言；本轮不调用真实模型，
   不将离线/浏览器检查冒充 G5.4A/B live acceptance。
 
+### G5.4A 前置设计与操作面收口（2026-12-23）
+
+状态：**前置设计与实现 VERIFIED；G5.4A live acceptance 仍为 TODO，未用 fixture 冒充 live**。
+代码提交 `48b157b13` 与收口提交 `df2628cdb`；clean gate 在 `df2628cdb` 上通过：
+unit `1383 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、前端
+typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
+
+- **G5.4A 设计卡**：`docs/design/g54a-local-lab-live-acceptance-design.md` 明确 DeepSeek Flash
+  唯一模型、lab 授权边界、A1 真实主路径、A2 暂停恢复、A3 清理/readback、A4 Sustained
+  Operation 可见性、预算/cache/watermark/compaction、证据留存、失败策略与退出条件。
+- **Agent 执行语境收口**：项目 `ProjectScopeSnapshot` 增加 `default_target_context` 与
+  `default_continuity_mode` 并随配置快照版本化、创建/更新/回读；Agent 对话在 MissionDeck、
+  Authorization Card 与直接会话输入区显式显示/允许覆盖本次语境。Live 语境显示 RoE/审批/
+  cleanup 警告；competition 必须选择已注册 Adapter，无 Adapter 时前端阻塞且后端仍 fail-closed。
+  设计卡：`docs/design/g54p-agent-execution-context-design.md`。
+- **Sustained Operation 读取与控制**：新增 typed `SustainedOperationView` 与 project-scoped
+  list/get/pause/resume/cancel/signal API；视图合并 Operation snapshot 与 canonical Run events，
+  展示当前 Run、wait/signal/next wakeup、runs/steps/elapsed/remaining 预算、last activity、
+  pending/unverified cleanup、Run 历史和真实控制。Professional Tracking 与 Project Tasks
+  复用同一 `SustainedOperationPanel`；控制/查询均经 project authorizer，无第二状态机。
+  设计卡：`docs/design/g54p-sustained-operation-visibility-design.md`。
+- **G5.4C 前置设计框架**：`docs/design/g54c-domain-presentation-closure-design.md` 冻结共享展示层、
+  10 组/14 域映射、逐域小设计卡模板、真实样本 DoR 与最终 Presentation Ready 验收，避免后续
+  漏域或再次以通用面板冒充专业展示；详细高工艺域卡留待 G5.4A 真实样本，不提前伪造。
+- **技能归属统一**：G5.4P 设计明确 Skills 页只负责全局技能目录/详情/资源/启用/运行时新建，
+  项目级技能归属由 Project Management Resource Policy Matrix 与 Resource Catalog 项目标签
+  统一呈现，不再重复第二套入口。
+- **真实浏览器复核**：隔离真实数据实例 11 页面 × zh-CN/en-US × 1440/390 共 44 状态：
+  0 文档横向溢出、0 裸 key、0 console/page error、0 非中止失败请求；390×844 Agent 页面
+  显示 Run context 后 composer 仍完整位于首屏（top=619、bottom=802），项目默认 live/sustained
+  可回读；项目编辑抽屉具有默认目标环境/连续性字段；Project Tasks/Professional 中真实
+  `operation-audit-sustained` fixture 显示等待/预算/cleanup/Run 历史与 pause/resume/cancel/signal，
+  browser pause 后出现 resume，缺少实际执行线程的 resume 诚实落到 `run_resume_failed` 并本地化
+  为“Run 恢复失败”，未伪造成功。证据截图：`output/playwright/g54a-prep-agent-run-context-390.png`、
+  `output/playwright/g54a-prep-operation-panel-1440.png`。
+- **诚实边界**：本阶段只完成 G5.4A 之前的页面/功能/设计前置与浏览器验证；未调用真实模型，
+  G5.4A/B/C 仍按路线保持 TODO。G5.4C 各域高工艺设计卡在真实样本后补齐，当前无无归属设计遗漏。
+
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到
 Reports 的选中 Run handoff、离线错误文案和文档字段漂移均已修正；复核 clean gate 提交
