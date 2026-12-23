@@ -165,6 +165,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_g53b_sustained_pressure.py",
             "tests/unit/test_runtime_v3_g53b_pressure.py",
             "tests/unit/test_runtime_v3_g53b_gate.py",
+            "tests/unit/test_runtime_v3_g55a_capability_closure.py",
         ),
     ),
     (
@@ -364,6 +365,13 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         ),
         ("tests/unit/test_runtime_v3_g51b_gate.py",),
+    ),
+    (
+        (
+            "tests/gates/runtime_v3_g55a_gate.py",
+            "tests/fixtures/runtime-v3/g55a-capability-closure.json",
+        ),
+        ("tests/unit/test_runtime_v3_g55a_capability_closure.py",),
     ),
     (
         (

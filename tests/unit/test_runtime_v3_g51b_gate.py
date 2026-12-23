@@ -121,6 +121,13 @@ def test_g51b_gate_passes_only_for_complete_clean_matrix() -> None:
     assert any(item["kind"] == "g51b_required_tests_skipped" for item in skipped["failures"])
 
 
+def test_g51b_gate_forces_utf8_child_process_output() -> None:
+    module = _load_module("runtime_v3_g51b_gate_encoding", SCRIPT)
+    env = module.child_process_env()
+    assert env["PYTHONUTF8"] == "1"
+    assert env["PYTHONIOENCODING"] == "utf-8"
+
+
 def test_g51b_gate_fails_closed_for_missing_domain_or_role_coverage() -> None:
     module = _load_module("runtime_v3_g51b_gate_coverage", SCRIPT)
     manifest = _manifest()

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,15 @@ from tests.gates.runtime_v3_r1_gate import (  # noqa: E402
 SCHEMA_VERSION = "netsec.runtime_v3_g51b_gate/1"
 MANIFEST_SCHEMA = "netsec.runtime_v3_g51b_domain_holdout_manifest/1"
 DEFAULT_MANIFEST = Path("tests/fixtures/runtime-v3/g51b-domain-holdouts.json")
+
+
+def child_process_env() -> dict[str, str]:
+    """Force UTF-8 pytest output even when the host console is GBK."""
+
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
 REQUIRED_DOMAIN_IDS = (
     "reconnaissance",
     "web_api",
@@ -344,6 +354,7 @@ def generate(manifest_path: Path = DEFAULT_MANIFEST) -> dict[str, Any]:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=child_process_env(),
             timeout=1800,
         )
         cases, counts = parse_junit(junit)
@@ -368,6 +379,10 @@ def generate(manifest_path: Path = DEFAULT_MANIFEST) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--output", type=Path)

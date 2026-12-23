@@ -1,0 +1,229 @@
+{
+  "schema_version": "netsec.runtime_v3_g55a_capability_closure/1",
+  "generated_at": "2026-12-24",
+  "authority": [
+    "docs/runtime-v3-contracts/28-unified-capability-matrix.md",
+    "docs/design/capability-result-test-matrix.md",
+    "docs/design/repository-architecture.md"
+  ],
+  "registry_baseline": {
+    "pack_count": 47,
+    "pack_declared_capability_count": 110,
+    "registered_unique_capability_count": 114,
+    "resident_base_capability_count": 16,
+    "builtin_descriptor_count": 17,
+    "output_kind_mapping_count": 111
+  },
+  "domains": [
+    {
+      "domain_id": "reconnaissance",
+      "matrix_rows": ["Recon"],
+      "status": "implemented_bounded",
+      "disposition": "implemented_with_external_boundary",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["G5.4B"],
+      "r5_scope_claim": "bounded_offline_provider_surface",
+      "known_boundary": "Offline registry/Nmap/expansion holdouts are verified; live external providers remain G5.4B.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "web_api",
+      "matrix_rows": ["Web Security", "API Security"],
+      "status": "implemented",
+      "disposition": "implemented_with_external_boundary",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["G5.4B"],
+      "r5_scope_claim": "implemented_web_api_transport_surface",
+      "known_boundary": "Deterministic transport and schema fixtures are verified; authenticated external web/API live acceptance remains G5.4B.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "whitebox_vuln_repair",
+      "matrix_rows": ["Vulnerability Discovery", "End-to-End Repair"],
+      "status": "partial",
+      "disposition": "owned_partial_surface",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["post_R5_extension"],
+      "r5_scope_claim": "bounded_source_sarif_osv_repair_surface_not_cross_language_taint_fuzz",
+      "known_boundary": "Bounded parsers, source graph, repair graph and SARIF/OSV projections are verified; cross-language taint/fuzz providers remain tracked in the capability matrix.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "cryptography",
+      "matrix_rows": ["Cryptography"],
+      "status": "implemented_bounded",
+      "disposition": "implemented_surface",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["environment_preflight"],
+      "r5_scope_claim": "bounded_crypto_surface_with_optional_solver_preflight",
+      "known_boundary": "Deterministic crypto transforms/analysis are verified; unavailable optional solver dependencies remain explicit.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "reverse_pwn",
+      "matrix_rows": ["Reverse Engineering", "Binary Security / Pwn"],
+      "status": "partial",
+      "disposition": "owned_partial_surface",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["post_R5_extension"],
+      "r5_scope_claim": "bounded_binary_core_surface_not_decompiler_heap_reliability",
+      "known_boundary": "Bounded binary/core inspection and cyclic patterns are verified; decompiler and heap-reliability providers remain tracked as capability depth gaps.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "forensics",
+      "matrix_rows": ["Forensics"],
+      "status": "implemented_bounded",
+      "disposition": "implemented_with_external_boundary",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["G5.4B"],
+      "r5_scope_claim": "bounded_artifact_forensics_surface",
+      "known_boundary": "Bounded forensic artifacts are verified; live acquisition connectors remain out of the offline gate.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "host_ad",
+      "matrix_rows": ["Host / AD"],
+      "status": "implemented_bounded",
+      "disposition": "implemented_with_external_boundary",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["G5.4B"],
+      "r5_scope_claim": "bounded_host_ad_protocol_surface",
+      "known_boundary": "Directory exports and bounded protocol observations are verified; authorized live AD operations remain policy-gated.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "cloud",
+      "matrix_rows": ["Cloud Security"],
+      "status": "implemented_read_only",
+      "disposition": "implemented_with_external_boundary",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["G5.4B"],
+      "r5_scope_claim": "read_only_resource_export_and_graph_surface",
+      "known_boundary": "Resource-scoped exports and graph normalization are verified; live authenticated cloud connectors remain G5.4B.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "supply_chain",
+      "matrix_rows": ["Supply Chain / SBOM / Build"],
+      "status": "implemented_bounded",
+      "disposition": "implemented_with_external_boundary",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["G5.4B"],
+      "r5_scope_claim": "bounded_lockfile_sbom_build_provenance_surface",
+      "known_boundary": "Lockfile/SBOM/entity/relation/provenance fixtures are verified; external registry/network ingestion remains external-live scope.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "osint",
+      "matrix_rows": ["OSINT"],
+      "status": "implemented_operator_registry",
+      "disposition": "implemented_with_external_boundary",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["G5.4B"],
+      "r5_scope_claim": "operator_registry_attributed_osint_surface",
+      "known_boundary": "Source-attributed extraction and registry boundaries are verified; public-source live collection remains G5.4B.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "adversarial",
+      "matrix_rows": ["Adversarial Security"],
+      "status": "partial",
+      "disposition": "owned_partial_surface",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["post_R5_extension"],
+      "r5_scope_claim": "bounded_telemetry_summary_surface_not_detection_c2",
+      "known_boundary": "Bounded telemetry summarization is verified; detection connectors and active C2/tunnel simulation remain tracked capability depth.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "misc",
+      "matrix_rows": ["Misc"],
+      "status": "implemented_generic",
+      "disposition": "implemented_surface",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": [],
+      "r5_scope_claim": "generic_shell_python_artifact_surface",
+      "known_boundary": "Generic archive inspection and flag-candidate discovery are verified; candidates are never treated as accepted answers.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "integrated_pentest_e2e",
+      "matrix_rows": ["Exploitation", "Pentesting", "End-to-End Pentesting"],
+      "status": "partial",
+      "disposition": "owned_partial_surface",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["G5.4B", "post_R5_extension"],
+      "r5_scope_claim": "bounded_same_run_composition_not_cross_host_pivot_chain",
+      "known_boundary": "Multi-capability same-run composition is verified; authorized multi-identity and pivot live chains remain G5.4A/B.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    },
+    {
+      "domain_id": "competition_benchmark",
+      "matrix_rows": ["CTF", "Benchmark / Official Evaluator"],
+      "status": "implemented",
+      "disposition": "implemented_with_external_boundary",
+      "surface_owner": "runtime_v3",
+      "boundary_owners": ["G5.4B"],
+      "r5_scope_claim": "offline_adapter_contract_and_authoritative_feedback_surface",
+      "known_boundary": "Offline evaluator/feedback/role isolation is verified; official platform credentials and live submissions remain G5.4B.",
+      "evidence_refs": [
+        "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
+        "docs/audit/g51b-domain-holdout-audit.md",
+        "docs/design/capability-result-test-matrix.md"
+      ]
+    }
+  ]
+}
