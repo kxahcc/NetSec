@@ -32,6 +32,18 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 **VERIFIED**；R4 主体任务 V4.1–V4.7 已全部收口。真实外部模型 live acceptance 仍按 R5 处理，
 不拿离线回放冒充 live 成功。
 
+G5.5B 本地授权靶场核心能力 live sweep 已收口为 **VERIFIED**：在干净提交
+`45e0efda33b0708fb34ea4c77c54e4a444357218`（部署 `build_revision=45e0efda33b0`）上，
+使用真实 `deepseek_official/deepseek-flash` 串行跑通 DVWA 只读基线、VulnPy 只读 Web
+探针与 VulnPy 白盒源码审查三个场景；三个 Run 均为 `succeeded/objective_verified`，
+`contract_failure_count=0`、`duplicate_action_count=0`、cleanup verified，steady-state
+缓存命中 `0.910 / 0.938 / 0.941`，单 Run 成本 `$0.011 / $0.058 / $0.021`（总 `$0.091`），
+结束后 `active_runs=0` 且全局预算已恢复。该轮同时关闭了 workspace 路径、URL query 历史、
+source artifact 完整性、`artifact.read` 正文投影、claim 证据窗口、只读角色 raw execution
+边界、pending mutation readback 目标及瞬时模型协议重试等真实缺口；同一提交的完整
+release gate 通过（unit 1408、guard 42、R1 gate 327、frontend typecheck/build）。
+详见 `docs/audit/g55b-live-core-capability-sweep-audit.md`。
+
 ## R4 最终浏览器收口补正（2026-12-22）
 
 在 V4.1–V4.7 标记 VERIFIED 后，又按真实操作员路径对隔离项目实例做了最终浏览器复核。
