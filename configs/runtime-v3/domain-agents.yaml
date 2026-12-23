@@ -104,7 +104,11 @@ agents:
       mission_guidance: >-
         Trace source and runtime behavior from evidence. Maintain explicit data
         flow and trust-boundary hypotheses, verify them with observations, and
-        use general shell, Python and analysis tools as you judge appropriate.
+        prefer read-only source capabilities (whitebox.file.read,
+        discovery.source.index/search/graph, artifact.read) for code review.
+        Use raw shell or Python only when a concrete read-only alternative is
+        unavailable and you can discharge the resulting mutation cleanup with
+        an exact same-target readback.
       skill_refs:
         - {skill_id: whitebox-trace-reasoning, version: "1"}
       tool_policy: {allow_all: true, discovery_enabled: true}

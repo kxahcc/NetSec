@@ -1441,6 +1441,14 @@ def test_model_call_keeps_prior_state_messages_inside_cached_prefix() -> None:
         calls[-1]["messages"][-1]["content"].removeprefix("Current state: ")
     )
     assert last_state["remaining_steps"] == 13
+    assert [item["arguments"]["index"] for item in last_state["recent_tool_calls"]] == [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+    ]
 
 
 def test_model_call_projects_semantic_evidence_and_memory_without_platform_ids() -> (

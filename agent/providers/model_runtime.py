@@ -152,6 +152,49 @@ def _model_history_projection(history: object) -> list[dict[str, Any]]:
     return projected
 
 
+def _recent_tool_calls(
+    history: Sequence[Mapping[str, Any]],
+    *,
+    limit: int = 24,
+) -> list[dict[str, Any]]:
+    calls: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in history:
+        if str(row.get("entry_type") or "") != "action":
+            continue
+        action = row.get("action")
+        if not isinstance(action, Mapping) or str(action.get("kind") or "") != "tool":
+            continue
+        tool = str(
+            action.get("tool")
+            or action.get("tool_id")
+            or action.get("name")
+            or ""
+        )
+        if not tool:
+            continue
+        raw_arguments = action.get("arguments")
+        arguments = dict(raw_arguments) if isinstance(raw_arguments, Mapping) else {}
+        signature = _canonical_sha256({"tool": tool, "arguments": arguments})
+        if signature in seen:
+            continue
+        seen.add(signature)
+        rendered = json.dumps(
+            arguments,
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        )
+        projected: dict[str, Any] = arguments
+        if len(rendered) > 240:
+            projected = {
+                "_truncated": rendered[:180],
+                "_sha256": signature[:12],
+            }
+        calls.append({"tool": tool, "arguments": projected})
+    return calls[-limit:]
+
+
 def _visible_action_fields(action: Mapping[str, Any]) -> dict[str, Any]:
     allowed = {
         "kind",
@@ -493,11 +536,12 @@ class ProviderNativeModelCall:
             "target reported by a policy block before attempting another side effect. "
             "When observed evidence confirms a "
             "distinct security issue, call record_observation with a concise "
-            "evidence-grounded claim for independent Judge review. Never repeat an "
-            "identical capability_id and arguments pair within the same Run: a "
+            "evidence-grounded claim for independent Judge review. Before each tool "
+            "call, compare it with recent_tool_calls and history; never repeat an "
+            "identical capability_id and arguments pair within the same Run. A "
             "repeated call after a completed result is recorded as a duplicate action "
-            "and reused without new evidence instead of being re-executed. Review the "
-            "history and change arguments or state to obtain new evidence.\n\nOutput "
+            "and reused without new evidence instead of being re-executed. Change "
+            "arguments or state to obtain new evidence.\n\nOutput "
             "language contract:\n"
             + response_language_instruction(context.response_language)
             + "\n\nStable task contract:\n"
@@ -529,6 +573,7 @@ class ProviderNativeModelCall:
             "recent_reflections": recent_reflections,
             "guidance": guidance,
             "coverage_gaps": list(context.workboard.coverage_gaps),
+            "recent_tool_calls": _recent_tool_calls(history_payload),
         }
         state_content = "Current state: " + json.dumps(
             current_state, ensure_ascii=False, sort_keys=True
