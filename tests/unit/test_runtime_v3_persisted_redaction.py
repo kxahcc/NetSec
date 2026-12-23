@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -90,11 +89,33 @@ def test_action_v1_projection_redacts_credentials_and_submission_fields() -> Non
     for marker in ("url-secret", "query-secret", "password-secret", "bearer-secret", "cookie-secret"):
         assert marker not in rendered
     assert redacted["arguments"]["password"] == "[REDACTED]"
+    assert "token=[REDACTED]" in redacted["arguments"]["url"]
+    assert "q=1" in redacted["arguments"]["url"]
 
     submit = AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="solution-secret-marker")
     submit_redacted = redact_action_for_persistence(submit)
     assert submit_redacted["solution"] == "[REDACTED]"
     assert "solution-secret-marker" not in json.dumps(submit_redacted)
+
+
+def test_persisted_action_keeps_non_sensitive_probe_query_parameters() -> None:
+    action = AgentAction(
+        kind=ActionKind.TOOL,
+        tool_id="web.http.request",
+        arguments={
+            "url": (
+                "http://192.168.78.1:8800/items?"
+                "id=1%27%20OR%20%271%27%3D%271&token=query-secret"
+            )
+        },
+    )
+
+    redacted = redact_action_for_persistence(action)
+    url = redacted["arguments"]["url"]
+
+    assert "id=1%27%20OR%20%271%27%3D%271" in url
+    assert "token=[REDACTED]" in url
+    assert "query-secret" not in json.dumps(redacted)
 
 
 def test_kernel_event_checkpoint_and_transcript_never_persist_secret_markers(

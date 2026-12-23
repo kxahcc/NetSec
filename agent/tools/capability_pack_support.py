@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 from pathlib import Path
 from typing import Any, Mapping
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
@@ -17,13 +18,56 @@ from agent.kernel.arguments import CapabilityArgumentError
 
 TEXT_INPUT_LIMIT = 2 * 1024 * 1024
 BINARY_INPUT_LIMIT = 32 * 1024 * 1024
+_SENSITIVE_QUERY_KEY_FRAGMENTS = (
+    "apikey",
+    "accesskey",
+    "privatekey",
+    "secretkey",
+    "authorization",
+    "password",
+    "passwd",
+    "credential",
+    "sessionid",
+    "cookie",
+    "secret",
+    "token",
+)
+_SENSITIVE_QUERY_EXACT_KEYS = frozenset(
+    {"auth", "key", "sig", "signature", "session", "sid"}
+)
 
 
 def bounded_text(value: Any, limit: int = 512) -> str:
     return str(value or "").strip()[:limit]
 
 
-def safe_url(value: Any, limit: int = 2048) -> str:
+def _is_sensitive_query_key(name: str) -> bool:
+    decoded = unquote_plus(str(name or "")).strip()
+    normalized = re.sub(r"[^a-z0-9]+", "", decoded.casefold())
+    return normalized in _SENSITIVE_QUERY_EXACT_KEYS or any(
+        fragment in normalized for fragment in _SENSITIVE_QUERY_KEY_FRAGMENTS
+    )
+
+
+def _redact_query(query: str) -> str:
+    if not query:
+        return ""
+    parts: list[str] = []
+    for part in query.split("&"):
+        name, separator, _value = part.partition("=")
+        if separator and _is_sensitive_query_key(name):
+            parts.append(f"{name}=[REDACTED]")
+        else:
+            parts.append(part)
+    return "&".join(parts)
+
+
+def safe_url(
+    value: Any,
+    limit: int = 2048,
+    *,
+    preserve_query: bool = False,
+) -> str:
     raw = bounded_text(value, limit)
     if not raw:
         return ""
@@ -34,9 +78,10 @@ def safe_url(value: Any, limit: int = 2048) -> str:
             if ":" in host and not host.startswith("["):
                 host = f"[{host}]"
             port = f":{parsed.port}" if parsed.port else ""
+            query = _redact_query(parsed.query) if preserve_query else ""
             return urlunsplit(
-                (parsed.scheme, f"{host}{port}", parsed.path, "", "")
-            )[:512]
+                (parsed.scheme, f"{host}{port}", parsed.path, query, "")
+            )[:limit]
         except ValueError:
             return "[redacted-url]"
     if "@" in raw:

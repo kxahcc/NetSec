@@ -503,3 +503,83 @@ def test_coverage_rubric_is_stable_prefix_and_gaps_are_dynamic_workboard() -> No
     assert after.workboard.coverage_gaps == ("tcp_services",)
     assert before.stable_prefix_sha256 == after.stable_prefix_sha256
     assert builder.stable_prefix(task)["coverage_blueprint_refs"] == "attack_surface.v1"
+
+
+def test_context_dedupes_memory_already_visible_in_current_run_history() -> None:
+    builder = RuntimeV3ContextBuilder()
+    task = TaskSpec(
+        task_id="task-memory-dedupe",
+        objective="Inspect the authorized target.",
+        task_type="web",
+        target="http://target.test",
+    )
+    visible = Observation(
+        observation_id="obs-visible",
+        run_id="run-memory-dedupe",
+        step=0,
+        kind="http_response",
+        status="ok",
+        summary="HTTP 200",
+        target="http://target.test",
+    )
+    memory_records = (
+        {
+            "layer": "agent_instance",
+            "scope_key": "instance:fixture",
+            "source_observation_id": "obs-visible",
+            "kind": "http_response",
+            "target": "http://target.test",
+            "summary": "HTTP 200",
+        },
+        {
+            "layer": "agent_instance",
+            "scope_key": "instance:fixture",
+            "source_observation_id": "obs-compacted",
+            "kind": "http_response",
+            "target": "http://target.test",
+            "summary": "older compacted fact",
+        },
+        {
+            "layer": "project",
+            "scope_key": "project:fixture",
+            "kind": "project_fact",
+            "target": "http://target.test",
+            "summary": "durable project fact",
+        },
+    )
+
+    context = builder.build(
+        run_id="run-memory-dedupe",
+        step=1,
+        task=task,
+        observations=(visible,),
+        capabilities=(),
+        memory_records=memory_records,
+    )
+    retained = sorted(item["summary"] for item in context.memory_records)
+
+    assert retained == ["durable project fact", "older compacted fact"]
+    assert context.workboard.memory_record_count == 2
+
+    after_compaction = builder.build(
+        run_id="run-memory-dedupe",
+        step=2,
+        task=task,
+        observations=(visible,),
+        capabilities=(),
+        memory_records=memory_records,
+        transcript=(
+            {
+                "entry_type": "action",
+                "step": 1,
+                "action": {
+                    "kind": "tool",
+                    "tool_id": "fixture.read",
+                    "arguments": {},
+                },
+            },
+        ),
+    )
+    assert "HTTP 200" in {
+        item["summary"] for item in after_compaction.memory_records
+    }

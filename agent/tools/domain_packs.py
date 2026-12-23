@@ -23,6 +23,7 @@ from agent.runtime.session_scope import session_scope_id
 from agent.tools.capability_packs import CapabilityPack, CapabilityPackRegistry
 from agent.tools.capability_outputs import apply_capability_output_kinds
 from agent.tools.capability_pack_support import workspace_path
+from agent.kernel.arguments import CapabilityArgumentError
 from agent.tools.advanced_security_packs import build_advanced_security_packs
 from agent.tools.ad_ldif_pack import build_ad_ldif_pack
 from agent.tools.api_transport_pack import build_api_transport_pack
@@ -218,9 +219,11 @@ def _browser_handler(driver=None):
 
 
 def _file_read_handler(arguments: Mapping[str, Any], task: Any, provider: CapabilityProviderKind):
+    del task, provider
     path = Path(str(arguments["path"]))
     try:
-        body = path.read_bytes()
+        with path.open("rb") as handle:
+            body = handle.read(32 * 1024 * 1024 + 1)
     except FileNotFoundError:
         return {
             "kind": "source_file",
@@ -229,6 +232,8 @@ def _file_read_handler(arguments: Mapping[str, Any], task: Any, provider: Capabi
             "summary": f"{path.name} does not exist",
             "payload": {"exists": False},
         }
+    if len(body) > 32 * 1024 * 1024:
+        raise CapabilityArgumentError("source file exceeds 33554432 bytes")
     return {
         "kind": "source_file",
         "status": "ok",
@@ -900,7 +905,9 @@ def build_domain_pack_registry(
                     else {}
                 ),
                 "whitebox.file.read": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: _file_read_handler,
+                    CapabilityProviderKind.PYTHON_RUNTIME: workspace_primitive(
+                        _file_read_handler
+                    ),
                 },
                 "quickjs.execute": {
                     CapabilityProviderKind.QUICKJS_RUNTIME: quickjs_execute,

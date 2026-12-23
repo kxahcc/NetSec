@@ -311,6 +311,89 @@ def test_whitebox_missing_file_is_a_normal_observation_not_a_crash(tmp_path: Pat
     assert "does not exist" in observation.summary
 
 
+def test_whitebox_source_read_resolves_task_workspace_paths(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    source_dir = workspace / "inputs" / "svc"
+    source_dir.mkdir(parents=True)
+    source = source_dir / "app.py"
+    source.write_text("print('source')\n", encoding="utf-8")
+    registry = build_domain_pack_registry(workspace=workspace)
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_persistent_workspace=True,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(()), workspace=workspace),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+    )
+    task = TaskSpec(
+        task_id="task-relative-source",
+        objective="Inspect uploaded source files.",
+        task_type="whitebox",
+        target=str(workspace),
+        capability_packs=("exec-whitebox",),
+    )
+
+    for step, path in enumerate(
+        (
+            "inputs/svc/app.py",
+            "/workspace/inputs/svc/app.py",
+            str(source),
+        )
+    ):
+        observation = runtime.execute(
+            run_id="run-relative-source",
+            step=step,
+            task=task,
+            capability_id="whitebox.file.read",
+            arguments={"path": path},
+        )
+
+        assert observation.status == "ok", observation.summary
+        assert observation.error_code is None
+        assert observation.summary == "read app.py"
+
+
+def test_whitebox_source_read_rejects_paths_outside_workspace(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside.py"
+    outside.write_text("print('secret')\n", encoding="utf-8")
+    registry = build_domain_pack_registry(workspace=workspace)
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_persistent_workspace=True,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(()), workspace=workspace),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+    )
+    task = TaskSpec(
+        task_id="task-outside-source",
+        objective="Inspect uploaded source files.",
+        task_type="whitebox",
+        target=str(workspace),
+        capability_packs=("exec-whitebox",),
+    )
+
+    for step, path in enumerate(("../outside.py", str(outside))):
+        observation = runtime.execute(
+            run_id="run-outside-source",
+            step=step,
+            task=task,
+            capability_id="whitebox.file.read",
+            arguments={"path": path},
+        )
+
+        assert observation.status == "blocked"
+        assert observation.error_code == ActionErrorCode.SCOPE_DENIED
+        assert "outside the workspace" in observation.summary
+
+
 def test_http_host_header_cannot_rebind_the_authorized_authority(tmp_path: Path) -> None:
     transport_calls: list[str] = []
 

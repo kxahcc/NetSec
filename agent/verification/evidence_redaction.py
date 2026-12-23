@@ -31,7 +31,7 @@ _SECRET_ASSIGNMENT = re.compile(
     rf"(?i)(?P<name>(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{{0,64}}"
     rf"{_SECRET_KEY_FRAGMENT}[A-Za-z0-9_.-]{{0,64}})"
     r"(?P<separator>\s*[:=]\s*)"
-    r"(?P<value>(?:(?:bearer|basic)\s+)?[^\s,;]+)"
+    r"(?P<value>(?:(?:bearer|basic)\s+)?[^\s,;&]+)"
 )
 _SECRET_CLI_FLAG = re.compile(
     rf"(?i)(?P<name>--[A-Za-z0-9_-]{{0,64}}"
@@ -78,7 +78,7 @@ def _redact_url(match: re.Match[str]) -> str:
     while raw and raw[-1] in _TRAILING_URL_PUNCTUATION:
         trailing = raw[-1] + trailing
         raw = raw[:-1]
-    return safe_url(raw) + trailing
+    return safe_url(raw, preserve_query=True) + trailing
 
 
 def _quoted_replacement(match: re.Match[str]) -> str:

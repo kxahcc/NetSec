@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -36,6 +38,27 @@ _CACHE_USAGE_KEYS = (
     "prompt_cache_miss_tokens",
     "cache_creation_input_tokens",
 )
+
+
+def _canonical_sha256(value: Any) -> str:
+    rendered = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class _PromptCacheState:
+    system_sha256: str
+    tools_sha256: str
+    history_len: int
+    history_sha256: str
+    last_step: int
+    state_entries: tuple[tuple[int, str], ...]
 
 
 def response_language_instruction(language: str) -> str:
@@ -332,6 +355,7 @@ class ProviderNativeModelCall:
         self.last_usage: dict[str, Any] = {}
         self.last_model_invocation = True
         self._pending_actions: dict[str, deque[dict[str, Any]]] = {}
+        self._prompt_cache_state: dict[str, _PromptCacheState] = {}
 
     def __call__(
         self,
@@ -476,8 +500,8 @@ class ProviderNativeModelCall:
                 else ""
             )
         )
-        messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
-        _append_history_messages(messages, history_payload, catalog)
+        history_messages: list[dict[str, Any]] = []
+        _append_history_messages(history_messages, history_payload, catalog)
         current_state = {
             "turn": context_payload.get("step", 0),
             "remaining_steps": context_payload.get("remaining_steps"),
@@ -497,12 +521,8 @@ class ProviderNativeModelCall:
             "guidance": guidance,
             "coverage_gaps": list(context.workboard.coverage_gaps),
         }
-        messages.append(
-            {
-                "role": "user",
-                "content": "Current state: "
-                + json.dumps(current_state, ensure_ascii=False, sort_keys=True),
-            }
+        state_content = "Current state: " + json.dumps(
+            current_state, ensure_ascii=False, sort_keys=True
         )
         request_kwargs: dict[str, Any] = {
             "temperature": self.temperature if self.temperature is not None else 0.1
@@ -510,6 +530,35 @@ class ProviderNativeModelCall:
         if catalog.tools:
             request_kwargs["tools"] = list(catalog.tools)
             request_kwargs["tool_choice"] = "auto"
+        system_sha256 = _canonical_sha256(system)
+        tools_sha256 = _canonical_sha256(list(catalog.tools))
+        history_sha256 = _canonical_sha256(history_messages)
+        prior = self._prompt_cache_state.get(context.run_id)
+        state_entries: tuple[tuple[int, str], ...] = ()
+        if (
+            prior is not None
+            and bool(history_messages)
+            and prior.system_sha256 == system_sha256
+            and prior.tools_sha256 == tools_sha256
+            and context.step > prior.last_step
+            and len(history_messages) >= prior.history_len
+            and _canonical_sha256(history_messages[: prior.history_len])
+            == prior.history_sha256
+        ):
+            state_entries = prior.state_entries
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
+        cursor = 0
+        for index, content in state_entries:
+            if index < cursor or index > len(history_messages):
+                messages = [{"role": "system", "content": system}]
+                cursor = 0
+                state_entries = ()
+                break
+            messages.extend(history_messages[cursor:index])
+            messages.append({"role": "user", "content": content})
+            cursor = index
+        messages.extend(history_messages[cursor:])
+        messages.append({"role": "user", "content": state_content})
         result = self.provider.chat(messages, **request_kwargs)
         route = llm_route_metadata(result)
         self.last_usage = metered_usage(
@@ -532,6 +581,17 @@ class ProviderNativeModelCall:
             catalog.action_from_call(coerce_provider_tool_call(raw_call))
             for raw_call in raw_tool_calls
         ]
+        self._prompt_cache_state[context.run_id] = _PromptCacheState(
+            system_sha256=system_sha256,
+            tools_sha256=tools_sha256,
+            history_len=len(history_messages),
+            history_sha256=history_sha256,
+            last_step=context.step,
+            state_entries=(
+                *state_entries,
+                (len(history_messages), state_content),
+            ),
+        )
         if len(actions) > 1:
             self._pending_actions[context.run_id] = deque(actions[1:])
         return actions[0]

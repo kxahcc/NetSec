@@ -1352,6 +1352,96 @@ def test_model_call_native_tool_history_is_append_only_and_cacheable() -> None:
     assert len(current_state["evidence_pointers"]) == 2
 
 
+def test_model_call_keeps_prior_state_messages_inside_cached_prefix() -> None:
+    calls: list[dict[str, object]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            calls.append({"messages": messages, **kwargs})
+            return _native_tool_result("finish", {"message": "done"})
+
+    capabilities = (
+        CapabilityDescriptor(
+            capability_id="fixture.read",
+            domains=("general",),
+            description="Read a bounded fixture source file.",
+            input_schema={"index": {"type": "integer", "required": True}},
+        ),
+    )
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    history_rows: list[dict[str, object]] = []
+    for step in range(8):
+        if step >= 2:
+            index = step - 2
+            history_rows.extend(
+                (
+                    {
+                        "entry_type": "action",
+                        "step": index,
+                        "action": {
+                            "kind": "tool",
+                            "tool_id": "fixture.read",
+                            "arguments": {"index": index},
+                        },
+                    },
+                    {
+                        "entry_type": "observation",
+                        "step": index,
+                        "kind": "fixture_result",
+                        "status": "ok",
+                        "summary": f"result-{index}",
+                        "target": "http://target.test",
+                    },
+                )
+            )
+        call(
+            ModelVisibleContext(
+                run_id="run-state-prefix",
+                step=step,
+                remaining_steps=20 - step,
+                objective="Keep the provider prefix append-only.",
+                target="http://target.test",
+                task_type="web",
+                history=tuple(history_rows),
+                evidence_pointers=(
+                    {
+                        "kind": "http_response",
+                        "target": f"http://target.test/{step}",
+                        "summary": f"HTTP {200 + (step % 2)}",
+                        "artifact_available": True,
+                        "artifact_ref": f"artifact-{step}",
+                    },
+                ),
+                memory_records=(
+                    {
+                        "kind": "http_response",
+                        "target": "http://target.test",
+                        "summary": f"memory-{step}",
+                        "created_at": "2026-01-01T00:00:00+00:00",
+                    },
+                ),
+            ),
+            capabilities,
+        )
+
+    for index in range(2, len(calls)):
+        previous = calls[index - 1]["messages"]
+        current = calls[index]["messages"]
+        assert isinstance(previous, list)
+        assert isinstance(current, list)
+        assert current[: len(previous)] == previous
+        assert calls[index - 1]["tools"] == calls[index]["tools"]
+
+    last_state = _parse_json_object(
+        calls[-1]["messages"][-1]["content"].removeprefix("Current state: ")
+    )
+    assert last_state["remaining_steps"] == 13
+
+
 def test_model_call_projects_semantic_evidence_and_memory_without_platform_ids() -> (
     None
 ):

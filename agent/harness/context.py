@@ -570,6 +570,7 @@ class RuntimeV3ContextBuilder:
                 raise ValueError(
                     "context compaction does not retain a valid transcript tail"
                 )
+        visible_observation_ids: set[str] = set()
         if transcript:
             history_items: list[dict[str, Any]] = []
             if compaction is not None:
@@ -612,6 +613,8 @@ class RuntimeV3ContextBuilder:
                     item = Observation.model_validate(observation)
                 except ValueError:
                     continue
+                if item.observation_id:
+                    visible_observation_ids.add(item.observation_id)
                 history_items.append(
                     _observation_history_item(
                         item,
@@ -629,6 +632,22 @@ class RuntimeV3ContextBuilder:
                 )
                 for item in observations
             )
+            visible_observation_ids = {
+                item.observation_id for item in observations if item.observation_id
+            }
+        memory_records = tuple(
+            item
+            for item in memory_records
+            if not (
+                isinstance(item, Mapping)
+                and str(item.get("layer") or item.get("scope") or "")
+                .strip()
+                .casefold()
+                == "agent_instance"
+                and str(item.get("source_observation_id") or "").strip()
+                in visible_observation_ids
+            )
+        )
         evidence_pointers: list[dict[str, str]] = []
         seen_evidence_ids: set[str] = set()
         for observation in reversed(tuple(observations)):
