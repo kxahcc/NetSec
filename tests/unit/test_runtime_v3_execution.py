@@ -1441,7 +1441,10 @@ def test_model_call_keeps_prior_state_messages_inside_cached_prefix() -> None:
         calls[-1]["messages"][-1]["content"].removeprefix("Current state: ")
     )
     assert last_state["remaining_steps"] == 13
-    assert [item["arguments"]["index"] for item in last_state["recent_tool_calls"]] == [
+    recent_calls = last_state["recent_tool_calls"]
+    assert len(recent_calls) == 6
+    assert all(item.startswith("fixture.read ") for item in recent_calls)
+    assert [json.loads(item.split(" ", 1)[1])["index"] for item in recent_calls] == [
         0,
         1,
         2,

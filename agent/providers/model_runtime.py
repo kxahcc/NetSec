@@ -155,9 +155,9 @@ def _model_history_projection(history: object) -> list[dict[str, Any]]:
 def _recent_tool_calls(
     history: Sequence[Mapping[str, Any]],
     *,
-    limit: int = 24,
-) -> list[dict[str, Any]]:
-    calls: list[dict[str, Any]] = []
+    limit: int = 8,
+) -> list[str]:
+    calls: list[str] = []
     seen: set[str] = set()
     for row in history:
         if str(row.get("entry_type") or "") != "action":
@@ -183,15 +183,12 @@ def _recent_tool_calls(
             arguments,
             ensure_ascii=False,
             sort_keys=True,
+            separators=(",", ":"),
             default=str,
         )
-        projected: dict[str, Any] = arguments
-        if len(rendered) > 240:
-            projected = {
-                "_truncated": rendered[:180],
-                "_sha256": signature[:12],
-            }
-        calls.append({"tool": tool, "arguments": projected})
+        if len(rendered) > 160:
+            rendered = rendered[:140] + f"...[{signature[:8]}]"
+        calls.append(f"{tool} {rendered}")
     return calls[-limit:]
 
 
