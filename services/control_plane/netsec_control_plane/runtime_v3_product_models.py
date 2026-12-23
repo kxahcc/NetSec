@@ -80,6 +80,8 @@ class ProjectScopeSnapshot(ProductModel):
     allowed_roots: tuple[str, ...] = Field(default_factory=tuple)
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
     risk_mode: ProjectRiskMode = ProjectRiskMode.MANUAL_REVIEW
+    default_target_context: Literal["lab", "live", "competition"] = "lab"
+    default_continuity_mode: Literal["single_run", "sustained"] = "single_run"
     quotas: ProjectQuotas = Field(default_factory=ProjectQuotas)
     roe_notes: str = Field(default="", max_length=4000)
     objectives: str = Field(default="", max_length=4000)
@@ -151,6 +153,8 @@ class ProjectCreateRequest(ProductModel):
     title: str = Field(min_length=1, max_length=200)
     targets: tuple[str, ...] = Field(min_length=1)
     risk_mode: ProjectRiskMode = ProjectRiskMode.MANUAL_REVIEW
+    default_target_context: Literal["lab", "live", "competition"] = "lab"
+    default_continuity_mode: Literal["single_run", "sustained"] = "single_run"
     quotas: ProjectQuotas | None = None
     roe_notes: str = Field(default="", max_length=4000)
     objectives: str = Field(default="", max_length=4000)
@@ -196,6 +200,8 @@ class ProjectCreateRequest(ProductModel):
 class ProjectUpdateRequest(ProductModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     risk_mode: ProjectRiskMode | None = None
+    default_target_context: Literal["lab", "live", "competition"] | None = None
+    default_continuity_mode: Literal["single_run", "sustained"] | None = None
     quotas: ProjectQuotas | None = None
     roe_notes: str | None = Field(default=None, max_length=4000)
     objectives: str | None = Field(default=None, max_length=4000)

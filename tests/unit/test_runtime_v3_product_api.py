@@ -822,3 +822,46 @@ def test_app_startup_rebuilds_product_run_link_index(
     assert link.work_session_id == "ws-startup"
     assert link.work_session_version == 2
     assert link.config_snapshot_id == "projcfg_startup"
+
+
+def test_project_run_context_defaults_and_operations_route_are_readable(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    created = client.post(
+        "/runtime-v3/projects",
+        json={
+            "project_id": "proj-run-context",
+            "title": "Run context project",
+            "targets": ["example.test"],
+            "risk_mode": "manual_review",
+            "default_target_context": "live",
+            "default_continuity_mode": "sustained",
+        },
+    )
+    assert created.status_code == 201, created.text
+    scope = created.json()["config_snapshot"]["scope_snapshot"]
+    assert scope["default_target_context"] == "live"
+    assert scope["default_continuity_mode"] == "sustained"
+
+    updated = client.patch(
+        "/runtime-v3/projects/proj-run-context",
+        json={
+            "default_target_context": "competition",
+            "default_continuity_mode": "single_run",
+            "reason": "update default run context",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    scope = updated.json()["config_snapshot"]["scope_snapshot"]
+    assert scope["default_target_context"] == "competition"
+    assert scope["default_continuity_mode"] == "single_run"
+
+    operations = client.get(
+        "/runtime-v3/projects/proj-run-context/operations"
+    )
+    assert operations.status_code == 200, operations.text
+    payload = operations.json()
+    assert payload["project_id"] == "proj-run-context"
+    assert payload["operations"] == []

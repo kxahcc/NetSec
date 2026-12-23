@@ -520,6 +520,7 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
     page = _read("features/professional/ProfessionalModePage.tsx")
     form = _read("features/professional/ProfessionalTaskForm.tsx")
     agent_chat = _read("features/agent-chat/AgentChatPage.tsx")
+    agent_launch = _read("features/agent-chat/agent-chat-launch.ts")
     auth_card = _read("features/agent-chat/AgentAuthorizationCard.tsx")
     projects = _read("features/projects/ProjectManagementPage.tsx")
 
@@ -531,7 +532,8 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
     assert "productApi.createProjectWorkSession" in page
     assert "productApi.startWorkSessionRun" in page
     assert "productApi.createProjectWorkSession" not in agent_chat
-    assert "productApi.startWorkSessionRun" in agent_chat
+    assert "startAgentRun" in agent_chat
+    assert "productApi.startWorkSessionRun" in agent_launch
     assert "pendingObjective" in agent_chat
     assert "AgentAuthorizationCard" in agent_chat
     assert "disabled={!currentProjectId}" in auth_card
@@ -1072,6 +1074,7 @@ def test_g54p_experience_foundation_and_real_data_browser_fixes() -> None:
 
 def test_response_language_report_reading_and_display_closure_contracts() -> None:
     agent = _read("features/agent-chat/AgentChatPage.tsx")
+    agent_launch = _read("features/agent-chat/agent-chat-launch.ts")
     agent_rail = _read("features/agent-chat/AgentContextRail.tsx")
     run_controls = _read("components/runtime-v3-run-controls.tsx")
     professional = _read("features/professional/ProfessionalModePage.tsx")
@@ -1088,7 +1091,8 @@ def test_response_language_report_reading_and_display_closure_contracts() -> Non
     experience_css = _read("styles/g54p-experience.css")
     i18n = _read("i18n.tsx")
 
-    assert "response_language: locale" in agent
+    assert "runContext.requestContext" in agent
+    assert "response_language: locale" in agent_launch
     assert "RuntimeV3RunControls" in agent_rail
     assert 'className="runtime-v3-run-actions"' in run_controls
     assert "response_language: locale" in professional
@@ -1132,3 +1136,54 @@ def test_response_language_report_reading_and_display_closure_contracts() -> Non
         source = (locales_root / filename).read_text(encoding="utf-8")
         for key in keys:
             assert source.count(f'"{key}"') == 2, key
+
+
+def test_project_run_context_and_sustained_operation_controls_are_wired() -> None:
+    agent = _read("features/agent-chat/AgentChatPage.tsx")
+    agent_launch = _read("features/agent-chat/agent-chat-launch.ts")
+    agent_context = _read("features/agent-chat/use-agent-run-context.ts")
+    authorization = _read("features/agent-chat/AgentAuthorizationCard.tsx")
+    mission_deck = _read("features/agent-chat/AgentMissionDeck.tsx")
+    run_context = _read("features/agent-chat/AgentRunContextControls.tsx")
+    project_form = _read("features/projects/ProjectFormDrawer.tsx")
+    project_context_defaults = _read("features/projects/ProjectRunContextDefaults.tsx")
+    project_page = _read("features/projects/ProjectManagementPage.tsx")
+    professional_tracking = _read("features/professional/ProfessionalTaskTracking.tsx")
+    project_tasks = _read("features/project-tasks/ProjectTasksPage.tsx")
+    operation_panel = _read("components/sustained-operation-panel.tsx")
+    product_api = _read("product/product-api.ts")
+    r3_locale = _read("locales/r3Product.ts")
+
+    assert "runContext.requestContext" in agent
+    assert "requestContext: runContext.requestContext" in agent
+    assert "target_context: targetContext" in agent_context
+    assert "continuity_mode: continuityMode" in agent_context
+    assert "adapter_id: selectedAdapter.adapter_id" in agent_context
+    assert "task_type: selectedAdapter.task_type" in agent_context
+    assert "productApi.startWorkSessionRun" in agent_launch
+    assert "AgentRunContextControls" in authorization
+    assert "AgentRunContextControls" in mission_deck
+    assert "competitionAdapterRequired" in run_context
+    assert "ProjectRunContextDefaults" in project_form
+    assert "default_target_context" in project_context_defaults
+    assert "default_continuity_mode" in project_context_defaults
+    assert "default_target_context: values.defaultTargetContext" in project_page
+    assert "SustainedOperationPanel" in professional_tracking
+    assert "SustainedOperationPanel" in project_tasks
+    assert "pauseRuntimeV3Operation" in operation_panel
+    assert "resumeRuntimeV3Operation" in operation_panel
+    assert "signalRuntimeV3Operation" in operation_panel
+    assert "operationWaitReasonLabel" in operation_panel
+    assert "getRuntimeV3Operation" in product_api
+    assert "listProjectOperations" in product_api
+    for key in (
+        "r3.agent.runContextLabel",
+        "r3.agent.liveContextHint",
+        "r3.agent.competitionContextHint",
+        "r3.projects.fieldDefaultTargetContext",
+        "r3.operation.title",
+        "r3.operation.cleanupUnverified",
+        "r3.operation.runsTruncated",
+        "r3.operation.waitReason.run_resume_failed",
+    ):
+        assert r3_locale.count(f'"{key}"') == 2, key

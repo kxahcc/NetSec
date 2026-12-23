@@ -116,6 +116,8 @@ class RuntimeV3ProjectOperationsMixin:
             title=request.title,
             allowed_roots=allowed_roots,
             risk_mode=request.risk_mode,
+            default_target_context=request.default_target_context,
+            default_continuity_mode=request.default_continuity_mode,
             quotas=request.quotas or ProjectQuotas(),
             roe_notes=request.roe_notes,
             objectives=request.objectives,
@@ -166,6 +168,16 @@ class RuntimeV3ProjectOperationsMixin:
         risk_mode = (
             request.risk_mode if request.risk_mode is not None else scope.risk_mode
         )
+        default_target_context = (
+            request.default_target_context
+            if request.default_target_context is not None
+            else scope.default_target_context
+        )
+        default_continuity_mode = (
+            request.default_continuity_mode
+            if request.default_continuity_mode is not None
+            else scope.default_continuity_mode
+        )
         quotas = request.quotas if request.quotas is not None else scope.quotas
         roe_notes = request.roe_notes if request.roe_notes is not None else scope.roe_notes
         objectives = request.objectives if request.objectives is not None else scope.objectives
@@ -177,6 +189,8 @@ class RuntimeV3ProjectOperationsMixin:
         scope_changed = not (
             title == scope.title
             and risk_mode == scope.risk_mode
+            and default_target_context == scope.default_target_context
+            and default_continuity_mode == scope.default_continuity_mode
             and quotas == scope.quotas
             and roe_notes == scope.roe_notes
             and objectives == scope.objectives
@@ -203,6 +217,8 @@ class RuntimeV3ProjectOperationsMixin:
             allowed_roots=allowed_roots,
             denied_patterns=scope.denied_patterns,
             risk_mode=risk_mode,
+            default_target_context=default_target_context,
+            default_continuity_mode=default_continuity_mode,
             quotas=quotas,
             roe_notes=roe_notes,
             objectives=objectives,
@@ -283,6 +299,8 @@ class RuntimeV3ProjectOperationsMixin:
             allowed_roots=tuple(sorted({*existing, *roots})),
             denied_patterns=scope.denied_patterns,
             risk_mode=scope.risk_mode,
+            default_target_context=scope.default_target_context,
+            default_continuity_mode=scope.default_continuity_mode,
             quotas=scope.quotas,
             roe_notes=scope.roe_notes,
             objectives=scope.objectives,

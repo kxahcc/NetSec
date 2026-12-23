@@ -2,6 +2,7 @@ import { useI18n } from "../../i18n";
 import type { ProductView } from "../../types/product-v3";
 import { AgentChatWelcome } from "./AgentChatWelcome";
 import { AgentObjectiveComposer } from "./AgentObjectiveComposer";
+import { AgentRunContextControls, type AgentRunContextControlsProps } from "./AgentRunContextControls";
 import { PlanProposalInbox } from "./PlanProposalInbox";
 import { AgentQuickStartLauncher } from "../projects/AgentQuickStartLauncher";
 
@@ -14,6 +15,7 @@ export function AgentMissionDeck({
   onObjectiveChange,
   onSubmit,
   onOpenTasks,
+  runContext,
 }: {
   currentProject: ProductView | null;
   currentProjectId: string;
@@ -23,6 +25,7 @@ export function AgentMissionDeck({
   onObjectiveChange: (value: string) => void;
   onSubmit: () => void;
   onOpenTasks: () => void;
+  runContext: AgentRunContextControlsProps;
 }) {
   const { L } = useI18n();
   return (
@@ -31,12 +34,14 @@ export function AgentMissionDeck({
       {currentProjectId ? (
         <PlanProposalInbox projectId={currentProjectId} workSessionId={selectedSessionId} />
       ) : null}
+      <AgentRunContextControls {...runContext} />
       <AgentObjectiveComposer
         objective={objective}
         onObjectiveChange={onObjectiveChange}
         sending={sending}
         onSubmit={onSubmit}
         variant="hero"
+        submitDisabled={runContext.targetContext === "competition" && !runContext.adapterId}
       />
       {currentProject && !objective.trim() ? (
         <AgentQuickStartLauncher project={currentProject} onLaunched={onOpenTasks} />

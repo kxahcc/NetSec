@@ -560,6 +560,14 @@ def install_runtime_v3_product_surface(
         runtime_policy_service=runtime_policy_service,
         notification_service=notification_service,
     )
+    from .route_runtime_v3_operations import register_runtime_v3_operation_routes
+
+    register_runtime_v3_operation_routes(
+        app,
+        manager=manager,
+        runtime_store=manager.store,
+        project_authorizer=authorize_project,
+    )
     if active_settings.runtime_v3_auto_recover:
         manager.recover_running()
         manager.start_supervisor()

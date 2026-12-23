@@ -4,6 +4,7 @@ import { Alert, Button, Select, Space, Tag, Typography } from "antd";
 import { useI18n } from "../../i18n";
 import type { ProductView } from "../../types/product-v3";
 import { resourcePolicySummary } from "./agent-chat-support";
+import { AgentRunContextControls, type AgentRunContextControlsProps } from "./AgentRunContextControls";
 
 const { Paragraph, Text } = Typography;
 
@@ -18,6 +19,7 @@ export function AgentAuthorizationCard({
   onOpenProjects,
   onHandoff,
   onCancel,
+  runContext,
 }: {
   objective: string;
   currentProject: ProductView | null;
@@ -29,6 +31,7 @@ export function AgentAuthorizationCard({
   onOpenProjects: () => void;
   onHandoff: () => void;
   onCancel: () => void;
+  runContext: AgentRunContextControlsProps;
 }) {
   const { L } = useI18n();
   return (
@@ -59,6 +62,7 @@ export function AgentAuthorizationCard({
           description={L("r3.agent.noProjectHint")}
         />
       )}
+      <AgentRunContextControls {...runContext} />
       <Space wrap>
         <Button
           type="primary"

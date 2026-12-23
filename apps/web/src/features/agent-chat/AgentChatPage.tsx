@@ -10,7 +10,6 @@ import { runtimeV3StatusLabel } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
 import {
-  clearAgentDraft,
   consumeSelectedWorkSession,
   writeProfessionalDraft,
 } from "../../product/handoff";
@@ -26,10 +25,13 @@ import { AgentChatSessionList } from "./AgentChatSessionList";
 import { AgentChatThread } from "./AgentChatThread";
 import { AgentChatOverview } from "./AgentChatOverview";
 import { AgentObjectiveComposer } from "./AgentObjectiveComposer";
+import { AgentRunContextControls } from "./AgentRunContextControls";
 import { AgentMissionDeck } from "./AgentMissionDeck";
 import { PlanProposalInbox } from "./PlanProposalInbox";
 import { useAgentChatDraft } from "./use-agent-chat-draft";
+import { useAgentRunContext } from "./use-agent-run-context";
 import { AgentQuickStartLauncher } from "../projects/AgentQuickStartLauncher";
+import { invalidateAgentSession, startAgentRun } from "./agent-chat-launch";
 
 export function AgentChatPage({
   currentProjectId,
@@ -91,6 +93,7 @@ export function AgentChatPage({
     },
   });
   const runView = runViewQuery.data || null;
+  const runContext = useAgentRunContext({ currentProject, onContextChanged: () => setStartError("") });
 
   useEffect(() => {
     setInspectedRunId("");
@@ -145,26 +148,15 @@ export function AgentChatPage({
     }
   }, [currentProjectId, pendingSessionId, selectedSessionId, sessionProjectId]);
 
-  const invalidateSession = async (sessionId: string) => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: productQueryKeys.workSessions(undefined, "agent_chat") }),
-      queryClient.invalidateQueries({ queryKey: productQueryKeys.workSessions(currentProjectId, "agent_chat") }),
-      queryClient.invalidateQueries({ queryKey: productQueryKeys.workSession(sessionId) }),
-      queryClient.invalidateQueries({ queryKey: ["runtime-v3-runs"] }),
-      queryClient.invalidateQueries({ queryKey: ["product-v3", "tasks"] }),
-    ]);
-  };
-
   const launchRun = async (sessionId: string, text: string) => {
-    const launched = await productApi.startWorkSessionRun(sessionId, {
-      project_id: currentProjectId,
-      objective: text,
-      response_language: locale,
-      preset_id: "main",
-      title: text.slice(0, 120),
+    const launched = await startAgentRun({
+      queryClient,
+      projectId: currentProjectId,
+      sessionId,
+      text,
+      locale,
+      requestContext: runContext.requestContext,
     });
-    await invalidateSession(sessionId);
-    clearAgentDraft({ projectId: currentProjectId, sessionId });
     setSelectedSessionId(sessionId);
     setInspectedRunId(launched.run_id);
     setPendingSessionId("");
@@ -176,6 +168,10 @@ export function AgentChatPage({
   const submitGoal = async () => {
     const text = objective.trim();
     if (!text || sending) return;
+    if (runContext.blocked) {
+      setStartError(L("r3.agent.competitionAdapterRequired"));
+      return;
+    }
     setSending(true);
     setStartError("");
     try {
@@ -193,7 +189,7 @@ export function AgentChatPage({
         });
         sessionId = created.session.work_session_id;
         setSelectedSessionId(sessionId);
-        await invalidateSession(sessionId);
+        await invalidateAgentSession(queryClient, currentProjectId, sessionId);
       }
       setPendingSessionId(sessionId);
       setPendingObjective(text);
@@ -211,6 +207,10 @@ export function AgentChatPage({
   const confirmRun = async () => {
     const sessionId = pendingSessionId || selectedSessionId;
     if (!sessionId || !pendingObjective.trim() || !currentProjectId || sending) return;
+    if (runContext.blocked) {
+      setStartError(L("r3.agent.competitionAdapterRequired"));
+      return;
+    }
     setSending(true);
     setStartError("");
     try {
@@ -330,6 +330,7 @@ export function AgentChatPage({
             onObjectiveChange={setObjective}
             onSubmit={() => void submitGoal()}
             onOpenTasks={() => onOpenWorkspace?.("project_tasks")}
+            runContext={runContext.viewProps}
           />
           {sessions.length ? (
             <div className="span-12 g54p-agent-sessions-shelf">
@@ -383,6 +384,7 @@ export function AgentChatPage({
                   setPendingObjective("");
                   setPendingSessionId("");
                 }}
+                runContext={runContext.viewProps}
               />
             ) : null}
 
@@ -397,11 +399,16 @@ export function AgentChatPage({
 
             {currentProjectId ? <PlanProposalInbox projectId={currentProjectId} workSessionId={selectedSessionId} /> : null}
 
+            {!pendingObjective ? (
+              <AgentRunContextControls {...runContext.viewProps} />
+            ) : null}
+
             <AgentObjectiveComposer
               objective={objective}
               onObjectiveChange={setObjective}
               sending={sending}
               onSubmit={() => void submitGoal()}
+              submitDisabled={runContext.blocked}
             />
           </AgentChatThread>
           <AgentContextRail runView={runView} activeRunId={activeRunId} />

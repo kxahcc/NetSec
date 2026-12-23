@@ -30,6 +30,8 @@ import type {
   ReportExportView,
   RunAgentTree,
   RunReportDetailView,
+  SustainedOperationListView,
+  SustainedOperationView,
   UnifiedResourceCatalogView,
   WorkSessionCreateRequest,
   WorkSessionDeliveryContract,
@@ -82,6 +84,8 @@ export const productApi = {
     body: {
       title?: string;
       risk_mode?: string;
+      default_target_context?: "lab" | "live" | "competition";
+      default_continuity_mode?: "single_run" | "sustained";
       quotas?: unknown;
       roe_notes?: string;
       objectives?: string;
@@ -176,6 +180,57 @@ export const productApi = {
     requestJson<ProjectRunLaunchResponse>(
       `/runtime-v3/work-sessions/${enc(workSessionId)}/runs`,
       { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  listProjectOperations: (projectId: string, includeTerminal = false, limit = 100) =>
+    requestJson<SustainedOperationListView>(
+      `/runtime-v3/projects/${enc(projectId)}/operations${queryString({
+        include_terminal: includeTerminal ? "true" : "false",
+        limit,
+      })}`,
+    ),
+
+  getRuntimeV3Operation: (operationId: string) =>
+    requestJson<SustainedOperationView>(
+      `/runtime-v3/operations/${enc(operationId)}`,
+    ),
+
+  pauseRuntimeV3Operation: (operationId: string, reason = "operator_request") =>
+    requestJson<SustainedOperationView>(
+      `/runtime-v3/operations/${enc(operationId)}:pause`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
+
+  resumeRuntimeV3Operation: (
+    operationId: string,
+    reason = "operator_resume",
+    maxTotalSteps?: number,
+  ) =>
+    requestJson<SustainedOperationView>(
+      `/runtime-v3/operations/${enc(operationId)}:resume`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          reason,
+          max_total_steps: maxTotalSteps,
+        }),
+      },
+    ),
+
+  cancelRuntimeV3Operation: (operationId: string, reason = "operator_cancel") =>
+    requestJson<SustainedOperationView>(
+      `/runtime-v3/operations/${enc(operationId)}:cancel`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
+
+  signalRuntimeV3Operation: (
+    operationId: string,
+    signal: string,
+    reason = "operator_signal",
+  ) =>
+    requestJson<SustainedOperationView>(
+      `/runtime-v3/operations/${enc(operationId)}:signal`,
+      { method: "POST", body: JSON.stringify({ signal, reason }) },
     ),
 
   getProjectTasks: (

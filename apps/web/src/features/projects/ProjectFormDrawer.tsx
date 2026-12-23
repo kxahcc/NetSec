@@ -12,6 +12,7 @@ const DEFAULT_PROJECT_QUOTAS = {
 import { useI18n } from "../../i18n";
 import type { ScopeQuotas } from "../../types/system";
 import type { ProductView } from "../../types/product-v3";
+import { ProjectRunContextDefaults } from "./ProjectRunContextDefaults";
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -22,6 +23,8 @@ export type ProjectFormSubmission = {
   newTargets: string[];
   projectId: string;
   riskMode: string;
+  defaultTargetContext: "lab" | "live" | "competition";
+  defaultContinuityMode: "single_run" | "sustained";
   objectives: string;
   roeNotes: string;
   quotas: ScopeQuotas;
@@ -60,6 +63,8 @@ export function ProjectFormDrawer({
       form.setFieldsValue({
         title: project.title,
         risk_mode: project.config_snapshot.scope_snapshot.risk_mode || "manual_review",
+        default_target_context: project.config_snapshot.scope_snapshot.default_target_context || "lab",
+        default_continuity_mode: project.config_snapshot.scope_snapshot.default_continuity_mode || "single_run",
         objectives: project.config_snapshot.scope_snapshot.objectives || "",
         roe_notes: project.config_snapshot.scope_snapshot.roe_notes || "",
         new_targets: "",
@@ -67,7 +72,12 @@ export function ProjectFormDrawer({
       });
     } else {
       form.resetFields();
-      form.setFieldsValue({ risk_mode: "manual_review", quotas: DEFAULT_PROJECT_QUOTAS });
+      form.setFieldsValue({
+        risk_mode: "manual_review",
+        default_target_context: "lab",
+        default_continuity_mode: "single_run",
+        quotas: DEFAULT_PROJECT_QUOTAS,
+      });
     }
   }, [form, mode, open, projectId, projectVersion]);
 
@@ -105,6 +115,8 @@ export function ProjectFormDrawer({
             newTargets: mode === "edit" ? lines(values.new_targets) : [],
             projectId: String(values.project_id || "").trim(),
             riskMode: String(values.risk_mode || "manual_review"),
+            defaultTargetContext: (values.default_target_context || "lab") as ProjectFormSubmission["defaultTargetContext"],
+            defaultContinuityMode: (values.default_continuity_mode || "single_run") as ProjectFormSubmission["defaultContinuityMode"],
             objectives: String(values.objectives || "").trim(),
             roeNotes: String(values.roe_notes || "").trim(),
             quotas: {
@@ -196,6 +208,7 @@ function ProjectAuthorizationFields({
       <Form.Item name="risk_mode" label={L("r3.projects.fieldRiskMode")}>
         <Select options={riskOptions} />
       </Form.Item>
+      <ProjectRunContextDefaults />
       <Form.Item name="objectives" label={L("r3.projects.fieldObjectives")}>
         <TextArea rows={2} placeholder={L("r3.projects.fieldObjectivesPlaceholder")} maxLength={4000} />
       </Form.Item>

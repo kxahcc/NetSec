@@ -27,6 +27,10 @@ export const productQueryKeys = {
     ["product-v3", "work-sessions", projectId || "all", kind || "all"] as const,
   workSession: (workSessionId: string) =>
     ["product-v3", "work-session", workSessionId] as const,
+  operation: (operationId: string) =>
+    ["product-v3", "operation", operationId] as const,
+  projectOperations: (projectId: string, includeTerminal = false) =>
+    ["product-v3", "project-operations", projectId, includeTerminal] as const,
   tasks: (projectId: string, filters: Record<string, unknown>) =>
     ["product-v3", "tasks", projectId, filters] as const,
   agentTree: (runId: string) => ["product-v3", "agent-tree", runId] as const,

@@ -11,12 +11,14 @@ export function AgentObjectiveComposer({
   sending,
   onSubmit,
   variant = "standard",
+  submitDisabled = false,
 }: {
   objective: string;
   onObjectiveChange: (value: string) => void;
   sending: boolean;
   onSubmit: () => void;
   variant?: "standard" | "hero";
+  submitDisabled?: boolean;
 }) {
   const { L } = useI18n();
   return (
@@ -40,7 +42,7 @@ export function AgentObjectiveComposer({
         size={variant === "hero" ? "large" : "middle"}
         icon={<SendOutlined />}
         loading={sending}
-        disabled={!objective.trim()}
+        disabled={!objective.trim() || submitDisabled}
         onClick={onSubmit}
       >
         {L("r3.agent.send")}

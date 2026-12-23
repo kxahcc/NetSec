@@ -304,6 +304,8 @@ export interface ScopeSnapshotSummary {
   allowed_roots: string[];
   denied_patterns: string[];
   risk_mode: "safe_mode" | "manual_review" | "open_mode" | string;
+  default_target_context: "lab" | "live" | "competition";
+  default_continuity_mode: "single_run" | "sustained";
   quotas: ScopeQuotas;
   roe_notes: string;
   objectives: string;

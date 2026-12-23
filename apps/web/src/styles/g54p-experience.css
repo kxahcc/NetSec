@@ -181,6 +181,49 @@
   line-height: 1.52;
 }
 
+.r3-agent-run-context {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.68rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(248, 250, 252, 0.88);
+}
+
+.r3-agent-run-context-copy {
+  display: grid;
+  gap: 0.16rem;
+}
+
+.r3-agent-run-context-copy strong {
+  color: var(--ink);
+  font-size: 0.82rem;
+}
+
+.r3-agent-run-context-copy .ant-typography {
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.r3-agent-run-context-fields {
+  align-items: flex-end;
+}
+
+.r3-agent-run-context-field {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 160px;
+}
+
+.r3-agent-run-context-field > .ant-typography {
+  font-size: 0.71rem;
+}
+
+.r3-agent-run-context-field .ant-select {
+  width: 100%;
+  min-width: 170px;
+}
+
 .g54p-agent-authorization-note {
   display: flex;
   align-items: center;
@@ -346,6 +389,10 @@ pre {
     padding: 0.9rem;
   }
 
+  .g54p-agent-welcome {
+    display: none;
+  }
+
   .g54p-agent-welcome-hero {
     grid-template-columns: 36px minmax(0, 1fr);
     gap: 10px;
@@ -381,6 +428,30 @@ pre {
   .g54p-agent-authorization-note {
     padding: 7px 9px;
     font-size: 0.78rem;
+  }
+
+  .r3-agent-run-context {
+    gap: 0.4rem;
+    padding: 0.52rem 0.62rem;
+  }
+
+  .r3-agent-run-context-copy .ant-typography {
+    display: none;
+  }
+
+  .r3-agent-run-context-fields {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.38rem 0.45rem;
+  }
+
+  .r3-agent-run-context-field {
+    min-width: 0;
+  }
+
+  .r3-agent-run-context-field .ant-select {
+    min-width: 0;
   }
 
   .g54p-agent-sessions-shelf .r3-session-group {

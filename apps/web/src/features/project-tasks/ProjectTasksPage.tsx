@@ -9,6 +9,7 @@ import { ProductProjectContextBar } from "../../components/product-project-conte
 import { ProductRunCard } from "../../components/product-run-card";
 import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
 import { RuntimeV3RunPanel } from "../../components/runtime-v3-run-panel";
+import { SustainedOperationPanel } from "../../components/sustained-operation-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import {
   runtimeV3EnvironmentProfileLabel,
@@ -341,6 +342,7 @@ export function ProjectTasksPage({
                 />
               </section>
 
+              {selectedTask.operation_id ? <SustainedOperationPanel operationId={selectedTask.operation_id} /> : null}
               <section className="panel r3-task-agent-tree">
                 <div className="panel-head">
                   <div><p className="eyebrow">{L("r3.tasks.agentTreeTitle")}</p><h2>{L("r3.tasks.agentTreeTitle")}</h2></div>

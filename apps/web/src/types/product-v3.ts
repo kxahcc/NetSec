@@ -110,6 +110,8 @@ export interface ProductCreateRequest {
   title: string;
   targets: string[];
   risk_mode?: string;
+  default_target_context?: "lab" | "live" | "competition";
+  default_continuity_mode?: "single_run" | "sustained";
   quotas?: ScopeQuotas | null;
   roe_notes?: string;
   objectives?: string;
@@ -854,6 +856,98 @@ export interface AssessmentAdmissionPolicy {
     workspace_mb: number;
   };
   remaining_run_slots: number;
+}
+
+export interface SustainedOperationWaitView {
+  kind: "" | "timer" | "signal";
+  reason: string;
+  signal: string;
+  next_wakeup_at: string | null;
+}
+
+export interface SustainedOperationRunView {
+  sequence: number;
+  run_id: string;
+  status: string;
+  terminal_reason: string;
+  step_count: number;
+  resume_attempts: number;
+  updated_at: string;
+  cleanup_pending: boolean;
+  cleanup_unverified: boolean;
+}
+
+export interface SustainedOperationPolicyView {
+  max_runs: number;
+  max_total_steps: number;
+  max_duration_seconds: number;
+  max_resume_attempts: number;
+  retry_backoff_seconds: number;
+  auto_resume_reasons: string[];
+  continue_after_statuses: string[];
+  continue_after_reasons: string[];
+}
+
+export interface SustainedOperationBudgetView {
+  runs_started: number;
+  max_runs: number;
+  remaining_runs: number;
+  total_steps: number;
+  max_total_steps: number;
+  remaining_steps: number;
+  elapsed_seconds: number;
+  max_duration_seconds: number;
+  remaining_seconds: number;
+}
+
+export interface SustainedOperationCleanupView {
+  pending_run_ids: string[];
+  unverified_run_ids: string[];
+  clear: boolean;
+}
+
+export interface SustainedOperationView {
+  schema_version: string;
+  operation_id: string;
+  project_id: string;
+  work_session_id: string;
+  objective: string;
+  status: "active" | "waiting" | "paused" | "succeeded" | "partial" | "failed" | "cancelled";
+  task_type: string;
+  target_context: string;
+  continuity_mode: string;
+  preset_id: string;
+  agent_role: string;
+  environment_profile: string;
+  current_run_id: string;
+  current_run_status: string;
+  current_run_terminal_reason: string;
+  runs_started: number;
+  active_run_count: number;
+  wait: SustainedOperationWaitView;
+  policy: SustainedOperationPolicyView;
+  budget: SustainedOperationBudgetView;
+  cleanup: SustainedOperationCleanupView;
+  runs: SustainedOperationRunView[];
+  runs_truncated: boolean;
+  can_pause: boolean;
+  can_resume: boolean;
+  can_cancel: boolean;
+  can_signal: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  last_activity_at: string;
+  generated_at: string;
+}
+
+export interface SustainedOperationListView {
+  schema_version: string;
+  project_id: string;
+  include_terminal: boolean;
+  operations: SustainedOperationView[];
+  total: number;
+  generated_at: string;
 }
 
 export interface ProjectRelationRecord {

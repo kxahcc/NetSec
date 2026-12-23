@@ -102,10 +102,13 @@ Primary workspace
 
 - **用户问题**：我可以用自然语言让 Agent 做什么？它会如何确认项目授权和启动？
 - **首屏**：命令区标题、能力边界提示、会话历史、对话工作台、上下文检查器；
-- **操作**：新建会话、输入目标、项目授权确认、启动 Run、查看运行、停止/恢复；
+- **操作**：新建会话、输入目标、项目授权确认、显式确认/覆盖本次 TargetContext 与 ContinuityMode、
+  启动 Run、查看运行、停止/恢复；竞争语境必须同时确认已注册 Adapter；
 - **无项目**：展示三步引导（授权项目、选择范围、提交目标），保留项目经理入口；
 - **有项目**：项目条显示 scope/risk；无会话时显示真实 quick-start 与建议；
-- **数据**：`/health`、`/model-provider`、projects、work sessions、run view、admission；
+- **数据**：`/health`、`/model-provider`、projects、work sessions、run view、admission、runtime catalog
+  （按需加载 Adapter）；项目默认 TargetContext/Continuity 来自 ConfigSnapshot，运行值由 operator
+  确认后冻结进 RunContract；
 - **状态**：未选项目、空会话、加载、失败、授权待确认、运行中、暂停、取消、部分、终态。
 
 ### 5.2 专业模式
@@ -121,7 +124,7 @@ Primary workspace
 - **用户问题**：我授权了哪些项目、scope/RoE/资源政策是什么、项目是否健康？
 - **首屏**：项目组合概览、项目卡/表、当前项目详情、创建/编辑入口；
 - **项目详情**：授权根域/拒绝项/risk mode/配额、assessment focus、资源策略、材料、触发器、
-  config snapshot 历史；
+  **默认运行目标语境/连续性**、config snapshot 历史；
 - **操作**：创建、编辑、切换项目、配置资源矩阵、上传/导入仓库、管理触发规则；
 - **边界**：项目是长期授权容器；不把“目标与授权”伪装成另一条 workflow。
 
@@ -129,8 +132,10 @@ Primary workspace
 
 - **用户问题**：当前项目正在做什么、有哪些会话和 Run、哪里被容量/审批/清理阻塞？
 - **首屏**：项目任务命令台 + 状态筛选 + 分页列表 + 选中 Run 详情；
-- **内容**：WorkSession 来源、状态、最近运行、token/cache/成本摘要、证据/报告入口；
-- **操作**：继续会话、取消/暂停/恢复、打开资产/报告、按状态下钻；
+- **内容**：WorkSession 来源、状态、最近运行、token/cache/成本摘要、证据/报告入口；选中 Run
+  带 `operation_id` 时展示真实 Sustained Operation 状态/预算/等待/清理/Run 历史；
+- **操作**：继续会话、取消/暂停/恢复、Operation pause/resume/cancel/signal、打开资产/报告、
+  按状态下钻；
 - **状态**：空项目、空任务、排队、运行、暂停、恢复、部分、失败、截断。
 
 ### 5.5 资产与测绘
@@ -176,7 +181,9 @@ Primary workspace
 ### 5.10 技能
 
 - **用户问题**：有哪些 V3 Skills、分类/可用性/项目启用边界是什么？
-- **结构**：分类概览、技能卡、来源与版本、启用/项目映射、搜索与空态；
+- **结构**：Skills 页负责全局技能目录、详情、资源、全局启用与新建运行时 Skill；项目级技能归属
+  统一由 Project Management 的 Resource Policy Matrix 与 Resource Catalog 的项目标签呈现，
+  不在 Skills 页复制第二套项目配置入口；
 - **规则**：`skills/` 是外部集成语料，只显示有的内容，不造 skill 健康或成功率。
 
 ### 5.11 系统设置
@@ -305,3 +312,15 @@ G5.4P 是 R5.0 的正式插入阶段，位于 G5.3B 与 G5.4A 之间；完成后
   0 裸 key、0 console/page error、0 失败请求；390×844 Agent 首屏 composer 完整可见。
 - 诚实边界：旧 fixture/历史任务正文、证据原文与报告内容保持原语言；本轮不调用真实模型，
   G5.4A/B live acceptance 仍按路线执行。
+
+## 14. G5.4A 前置设计补口
+
+- [`G5.4A 本地授权 Lab Live Acceptance 设计卡`](g54a-local-lab-live-acceptance-design.md)：明确
+  DeepSeek Flash 模型、lab 授权边界、A1–A4 场景、预算/cache/context/recovery/cleanup 验收、
+  证据留存与失败处理；
+- [`Agent 执行语境与项目默认设计卡`](g54p-agent-execution-context-design.md)：项目默认
+  TargetContext/Continuity 与 Agent 授权卡/输入区 per-Run 覆盖，competition Adapter 阻塞；
+- [`Sustained Operation 可见性与控制设计卡`](g54p-sustained-operation-visibility-design.md)：typed
+  Operation view、项目授权 API、预算/等待/清理/Run 历史与控制，不新增执行状态机；
+- [`G5.4C 领域深度展示收口设计框架`](g54c-domain-presentation-closure-design.md)：冻结共享层、
+  14 域映射、逐域设计卡模板和 G5.4A 后样本驱动的 DoR；具体高工艺域卡在真实样本后补写。

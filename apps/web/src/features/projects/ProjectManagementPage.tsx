@@ -17,6 +17,10 @@ import { ProductProjectContextBar } from "../../components/product-project-conte
 import { ProductRunCard } from "../../components/product-run-card";
 import { ProductLoadingPanel, ProductMessagePanel, ProductRetryPanel } from "../../components/product-state-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import {
+  runtimeV3ContinuityModeLabel,
+  runtimeV3TargetContextLabel,
+} from "../../components/runtime-v3-format";
 import { Badge } from "../../components/ui";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
@@ -110,6 +114,8 @@ export function ProjectManagementPage({
         title: values.title,
         targets: values.targets,
         risk_mode: values.riskMode,
+        default_target_context: values.defaultTargetContext,
+        default_continuity_mode: values.defaultContinuityMode,
         objectives: values.objectives,
         roe_notes: values.roeNotes,
         quotas: values.quotas,
@@ -133,6 +139,8 @@ export function ProjectManagementPage({
       await productApi.updateProject(selected.project_id, {
         title: values.title,
         risk_mode: values.riskMode,
+        default_target_context: values.defaultTargetContext,
+        default_continuity_mode: values.defaultContinuityMode,
         quotas: values.quotas,
         roe_notes: values.roeNotes,
         objectives: values.objectives,
@@ -291,6 +299,7 @@ export function ProjectManagementPage({
                     <Space wrap>
                       <Tag color="blue">{L("r3.context.version", { version: selected.config_snapshot.version })}</Tag>
                       <Tag><SafetyCertificateOutlined /> {L(`r3.risk.${selected.config_snapshot.scope_snapshot.risk_mode}`)}</Tag>
+                      <Tag>{L("r3.projects.defaultRunContext")}: {runtimeV3TargetContextLabel(L, selected.config_snapshot.scope_snapshot.default_target_context)} · {runtimeV3ContinuityModeLabel(L, selected.config_snapshot.scope_snapshot.default_continuity_mode)}</Tag>
                     </Space>
                     <Text type="secondary">{L("r3.projects.scopeRoots")}</Text>
                     <div className="r3-tag-list">

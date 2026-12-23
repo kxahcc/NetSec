@@ -5,12 +5,10 @@ import { ProductAgentTree } from "../../components/product-agent-tree";
 import { ProductEvaluatorTrace } from "../../components/product-evaluator-trace";
 import { ProductRunCard } from "../../components/product-run-card";
 import { RuntimeV3RunPanel } from "../../components/runtime-v3-run-panel";
+import { SustainedOperationPanel } from "../../components/sustained-operation-panel";
 import {
   runtimeV3PackLabel,
-  runtimeV3StatusLabel,
-  runtimeV3StatusTone,
   runtimeV3TerminalReasonLabel,
-  runtimeV3ToneColor,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import type { ProductRunBrief, WorkSessionView } from "../../types/product-v3";
@@ -72,6 +70,9 @@ export function ProfessionalTaskTracking({
         {(sessionView.session.delivery_contract?.capability_packs.length || 0) > 8 ? (
           <Tag>+{sessionView.session.delivery_contract!.capability_packs.length - 8}</Tag>
         ) : null}
+        {activeRun?.terminal_reason ? (
+          <Tag color="gold">{runtimeV3TerminalReasonLabel(L, activeRun.terminal_reason)}</Tag>
+        ) : null}
       </div>
       {error ? <Alert type="error" showIcon message={L("r3.professional.launchFailed")} description={error} className="r3-form-alert" /> : null}
       {runError ? (
@@ -84,21 +85,7 @@ export function ProfessionalTaskTracking({
         />
       ) : null}
       {activeRun?.operation_id ? (
-        <section className="r3-subpanel r3-operation-card">
-          <Space wrap>
-            <Text strong>{L("r3.professional.operationTitle")}</Text>
-            <Tag color="purple">{activeRun.operation_id}</Tag>
-            <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(activeRun.status))}>
-              {runtimeV3StatusLabel(L, activeRun.status)}
-            </Tag>
-          </Space>
-          <Text type="secondary">
-            {L("r3.professional.operationCurrentRun", { runId: activeRun.run_id })}
-            {runView?.summary.terminal_reason
-              ? ` · ${L("r3.professional.operationWaitReason")}: ${runtimeV3TerminalReasonLabel(L, runView.summary.terminal_reason)}`
-              : ""}
-          </Text>
-        </section>
+        <SustainedOperationPanel operationId={activeRun.operation_id} />
       ) : null}
       <div className="r3-professional-run-list">
         {runs.length ? runs.map((run) => (
