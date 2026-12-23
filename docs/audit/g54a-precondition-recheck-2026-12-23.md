@@ -1,7 +1,7 @@
 # G5.4A 前置设计、页面/功能支持与设计遗漏复核
 
 状态：**前置设计与实现 VERIFIED；G5.4A live acceptance 尚未执行，保持 TODO**。
-代码提交：`48b157b13`、`df2628cdb`。clean gate：unit `1383 passed, 2 skipped`、
+代码提交：`48b157b13`、`df2628cdb`，Kali 发布绑定提交 `65a527100`。clean gate：unit `1383 passed, 2 skipped`、
 guard `42 passed`、Runtime V3 R1 `322 passed`、frontend typecheck/build/i18n/bundle 全通过，
 `dirty=false`、`failures=[]`。
 
@@ -41,6 +41,14 @@ G5.4P、R5.0、V4.0–V4.7 设计、运行时/产品 API、实际前端与隔离
 - Clean gate 在 `df2628cdb` 上通过（`tests/gates/runtime_v3_fast_gate.py --full`）。
 - Browser：`output/playwright/g54a-prep-agent-run-context-390.png`、
   `output/playwright/g54a-prep-operation-panel-1440.png`；44-state matrix 输出 0 failures。
+- Kali 远端部署与回读：从 clean `65a527100` 重新构建 Web 并生成正式发布包；SHA256、55 项
+  必需路径、嵌入 manifest、SBOM 与 shell 入口校验通过。升级前将运行期 `runtime/config`、
+  `runtime/secrets`、`runtime/state` 备份到
+  `/home/kali/backups/netsec-runtime-pre-65a527100-20261223T093517Z.tar.gz`；升级时保留
+  `runtime/`、`artifacts/`、`.venv/`、`apps/web/node_modules/`、`skills/` 与 `knowledge/`，
+  仅切换代码、配置和前端产物。重启后 `/health` 返回 `status=ok`、
+  `build_revision=65a527100411`，单一控制面进程运行；OpenAPI 已注册 6 条 Operation 路由，
+  `/runtime-v3/projects` 与 `/app/` 返回 200，缺失项目的 Operation 查询返回 404，未出现 500。
 
 ## 5. 仍未做（按路线，不是遗漏）
 

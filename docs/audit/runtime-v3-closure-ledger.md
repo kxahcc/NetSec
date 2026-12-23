@@ -362,7 +362,7 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
 ### G5.4A 前置设计与操作面收口（2026-12-23）
 
 状态：**前置设计与实现 VERIFIED；G5.4A live acceptance 仍为 TODO，未用 fixture 冒充 live**。
-代码提交 `48b157b13` 与收口提交 `df2628cdb`；clean gate 在 `df2628cdb` 上通过：
+代码提交 `48b157b13`、收口提交 `df2628cdb`，Kali 发布绑定 `65a527100`；clean gate 在 `df2628cdb` 上通过：
 unit `1383 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、前端
 typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
 
@@ -394,6 +394,12 @@ typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
   browser pause 后出现 resume，缺少实际执行线程的 resume 诚实落到 `run_resume_failed` 并本地化
   为“Run 恢复失败”，未伪造成功。证据截图：`output/playwright/g54a-prep-agent-run-context-390.png`、
   `output/playwright/g54a-prep-operation-panel-1440.png`。
+- **Kali 前置部署回读**：从 clean `65a527100` 重新构建 Web 并生成发布包，SHA256、55 项必需路径、
+  SBOM 与入口检查通过；升级前备份远端 `runtime/config`、`runtime/secrets`、`runtime/state`，
+  升级中保留 `runtime/`、`artifacts/`、`.venv/`、`apps/web/node_modules/`、`skills/` 与
+  `knowledge/`。重启后 `/health` 为 `status=ok`、`build_revision=65a527100411`；OpenAPI 注册
+  6 条 Operation 路由，`/runtime-v3/projects` 与 `/app/` 为 200，缺失项目的 Operation 请求为
+  404，无 5xx。该回读只证明前置代码与部署一致，不替代 G5.4A live acceptance。
 - **诚实边界**：本阶段只完成 G5.4A 之前的页面/功能/设计前置与浏览器验证；未调用真实模型，
   G5.4A/B/C 仍按路线保持 TODO。G5.4C 各域高工艺设计卡在真实样本后补齐，当前无无归属设计遗漏。
 
