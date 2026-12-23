@@ -79,7 +79,7 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
 状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
-G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
+G5.4P 产品展示、操作面与真实 API 联调正在收口；G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -99,7 +99,7 @@ G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
   `unavailable`；使用独立 venv/容器/快照并记录卸载与回滚；运行中不安装包。
 - 当前能力基线：47 packs / 110 pack-declared / 114 个已注册唯一能力 ID；17 个内置能力、
   97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
-- 后续门：G5.3 已全部收口；现在进入 G5.4A 真实 DeepSeek Flash live acceptance，随后完成
+- 后续门：G5.3 已全部收口；先完成 G5.4P 产品展示/操作面与真实 API 联调，再进入 G5.4A 真实 DeepSeek Flash live acceptance，随后完成
   G5.4B/C 与 G5.5A/B 的发布冻结。
 
 ### G5.1A 跨领域 Golden Trace 与故障注入收口（2026-12-22）

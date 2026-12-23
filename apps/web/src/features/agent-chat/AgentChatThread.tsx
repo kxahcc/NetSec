@@ -15,6 +15,7 @@ import { formatTimestamp } from "../../product/time-format";
 import type { ProductRunBrief, WorkSessionView } from "../../types/product-v3";
 import type { RuntimeV3RunViewModel } from "../../types/runtime-v3";
 import { sessionTitle } from "./agent-chat-support";
+import { AgentChatWelcome } from "./AgentChatWelcome";
 
 const { Paragraph, Text } = Typography;
 
@@ -27,8 +28,10 @@ export function AgentChatThread({
   activeRunId,
   runView,
   latestAgentMessage,
+  projectTitle,
   onSelectRun,
   onOpenTasks,
+  showWelcome = true,
   children,
 }: {
   sessionView?: WorkSessionView;
@@ -39,8 +42,10 @@ export function AgentChatThread({
   activeRunId: string;
   runView: RuntimeV3RunViewModel | null;
   latestAgentMessage: string;
+  projectTitle?: string;
   onSelectRun: (runId: string) => void;
   onOpenTasks: () => void;
+  showWelcome?: boolean;
   children: ReactNode;
 }) {
   const { L } = useI18n();
@@ -67,47 +72,47 @@ export function AgentChatThread({
           action={<Button size="small" onClick={onRetry}>{L("r3.common.retry")}</Button>}
         />
       ) : null}
-      <div className="r3-chat-thread">
-        {!runs.length ? (
-          <div className="r3-chat-empty">
-            <RobotOutlined aria-hidden />
-            <strong>{L("r3.agent.emptyThreadTitle")}</strong>
-            <Text type="secondary">{L("r3.agent.emptyThreadHint")}</Text>
-          </div>
-        ) : runs.map((run) => (
-          <div className="r3-chat-turn" key={run.run_id}>
-            <div className="r3-chat-user-message">
-              <span className="r3-chat-avatar" aria-hidden><UserOutlined /></span>
-              <div>
-                <Text type="secondary">{formatTimestamp(run.created_at || "")}</Text>
-                <Paragraph>{run.objective || run.title}</Paragraph>
-              </div>
-            </div>
-            <ProductRunCard
-              run={run}
-              selected={run.run_id === activeRunId}
-              onSelect={onSelectRun}
-              compact
-            />
-            {run.run_id === activeRunId && runView ? (
-              <div className="r3-chat-agent-message">
-                <span className="r3-chat-avatar agent" aria-hidden><RobotOutlined /></span>
+      {runs.length || showWelcome ? (
+        <div className="r3-chat-thread">
+          {!runs.length ? (
+            projectTitle
+              ? <AgentChatWelcome projectTitle={projectTitle} />
+              : <AgentChatWelcome />
+          ) : runs.map((run) => (
+            <div className="r3-chat-turn" key={run.run_id}>
+              <div className="r3-chat-user-message">
+                <span className="r3-chat-avatar" aria-hidden><UserOutlined /></span>
                 <div>
-                  <Space wrap>
-                    <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(runView.summary.status))}>
-                      {runtimeV3StatusLabel(L, runView.summary.status)}
-                    </Tag>
-                    <Text type="secondary">
-                      {formatTimestamp(runView.observations.slice(-1)[0]?.occurred_at || "")}
-                    </Text>
-                  </Space>
-                  <Paragraph>{latestAgentMessage}</Paragraph>
+                  <Text type="secondary">{formatTimestamp(run.created_at || "")}</Text>
+                  <Paragraph>{run.objective || run.title}</Paragraph>
                 </div>
               </div>
-            ) : null}
-          </div>
-        ))}
-      </div>
+              <ProductRunCard
+                run={run}
+                selected={run.run_id === activeRunId}
+                onSelect={onSelectRun}
+                compact
+              />
+              {run.run_id === activeRunId && runView ? (
+                <div className="r3-chat-agent-message">
+                  <span className="r3-chat-avatar agent" aria-hidden><RobotOutlined /></span>
+                  <div>
+                    <Space wrap>
+                      <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(runView.summary.status))}>
+                        {runtimeV3StatusLabel(L, runView.summary.status)}
+                      </Tag>
+                      <Text type="secondary">
+                        {formatTimestamp(runView.observations.slice(-1)[0]?.occurred_at || "")}
+                      </Text>
+                    </Space>
+                    <Paragraph>{latestAgentMessage}</Paragraph>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
       {children}
     </section>
   );

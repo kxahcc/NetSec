@@ -156,6 +156,11 @@
   background: #f8fafc;
 }
 
+.knowledge-graph-canvas.knowledge-graph-empty {
+  display: grid;
+  place-items: center;
+}
+
 .knowledge-graph-canvas > .ant-empty {
   position: absolute;
   inset: 0;

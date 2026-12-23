@@ -129,13 +129,29 @@
   padding-inline: 0;
 }
 
+.r4-perspective-card .r4-card-top {
+  flex-wrap: wrap;
+}
+
+.r4-perspective-card .r4-card-top > div,
+.r4-perspective-card .ant-typography {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .r4-coverage-compact {
   display: grid;
   gap: 0.45rem;
 }
 
 .r4-coverage-chip-row .ant-tag {
+  max-width: 100%;
+  height: auto;
   margin-inline-end: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .r4-coverage-dimension-cell,
@@ -677,6 +693,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.55rem 0.85rem;
+}
+
+.r4-graph-interaction-hint {
+  font-size: 0.76rem;
+  line-height: 1.5;
 }
 
 .r4-graph-legend {

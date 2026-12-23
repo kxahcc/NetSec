@@ -304,7 +304,7 @@ export function ProfessionalModePage({
       <ProfessionalPageHeader
         projectTitle={currentProject?.title || currentProjectId}
         sessionCount={sessions.length}
-        runCount={sessionView?.runs.length || 0}
+        runCount={selectedSessionId && sessionView ? sessionView.runs.length : null}
         activeStatus={activeRun?.status || ""}
         refreshing={sessionsQuery.isFetching}
         onRefresh={() => { void sessionsQuery.refetch(); void sessionQuery.refetch(); }}
@@ -318,7 +318,7 @@ export function ProfessionalModePage({
         onOpenProjects={() => onOpenWorkspace?.("projects")}
         loading={projectsQuery.isFetching}
       />
-      <AssessmentAdmissionBanner projectId={currentProjectId} />
+      <AssessmentAdmissionBanner projectId={currentProjectId} compact />
 
       <div className="span-12 r3-professional-layout">
         <ProfessionalSessionList

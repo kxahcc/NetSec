@@ -16,7 +16,7 @@ export function ProfessionalPageHeader({
 }: {
   projectTitle: string;
   sessionCount: number;
-  runCount: number;
+  runCount: number | null;
   activeStatus: string;
   refreshing: boolean;
   onRefresh: () => void;
@@ -31,10 +31,17 @@ export function ProfessionalPageHeader({
       metrics={[
         { label: L("r3.context.currentProject"), value: projectTitle },
         { label: L("r3.professional.sessionsTitle"), value: sessionCount },
-        { label: L("r3.professional.runsTitle"), value: runCount },
         {
-          label: L("r3.agent.latestRun"),
-          value: activeStatus ? runtimeV3StatusLabel(L, activeStatus) : L("r3.common.notAvailable"),
+          label: L("r3.professional.runsTitle"),
+          value: runCount == null ? L("g54p.common.selectTask") : runCount,
+        },
+        {
+          label: L("g54p.professional.taskLatestRun"),
+          value: activeStatus
+            ? runtimeV3StatusLabel(L, activeStatus)
+            : runCount == null
+              ? L("g54p.common.selectTask")
+              : L("r3.agent.notStarted"),
         },
       ]}
       actions={(

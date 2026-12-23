@@ -991,3 +991,63 @@ def test_r4_browser_polish_keeps_english_locales_and_runtime_labels_human_readab
         "settings.mcp.credentialName.censysApiSecret",
     ):
         assert i18n.count(f'"{key}"') == 2, key
+
+
+def test_g54p_experience_foundation_and_real_data_browser_fixes() -> None:
+    root_styles = _read("styles.css")
+    experience_css = _read("styles/g54p-experience.css")
+    assessment_css = _read("styles/r4-assessment.css")
+    agent = _read("features/agent-chat/AgentChatPage.tsx")
+    agent_overview = _read("features/agent-chat/AgentChatOverview.tsx")
+    mission_deck = _read("features/agent-chat/AgentMissionDeck.tsx")
+    agent_thread = _read("features/agent-chat/AgentChatThread.tsx")
+    composer = _read("features/agent-chat/AgentObjectiveComposer.tsx")
+    assets = _read("features/assets/AssetsPage.tsx")
+    professional = _read("features/professional/ProfessionalModePage.tsx")
+    knowledge_graph = _read("features/knowledge/KnowledgeGraphWorkspace.tsx")
+    relation_panel = _read("components/product-relation-panel.tsx")
+    locales = _read("locales/g54pExperience.ts")
+    i18n = _read("i18n.tsx")
+
+    assert '@import "./styles/g54p-experience.css";' in root_styles
+    assert "G54P_EXPERIENCE_ZH" in i18n and "G54P_EXPERIENCE_EN" in i18n
+    for token in (
+        "--g54p-canvas",
+        "--g54p-navy",
+        "--g54p-accent",
+        ".g54p-agent-command-deck",
+        ".g54p-state-panel",
+        ".g54p-objective-composer.is-hero",
+    ):
+        assert token in experience_css, token
+    assert "height: auto;" in experience_css
+    assert ".r4-coverage-chip-row .ant-tag" in assessment_css
+    assert "white-space: normal;" in assessment_css
+
+    assert "AgentMissionDeck" in agent
+    assert "AgentChatOverview" in agent
+    assert "g54p.agent.sessionLatestRun" in agent_overview
+    assert 'className="span-12 panel g54p-agent-command-deck"' in mission_deck
+    assert "<AgentChatWelcome" in mission_deck
+    assert "<AgentObjectiveComposer" in agent
+    assert "<AssessmentAdmissionBanner projectId={currentProjectId} compact />" in agent
+    assert "showWelcome={!pendingObjective && !startError}" in agent
+    assert "showWelcome = true" in agent_thread
+    assert "runs.length || showWelcome" in agent_thread
+    assert "g54p-objective-composer" in composer
+    assert "onKeyDown" in composer and "ctrlKey" in composer
+
+    assert "<AssessmentAdmissionBanner projectId={projectId} compact />" in assets
+    assert "<AssessmentAdmissionBanner projectId={currentProjectId} compact />" in professional
+
+    assert 'key="empty"' in knowledge_graph
+    assert 'key="graph"' in knowledge_graph
+    assert "knowledge-graph-empty" in knowledge_graph
+    assert "graphInteractionHint" in relation_panel
+
+    zh_block, en_block = locales.split("export const G54P_EXPERIENCE_EN", 1)
+    zh_keys = set(re.findall(r'"(g54p\.[^"]+)":', zh_block))
+    en_keys = set(re.findall(r'"(g54p\.[^"]+)":', en_block))
+    assert zh_keys == en_keys
+    assert zh_keys
+    assert not re.search(r"[\u4e00-\u9fff]", en_block)

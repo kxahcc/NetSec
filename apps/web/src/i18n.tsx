@@ -9,6 +9,7 @@ import { R4_ASSESSMENT_EN, R4_ASSESSMENT_ZH } from "./locales/r4Assessment";
 import { R4_RUNTIME_POLICY_EN, R4_RUNTIME_POLICY_ZH } from "./locales/r4RuntimePolicy";
 import { V43_REPORTS_EN, V43_REPORTS_ZH } from "./locales/v43Reports";
 import { V44_RESOURCES_EN, V44_RESOURCES_ZH } from "./locales/v44Resources";
+import { G54P_EXPERIENCE_EN, G54P_EXPERIENCE_ZH } from "./locales/g54pExperience";
 // Stage prefixes are pipeline proper nouns: declared once, never localized
 // (see product/stage-labels.ts and scripts/check-stage-labels.mjs).
 
@@ -30,6 +31,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...R4_RUNTIME_POLICY_ZH,
     ...V43_REPORTS_ZH,
     ...V44_RESOURCES_ZH,
+    ...G54P_EXPERIENCE_ZH,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "新建授权项目",
     "scope.projectCount": "项目数",
@@ -628,7 +630,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
 "knowledge.graph.eyebrow": "知识图谱",
     "knowledge.graph.allSources": "全部知识源",
     "knowledge.graph.loadFailed": "知识图谱加载失败",
-    "knowledge.graph.empty": "当前还没有可展示的实体关系",
+    "knowledge.graph.empty": "当前还没有已审核的实体关系；完成知识索引并在候选审核中确认实体后，这里会生成可追溯图谱。",
     "knowledge.graph.sources": "来源版本数",
     "knowledge.graph.aliases": "别名",
     "knowledge.graph.selectNode": "选择节点查看来源信息",
@@ -2249,6 +2251,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...R4_RUNTIME_POLICY_EN,
     ...V43_REPORTS_EN,
     ...V44_RESOURCES_EN,
+    ...G54P_EXPERIENCE_EN,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "Create authorized project",
     "scope.projectCount": "Projects",
@@ -2563,7 +2566,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "nav.agentChat.desc": "Describe a goal in natural language; confirm project authorization before a Run starts, then inspect Run cards, context and decision summaries.",
     "nav.professional": "Professional Mode",
     "nav.professional.desc": "Choose Preset, Role, target context, continuity and delivery contract on an existing authorized project, then track professional task sessions and evaluator feedback.",
-    "nav.assets": "Assets & mapping",
+    "nav.assets": "Assets & Mapping",
     "nav.assets.desc": "Inspect attack surface, cloud, supply chain, source code and host/AD assets, coverage, relations and evidence in one mapping workspace.",
     "nav.analytics": "Run Analytics",
     "nav.analytics.desc": "Inspect run status, model and token usage, cache efficiency, cost, evidence output and report completion.",
@@ -2847,7 +2850,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
 "knowledge.graph.eyebrow": "Knowledge graph",
     "knowledge.graph.allSources": "All sources",
     "knowledge.graph.loadFailed": "Knowledge graph failed to load",
-    "knowledge.graph.empty": "No entity relationships are available yet",
+    "knowledge.graph.empty": "No approved entity relationships yet. Index knowledge and approve entities in Candidate review to build a traceable graph.",
     "knowledge.graph.sources": "Source versions",
     "knowledge.graph.aliases": "Aliases",
     "knowledge.graph.selectNode": "Select a node to inspect provenance",

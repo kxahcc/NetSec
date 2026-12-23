@@ -97,7 +97,7 @@ export function KnowledgeGraphWorkspace() {
             "border-width": 2,
             color: "#172033",
             label: "data(label)",
-            "font-size": 10,
+            "font-size": 12,
             "text-background-color": "#ffffff",
             "text-background-opacity": 0.88,
             "text-background-padding": "3px",
@@ -121,7 +121,7 @@ export function KnowledgeGraphWorkspace() {
             "target-arrow-shape": "triangle",
             "curve-style": "bezier",
             label: "data(label)",
-            "font-size": 8,
+            "font-size": 10,
             color: "#667085",
             "text-rotation": "autorotate",
             "text-background-color": "#ffffff",
@@ -201,9 +201,13 @@ export function KnowledgeGraphWorkspace() {
                   <Alert type="error" showIcon title={t("knowledge.graph.loadFailed")} description={userFacingErrorMessage(graphQuery.error, t)} />
                 ) : null}
                 <div className="knowledge-graph-layout">
-                  <div className="knowledge-graph-canvas" ref={containerRef}>
-                    {!graphQuery.isLoading && !elements.length ? <Empty description={t("knowledge.graph.empty")} /> : null}
-                  </div>
+                  {!graphQuery.isLoading && !elements.length ? (
+                    <div key="empty" className="knowledge-graph-canvas knowledge-graph-empty">
+                      <Empty description={t("knowledge.graph.empty")} />
+                    </div>
+                  ) : (
+                    <div key="graph" className="knowledge-graph-canvas" ref={containerRef} />
+                  )}
                   <aside className="knowledge-graph-inspector">
                     <Select
                       allowClear

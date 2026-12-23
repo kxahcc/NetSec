@@ -290,7 +290,7 @@ export function AssetsPage({
           </Space>
         </section>
       ) : null}
-      <AssessmentAdmissionBanner projectId={projectId} />
+      <AssessmentAdmissionBanner projectId={projectId} compact />
 
       {overviewQuery.isLoading || readModelQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
       {overviewQuery.isError || readModelQuery.isError ? (

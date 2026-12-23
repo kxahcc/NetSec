@@ -1,5 +1,4 @@
-import { FolderOpenOutlined, PlusOutlined, SendOutlined } from "@ant-design/icons";
-import { App as AntApp, Alert, Button, Input, Space } from "antd";
+import { App as AntApp, Alert, Button } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -7,7 +6,6 @@ import { api } from "../../api";
 import { AssessmentAdmissionBanner } from "../../components/assessment-admission-banner";
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
-import { WorkspaceOverview } from "../../components/product-workspace";
 import { runtimeV3StatusLabel } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
@@ -26,11 +24,12 @@ import { AgentContextRail } from "./AgentContextRail";
 import { AgentAuthorizationCard } from "./AgentAuthorizationCard";
 import { AgentChatSessionList } from "./AgentChatSessionList";
 import { AgentChatThread } from "./AgentChatThread";
+import { AgentChatOverview } from "./AgentChatOverview";
+import { AgentObjectiveComposer } from "./AgentObjectiveComposer";
+import { AgentMissionDeck } from "./AgentMissionDeck";
 import { PlanProposalInbox } from "./PlanProposalInbox";
 import { useAgentChatDraft } from "./use-agent-chat-draft";
 import { AgentQuickStartLauncher } from "../projects/AgentQuickStartLauncher";
-
-const { TextArea } = Input;
 
 export function AgentChatPage({
   currentProjectId,
@@ -277,39 +276,27 @@ export function AgentChatPage({
       || L("r3.common.notAvailable")
     : "";
 
+  const showMissionDeck = !pendingObjective && !startError && !runs.length && !sessionQuery.isLoading;
+
   return (
     <div className="span-12 r3-page r3-agent-page">
-      <WorkspaceOverview
-        eyebrow={L("r3.agent.eyebrow")}
-        title={L("r3.agent.title")}
-        description={L("r3.agent.description")}
-        metrics={[
-          { label: L("r3.context.currentProject"), value: currentProject?.title || L("r3.common.noProject") },
-          { label: L("r3.agent.sessionsTitle"), value: sessions.length },
-          { label: L("r3.agent.runsLabel"), value: runs.length },
-          { label: L("r3.agent.latestRun"), value: latestRunId ? runtimeV3StatusLabel(L, runView?.summary.status || "planned") : L("r3.common.notAvailable") },
-        ]}
-        actions={(
-          <Space wrap>
-            <Button
-              icon={<PlusOutlined />}
-              onClick={() => {
-                persistAgentDraft();
-                setSelectedSessionId("");
-                setInspectedRunId("");
-                setObjective("");
-                setPendingSessionId("");
-                setPendingObjective("");
-                setStartError("");
-              }}
-            >
-              {L("r3.agent.newSession")}
-            </Button>
-            <Button icon={<FolderOpenOutlined />} onClick={() => onOpenWorkspace?.("project_tasks")}>
-              {L("r3.common.openTasks")}
-            </Button>
-          </Space>
-        )}
+      <AgentChatOverview
+        projectTitle={currentProject?.title || L("r3.common.noProject")}
+        sessionCount={sessions.length}
+        runCount={runs.length}
+        latestRunStatus={latestRunId
+          ? runtimeV3StatusLabel(L, runView?.summary.status || "planned")
+          : L("r3.agent.notStarted")}
+        onNewSession={() => {
+          persistAgentDraft();
+          setSelectedSessionId("");
+          setInspectedRunId("");
+          setObjective("");
+          setPendingSessionId("");
+          setPendingObjective("");
+          setStartError("");
+        }}
+        onOpenTasks={() => onOpenWorkspace?.("project_tasks")}
       />
 
       <ProductProjectContextBar
@@ -319,7 +306,7 @@ export function AgentChatPage({
         onOpenProjects={openProjectsPreservingDraft}
         loading={projectsQuery.isFetching}
       />
-      {currentProjectId ? <AssessmentAdmissionBanner projectId={currentProjectId} /> : null}
+      {currentProjectId ? <AssessmentAdmissionBanner projectId={currentProjectId} compact /> : null}
 
       {sessionsQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
       {sessionsQuery.isError ? (
@@ -331,7 +318,32 @@ export function AgentChatPage({
         />
       ) : null}
 
-      {!sessionsQuery.isLoading && !sessionsQuery.isError ? (
+      {!sessionsQuery.isLoading && !sessionsQuery.isError && showMissionDeck ? (
+        <>
+          <AgentMissionDeck
+            currentProject={currentProject}
+            currentProjectId={currentProjectId}
+            selectedSessionId={selectedSessionId}
+            objective={objective}
+            sending={sending}
+            onObjectiveChange={setObjective}
+            onSubmit={() => void submitGoal()}
+            onOpenTasks={() => onOpenWorkspace?.("project_tasks")}
+          />
+          {sessions.length ? (
+            <div className="span-12 g54p-agent-sessions-shelf">
+              <AgentChatSessionList
+                sessions={sessions}
+                projects={projects}
+                selectedSessionId={selectedSessionId}
+                onSelect={openSession}
+              />
+            </div>
+          ) : null}
+        </>
+      ) : null}
+
+      {!sessionsQuery.isLoading && !sessionsQuery.isError && !showMissionDeck ? (
         <div className="span-12 r3-agent-layout">
           <AgentChatSessionList
             sessions={sessions}
@@ -349,8 +361,10 @@ export function AgentChatPage({
             activeRunId={activeRunId}
             runView={runView}
             latestAgentMessage={latestAgentMessage}
+            projectTitle={currentProject?.title || ""}
             onSelectRun={setInspectedRunId}
             onOpenTasks={() => onOpenWorkspace?.("project_tasks")}
+            showWelcome={!pendingObjective && !startError}
           >
             {pendingObjective ? (
               <AgentAuthorizationCard
@@ -382,25 +396,12 @@ export function AgentChatPage({
 
             {currentProjectId ? <PlanProposalInbox projectId={currentProjectId} workSessionId={selectedSessionId} /> : null}
 
-            <div className="r3-chat-composer">
-              <TextArea
-                aria-label={L("r3.agent.inputLabel")}
-                value={objective}
-                onChange={(event) => setObjective(event.target.value)}
-                placeholder={L("r3.agent.inputPlaceholder")}
-                autoSize={{ minRows: 2, maxRows: 6 }}
-                maxLength={10000}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-                    event.preventDefault();
-                    void submitGoal();
-                  }
-                }}
-              />
-              <Button type="primary" icon={<SendOutlined />} loading={sending} disabled={!objective.trim()} onClick={() => void submitGoal()}>
-                {L("r3.agent.send")}
-              </Button>
-            </div>
+            <AgentObjectiveComposer
+              objective={objective}
+              onObjectiveChange={setObjective}
+              sending={sending}
+              onSubmit={() => void submitGoal()}
+            />
           </AgentChatThread>
           <AgentContextRail runView={runView} activeRunId={activeRunId} />
         </div>

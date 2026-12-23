@@ -11,6 +11,14 @@ import type { ProductView } from "../types/product-v3";
 
 const { Text } = Typography;
 
+const FOCUS_LABEL_KEYS: Record<string, string> = {
+  attack_surface: "assessment.perspective.attackSurface",
+  cloud: "assessment.perspective.cloud",
+  supply_chain: "assessment.perspective.supplyChain",
+  host_ad: "assessment.perspective.hostAd",
+  source_code: "assessment.perspective.sourceCode",
+};
+
 export function ProductProjectContextBar({
   projects,
   currentProjectId,
@@ -28,6 +36,11 @@ export function ProductProjectContextBar({
   const selected = projects.find((item) => item.project_id === currentProjectId) || null;
   const roots = selected?.config_snapshot.scope_snapshot.allowed_roots || [];
   const visibleRoots = roots.slice(0, 3);
+  const riskMode = selected?.config_snapshot.scope_snapshot.risk_mode || "";
+  const focusLabels = (selected?.config_snapshot.assessment_focus || [])
+    .map((item) => FOCUS_LABEL_KEYS[item] ? L(FOCUS_LABEL_KEYS[item]) : "")
+    .filter(Boolean)
+    .slice(0, 3);
   return (
     <section className="panel span-12 r3-project-context-bar" aria-label={L("r3.context.currentProject")}>
       <div className="r3-project-context-main">
@@ -38,7 +51,9 @@ export function ProductProjectContextBar({
             <strong>{selected ? selected.title : L("r3.context.noProjectTitle")}</strong>
             {selected ? (
               <div className="r3-project-context-meta">
-                <Tag color="blue">{L("r3.context.version", { version: selected.config_snapshot.version })}</Tag>
+                <Tag className="g54p-config-tag">{L("g54p.project.config", { version: selected.config_snapshot.version })}</Tag>
+                {riskMode ? <Tag className="g54p-risk-tag">{L("g54p.project.risk")} · {L(`r3.risk.${riskMode}`)}</Tag> : null}
+                {focusLabels.map((label) => <Tag key={label}>{label}</Tag>)}
                 <span>{L("r3.context.scopeRoots")}</span>
                 {visibleRoots.map((root) => <Tag key={root}>{root}</Tag>)}
                 {roots.length > visibleRoots.length ? (

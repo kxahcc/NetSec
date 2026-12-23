@@ -127,7 +127,7 @@ export function ProductRelationPanel({
             "border-width": 2,
             color: "#172033",
             label: "data(label)",
-            "font-size": 10,
+            "font-size": 11,
             "text-wrap": "wrap",
             "text-max-width": "170px",
             "text-background-color": "#ffffff",
@@ -135,8 +135,8 @@ export function ProductRelationPanel({
             "text-background-padding": "3px",
             "text-margin-y": 8,
             "text-valign": "bottom",
-            width: "34px",
-            height: "34px",
+            width: "36px",
+            height: "36px",
           },
         },
         ...GRAPH_NODE_STYLES,
@@ -149,7 +149,7 @@ export function ProductRelationPanel({
             "target-arrow-shape": "triangle",
             "curve-style": "bezier",
             label: "data(label)",
-            "font-size": 9,
+            "font-size": 10,
             color: "#536176",
             "text-rotation": "autorotate",
             "text-background-color": "#ffffff",
@@ -235,6 +235,9 @@ export function ProductRelationPanel({
                   </div>
                   <Button size="small" onClick={fitGraph}>{L("r4.assets.graphReset")}</Button>
                 </div>
+                <Text type="secondary" className="r4-graph-interaction-hint">
+                  {L("r4.assets.graphInteractionHint")}
+                </Text>
                 <div ref={graphRef} className="r4-graph-canvas" aria-label={L("r4.assets.graphTitle")} />
               </div>
             ),
