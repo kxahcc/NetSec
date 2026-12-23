@@ -370,7 +370,7 @@ def test_claim_evidence_stops_at_previous_claim_boundary() -> None:
     assert AgentKernel._claim_evidence_refs(observations) == ("new",)
 
 
-def test_claim_evidence_window_covers_ten_observations_across_a_probe_sequence() -> None:
+def test_claim_evidence_window_covers_twenty_observations_across_a_probe_sequence() -> None:
     observations = tuple(
         Observation(
             observation_id=f"obs-window-{index}",
@@ -387,14 +387,14 @@ def test_claim_evidence_window_covers_ten_observations_across_a_probe_sequence()
                 ),
             ),
         )
-        for index in range(10)
+        for index in range(20)
     )
 
     refs = AgentKernel._claim_evidence_refs(observations)
 
-    assert len(refs) == 10
+    assert len(refs) == 20
     assert refs[0] == "evidence-window-0"
-    assert refs[-1] == "evidence-window-9"
+    assert refs[-1] == "evidence-window-19"
 
 
 def test_kernel_reports_deadline_exhaustion_as_its_real_terminal_reason() -> None:

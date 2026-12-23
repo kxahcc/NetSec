@@ -702,6 +702,26 @@ class RuntimeV3ContextBuilder:
                     if not profile.tool_policy.allows(item)
                 ),
             )
+        if any(
+            item.kind == "verdict" and item.status == "ok" for item in observations
+        ):
+            capability_guidance = (
+                *capability_guidance,
+                (
+                    "At least one evidence-bound claim has been accepted by Judge. "
+                    "If the accepted claims cover the objective, call finish now "
+                    "instead of continuing optional exploration."
+                ),
+            )
+        if remaining_steps is not None and remaining_steps <= 5:
+            capability_guidance = (
+                *capability_guidance,
+                (
+                    f"Only {remaining_steps} steps remain. Stop optional exploration, "
+                    "record any missing comprehensive evidence-grounded claim now, "
+                    "and reserve the final step for finish."
+                ),
+            )
         if pending_mutation_ids:
             pending_ids = {str(item) for item in pending_mutation_ids}
             pending_targets: list[str] = []

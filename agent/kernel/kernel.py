@@ -765,7 +765,7 @@ class AgentKernel:
         )
 
     @staticmethod
-    def _claim_evidence_refs(observations, *, limit: int = 16):
+    def _claim_evidence_refs(observations, *, limit: int = 32):
         return _claim_evidence_refs(observations, limit=limit)
 
     def _checkpoint(
