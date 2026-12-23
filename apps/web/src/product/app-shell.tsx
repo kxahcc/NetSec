@@ -131,7 +131,6 @@ export function ProductAppShell({
       <Button className="sidebar-brand" type="text" onClick={() => changeWorkspace("agent_chat")}>
         <span className="brand-mark">V3</span>
         <span>
-          <span className="g54p-brand-kicker">{L("g54p.shell.tagline")}</span>
           <strong>{t("nav.product")}</strong>
           <small>{projectLabel || t("nav.agentChat")}</small>
         </span>
@@ -144,21 +143,6 @@ export function ProductAppShell({
         items={menuItems}
         onClick={(item) => changeWorkspace(item.key as WorkspaceId)}
       />
-
-      <div className="g54p-sidebar-runtime">
-        <div className="g54p-sidebar-runtime-top">
-          <span>{L("g54p.shell.runtime")}</span>
-          <span className={`g54p-runtime-state ${apiOk ? "ok" : "warn"}`}>
-            <i className={`status-dot ${apiOk ? "ok" : "warn"}`} />
-            {apiOk ? L("g54p.shell.connected") : L("g54p.shell.offline")}
-          </span>
-        </div>
-        <strong>{projectLabel || L("g54p.shell.localOperator")}</strong>
-        <small>{modelReady ? L("g54p.shell.modelReady") : L("g54p.shell.modelMissing")}</small>
-        {health?.build_revision ? (
-          <code>{L("g54p.shell.build", { revision: health.build_revision.slice(0, 8) })}</code>
-        ) : null}
-      </div>
 
       <div className="sidebar-footer">
         <Tooltip placement="right" title={t("nav.settings.desc")}>
@@ -234,13 +218,7 @@ function UserStatusChip() {
           ) : null}
           <div className="product-header-copy">
             <Title level={3}>{t("app.title")}</Title>
-            <span className="product-header-context">
-              <span>{workspaceLabel}</span>
-              <span className="g54p-header-separator" aria-hidden>/</span>
-              <span className="g54p-header-project">
-                {projectLabel || L("g54p.shell.localOperator")}
-              </span>
-            </span>
+            <span className="product-header-context">{workspaceLabel}</span>
           </div>
         </div>
         <Space className="status-grid product-status-grid" size={8}>

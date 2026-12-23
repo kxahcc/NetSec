@@ -51,8 +51,8 @@ export function ProductProjectContextBar({
             <strong>{selected ? selected.title : L("r3.context.noProjectTitle")}</strong>
             {selected ? (
               <div className="r3-project-context-meta">
-                <Tag className="g54p-config-tag">{L("g54p.project.config", { version: selected.config_snapshot.version })}</Tag>
-                {riskMode ? <Tag className="g54p-risk-tag">{L("g54p.project.risk")} · {L(`r3.risk.${riskMode}`)}</Tag> : null}
+                <Tag color="blue">{L("r3.context.version", { version: selected.config_snapshot.version })}</Tag>
+                {riskMode ? <Tag>{L("g54p.project.risk")} · {L(`r3.risk.${riskMode}`)}</Tag> : null}
                 {focusLabels.map((label) => <Tag key={label}>{label}</Tag>)}
                 <span>{L("r3.context.scopeRoots")}</span>
                 {visibleRoots.map((root) => <Tag key={root}>{root}</Tag>)}

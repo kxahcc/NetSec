@@ -1008,21 +1008,32 @@ def test_g54p_experience_foundation_and_real_data_browser_fixes() -> None:
     projects_page = _read("features/projects/ProjectManagementPage.tsx")
     knowledge_graph = _read("features/knowledge/KnowledgeGraphWorkspace.tsx")
     relation_panel = _read("components/product-relation-panel.tsx")
+    app_shell = _read("product/app-shell.tsx")
     locales = _read("locales/g54pExperience.ts")
     i18n = _read("i18n.tsx")
 
     assert '@import "./styles/g54p-experience.css";' in root_styles
     assert "G54P_EXPERIENCE_ZH" in i18n and "G54P_EXPERIENCE_EN" in i18n
     for token in (
-        "--g54p-canvas",
-        "--g54p-navy",
-        "--g54p-accent",
         ".g54p-agent-command-deck",
         ".g54p-state-panel",
         ".g54p-objective-composer.is-hero",
+        "var(--accent)",
+        "linear-gradient(135deg, var(--accent), var(--accent-2))",
     ):
         assert token in experience_css, token
-    assert "height: auto;" in experience_css
+    for forbidden in (
+        "--g54p-navy",
+        "#0a1322",
+        ".workspace-sidebar",
+        ".framework-header.app-header",
+        ".r3-project-context-bar",
+        "body {",
+    ):
+        assert forbidden not in experience_css, forbidden
+    assert "g54p-sidebar-runtime" not in app_shell
+    assert "g54p-brand-kicker" not in app_shell
+    assert '<span className="product-header-context">{workspaceLabel}</span>' in app_shell
     assert ".r4-coverage-chip-row .ant-tag" in assessment_css
     assert "white-space: normal;" in assessment_css
 
@@ -1055,4 +1066,5 @@ def test_g54p_experience_foundation_and_real_data_browser_fixes() -> None:
     en_keys = set(re.findall(r'"(g54p\.[^"]+)":', en_block))
     assert zh_keys == en_keys
     assert zh_keys
+    assert not any(key.startswith("g54p.shell.") for key in zh_keys)
     assert not re.search(r"[\u4e00-\u9fff]", en_block)
