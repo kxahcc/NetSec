@@ -1250,6 +1250,7 @@ def test_g54c_normalized_result_presentation_contract() -> None:
     locales = _read("locales/g54cResults.ts")
     i18n = _read("i18n.tsx")
     css = _read("styles/g54c-results.css")
+    assessment_css = _read("styles/r4-assessment.css")
     root_styles = _read("styles.css")
     api_service = (ROOT / CONTROL / "runtime_v3_product_service.py").read_text(
         encoding="utf-8"
@@ -1267,6 +1268,9 @@ def test_g54c_normalized_result_presentation_contract() -> None:
     assert "@media (max-width: 1120px)" in css
     assert "@media (max-width: 760px)" in css
     assert "@media (max-width: 560px)" in css
+    assert ".r4-asset-provenance-drawer" in assessment_css
+    assert ".r4-provenance-id-tag.ant-tag" in assessment_css
+    assert ".r4-provenance-run-link.ant-btn" in assessment_css
 
     for field in (
         "interface NormalizedCapabilityResult",
@@ -1316,6 +1320,7 @@ def test_g54c_normalized_result_presentation_contract() -> None:
         "truncated",
         "redaction_state",
         "trust_level",
+        "Children.toArray(children)",
     ):
         assert token in panel, token
     for forbidden in ("JSON.parse(", "verdict", "finding_id", "official_claim"):
@@ -1337,6 +1342,12 @@ def test_g54c_normalized_result_presentation_contract() -> None:
     assert "useProjectCapabilityResults(projectId)" in assets
     assert "g54c.result.tabResults" in assets
     assert "capabilityResultsQuery.isLoading" in assets
+    assert 'capabilityResultsQuery.data ? formatCount(capabilityResultsQuery.data.total) : "…"' in assets
+    assert "function ProvenanceIdList(" in assets
+    assert "r4-asset-provenance-drawer" in assets
+    assert "<ProvenanceIdList values={selectedAsset.observation_ids} />" in assets
+    assert "<ProvenanceIdList values={selectedAsset.evidence_ids} />" in assets
+    assert "<ProvenanceIdList values={selectedAsset.artifact_ids} />" in assets
     assert "RunCapabilityResultsPanel" in run_panel
     assert "projectId={view.summary.project_id || \"\"}" in run_panel
 

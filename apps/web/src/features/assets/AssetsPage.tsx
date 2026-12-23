@@ -55,6 +55,22 @@ const ASSET_TYPE_TONES: Record<string, string> = {
   hash: "default",
 };
 
+function ProvenanceIdList({ values }: { values: string[] }) {
+  const { L } = useI18n();
+  if (!values.length) {
+    return <Text type="secondary">{L("r3.common.notAvailable")}</Text>;
+  }
+  const visible = values.slice(0, 6);
+  return (
+    <Space wrap size={[4, 4]} className="r4-provenance-id-list">
+      {visible.map((value) => (
+        <Tag className="r4-provenance-id-tag" key={value} title={value}>{value}</Tag>
+      ))}
+      {values.length > visible.length ? <Tag>+{values.length - visible.length}</Tag> : null}
+    </Space>
+  );
+}
+
 export function AssetsPage({
   currentProjectId = "",
   onSelectProject,
@@ -360,7 +376,7 @@ export function AssetsPage({
             items={[
               {
                 key: "results",
-                label: `${L("g54c.result.tabResults")} · ${formatCount(capabilityResultsQuery.data?.total || 0)}`,
+                label: `${L("g54c.result.tabResults")} · ${capabilityResultsQuery.data ? formatCount(capabilityResultsQuery.data.total) : "…"}`,
                 children: (
                   <CapabilityResultsWorkspace
                     projectId={projectId}
@@ -374,7 +390,7 @@ export function AssetsPage({
               },
               {
                 key: "assets",
-                label: `${L("r4.assets.tabAssets")} · ${formatCount(perspectiveAssets.length)}`,
+                label: `${L("r4.assets.tabAssets")} · ${readModelQuery.data ? formatCount(perspectiveAssets.length) : "…"}`,
                 children: (
                   <>
                     <div className="r4-surface-toolbar">
@@ -584,7 +600,7 @@ export function AssetsPage({
               },
               {
                 key: "findings",
-                label: `${L("r4.assets.tabFindings")} · ${formatCount(findings.length)}`,
+                label: `${L("r4.assets.tabFindings")} · ${readModelQuery.data ? formatCount(findings.length) : "…"}`,
                 children: findings.length ? (
                   <Table
                     rowKey="record_id"
@@ -651,7 +667,7 @@ export function AssetsPage({
               },
               {
                 key: "relations",
-                label: `${L("r4.assets.tabRelations")} · ${formatCount(filteredRelations.length)}`,
+                label: `${L("r4.assets.tabRelations")} · ${relationsQuery.data ? formatCount(filteredRelations.length) : "…"}`,
                 children: relationsQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} />
                   : relationsQuery.isError ? <ProductMessagePanel tone="warning" title={L("r4.assets.relationsUnavailable")} description={userFacingErrorMessage(relationsQuery.error, L)} />
                     : <ProductRelationPanel relations={filteredRelations} truncated={Boolean(relationProjection?.truncated)} total={filteredRelations.length} onInspect={setSelectedRelation} />,
@@ -664,6 +680,7 @@ export function AssetsPage({
       <Drawer
         open={Boolean(selectedAsset)}
         width={480}
+        className="r4-asset-provenance-drawer"
         title={L("r4.assets.provenanceTitle")}
         onClose={() => setSelectedAsset(null)}
       >
@@ -686,6 +703,7 @@ export function AssetsPage({
                     <Space wrap>
                       {selectedAsset.run_ids.map((runId) => (
                         <Button
+                          className="r4-provenance-run-link"
                           key={runId}
                           size="small"
                           type="link"
@@ -700,9 +718,9 @@ export function AssetsPage({
                     </Space>
                   ) : L("r3.common.notAvailable"),
                 },
-                { key: "observations", label: L("r4.assets.provenanceObservationIds"), children: selectedAsset.observation_ids.join(", ") || L("r3.common.notAvailable") },
-                { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: selectedAsset.evidence_ids.join(", ") || L("r3.common.notAvailable") },
-                { key: "artifacts", label: L("r4.assets.provenanceArtifactIds"), children: selectedAsset.artifact_ids.join(", ") || L("r3.common.notAvailable") },
+                { key: "observations", label: L("r4.assets.provenanceObservationIds"), children: <ProvenanceIdList values={selectedAsset.observation_ids} /> },
+                { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: <ProvenanceIdList values={selectedAsset.evidence_ids} /> },
+                { key: "artifacts", label: L("r4.assets.provenanceArtifactIds"), children: <ProvenanceIdList values={selectedAsset.artifact_ids} /> },
                 {
                   key: "capabilities",
                   label: L("r4.assets.provenanceCapabilities"),

@@ -774,6 +774,57 @@
   gap: 0.8rem;
 }
 
+.r4-asset-detail {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.r4-asset-provenance-drawer .ant-drawer-body,
+.r4-asset-provenance-drawer .ant-descriptions-view,
+.r4-asset-provenance-drawer .ant-descriptions-item-content {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.r4-asset-provenance-drawer .ant-descriptions-bordered > .ant-descriptions-view > table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+
+.r4-asset-provenance-drawer .ant-descriptions-item-content {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.r4-provenance-id-list {
+  width: 100%;
+  min-width: 0;
+}
+
+.r4-provenance-id-list .ant-space-item {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.r4-provenance-id-tag.ant-tag {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.r4-provenance-run-link.ant-btn {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.35;
+}
+
 .r4-result-panel {
   padding: 0.8rem;
   border: 1px solid var(--line);

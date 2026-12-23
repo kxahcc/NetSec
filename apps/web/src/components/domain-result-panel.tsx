@@ -1,5 +1,5 @@
 import { Collapse, Descriptions, Empty, Space, Tag, Typography } from "antd";
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 
 import { useI18n } from "../i18n";
 import { formatCount } from "../product/number-format";
@@ -279,10 +279,11 @@ function ResultSection({
   children?: ReactNode;
   empty?: string;
 }) {
+  const content = Children.toArray(children).filter(Boolean);
   return (
     <section className="g54c-result-section">
       <strong>{title}</strong>
-      {children || (empty ? <Text type="secondary">{empty}</Text> : null)}
+      {content.length ? content : (empty ? <Text type="secondary">{empty}</Text> : null)}
     </section>
   );
 }
