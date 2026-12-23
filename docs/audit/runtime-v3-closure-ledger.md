@@ -361,8 +361,8 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
 
 ### G5.4A 前置设计与操作面收口（2026-12-23）
 
-状态：**前置设计与实现 VERIFIED；G5.4A live acceptance 仍为 TODO，未用 fixture 冒充 live**。
-代码提交 `48b157b13`、收口提交 `df2628cdb`，Kali 发布绑定 `65a527100`；clean gate 在 `df2628cdb` 上通过：
+状态：**独立二次复核后前置设计与实现 VERIFIED；G5.4A live acceptance 仍为 TODO，未用 fixture 冒充 live**。
+代码提交 `48b157b13`、收口提交 `df2628cdb`，独立二次复核补修 `c44b0368f`，Kali 发布绑定 `c44b0368f`；clean gate 在 `c44b0368f` 上通过：
 unit `1383 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、前端
 typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
 
@@ -402,6 +402,18 @@ typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
   404，无 5xx。该回读只证明前置代码与部署一致，不替代 G5.4A live acceptance。
 - **阶段清理**：本机释放 `8,869,244` bytes（约 8.46 MiB，剩余约 62.6 GiB），13 个既有
   0-byte ACL 目录按策略保留；Kali 已知临时产物 0 项，剩余约 16.2 GiB，两端 `errors=[]`。
+- **独立二次复核与补修（`c44b0368f`）**：在 `ccc863ab3` 上重新跑 clean gate、隔离产品 API
+  真实浏览器流程与 44 状态矩阵，发现竞赛无 Adapter 时授权确认按钮仍可点击；`c44b0368f` 将
+  `runContextBlocked` 接入按钮禁用并更新前端合同断言。浏览器确认无 Adapter 时 `disabled=true`
+  且无新增 `/runs` 请求，切回 Live 后恢复可点击；真实 API 创建的 Sustained Operation 完成
+  pause/resume 读回，缺少执行线程时诚实显示本地化 `Run resume failed`，不冒充成功。复核后
+  clean gate 为 unit `1383 passed, 2 skipped`、guard `42`、R1 `322`、frontend 全通过，
+  `dirty=false`、`failures=[]`；44 状态 `overflowStates=[]`、`bareKeyStates=[]`、`failures=[]`，
+  英文界面仅外部语料原名“瑞数”。截图：`output/playwright/g54a-ready-confirm-blocked-1440.png`。
+  Kali clean `c44b0368f` 发布包 SHA256/55 路径/SBOM/入口通过，`/health` 为
+  `build_revision=c44b0368f1de`，`AgentChatPage-BnTmDVtl.js`、`/app/`、`/runtime-v3/projects`
+  为 200，缺失 Operation 为 404；本机清理释放 `8,424,341` bytes、Kali 暂存删除，两端
+  `errors=[]`。G5.4A/B/C 真实 live 仍保持 TODO。
 - **诚实边界**：本阶段只完成 G5.4A 之前的页面/功能/设计前置与浏览器验证；未调用真实模型，
   G5.4A/B/C 仍按路线保持 TODO。G5.4C 各域高工艺设计卡在真实样本后补齐，当前无无归属设计遗漏。
 

@@ -1,7 +1,7 @@
 # G5.4A 前置设计、页面/功能支持与设计遗漏复核
 
-状态：**前置设计与实现 VERIFIED；G5.4A live acceptance 尚未执行，保持 TODO**。
-代码提交：`48b157b13`、`df2628cdb`，Kali 发布绑定提交 `65a527100`。clean gate：unit `1383 passed, 2 skipped`、
+状态：**独立二次复核后前置设计与实现 VERIFIED；G5.4A live acceptance 尚未执行，保持 TODO**。
+代码提交：`48b157b13`、`df2628cdb`，独立二次复核补修 `c44b0368f`，Kali 发布绑定提交 `c44b0368f`。clean gate：unit `1383 passed, 2 skipped`、
 guard `42 passed`、Runtime V3 R1 `322 passed`、frontend typecheck/build/i18n/bundle 全通过，
 `dirty=false`、`failures=[]`。
 
@@ -52,6 +52,35 @@ G5.4P、R5.0、V4.0–V4.7 设计、运行时/产品 API、实际前端与隔离
 - 阶段清理：本机清理已知临时产物释放 `8,869,244` bytes（约 8.46 MiB，剩余约 62.6 GiB；
   13 个既有 0-byte ACL 目录按策略保留）；Kali 已知临时产物为 0 项，剩余约 16.2 GiB，
   `errors=[]`。审计截图、远端运行备份和发布包未作为临时产物删除。
+
+### 4.1 独立二次复核与补修（`c44b0368f`）
+
+- 二次复核在 `ccc863ab3` 上重新执行 clean gate、隔离真实 API 浏览器流程和 11 路由 ×
+  zh-CN/en-US × 1440/390 共 44 状态矩阵。重新发现并关闭了一个前端前置缺口：
+  `AgentAuthorizationCard` 在竞赛语境缺少 Adapter 时虽会拦截提交处理函数，但主确认按钮仍可点击。
+  已在 `c44b0368f` 用 `runContextBlocked` 直接禁用该按钮，并把合同测试改为验证更强的阻塞条件；
+  同一真实浏览器中确认按钮由可点击变为 `disabled=true`，显示缺少 Adapter 警告，且无新增 `/runs`
+  请求；切回 Live 后按钮恢复可点击，未把阻塞状态做成永久锁死。
+- 隔离实例通过真实产品 API 创建了 `live + sustained` 与 `competition + single_run` 项目、Agent 会话
+  和 Sustained Operation。项目创建/编辑回读默认运行语境；Agent 对话显示 Live 提醒；Operation
+  面板显示真实 Run、预算、等待与清理状态；浏览器 pause → resume 成功走真实控制 API，缺少执行线程
+  时如实显示本地化 `Run resume failed` 与原始原因 tooltip，未伪造成功。该实例未配置模型凭据，Run
+  以 `platform_failed` 诚实失败，未冒充 G5.4A live acceptance。
+- 独立复核后的 clean gate 在 `c44b0368f` 上通过：unit `1383 passed, 2 skipped`、guard
+  `42 passed`、Runtime V3 R1 `322 passed`，frontend typecheck/build/i18n/bundle 全通过，
+  `dirty=false`、`failures=[]`。44 状态矩阵 `overflowStates=[]`、`bareKeyStates=[]`、
+  `failures=[]`；英文界面仅有外部仓储语料中的厂商原名“瑞数”。新增截图证据：
+  `output/playwright/g54a-ready-confirm-blocked-1440.png`。
+- Kali 独立二次部署以 clean `c44b0368f` 重新打包，SHA256、55 项必需路径、嵌入 manifest、SBOM
+  与入口校验通过；升级前备份运行配置、密钥和状态至
+  `/home/kali/backups/netsec-runtime-pre-c44b0368f-20261223T105138Z.tar.gz`。升级保留
+  `runtime/`、`artifacts/`、`.venv/`、`apps/web/node_modules/`、`skills/` 与 `knowledge/`，重启后
+  `/health` 为 `status=ok`、`build_revision=c44b0368f1de`；新构建 chunk
+  `AgentChatPage-BnTmDVtl.js`、`/app/`、`/runtime-v3/projects` 均返回 200，缺失项目的 Operation
+  查询返回 404，控制面单一进程运行。
+- 二次复核阶段清理：本机释放 `8,424,341` bytes（约 8.03 MiB，剩余约 61.7 GiB，13 个既有
+  0-byte ACL 目录按策略保留）；Kali 暂存目录已删除，已知临时产物 0 项，剩余约 16.4 GiB，
+  两端 `errors=[]`。结论仍是前置 ready、G5.4A/B/C 真实 live 保持 TODO。
 
 ## 5. 仍未做（按路线，不是遗漏）
 
