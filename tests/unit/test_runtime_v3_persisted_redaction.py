@@ -16,6 +16,8 @@ for relative in (
 from agent.verification.persisted_redaction import (  # noqa: E402
     redact_action_for_persistence,
 )
+from agent.verification.evidence_redaction import redact_evidence_text  # noqa: E402
+from agent.harness.context import _redact as _redact_context_text  # noqa: E402
 from agent.runtime import (  # noqa: E402
     AgentKernel,
     ArtifactStore,
@@ -116,6 +118,16 @@ def test_persisted_action_keeps_non_sensitive_probe_query_parameters() -> None:
     assert "id=1%27%20OR%20%271%27%3D%271" in url
     assert "token=[REDACTED]" in url
     assert "query-secret" not in json.dumps(redacted)
+
+
+def test_redaction_does_not_corrupt_source_comparison_after_quoted_keyword() -> None:
+    source = (
+        'if user == "admin" and pwd == "password":\n'
+        '    self._send(200, "<html>Welcome admin</html>")\n'
+    )
+
+    assert redact_evidence_text(source, 4096) == source
+    assert _redact_context_text(source) == source
 
 
 def test_kernel_event_checkpoint_and_transcript_never_persist_secret_markers(

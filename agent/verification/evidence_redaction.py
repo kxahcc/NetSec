@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from agent.tools.capability_pack_support import bounded_text, safe_url
+from agent.tools.capability_pack_support import safe_url
 
 
 _SECRET_KEY_FRAGMENT = (
@@ -18,7 +18,7 @@ _QUOTED_SECRET_ASSIGNMENT = re.compile(
     rf"(?:\"[^\"\r\n]{{0,64}}{_SECRET_KEY_FRAGMENT}[^\"\r\n]{{0,64}}\"|"
     rf"'[^'\r\n]{{0,64}}{_SECRET_KEY_FRAGMENT}[^'\r\n]{{0,64}}')"
     r"\s*[:=]\s*)"
-    r"(?P<value>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}]+)"
+    r"(?P<value>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')"
 )
 _ESCAPED_QUOTED_SECRET_ASSIGNMENT = re.compile(
     rf"(?i)(?P<prefix>\\\"(?:[^\"\\\r\n]|\\.){{0,64}}"
@@ -122,7 +122,7 @@ def redact_evidence_text(value: Any, limit: int = 1024) -> str:
     )
     for pattern in _SECRET_VALUE_PATTERNS:
         text = pattern.sub("[REDACTED]", text)
-    return bounded_text(text, limit)
+    return str(text or "")[:limit]
 
 
 def redact_evidence_value(

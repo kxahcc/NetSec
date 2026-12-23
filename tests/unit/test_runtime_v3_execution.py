@@ -55,6 +55,7 @@ from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
 )
 from agent.tools.model_tools import (  # noqa: E402
     capability_tool_name,
+    native_action_tools,
     provider_tool_parameters,
 )
 from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
@@ -3818,3 +3819,35 @@ def test_manager_sustained_operation_resumes_after_durable_approval(
         for event in store.events(run_id)
     )
     store.close()
+
+
+def test_native_tool_descriptions_expose_effect_class_and_cleanup_obligations() -> None:
+    effectful = CapabilityDescriptor(
+        capability_id="fixture.side_effect",
+        domains=("fixture",),
+        description="Run a state-changing fixture command.",
+        effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+        risk="high",
+        supports_cleanup=True,
+    )
+    read_only = CapabilityDescriptor(
+        capability_id="fixture.read_only",
+        domains=("fixture",),
+        description="Read a bounded fixture value.",
+    )
+
+    catalog = native_action_tools(
+        (ActionKind.TOOL,),
+        (effectful, read_only),
+    )
+    by_name = {
+        item["function"]["description"].split(":", 1)[0]: item["function"][
+            "description"
+        ]
+        for item in catalog.tools
+    }
+
+    assert "[effect_class=external_side_effect; risk=high; requires baseline, compensating cleanup and same-target readback]" in by_name[
+        "fixture.side_effect"
+    ]
+    assert "[effect_class=read_only; risk=low]" in by_name["fixture.read_only"]

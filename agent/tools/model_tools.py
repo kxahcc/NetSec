@@ -12,6 +12,7 @@ from netsec_runtime_v3_contracts import (
     PLATFORM_ONLY_MODEL_FIELDS,
     ActionKind,
     CapabilityDescriptor,
+    EffectClass,
     is_resident_base_capability,
     platform_only_fields,
 )
@@ -376,9 +377,7 @@ def native_action_tools(
                     "type": "function",
                     "function": {
                         "name": name,
-                        "description": (
-                            f"{capability.capability_id}: {capability.description}"
-                        ),
+                        "description": _capability_tool_description(capability),
                         "parameters": provider_tool_parameters(
                             capability.input_schema
                         ),
@@ -395,6 +394,16 @@ def native_action_tools(
         tools=tuple(tools),
         capability_names=MappingProxyType(capability_names),
         control_names=MappingProxyType(control_names),
+    )
+
+
+def _capability_tool_description(capability: CapabilityDescriptor) -> str:
+    effect = capability.effect_class.value
+    suffix = f" [effect_class={effect}; risk={capability.risk}"
+    if capability.effect_class is not EffectClass.READ_ONLY:
+        suffix += "; requires baseline, compensating cleanup and same-target readback"
+    return (
+        f"{capability.capability_id}: {capability.description}{suffix}]"
     )
 
 

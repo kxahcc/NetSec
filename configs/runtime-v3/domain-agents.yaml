@@ -95,7 +95,7 @@ agents:
 
   - task_types: [whitebox]
     pack_id: exec-whitebox
-    supporting_pack_ids: [whitebox-sourcegraph]
+    supporting_pack_ids: [vulnerability-discovery, whitebox-sourcegraph]
     profile:
       profile_id: runtime-v3-whitebox-agent
       version: "1"

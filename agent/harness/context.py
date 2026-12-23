@@ -52,7 +52,7 @@ _QUOTED_SECRET_PATTERN = re.compile(
     r"(?i)([\"'][A-Za-z0-9_.-]*(?:api[_-]?key|apikey|access[_-]?key|"
     r"private[_-]?key|secret[_-]?key|authorization|cookie|cookies|set-cookie|"
     r"password|passwd|secret|token|credential|credentials)[\"']"
-    r"\s*:\s*)(?:[\"'](?:\\.|[^\"'])*[\"']|\[[^\]]*\]|\{[^}]*\}|[^,}\s]+)"
+    r"\s*:\s*)(?:[\"'](?:\\.|[^\"'])*[\"']|\[[^\]]*\]|\{[^}]*\}|-?\d[\d.eE+-]*)"
 )
 _SENSITIVE_KEYS = frozenset(
     {
