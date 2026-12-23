@@ -1,9 +1,7 @@
 # G5.4A 前置设计、页面/功能支持与设计遗漏复核
 
-状态：**独立二次复核与全页面/展开操作面板深查后前置设计与实现 VERIFIED；G5.4A live acceptance 尚未执行，保持 TODO**。
-代码提交：`48b157b13`、`df2628cdb`，独立二次复核补修 `c44b0368f`，全页面深查补修 `858e5a930`，Kali 发布绑定提交 `858e5a930`。clean gate：unit `1384 passed, 2 skipped`、
-guard `42 passed`、Runtime V3 R1 `322 passed`、frontend typecheck/build/i18n/bundle 全通过，
-`dirty=false`、`failures=[]`。
+状态：**独立二次复核、全页面与展开操作面板深查及文案收口后，前置设计与实现 VERIFIED；G5.4A live acceptance 尚未执行，保持 TODO**。
+代码提交：`48b157b13`、`df2628cdb`，独立二次复核补修 `c44b0368f`，全页面深查补修 `858e5a930`，文案收口 `704fe384f`，Kali 发布绑定提交 `704fe384f`。完整 clean gate 在 `858e5a930` 上通过：unit `1384 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、frontend typecheck/build/i18n/bundle 全通过，`dirty=false`、`failures=[]`；其后的 `704fe384f` 仅统一未配置模型状态文案并移除废弃 i18n 键，定向前端合同 `32 passed`、完整前端构建/i18n 与真实浏览器中英文复核通过。
 
 ## 1. 复核问题
 
@@ -124,6 +122,13 @@ G5.4P、R5.0、V4.0–V4.7 设计、运行时/产品 API、实际前端与隔离
   目录按策略保留）；Kali 暂存目录删除，已知临时产物 0 项，剩余约 16.4 GiB，两端 `errors=[]`。
   本地 Conda 隔离预览缺少可选 `markitdown` 包，元数据页出现可选转换告警；原生 Markdown 摄取成功，
   Kali `.venv` 已确认安装 `markitdown`，该差异属于预览解释器环境而非产品缺口。
+- 文案口径收口（`704fe384f`）：设置首页未配置模型时改用既有 `settings.model.notConfigured` 键，
+  中文显示“待配置”、英文显示“Not configured”，并移除不再使用的 `generated.notSaved` 条目。受影响
+  frontend 合同 `32 passed`，完整前端 typecheck/build/i18n/bundle 通过（4690 个 key）；真实浏览器
+  zh-CN/en-US 均确认新文案存在且旧“未保存/Not saved”消失。Kali 从该提交重新打包部署至 `704fe384f5ed`，
+  SHA256/55 路径/SBOM/入口校验通过，备份为
+  `/home/kali/backups/netsec-runtime-pre-704fe384f-20261223T125258Z.tar.gz`；本轮清理本机释放
+  `475,136` bytes，Kali 暂存删除，两端 `errors=[]`。该提交不改变后端与运行语义。
 - 结论：G5.4A 前置实现、页面展示面、展开操作面板与 Kali 发布都已完成本轮深查并关闭发现项；G5.4A/B/C
   真实 live acceptance 仍未执行，保持 TODO，不能用本审计替代真实模型与外部平台验收。
 

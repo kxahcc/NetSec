@@ -362,9 +362,7 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
 ### G5.4A 前置设计与操作面收口（2026-12-23）
 
 状态：**独立二次复核后前置设计与实现 VERIFIED；G5.4A live acceptance 仍为 TODO，未用 fixture 冒充 live**。
-代码提交 `48b157b13`、收口提交 `df2628cdb`，独立二次复核补修 `c44b0368f`，全页面深查补修 `858e5a930`，Kali 发布绑定 `858e5a930`；clean gate 在 `858e5a930` 上通过：
-unit `1384 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、前端
-typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
+代码提交 `48b157b13`、收口提交 `df2628cdb`，独立二次复核补修 `c44b0368f`，全页面深查补修 `858e5a930`，文案收口 `704fe384f`，Kali 发布绑定 `704fe384f`；完整 clean gate 在 `858e5a930` 上通过：unit `1384 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、前端 typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`；`704fe384f` 为纯前端文案收口，frontend 合同 `32 passed`、构建/i18n 与浏览器复核通过。
 
 - **G5.4A 设计卡**：`docs/design/g54a-local-lab-live-acceptance-design.md` 明确 DeepSeek Flash
   唯一模型、lab 授权边界、A1 真实主路径、A2 暂停恢复、A3 清理/readback、A4 Sustained
@@ -429,6 +427,11 @@ typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
   `output/playwright/g54a-deep-professional-project-defaults-1440.png`。本机清理释放
   `22,825,464` bytes、Kali 暂存删除，两端 `errors=[]`；本地预览缺少 Conda 的 markitdown 但原生
   Markdown 摄取成功，Kali `.venv` 已确认具备该包。G5.4A/B/C 真实 live 仍保持 TODO。
+- **文案口径收口（`704fe384f`）**：设置首页未配置模型状态由“未保存”统一为既有
+  `settings.model.notConfigured`（待配置 / Not configured），删除废弃的 `generated.notSaved`；
+  frontend 合同 `32 passed`、完整前端构建/i18n（4690 key）通过，真实浏览器中英文验证。Kali 已发布
+  `704fe384f5ed`，备份 `/home/kali/backups/netsec-runtime-pre-704fe384f-20261223T125258Z.tar.gz`，
+  本机清理释放 `475,136` bytes、Kali 暂存删除，两端 `errors=[]`；后端与运行语义未改。
 - **诚实边界**：本阶段只完成 G5.4A 之前的页面/功能/设计前置与浏览器验证；未调用真实模型，
   G5.4A/B/C 仍按路线保持 TODO。G5.4C 各域高工艺设计卡在真实样本后补齐，当前无无归属设计遗漏。
 
