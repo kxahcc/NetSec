@@ -34,6 +34,7 @@ export function AgentAuthorizationCard({
   runContext: AgentRunContextControlsProps;
 }) {
   const { L } = useI18n();
+  const runContextBlocked = runContext.targetContext === "competition" && !runContext.adapterId;
   return (
     <section className="r3-auth-confirm-card" aria-label={L("r3.agent.confirmTitle")}>
       <Text strong>{L("r3.agent.confirmTitle")}</Text>
@@ -68,7 +69,7 @@ export function AgentAuthorizationCard({
           type="primary"
           icon={<SafetyCertificateOutlined />}
           loading={sending}
-          disabled={!currentProjectId}
+          disabled={!currentProjectId || runContextBlocked}
           onClick={onConfirm}
         >
           {L("r3.agent.confirmRun")}

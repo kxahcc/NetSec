@@ -536,7 +536,7 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
     assert "productApi.startWorkSessionRun" in agent_launch
     assert "pendingObjective" in agent_chat
     assert "AgentAuthorizationCard" in agent_chat
-    assert "disabled={!currentProjectId}" in auth_card
+    assert "disabled={!currentProjectId || runContextBlocked}" in auth_card
     for catalog_field in (
         "catalog.presets",
         "catalog.target_contexts",
@@ -1162,6 +1162,7 @@ def test_project_run_context_and_sustained_operation_controls_are_wired() -> Non
     assert "task_type: selectedAdapter.task_type" in agent_context
     assert "productApi.startWorkSessionRun" in agent_launch
     assert "AgentRunContextControls" in authorization
+    assert "const runContextBlocked = runContext.targetContext === \"competition\" && !runContext.adapterId;" in authorization
     assert "AgentRunContextControls" in mission_deck
     assert "competitionAdapterRequired" in run_context
     assert "ProjectRunContextDefaults" in project_form
