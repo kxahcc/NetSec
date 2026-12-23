@@ -436,6 +436,36 @@ def test_context_guides_model_through_pending_mutation_cleanup() -> None:
     assert "mutation-1" not in guidance
 
 
+def test_pending_mutation_guidance_names_the_exact_readback_target() -> None:
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-cleanup-target",
+        step=3,
+        task=TaskSpec(task_id="task-cleanup-target", objective="Restore the target."),
+        observations=(
+            Observation(
+                observation_id="obs-mutation",
+                run_id="run-cleanup-target",
+                step=2,
+                kind="python_result",
+                status="ok",
+                target="http://192.168.78.1:8800",
+                cleanup_required=True,
+                side_effect_possible=True,
+                payload={"mutation_id": "mutation-target-1"},
+            ),
+        ),
+        capabilities=(),
+        pending_mutation_ids=("mutation-target-1",),
+    )
+
+    guidance = " ".join(context.guidance)
+
+    assert "http://192.168.78.1:8800" in guidance
+    assert "different path, query or URL does not close" in guidance
+    assert "mutation-target-1" not in guidance
+    assert context.workboard.restoration_required is True
+
+
 def test_coverage_rubric_is_stable_prefix_and_gaps_are_dynamic_workboard() -> None:
     task = TaskSpec(
         task_id="task-coverage",

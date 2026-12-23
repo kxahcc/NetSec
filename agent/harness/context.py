@@ -691,6 +691,24 @@ class RuntimeV3ContextBuilder:
             else preflight_guidance
         )
         if pending_mutation_ids:
+            pending_ids = {str(item) for item in pending_mutation_ids}
+            pending_targets: list[str] = []
+            for observation in observations:
+                payload = (
+                    observation.payload
+                    if isinstance(observation.payload, Mapping)
+                    else {}
+                )
+                markers = {
+                    str(payload.get("mutation_id") or ""),
+                    str(payload.get("cleanup_for") or ""),
+                }
+                if (
+                    markers & pending_ids
+                    and observation.target
+                    and str(observation.target) not in pending_targets
+                ):
+                    pending_targets.append(str(observation.target)[:320])
             capability_guidance = (
                 *capability_guidance,
                 (
@@ -698,6 +716,12 @@ class RuntimeV3ContextBuilder:
                     "current state, perform an ordinary compensating action on the "
                     "same target to restore the target if needed, then perform a "
                     "fresh read-only readback to confirm the result."
+                ),
+                *(
+                    "Pending mutation readback must be a fresh read-only "
+                    f"observation of exactly this target: {target}. A different "
+                    "path, query or URL does not close the mutation."
+                    for target in pending_targets[:4]
                 ),
             )
         evaluator_feedback = (
