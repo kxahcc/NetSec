@@ -873,9 +873,16 @@ def test_fake_rollback_does_not_verify_cleanup_and_allows_retry(
         capability_id="api.websocket.exchange",
         arguments={"target": task.target, "value": "state=2"},
     )
-    mismatch = runtime.execute(
+    blocked_follow_up = runtime.execute(
         run_id="run-fake-rollback",
         step=3,
+        task=task,
+        capability_id="api.websocket.exchange",
+        arguments={"target": task.target, "value": "state=3"},
+    )
+    mismatch = runtime.execute(
+        run_id="run-fake-rollback",
+        step=4,
         task=task,
         capability_id="api.websocket.receive",
         arguments={"target": task.target},
@@ -897,14 +904,14 @@ def test_fake_rollback_does_not_verify_cleanup_and_allows_retry(
     restored_pending = restored_runtime.pending_mutations()
     recovery = restored_runtime.execute(
         run_id="run-fake-rollback",
-        step=4,
+        step=5,
         task=task,
         capability_id="api.websocket.exchange",
         arguments={"target": task.target, "value": "state=0"},
     )
     verified = restored_runtime.execute(
         run_id="run-fake-rollback",
-        step=5,
+        step=6,
         task=task,
         capability_id="api.websocket.receive",
         arguments={"target": task.target},
@@ -913,8 +920,16 @@ def test_fake_rollback_does_not_verify_cleanup_and_allows_retry(
     assert baseline.status == "ok"
     assert changed.payload["mutation_state"] == "cleanup_pending"
     assert fake_rollback.payload["cleanup_for"] == changed.payload["mutation_id"]
+    assert blocked_follow_up.status == "blocked"
+    assert blocked_follow_up.error_code == ActionErrorCode.POLICY_BLOCKED
+    assert blocked_follow_up.target == task.target
+    assert blocked_follow_up.payload["mutation_id"] == changed.payload["mutation_id"]
+    assert task.target in blocked_follow_up.summary
+    assert "readback" in blocked_follow_up.summary
     assert mismatch.payload["cleanup_verified"] is False
     assert mismatch.payload["cleanup_state"] == "cleanup_unverified"
+    assert "cleanup_unverified" in mismatch.summary
+    assert task.target in mismatch.summary
     assert len(restored_pending) == 1
     assert restored_pending[0].rollback_observation_id == ""
     assert recovery.status == "ok"

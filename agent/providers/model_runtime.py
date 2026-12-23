@@ -14,6 +14,7 @@ from netsec_runtime_v3_contracts import (
 
 from agent.kernel.errors import ModelProtocolError
 from agent.providers.llm.fallback import llm_route_metadata
+from agent.tools.capabilities import resolve_effect_class
 from agent.tools.model_tools import (
     NativeToolCatalog,
     coerce_provider_tool_call,
@@ -156,6 +157,7 @@ def _professional_tool_catalog(
     capabilities: tuple[CapabilityDescriptor, ...],
 ) -> list[dict[str, str]]:
     catalog: dict[str, dict[str, str]] = {}
+    exact_catalog: set[str] = set()
     for capability in capabilities:
         raw = capability.metadata.get("tool_catalog")
         if not isinstance(raw, (list, tuple)):
@@ -166,10 +168,38 @@ def _professional_tool_catalog(
             name = str(item.get("name") or "").strip()
             if not name:
                 continue
+            policy = capability.metadata.get("effect_policy")
+            policy_argument = ""
+            policy_exact = False
+            effect_arguments: dict[str, Any] = {}
+            if isinstance(policy, Mapping):
+                policy_argument = str(policy.get("argument") or "").strip()
+                if policy_argument:
+                    effect_arguments[policy_argument] = (
+                        [name]
+                        if policy.get("argument_mode") == "first_token_basename"
+                        else name
+                    )
+                    policy_exact = policy.get("argument_mode") == "first_token_basename"
+            effect_class = resolve_effect_class(
+                capability,
+                effect_arguments,
+            ).value
+            existing = catalog.get(name)
+            if (
+                existing is not None
+                and name in exact_catalog
+                and not policy_exact
+            ):
+                continue
+            if policy_exact:
+                exact_catalog.add(name)
             catalog[name] = {
                 "name": name,
                 "domain": str(item.get("domain") or ""),
                 "usage": str(item.get("usage") or ""),
+                "invoke_via": capability.capability_id,
+                "effect_class": effect_class,
             }
     return [catalog[name] for name in sorted(catalog)]
 
@@ -418,7 +448,14 @@ class ProviderNativeModelCall:
             "authorized targets and do not invent tool results. Prefer specialized "
             "web/session capabilities for target HTTP and form login; use "
             "exec.process.run for a single standard CLI binary and shell.exec for "
-            "compound or stateful shell work. When observed evidence confirms a "
+            "compound or stateful shell work. Professional command entries expose "
+            "effect_class and invoke_via: an external_side_effect command may change "
+            "target or workspace state and requires baseline, cleanup and same-target "
+            "readback. For a read-only objective, do not use curl, wget, shell.exec or "
+            "local file writes merely to download target HTTP content: web.http.request "
+            "captures response bytes as bounded evidence artifacts. Follow the exact "
+            "target reported by a policy block before attempting another side effect. "
+            "When observed evidence confirms a "
             "distinct security issue, call record_observation with a concise "
             "evidence-grounded claim for independent Judge review. Identical tool "
             "calls after a completed result are reused rather than re-executed; "

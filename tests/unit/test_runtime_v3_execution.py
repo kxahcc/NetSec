@@ -374,6 +374,58 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
     }
 
 
+def test_model_visible_tool_catalog_exposes_command_effect_classes(
+    tmp_path: Path,
+) -> None:
+    from agent.tools.domain_packs import build_domain_pack_registry
+
+    calls: list[dict[str, object]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            calls.append({"messages": messages, **kwargs})
+            return _native_tool_result("finish", {"message": "done"})
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    registry = build_domain_pack_registry(workspace=tmp_path)
+    task = TaskSpec(
+        task_id="task-command-effects",
+        objective="Identify the safest read-only HTTP capability.",
+        task_type="general",
+        target="https://target.test",
+        capability_packs=("exec-whitebox", "web-api"),
+    )
+
+    call(
+        ModelVisibleContext(
+            run_id="run-command-effects",
+            step=1,
+            objective=task.objective,
+            target=task.target,
+            task_type=task.task_type,
+        ),
+        registry.capabilities_for_task(task),
+    )
+
+    system = str(calls[0]["messages"][0]["content"])
+    marker = "Installed professional commands:\n"
+    assert marker in system
+    commands = {
+        item["name"]: item
+        for item in json.loads(system.split(marker, 1)[1])
+    }
+    assert commands["whatweb"]["effect_class"] == "read_only"
+    assert commands["wget"]["effect_class"] == "external_side_effect"
+    assert commands["curl"]["effect_class"] == "external_side_effect"
+    assert "effect_class" in system
+    assert "web.http.request" in system
+    assert "evidence artifacts" in system
+
+
 def test_model_provider_adapter_preserves_usage_without_native_tool_call() -> None:
     class Provider:
         def chat(self, messages, **kwargs):

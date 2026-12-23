@@ -135,8 +135,8 @@ PROFESSIONAL_TOOL_CATALOG = (
     {"name": "subfinder", "domain": "network", "usage": "subdomain discovery; use subfinder -h"},
     {"name": "dnsx", "domain": "network", "usage": "DNS probing; use dnsx -h"},
     {"name": "httpx", "domain": "network", "usage": "HTTP probing; use httpx -h"},
-    {"name": "curl", "domain": "web", "usage": "raw HTTP client; use curl --help or curl --manual"},
-    {"name": "wget", "domain": "web", "usage": "HTTP/file retrieval; use wget --help"},
+    {"name": "curl", "domain": "web", "usage": "raw HTTP client; side-effecting because flags can upload or write files; prefer web.http.request for authorized HTTP reads"},
+    {"name": "wget", "domain": "web", "usage": "file retrieval; side-effecting because flags can write files; prefer web.http.request for authorized HTTP reads"},
     {"name": "ffuf", "domain": "web", "usage": "content and parameter fuzzing; use ffuf -h"},
     {"name": "feroxbuster", "domain": "web", "usage": "recursive content discovery; use feroxbuster --help"},
     {"name": "gobuster", "domain": "web", "usage": "directory, DNS and vhost discovery; use gobuster help"},
@@ -824,7 +824,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "shell.exec",
                         ("shell", "exec"),
-                        "Execute a raw shell command in the task-scoped workspace. Compound or stateful shell work may require a baseline and cleanup. For a single standard CLI binary prefer exec.process.run (argv policy classifies read-only tools), and for target HTTP prefer web.http.request or web.session.login.",
+                        "Execute a raw shell command in the task-scoped workspace. Every shell.exec command is treated as side-effecting and can require baseline, cleanup and same-target readback. For a single standard CLI binary prefer exec.process.run (its argv policy exposes which executables are read-only), and for target HTTP prefer web.http.request or web.session.login.",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
                         metadata={
@@ -843,7 +843,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "exec.process.run",
                         ("exec",),
-                        "Run a single installed security CLI through the configured execution environment, including nmap, ffuf, sqlmap, nuclei, curl, openssl, readelf, objdump, r2, gdb, binwalk and Python. Read-only known binaries are classified from argv; use shell.exec for compound shell expressions or pipes.",
+                        "Run a single installed security CLI through the configured execution environment. Only executables listed as read_only by this capability's argv effect policy avoid mutation handling; curl, wget, python3 and unknown/custom binaries are external_side_effect even when arguments look like a GET. For authorized target HTTP reads use web.http.request, which stores response bytes as evidence artifacts; use shell.exec for compound shell expressions or pipes.",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
                         supports_cleanup=True,

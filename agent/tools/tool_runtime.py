@@ -480,6 +480,7 @@ class ToolRuntime:
                 step,
                 capability_id,
                 live_decision.reason,
+                target=policy.normalized_target,
                 payload={
                     "effect_class": effect_class.value,
                     "live_policy": live_decision.audit_payload(),
@@ -501,15 +502,27 @@ class ToolRuntime:
             )
             if pending is not None:
                 if pending.rollback_observation_id:
-                    return self._error(
+                    return self._policy_error(
                         run_id,
                         step,
                         capability_id,
-                        ActionErrorCode.POLICY_BLOCKED,
                         (
                             "a successful read-only readback is required before "
-                            "another side effect on this target"
+                            "another side effect on target "
+                            f"{policy.normalized_target}"
                         ),
+                        target=policy.normalized_target,
+                        payload={
+                            "mutation_id": pending.mutation_id,
+                            "mutation_state": pending.state,
+                            "baseline_observation_id": (
+                                pending.baseline_observation_id
+                            ),
+                            "rollback_observation_id": (
+                                pending.rollback_observation_id
+                            ),
+                            "required_target": policy.normalized_target,
+                        },
                     )
                 rollback_for = pending
             elif cleanup_required:
@@ -887,6 +900,10 @@ class ToolRuntime:
                         )
             return observation.model_copy(
                 update={
+                    "summary": (
+                        f"{observation.summary}; cleanup_unverified on "
+                        f"{selected.target}: {proof_error}"
+                    )[:4000],
                     "payload": {
                         **observation.payload,
                         "cleanup_verified": False,
@@ -1729,6 +1746,7 @@ class ToolRuntime:
         capability_id: str,
         summary: str,
         *,
+        target: str = "",
         payload: Mapping[str, Any],
     ) -> Observation:
         observation = cls._error(
@@ -1742,6 +1760,7 @@ class ToolRuntime:
             update={
                 "kind": "policy_blocked",
                 "trust_level": "platform",
+                "target": target,
                 "payload": dict(payload),
             }
         )
