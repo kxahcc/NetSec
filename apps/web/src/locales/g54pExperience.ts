@@ -24,6 +24,8 @@ export const G54P_EXPERIENCE_ZH: Record<string, string> = {
   "g54p.project.config": "配置快照 v{version}",
   "g54p.project.noFocus": "按任务目标动态识别",
   "g54p.common.selectTask": "选择任务后显示",
+  "g54p.common.selectProject": "选择项目后显示",
+  "g54p.projects.none": "尚无项目",
   "g54p.agent.sessionLatestRun": "当前会话最新运行",
   "g54p.professional.taskLatestRun": "当前任务最新运行",
 };
@@ -54,6 +56,8 @@ export const G54P_EXPERIENCE_EN: Record<string, string> = {
   "g54p.project.config": "Config snapshot v{version}",
   "g54p.project.noFocus": "Identify from the task objective",
   "g54p.common.selectTask": "Appears after selecting a task",
+  "g54p.common.selectProject": "Appears after selecting a project",
+  "g54p.projects.none": "No projects yet",
   "g54p.agent.sessionLatestRun": "Latest in session",
   "g54p.professional.taskLatestRun": "Latest in task",
 };

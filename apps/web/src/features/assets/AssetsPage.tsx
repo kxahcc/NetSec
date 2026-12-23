@@ -205,7 +205,7 @@ export function AssetsPage({
           eyebrow={L("r4.assets.eyebrow")}
           title={L("r4.assets.title")}
           description={L("r4.assets.description")}
-          metrics={[{ label: L("r3.context.currentProject"), value: L("r3.common.notAvailable") }]}
+          metrics={[{ label: L("r3.context.currentProject"), value: L("r3.common.noProject") }]}
         />
         <ProductProjectContextBar
           projects={projects}

@@ -52,6 +52,9 @@ export function ProjectManagementPage({
   const projectsQuery = useProductProjects();
   const projects = projectsQuery.projects;
   const selected = projects.find((item) => item.project_id === currentProjectId) || null;
+  const emptyProjectMetric = projects.length
+    ? L("g54p.common.selectProject")
+    : L("g54p.projects.none");
   const [search, setSearch] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -174,9 +177,9 @@ export function ProjectManagementPage({
         description={L("r3.projects.description")}
         metrics={[
           { label: L("r3.projects.metricProjects"), value: formatCount(projects.length) },
-          { label: L("r3.projects.metricRuns"), value: selected ? formatCount(selected.run_count) : L("r3.common.notAvailable") },
-          { label: L("r3.projects.metricSessions"), value: selected ? formatCount(selected.work_session_count) : L("r3.common.notAvailable") },
-          { label: L("r3.projects.metricVersion"), value: selected ? `v${selected.config_snapshot.version}` : L("r3.common.notAvailable") },
+          { label: L("r3.projects.metricRuns"), value: selected ? formatCount(selected.run_count) : emptyProjectMetric },
+          { label: L("r3.projects.metricSessions"), value: selected ? formatCount(selected.work_session_count) : emptyProjectMetric },
+          { label: L("r3.projects.metricVersion"), value: selected ? `v${selected.config_snapshot.version}` : emptyProjectMetric },
         ]}
         actions={(
           <Space wrap>

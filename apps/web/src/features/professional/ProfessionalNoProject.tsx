@@ -25,7 +25,7 @@ export function ProfessionalNoProject({
         description={L("r3.professional.description")}
         metrics={[
           { label: L("r3.context.currentProject"), value: L("r3.common.noProject") },
-          { label: L("r3.professional.sessionsTitle"), value: L("r3.common.notAvailable") },
+          { label: L("r3.professional.sessionsTitle"), value: L("g54p.common.selectProject") },
         ]}
       />
       <ProductProjectContextBar

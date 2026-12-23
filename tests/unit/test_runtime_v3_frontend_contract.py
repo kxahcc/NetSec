@@ -1004,6 +1004,8 @@ def test_g54p_experience_foundation_and_real_data_browser_fixes() -> None:
     composer = _read("features/agent-chat/AgentObjectiveComposer.tsx")
     assets = _read("features/assets/AssetsPage.tsx")
     professional = _read("features/professional/ProfessionalModePage.tsx")
+    professional_empty = _read("features/professional/ProfessionalNoProject.tsx")
+    projects_page = _read("features/projects/ProjectManagementPage.tsx")
     knowledge_graph = _read("features/knowledge/KnowledgeGraphWorkspace.tsx")
     relation_panel = _read("components/product-relation-panel.tsx")
     locales = _read("locales/g54pExperience.ts")
@@ -1038,7 +1040,10 @@ def test_g54p_experience_foundation_and_real_data_browser_fixes() -> None:
     assert "onKeyDown" in composer and "ctrlKey" in composer
 
     assert "<AssessmentAdmissionBanner projectId={projectId} compact />" in assets
+    assert 'value: L("r3.common.noProject")' in assets
     assert "<AssessmentAdmissionBanner projectId={currentProjectId} compact />" in professional
+    assert "g54p.common.selectProject" in professional_empty
+    assert "g54p.projects.none" in projects_page
 
     assert 'key="empty"' in knowledge_graph
     assert 'key="graph"' in knowledge_graph
