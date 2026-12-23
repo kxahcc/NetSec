@@ -1327,6 +1327,7 @@ def test_g54c_normalized_result_presentation_contract() -> None:
     assert "RunCapabilityResultsPanel" in workspace
     assert "destroyOnHidden" in workspace
     assert "usePaging(" in workspace
+    assert "<Pagination {...paging.pagination} total={filtered.length} />" in workspace
     assert "setKind(" in workspace and "setCapability(" in workspace
     assert "setRunFilter(" in workspace
     assert "result={result}" in product_result_panel

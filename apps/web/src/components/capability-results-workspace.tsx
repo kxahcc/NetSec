@@ -306,7 +306,7 @@ export function CapabilityResultsWorkspace({
           </div>
           {filtered.length > paging.pageSize ? (
             <div className="g54c-results-paging">
-              <Pagination {...paging.pagination} />
+              <Pagination {...paging.pagination} total={filtered.length} />
             </div>
           ) : null}
         </>
