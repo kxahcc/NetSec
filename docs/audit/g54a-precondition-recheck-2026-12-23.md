@@ -1,7 +1,7 @@
 # G5.4A 前置设计、页面/功能支持与设计遗漏复核
 
-状态：**独立二次复核后前置设计与实现 VERIFIED；G5.4A live acceptance 尚未执行，保持 TODO**。
-代码提交：`48b157b13`、`df2628cdb`，独立二次复核补修 `c44b0368f`，Kali 发布绑定提交 `c44b0368f`。clean gate：unit `1383 passed, 2 skipped`、
+状态：**独立二次复核与全页面/展开操作面板深查后前置设计与实现 VERIFIED；G5.4A live acceptance 尚未执行，保持 TODO**。
+代码提交：`48b157b13`、`df2628cdb`，独立二次复核补修 `c44b0368f`，全页面深查补修 `858e5a930`，Kali 发布绑定提交 `858e5a930`。clean gate：unit `1384 passed, 2 skipped`、
 guard `42 passed`、Runtime V3 R1 `322 passed`、frontend typecheck/build/i18n/bundle 全通过，
 `dirty=false`、`failures=[]`。
 
@@ -81,6 +81,51 @@ G5.4P、R5.0、V4.0–V4.7 设计、运行时/产品 API、实际前端与隔离
 - 二次复核阶段清理：本机释放 `8,424,341` bytes（约 8.03 MiB，剩余约 61.7 GiB，13 个既有
   0-byte ACL 目录按策略保留）；Kali 暂存目录已删除，已知临时产物 0 项，剩余约 16.4 GiB，
   两端 `errors=[]`。结论仍是前置 ready、G5.4A/B/C 真实 live 保持 TODO。
+
+### 4.2 全页面与展开操作面板深查（`858e5a930`）
+
+- 在隔离实例中通过真实产品 API 创建了 `surface-live` 项目、Agent 会话、Sustained Operation，以及
+  一份 canonical 归档 Run 样本（6 个规范资产、4 条覆盖、1 个确认发现、5 条关系、2 个报告条目），
+  并实际上传了项目材料和知识库 Markdown 文档；这些数据只存在隔离临时库，不触碰生产数据，也没有调用
+  真实模型。一次完整页面与操作深查覆盖了 11 个工作区：
+  - 项目管理：项目编辑、评估重点、工程总览、资源策略、触发规则、评估方案抽屉、Git 导入 Modal、
+    文件上传、材料归档 Popconfirm 和运行报告 handoff 全部可打开且内容来自真实 API。
+  - 专业模式：评估模板选择、任务表单、高级执行配置折叠、任务会话入口均渲染；项目默认语境应作用于
+    新建任务表单的便利默认，而不是全局默认。
+  - 项目任务：技术标识/冻结快照、运行来源与边界折叠；8 个详情标签（确认发现、时间线、证据链、执行
+    过程、审批、外部判定、产物、最终报告）均能切换；Sustained Operation 的预算、等待、清理、Run 历史
+    与 pause/resume/cancel/signal 控制可实际操作。
+  - 资产与测绘：资产/覆盖/确认发现/真实关系四标签、关系图与关系表、资产来源抽屉与技术字段展开、
+    关系来源抽屉、证明链到报告的跳转均通过。
+  - 运行分析、报告与证据：项目累计/单 Run 详情、卷宗/运行报告切换、失败 Run 切换不残留上一份报告、
+    报告技术哈希折叠与证据抽屉均可打开。
+  - 知识库、技能与资源目录：知识库三主标签/文档抽屉四标签/检索评测折叠/图谱候选筛选，文档创建与
+    摄取回读；技能详情抽屉与新建技能 Modal；资源目录筛选、工具目录探测。
+  - 系统设置：8 个配置域全部可切换；默认模型高级连接参数折叠、MCP 三标签与工具 Schema 行展开、数据
+    README 7 个后端标签、工具三类目录、角色模型选择、凭据服务状态；移动端主导航抽屉也可打开。
+- 本轮深查发现并关闭两条真实缺口，先用 fail-first 测试复现，再修复：
+  1. 项目级 `/runtime-v3/projects/{id}/catalog` 未合并项目 scope 的 `default_target_context` /
+     `default_continuity_mode`，导致专业模式预填全局 `lab + single_run`。修复后返回项目当前默认值；
+     回归验证项目创建/更新后的 live/sustained 与 competition/single_run 均正确。
+  2. 攻击面已有部分覆盖（4/10）且仍缺必需维度时，总览仍显示“尚无攻击面覆盖”。修复后按是否有覆盖
+     区分首次基线文案与“补齐攻击面覆盖缺口”文案；新增 `attackSurfaceGaps.*` 中英文键。浏览器实测
+     总览显示“补齐攻击面覆盖缺口 / 已有部分攻击面观察，但仍有必需维度尚未观察”，专业模式显示
+     “实网环境 + 持续作业”。
+- 深查后的 clean gate 在 `858e5a930` 上通过：unit `1384 passed, 2 skipped`、guard `42 passed`、
+  Runtime V3 R1 `322 passed`，frontend typecheck/build/i18n/bundle 全通过，`dirty=false`、
+  `failures=[]`；44 状态矩阵 `overflowStates=[]`、`bareKeyStates=[]`、`cjkEnglishStates=[]`、
+  `failures=[]`。证据截图：`output/playwright/g54a-deep-projects-gap-suggestion-1440.png`、
+  `output/playwright/g54a-deep-professional-project-defaults-1440.png`。
+- Kali 以 clean `858e5a930` 重新打包部署，SHA256、55 项必需路径、嵌入 manifest、SBOM 与入口校验
+  通过；升级前备份到 `/home/kali/backups/netsec-runtime-pre-858e5a930-20261223T121428Z.tar.gz`。
+  重启后 `/health` 为 `status=ok`、`build_revision=858e5a930d85`；`ProfessionalModePage-D3wyN-Q_.js`、
+  `/app/`、`/runtime-v3/projects` 返回 200，缺失 Operation 返回 404，控制面单一进程运行。
+- 本轮清理：本机释放 `22,825,464` bytes（约 21.77 MiB，剩余约 61.2 GiB，13 个既有 0-byte ACL
+  目录按策略保留）；Kali 暂存目录删除，已知临时产物 0 项，剩余约 16.4 GiB，两端 `errors=[]`。
+  本地 Conda 隔离预览缺少可选 `markitdown` 包，元数据页出现可选转换告警；原生 Markdown 摄取成功，
+  Kali `.venv` 已确认安装 `markitdown`，该差异属于预览解释器环境而非产品缺口。
+- 结论：G5.4A 前置实现、页面展示面、展开操作面板与 Kali 发布都已完成本轮深查并关闭发现项；G5.4A/B/C
+  真实 live acceptance 仍未执行，保持 TODO，不能用本审计替代真实模型与外部平台验收。
 
 ## 5. 仍未做（按路线，不是遗漏）
 

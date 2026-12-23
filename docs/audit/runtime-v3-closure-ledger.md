@@ -362,8 +362,8 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
 ### G5.4A 前置设计与操作面收口（2026-12-23）
 
 状态：**独立二次复核后前置设计与实现 VERIFIED；G5.4A live acceptance 仍为 TODO，未用 fixture 冒充 live**。
-代码提交 `48b157b13`、收口提交 `df2628cdb`，独立二次复核补修 `c44b0368f`，Kali 发布绑定 `c44b0368f`；clean gate 在 `c44b0368f` 上通过：
-unit `1383 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、前端
+代码提交 `48b157b13`、收口提交 `df2628cdb`，独立二次复核补修 `c44b0368f`，全页面深查补修 `858e5a930`，Kali 发布绑定 `858e5a930`；clean gate 在 `858e5a930` 上通过：
+unit `1384 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、前端
 typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
 
 - **G5.4A 设计卡**：`docs/design/g54a-local-lab-live-acceptance-design.md` 明确 DeepSeek Flash
@@ -414,6 +414,21 @@ typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
   `build_revision=c44b0368f1de`，`AgentChatPage-BnTmDVtl.js`、`/app/`、`/runtime-v3/projects`
   为 200，缺失 Operation 为 404；本机清理释放 `8,424,341` bytes、Kali 暂存删除，两端
   `errors=[]`。G5.4A/B/C 真实 live 仍保持 TODO。
+- **全页面与展开操作面板深查（`858e5a930`）**：用隔离 API 创建 `surface-live` 项目、Agent 会话、
+  Sustained Operation、6 资产/4 覆盖/1 发现/5 关系/2 报告的归档 Run、项目材料与知识文档，实测
+  11 个工作区及主要抽屉/折叠/标签/Modal/操作：项目管理各配置抽屉与材料导入归档、专业模式任务表单、
+  项目任务 8 个详情标签与 Operation 控制、资产四标签/关系图与表/来源抽屉、报告双模式/技术折叠/
+  证据抽屉/失败 Run 切换、知识三主标签与文档四标签、技能详情与新建、资源目录、设置 8 域与
+  MCP/数据/工具全部子标签、移动导航。发现并关闭项目级 catalog 未继承项目默认语境、以及部分覆盖
+  仍显示“尚无攻击面覆盖”两个问题；fail-first 定向测试 `67 passed`。复核后 clean gate
+  `858e5a930`：unit `1384 passed, 2 skipped`、guard `42`、R1 `322`、frontend 全通过，
+  `dirty=false`、`failures=[]`；44 状态 `overflowStates=[]`、`bareKeyStates=[]`、
+  `cjkEnglishStates=[]`、`failures=[]`。Kali 发布绑定 `858e5a930`，`/health` 为
+  `build_revision=858e5a930d85`，新前端资源与核心路由回读通过。截图：
+  `output/playwright/g54a-deep-projects-gap-suggestion-1440.png`、
+  `output/playwright/g54a-deep-professional-project-defaults-1440.png`。本机清理释放
+  `22,825,464` bytes、Kali 暂存删除，两端 `errors=[]`；本地预览缺少 Conda 的 markitdown 但原生
+  Markdown 摄取成功，Kali `.venv` 已确认具备该包。G5.4A/B/C 真实 live 仍保持 TODO。
 - **诚实边界**：本阶段只完成 G5.4A 之前的页面/功能/设计前置与浏览器验证；未调用真实模型，
   G5.4A/B/C 仍按路线保持 TODO。G5.4C 各域高工艺设计卡在真实样本后补齐，当前无无归属设计遗漏。
 
