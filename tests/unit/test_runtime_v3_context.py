@@ -662,3 +662,34 @@ def test_context_warns_about_capabilities_denied_by_role_policy() -> None:
     assert "Tool policy denies shell.exec" in guidance
     assert "Tool policy denies python.execute" in guidance
     assert "Tool policy denies web.http.request" not in guidance
+
+
+def test_artifact_read_content_is_projected_into_model_history() -> None:
+    observation = Observation(
+        observation_id="obs-artifact-slice",
+        run_id="run-artifact-slice",
+        step=1,
+        kind="artifact_slice",
+        status="ok",
+        summary="artifact slice 0:24 of 24 bytes",
+        payload={
+            "ref": "artifact-fixture",
+            "offset": 0,
+            "total_size": 24,
+            "truncated": False,
+            "content": "line-one\nline-two\nline-3",
+        },
+    )
+
+    context = RuntimeV3ContextBuilder(output_excerpt_chars=120).build(
+        run_id="run-artifact-slice",
+        step=2,
+        task=TaskSpec(task_id="task-artifact-slice", objective="Read the artifact."),
+        observations=(observation,),
+        capabilities=(),
+    )
+
+    assert context.history[0]["output_excerpt"] == "line-one\nline-two\nline-3"
+    assert context.latest_observations[0]["output_excerpt"] == (
+        "line-one\nline-two\nline-3"
+    )

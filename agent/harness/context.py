@@ -280,12 +280,7 @@ def _observation_history_item(
         "status": item.status,
         "error_code": item.error_code.value if item.error_code else "",
         "summary": _redact(item.summary[:summary_chars]),
-        "output_excerpt": _redact(
-            _bounded_excerpt(
-                str(item.payload.get("output_excerpt") or ""),
-                output_excerpt_chars,
-            )
-        ),
+        "output_excerpt": _observation_output_excerpt(item, output_excerpt_chars),
         "target": _redact(item.target),
         "trust_level": "target" if item.trust_level == "capability" else item.trust_level,
         "has_evidence": bool(item.evidence_refs),
@@ -294,6 +289,13 @@ def _observation_history_item(
     if artifact_ref:
         result["artifact_ref"] = artifact_ref
     return result
+
+
+def _observation_output_excerpt(item: Observation, limit: int) -> str:
+    value = item.payload.get("output_excerpt")
+    if not value and isinstance(item.payload.get("content"), str):
+        value = item.payload.get("content")
+    return _redact(_bounded_excerpt(str(value or ""), limit))
 
 
 def _memory_record_projection(item: Mapping[str, Any]) -> dict[str, Any]:
@@ -775,11 +777,8 @@ class RuntimeV3ContextBuilder:
                     "status": item.status,
                     "error_code": item.error_code.value if item.error_code else "",
                     "summary": _redact(item.summary[: self.summary_chars]),
-                    "output_excerpt": _redact(
-                        _bounded_excerpt(
-                            str(item.payload.get("output_excerpt") or ""),
-                            self.output_excerpt_chars,
-                        )
+                    "output_excerpt": _observation_output_excerpt(
+                        item, self.output_excerpt_chars
                     ),
                     "has_evidence": bool(item.evidence_refs),
                     "has_artifact": bool(item.artifact_refs),
