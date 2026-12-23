@@ -24,6 +24,11 @@ def claim_evidence_refs(
     selected: list[str] = []
     seen: set[str] = set()
     for observation in reversed(observations):
+        if observation.kind == "verdict" and observation.status != "ok":
+            # A rejected/inconclusive claim does not close the evidence window:
+            # the model must be able to correct it using earlier evidence plus
+            # any new observations instead of being forced to re-observe facts.
+            continue
         if observation.kind in {"verdict", "model_observation", "claim_error"}:
             if selected:
                 break

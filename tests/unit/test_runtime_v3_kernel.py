@@ -397,6 +397,43 @@ def test_claim_evidence_window_covers_twenty_observations_across_a_probe_sequenc
     assert refs[-1] == "evidence-window-19"
 
 
+def test_rejected_verdict_does_not_close_the_claim_evidence_window() -> None:
+    def evidence(name: str) -> EvidenceRef:
+        return EvidenceRef(
+            evidence_id=name,
+            observation_id=f"obs-{name}",
+            target="https://target.test",
+            kind="http_response",
+            summary=name,
+        )
+
+    observations = (
+        Observation(
+            observation_id="obs-old",
+            run_id="run-rejected-window",
+            step=0,
+            kind="http_response",
+            evidence_refs=(evidence("old"),),
+        ),
+        Observation(
+            observation_id="obs-rejected-verdict",
+            run_id="run-rejected-window",
+            step=1,
+            kind="verdict",
+            status="error",
+        ),
+        Observation(
+            observation_id="obs-new",
+            run_id="run-rejected-window",
+            step=2,
+            kind="http_response",
+            evidence_refs=(evidence("new"),),
+        ),
+    )
+
+    assert AgentKernel._claim_evidence_refs(observations) == ("old", "new")
+
+
 def test_kernel_reports_deadline_exhaustion_as_its_real_terminal_reason() -> None:
     class DeadlineModel:
         def decide(self, context, capabilities):
