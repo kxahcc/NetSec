@@ -1536,24 +1536,37 @@ class RuntimeV3AssessmentService:
                 for item in coverage_dimensions
                 if item.required and item.state == "missing"
             )
-            actions.append(
-                SuggestedAction(
-                    action_id=stable_id(
-                        "saction",
-                        [project_id, "run_template", "attack_surface_baseline", gaps],
-                    ),
-                    project_id=project_id,
-                    perspective_id="attack_surface",
-                    kind=SuggestedActionKind.RUN_TEMPLATE,
-                    title_key="assessment.suggestion.attackSurfaceBaseline.title",
-                    reason_key="assessment.suggestion.attackSurfaceBaseline.reason",
-                    coverage_gap_ids=gaps,
-                    template_id="attack_surface_baseline",
-                    requirements=template.requirements,
-                    availability=SuggestedActionAvailability.READY,
-                    created_at=now,
+            if gaps:
+                has_partial_coverage = (
+                    attack.coverage.total_records > 0
+                    or attack.coverage.covered_dimensions > 0
                 )
-            )
+                actions.append(
+                    SuggestedAction(
+                        action_id=stable_id(
+                            "saction",
+                            [project_id, "run_template", "attack_surface_baseline", gaps],
+                        ),
+                        project_id=project_id,
+                        perspective_id="attack_surface",
+                        kind=SuggestedActionKind.RUN_TEMPLATE,
+                        title_key=(
+                            "assessment.suggestion.attackSurfaceGaps.title"
+                            if has_partial_coverage
+                            else "assessment.suggestion.attackSurfaceBaseline.title"
+                        ),
+                        reason_key=(
+                            "assessment.suggestion.attackSurfaceGaps.reason"
+                            if has_partial_coverage
+                            else "assessment.suggestion.attackSurfaceBaseline.reason"
+                        ),
+                        coverage_gap_ids=gaps,
+                        template_id="attack_surface_baseline",
+                        requirements=template.requirements,
+                        availability=SuggestedActionAvailability.READY,
+                        created_at=now,
+                    )
+                )
         return tuple(actions)
 
     def launch_work_item(

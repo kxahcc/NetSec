@@ -844,6 +844,10 @@ def test_project_run_context_defaults_and_operations_route_are_readable(
     scope = created.json()["config_snapshot"]["scope_snapshot"]
     assert scope["default_target_context"] == "live"
     assert scope["default_continuity_mode"] == "sustained"
+    catalog = client.get("/runtime-v3/projects/proj-run-context/catalog")
+    assert catalog.status_code == 200, catalog.text
+    assert catalog.json()["default_target_context"] == "live"
+    assert catalog.json()["default_continuity_mode"] == "sustained"
 
     updated = client.patch(
         "/runtime-v3/projects/proj-run-context",
@@ -857,6 +861,10 @@ def test_project_run_context_defaults_and_operations_route_are_readable(
     scope = updated.json()["config_snapshot"]["scope_snapshot"]
     assert scope["default_target_context"] == "competition"
     assert scope["default_continuity_mode"] == "single_run"
+    catalog = client.get("/runtime-v3/projects/proj-run-context/catalog")
+    assert catalog.status_code == 200, catalog.text
+    assert catalog.json()["default_target_context"] == "competition"
+    assert catalog.json()["default_continuity_mode"] == "single_run"
 
     operations = client.get(
         "/runtime-v3/projects/proj-run-context/operations"

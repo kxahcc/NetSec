@@ -437,7 +437,15 @@ def install_runtime_v3_product_surface(
         http_request: Request,
     ) -> dict[str, Any]:
         authorize_project(http_request, project_id)
-        return manager.catalog().model_dump(mode="json")
+        project = product_store.get_project(project_id)
+        scope = project.scope_snapshot
+        catalog = manager.catalog().model_copy(
+            update={
+                "default_target_context": scope.default_target_context,
+                "default_continuity_mode": scope.default_continuity_mode,
+            }
+        )
+        return catalog.model_dump(mode="json")
 
     manager = register_runtime_v3_routes(
         app,

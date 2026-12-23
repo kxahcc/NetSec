@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane import create_app  # noqa: E402
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
 from netsec_control_plane.model_config import (  # noqa: E402
     LocalModelConfigStore,
     ModelProviderDefaults,
@@ -27,6 +28,11 @@ from netsec_control_plane.runtime_v3_project_scope import (  # noqa: E402
 )
 from netsec_control_plane.runtime_v3_product_models import utc_now  # noqa: E402
 from netsec_control_plane.runtime_v3_product_store import RuntimeV3ProductStore  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    Observation,
+    RunEventType,
+    TaskSpec,
+)
 from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
@@ -155,11 +161,14 @@ def test_overview_templates_and_admission_are_honest_project_projections(
     assert payload["coverage_summary"]["expected_dimensions"] >= 10
     assert payload["coverage_summary"]["missing"] >= 1
     assert payload["active_run_count"] == 0
-    assert any(
-        item["kind"] == "run_template"
-        and item["template_id"] == "attack_surface_baseline"
+    baseline = next(
+        item
         for item in payload["suggested_actions"]
+        if item["kind"] == "run_template"
+        and item["template_id"] == "attack_surface_baseline"
     )
+    assert baseline["title_key"] == "assessment.suggestion.attackSurfaceBaseline.title"
+    assert baseline["reason_key"] == "assessment.suggestion.attackSurfaceBaseline.reason"
     assert len(payload["projection_sha256"]) == 64
 
     admission = client.get("/runtime-v3/projects/proj-v41-api/admission")
@@ -179,6 +188,68 @@ def test_overview_templates_and_admission_are_honest_project_projections(
     assert relations.json()["relations"] == []
     assert relations.json()["total"] == 0
     assert len(relations.json()["projection_sha256"]) == 64
+
+
+def test_overview_suggestion_uses_gap_copy_after_partial_attack_surface_coverage(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    _create_project(client, assessment_focus=["attack_surface"])
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    try:
+        task = TaskSpec(
+            task_id="task-partial-coverage",
+            objective="Observe one authorized attack-surface dimension.",
+            task_type="recon",
+            target="example.test",
+            metadata={"project_id": "proj-v41-api"},
+        )
+        store.create_run("run-partial-coverage", task)
+        store.append_event(
+            "run-partial-coverage",
+            RunEventType.RUN_STARTED,
+            {},
+            idempotency_key="partial-start",
+        )
+        observation = Observation(
+            observation_id="obs-partial-dns",
+            run_id="run-partial-coverage",
+            step=0,
+            kind="dns_records",
+            source_capability="recon.dns.lookup",
+            summary="DNS record observed for example.test.",
+            target="example.test",
+            payload={"host": "example.test", "addresses": ["192.0.2.10"]},
+        )
+        store.append_event(
+            "run-partial-coverage",
+            RunEventType.OBSERVATION_RECORDED,
+            {"observation": observation.model_dump(mode="json")},
+            idempotency_key="partial-dns",
+        )
+        store.append_event(
+            "run-partial-coverage",
+            RunEventType.RUN_FINISHED,
+            {"status": "succeeded", "reason": "objective_verified"},
+            idempotency_key="partial-finish",
+        )
+    finally:
+        store.close()
+
+    overview = client.get("/runtime-v3/projects/proj-v41-api/overview")
+    assert overview.status_code == 200, overview.text
+    payload = overview.json()
+    assert payload["coverage_summary"]["covered_dimensions"] >= 1
+    action = next(
+        item
+        for item in payload["suggested_actions"]
+        if item["kind"] == "run_template"
+        and item["template_id"] == "attack_surface_baseline"
+    )
+    assert action["coverage_gap_ids"]
+    assert action["title_key"] == "assessment.suggestion.attackSurfaceGaps.title"
+    assert action["reason_key"] == "assessment.suggestion.attackSurfaceGaps.reason"
 
 
 def test_assessment_plan_and_work_item_api_persist_without_starting_runs(
