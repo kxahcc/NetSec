@@ -11,7 +11,9 @@ sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import RuntimeV3ContextBuilder  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    AgentProfileSpec,
     ArtifactRef,
+    CapabilityAccessPolicy,
     CapabilityDescriptor,
     CapabilityPreflightItem,
     CapabilityProviderKind,
@@ -613,3 +615,50 @@ def test_context_dedupes_memory_already_visible_in_current_run_history() -> None
     assert "HTTP 200" in {
         item["summary"] for item in after_compaction.memory_records
     }
+
+
+def test_context_warns_about_capabilities_denied_by_role_policy() -> None:
+    task = TaskSpec(
+        task_id="task-denied-tools",
+        objective="Review the target without raw execution.",
+        task_type="web",
+        target="http://target.test",
+        agent_profile=AgentProfileSpec(
+            profile_id="profile-denied-tools",
+            role="web_security_analyst",
+            tool_policy=CapabilityAccessPolicy(
+                allow_all=True,
+                denied_capability_ids=("shell.exec", "python.execute"),
+            ),
+        ),
+    )
+    capabilities = (
+        CapabilityDescriptor(
+            capability_id="shell.exec",
+            domains=("shell", "exec"),
+            description="Run shell.",
+        ),
+        CapabilityDescriptor(
+            capability_id="python.execute",
+            domains=("python", "exec"),
+            description="Run Python.",
+        ),
+        CapabilityDescriptor(
+            capability_id="web.http.request",
+            domains=("web", "http"),
+            description="Request HTTP.",
+        ),
+    )
+
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-denied-tools",
+        step=0,
+        task=task,
+        observations=(),
+        capabilities=capabilities,
+    )
+    guidance = " ".join(context.guidance)
+
+    assert "Tool policy denies shell.exec" in guidance
+    assert "Tool policy denies python.execute" in guidance
+    assert "Tool policy denies web.http.request" not in guidance

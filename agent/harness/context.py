@@ -690,6 +690,16 @@ class RuntimeV3ContextBuilder:
             if not active_capabilities
             else preflight_guidance
         )
+        if profile is not None:
+            capability_guidance = (
+                *capability_guidance,
+                *(
+                    f"Tool policy denies {item.capability_id}: calling it returns "
+                    "policy_blocked; use another available capability."
+                    for item in visible_capabilities
+                    if not profile.tool_policy.allows(item)
+                ),
+            )
         if pending_mutation_ids:
             pending_ids = {str(item) for item in pending_mutation_ids}
             pending_targets: list[str] = []

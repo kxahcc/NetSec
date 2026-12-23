@@ -35,7 +35,10 @@ agents:
         than tool names, payload patterns or assumed workflows.
       skill_refs:
         - {skill_id: web-evidence-reasoning, version: "1"}
-      tool_policy: {allow_all: true, discovery_enabled: true}
+      tool_policy:
+        allow_all: true
+        discovery_enabled: true
+        denied_capability_ids: [shell.exec, python.execute]
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32
@@ -111,7 +114,10 @@ agents:
         an exact same-target readback.
       skill_refs:
         - {skill_id: whitebox-trace-reasoning, version: "1"}
-      tool_policy: {allow_all: true, discovery_enabled: true}
+      tool_policy:
+        allow_all: true
+        discovery_enabled: true
+        denied_capability_ids: [shell.exec, python.execute]
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32
