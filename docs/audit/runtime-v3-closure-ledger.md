@@ -78,8 +78,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B/G5.4P/G5.4A/G5.4C 已 VERIFIED，并已完成
-进入 G5.3 前的独立复核；G5.4B、G5.5A–G5.5B 仍为 TODO（G5.5B 依赖 G5.4B）**。
+状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B/G5.4P/G5.4A/G5.4C/G5.5A 已 VERIFIED，
+并已完成进入 G5.3 前的独立复核；G5.4B、G5.5B 仍为 TODO（G5.5B 依赖 G5.4B）**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -99,8 +99,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
   `unavailable`；使用独立 venv/容器/快照并记录卸载与回滚；运行中不安装包。
 - 当前能力基线：47 packs / 110 pack-declared / 114 个已注册唯一能力 ID；17 个内置能力、
   97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
-- 后续门：G5.3、G5.4P、G5.4A 与 G5.4C 已收口；G5.4B 的真实外部平台/云/OSINT live 条件不足时
-  保持 TODO/unavailable，之后按依赖完成 G5.5A 与 G5.5B 发布冻结。
+- 后续门：G5.3、G5.4P、G5.4A、G5.4C 与 G5.5A 已收口；G5.4B 的真实外部平台/云/OSINT live
+  条件不足时保持 TODO/unavailable，之后按依赖完成 G5.5B 发布冻结。
 
 ### G5.1A 跨领域 Golden Trace 与故障注入收口（2026-12-22）
 
@@ -534,7 +534,40 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
   zip/sha 文件（约 `87.84 MB`），仅保留当前包与校验文件；会话与 SSH 隧道已关闭。
 - **诚实边界**：真实 Web/Recon/OSINT/执行结果与完整 10 组/14 域注册表已验证；官方平台、云
   账户、外部 OSINT 凭据与官方 Evaluator 的 live acceptance 仍归 G5.4B（TODO），未用 fixture
-  冒充；G5.5A/G5.5B 仍为 TODO，G5.5B 依赖 G5.4B。`skills/`、`knowledge/` 未改动。
+  冒充；G5.5A 随后单独收口，G5.5B 仍为 TODO 并依赖 G5.4B。`skills/`、`knowledge/` 未改动。
+
+### G5.5A 能力矩阵、架构边界、扩展规范与无遗留审计（2026-12-23）
+
+状态：**VERIFIED**。设计卡与审计见
+`docs/design/g55a-capability-matrix-architecture-closure-design.md`、
+`docs/audit/g55a-capability-architecture-closure-audit.md`；最终实现提交
+`d9ec4214971cc9d48810049ffd2405c7eb8f4b8d`。
+
+- **能力真值**：在 clean registry 上核对 47 packs / 110 pack-declared / 114 unique /
+  16 resident base / 17 builtin / 111 output-kind mappings；每个公开 pack capability 的
+  `output_kinds` 均与映射表一致，metadata 不含固定 workflow/tool-sequence 控制键。
+- **14 域闭合矩阵**：`tests/fixtures/runtime-v3/g55a-capability-closure.json` 为 14 域绑定
+  `known_boundary`、状态、disposition、surface owner、boundary owners、R5 claim 与 evidence；
+  与 G5.1B manifest 逐字对齐。28 号矩阵补齐 Supply Chain 行与 owner/disposition 列。
+- **无未归属项**：4 个 `partial` 域（`whitebox_vuln_repair`、`reverse_pwn`、`adversarial`、
+  `integrated_pentest_e2e`）均有明确 owner（`post_R5_extension`，集成链路同时保留 `G5.4B`）；
+  外部 live 项均归 `G5.4B`；空/未知 owner、边界漂移、缺矩阵行、缺 evidence 均让 gate
+  fail-closed。
+- **扩展演练**：只用测试内声明式 pack/provider、Skill、AgentProfile、DomainAgentSurface、
+  ExecutionPreset，经原 `ToolRuntime → Observation → Evidence/Artifact → normalize_observation`
+  与 `RuntimeV3HarnessRegistry.apply_task` 执行；默认注册表保持 47/114 不变，注入后为 48/115，
+  未知结果保持 `unclassified=true`，生产源码扫描无演练 token。`c2ff3f635..d9ec42149` 对
+  `agent/services/apps/configs/deploy/scripts` 的差异为空。
+- **门禁与修复**：新增 `runtime_v3_g55a_gate.py` 与专项测试。clean commit 上
+  `g55a_gate` 为 125/125（0 skipped、`failures=[]`），G5.1B 独立重跑 65/65；修复 G5.1B gate
+  子 pytest 未强制 UTF-8 导致 Windows GBK 控制台在失败输出时抛 `UnicodeEncodeError` 的问题，
+  未改任何断言/阈值。完整 release gate 在同一提交 `d9ec42149` 上 unit `1394 passed, 2 skipped`、
+  guard `42 passed`、R1 `322 passed`、frontend typecheck/build 全通过，`dirty=false`、
+  `passed=true`、`failures=[]`。
+- **清理**：本机清理 14 项、释放 `7,654,703` bytes、`errors=[]`（13 个 0-byte ACL 目录按策略
+  保留）；Kali 清理 0 项、`errors=[]`，剩余约 `17.60 GB`。本阶段无生产运行时变更，Kali
+  `/health` 保持 `build_revision=c2ff3f635ff3`、`status=ok`；G5.4B live 与 G5.5B 发布冻结仍为
+  TODO，未以离线演练冒充 live。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到

@@ -21,8 +21,9 @@ R4 页面接入已由 `ea7cd8ef4` 回退。R4 主体任务仍保留原编号 V4.
 `docs/audit/v4.7-implementation-audit-2026-12-22.md` 收口 `VERIFIED`；R4 主体任务
 V4.1–V4.7 已全部完成。当前已进入 R5：G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B 已
 `VERIFIED`，G5.4P 产品展示、操作面与真实 API 联调已 `VERIFIED`，G5.4A 真实 DeepSeek
-Flash 本地 lab live acceptance 与 G5.4C 领域深度展示均已 `VERIFIED`，继续推进 G5.4B、
-G5.5A–G5.5B（G5.5B 依赖 G5.4B）。2026-12-21 的
+Flash 本地 lab live acceptance 与 G5.4C 领域深度展示均已 `VERIFIED`，G5.5A 能力矩阵/
+架构边界/无遗留审计也已 `VERIFIED`；继续推进 G5.4B（外部 live 条件）与 G5.5B
+（G5.5B 依赖 G5.4B）。2026-12-21 的
 [`V4.1–V4.4 收口交叉复核`](../audit/v4.1-v4.4-closure-recheck-2026-12-21.md) 已确认四个
 阶段无未闭合功能/证据链缺口，复核补口 clean gate 为 `11c083df9`。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
@@ -438,8 +439,8 @@ R4 退出条件：每个页面元素都能映射到 producer/read model/API/test
 - R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1–V4.7 均已完成并有 clean gate、
   Kali API 回读和真实浏览器证据，R4 主体任务已全部收口；R5.0 设计门与 G5.1A
   / G5.1B / G5.2A / G5.2B / G5.3A / G5.3B 已 VERIFIED，并已完成进入 G5.3 前的
-  G5.1–G5.2 独立复核（`cd62cba96`）；G5.4P、G5.4A 与 G5.4C 已 VERIFIED，G5.4B 与
-  G5.5A–G5.5B 仍为 TODO。
+  G5.1–G5.2 独立复核（`cd62cba96`）；G5.4P、G5.4A、G5.4C 与 G5.5A 已 VERIFIED，
+  G5.4B 与 G5.5B 仍为 TODO。
 
 ### R5 — 跨领域成熟与发布基线
 
@@ -473,7 +474,7 @@ Definition of Done 提交测试、Kali 回读、真实浏览器（如涉及 UI�
 | G5.4A | G5.4 | 本地授权 lab 真实模型 live acceptance（DeepSeek Flash） | G5.1–G5.3 / G5.4P | `docs/design/g54a-local-lab-live-acceptance-design.md` 与 `docs/audit/g54a-local-lab-live-acceptance-audit.md`：真实 Flash A1 只读主路径 succeeded（稳态 cache 93.55%）、A2 浏览器暂停/resume（cursor=82、幂等恢复、稳态 cache 91.96%）、A3 两轮真实可逆变更与 cleanup/readback verified、A4 Sustained Operation pause/resume/signal/cancel 与 8/1024/86400 预算回读；最终代码 `19d7afd92` clean full gate（unit 1387 / guard 42 / R1 322 / frontend 全通过），Kali `build_revision=19d7afd92dfb`，11 路由 × 2 视口 × 2 语言共 44 状态 0 溢出/裸 key/console/page/network 失败 | VERIFIED |
 | G5.4B | G5.4 | 官方平台/云/OSINT 外部 live acceptance 与 Adapter 就绪 | G5.4A | 操作员授权、真实凭据脱敏、官方 Evaluator/平台反馈与 truthful terminal | TODO |
 | G5.4C | G5.4 | 领域深度与最终展示面收口：专业 result/inspector/view、双语/窄屏/空错状态 | G5.4A/G5.1B | `docs/audit/g54c-domain-presentation-closure-audit.md`；10 组/14 域 typed registry、共享 `CapabilityResultPanel`、Assets/Run 能力结果页、资产精确回查；真实项目 62 条结果/6 页、302/200、类型/域/能力/Run 过滤与抽屉交互通过；44 状态矩阵 0 溢出/裸 key/console/page/失败请求；clean gate unit 1389/guard 42/R1 322/frontend 全通过（`c2ff3f635`），Kali 部署同提交 | VERIFIED |
-| G5.5A | G5.5 | 能力矩阵、架构边界、扩展规范与无遗留审计 | G5.4C/G5.2B/G5.3B | 14 域矩阵、禁止 Kernel/UI 业务分支审计、扩展演练、无未归属 TODO/PARTIAL | TODO |
+| G5.5A | G5.5 | 能力矩阵、架构边界、扩展规范与无遗留审计 | G5.4C/G5.2B/G5.3B | `docs/audit/g55a-capability-architecture-closure-audit.md`；47 packs / 110 pack capabilities / 114 unique / 16 resident / 17 builtin / 111 output mappings 真值；14 域 closure manifest、4 个 partial 均有明确 owner、无未归属项；声明式扩展演练（pack+handler+ToolRuntime+Evidence+Skill/Role/Preset）；`runtime_v3_g55a_gate` 125/125、G5.1B 65/65；clean release gate unit 1394/guard 42/R1 322/frontend 全通过（`d9ec42149`），生产源码零变更 | VERIFIED |
 | G5.5B | G5.5 | 发布冻结、打包、升级/回滚、SBOM、运维与清理交付 | G5.4B/G5.5A | clean gate、manifest/SBOM、Kali 回读、部署/回滚文档、最终干净提交 | TODO |
 
 R5 退出条件：G5.1A–G5.5B 全部通过并满足 R5.0 §3.8 的“无遗留”关闭条件；离线门禁全部通过后
