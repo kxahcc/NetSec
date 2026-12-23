@@ -370,6 +370,33 @@ def test_claim_evidence_stops_at_previous_claim_boundary() -> None:
     assert AgentKernel._claim_evidence_refs(observations) == ("new",)
 
 
+def test_claim_evidence_window_covers_ten_observations_across_a_probe_sequence() -> None:
+    observations = tuple(
+        Observation(
+            observation_id=f"obs-window-{index}",
+            run_id="run-claim-window-16",
+            step=index,
+            kind="http_response",
+            evidence_refs=(
+                EvidenceRef(
+                    evidence_id=f"evidence-window-{index}",
+                    observation_id=f"obs-window-{index}",
+                    target="http://target.test",
+                    kind="http_response",
+                    summary=f"probe {index}",
+                ),
+            ),
+        )
+        for index in range(10)
+    )
+
+    refs = AgentKernel._claim_evidence_refs(observations)
+
+    assert len(refs) == 10
+    assert refs[0] == "evidence-window-0"
+    assert refs[-1] == "evidence-window-9"
+
+
 def test_kernel_reports_deadline_exhaustion_as_its_real_terminal_reason() -> None:
     class DeadlineModel:
         def decide(self, context, capabilities):

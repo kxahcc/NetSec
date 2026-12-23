@@ -19,7 +19,7 @@ from agent.verification.evidence_redaction import (
 def claim_evidence_refs(
     observations: Sequence[Observation],
     *,
-    limit: int = 8,
+    limit: int = 16,
 ) -> tuple[str, ...]:
     selected: list[str] = []
     seen: set[str] = set()
