@@ -78,8 +78,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
-G5.4P 产品展示、操作面与真实 API 联调正在收口；G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
+状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B/G5.4P 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
+G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -99,7 +99,7 @@ G5.4P 产品展示、操作面与真实 API 联调正在收口；G5.4A–G5.5B �
   `unavailable`；使用独立 venv/容器/快照并记录卸载与回滚；运行中不安装包。
 - 当前能力基线：47 packs / 110 pack-declared / 114 个已注册唯一能力 ID；17 个内置能力、
   97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
-- 后续门：G5.3 已全部收口；先完成 G5.4P 产品展示/操作面与真实 API 联调，再进入 G5.4A 真实 DeepSeek Flash live acceptance，随后完成
+- 后续门：G5.3 与 G5.4P 已收口；现在进入 G5.4A 真实 DeepSeek Flash live acceptance，随后完成
   G5.4B/C 与 G5.5A/B 的发布冻结。
 
 ### G5.1A 跨领域 Golden Trace 与故障注入收口（2026-12-22）
@@ -295,6 +295,32 @@ G5.4P 产品展示、操作面与真实 API 联调正在收口；G5.4A–G5.5B �
 - 阶段清理本机释放 `52,169,640` bytes（另清理 10 个已知 g53b 临时目录 `24,099,622` bytes），
   Kali 释放 `6,879,201` bytes，`errors=[]`；本机 13 个既有 0-byte ACL 目录按策略保留。
   本阶段仍为 offline 真实组件压力验收，不冒充 G5.4A/B 外部模型或平台 live。
+
+### G5.4P 产品展示、操作面与真实 API/浏览器联调收口（2026-12-22）
+
+状态：**VERIFIED**。详细设计见
+`docs/design/g54p-product-experience-and-integration-design.md`；最终代码/clean gate 提交为
+`70282c0023255372c1b857bab8a6eec3f2cc76c5`（前置实现提交 `8cd5505ec`）。
+
+- 新增统一 G5.4P 体验基座：深色操作导航、Runtime 状态卡、Command Header / 项目 Command Bar、
+  `WorkspaceOverview` 视觉 token、`ProductMessagePanel` 富状态面板与 390px 顶部状态行/移动导航抽屉。
+- Agent 自由入口改为全宽 Mission Command；空会话壳不再占据首屏，授权确认与启动错误优先占用
+  对话主画布；专业模式区分未选择任务与真实 0 次运行；资产/专业页重复的资源准入大面板收为阻塞提示。
+- 资产/关系、分析、报告、项目任务、资源目录、知识库、技能与设置均用真实 canonical API 回读；
+  关系图增加交互提示与可读字号；知识图谱修复 Cytoscape 清理 React 空态的真实浏览器问题；
+  无项目/无任务的指标改成语义化空态，不再以“未提供”占位。
+- 联调数据由正式 `RuntimeV3ProductStore` / `RuntimeV3SQLiteStore` 写入 Project、WorkSession、Run、
+  ModelDecision（含 usage/context_sample）、Observation、Evidence、Verdict 与 Report；前端不拼接
+  Finding/Verdict/Evaluator 或假 KPI。
+- 真实 API 浏览器矩阵：11 页面 × 中英文 × 1440/390，共 44 状态，在隔离实例与 Kali 均通过：
+  文档横向溢出 0、裸 locale key 0、console/page error 0、非中止失败请求 0；英文 UI 未出现未翻译
+  系统文案（隔离 fixture 的任务正文/报告内容不计为 UI 词典）。
+- clean gate：unit `1373 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、前端
+  typecheck/build 与 bundle budget 全通过；`dirty=false`、`failures=[]`。Kali `/home/kali/netsec`
+  fast-forward 至 `70282c002`，重启后 `/health` 为 `status=ok`、`build_revision=70282c002`。
+- 本机阶段清理 `cleanup_dev_tmp.py --older-than-hours 0 --no-system-temp --apply` 释放
+  `10,337,619` bytes、`errors=[]`；13 个既有 0-byte ACL 目录按策略保留。Kali 同步 bundle 与临时产物
+  在最终同步后清理。本阶段不调用真实模型或外部平台，G5.4A/B live acceptance 仍在其后执行。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到

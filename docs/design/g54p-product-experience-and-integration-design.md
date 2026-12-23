@@ -1,6 +1,6 @@
 # G5.4P 产品展示、操作面与联调详细设计
 
-状态：**实现与真实 API/浏览器联调完成，待 clean gate 最终标记 VERIFIED**。
+状态：**VERIFIED（2026-12-22）**：设计冻结、实现、真实 API/浏览器联调与 clean gate 均完成；不冒充 G5.4A live。
 上游：`docs/design/r5.0-final-maturation-and-release-design.md`、
 `docs/design/v4.0-r4-product-capability-experience-design.md`、
 `docs/design/frontend-experience-blueprint.md`、
@@ -257,8 +257,16 @@ G5.4P 是 R5.0 的正式插入阶段，位于 G5.3B 与 G5.4A 之间；完成后
 - 联调使用隔离控制面与正式 `RuntimeV3ProductStore` / `RuntimeV3SQLiteStore` 写入的 canonical
   Project、WorkSession、Run、ModelDecision（含 usage/context_sample）、Observation、Evidence、
   Verdict 和 Report 数据，未在前端拼接假结论或假 KPI。
-- 当前验证：`npm --prefix apps/web run build` 全通过（4594 个双语 locale key、36 个 JS chunk、
-  bundle budget 通过）；`test_runtime_v3_frontend_contract.py` 30 passed；真实 API 浏览器矩阵覆盖
-  11 页面 × 中英文 × 1440/390 共 44 状态，0 文档横向溢出、0 裸 locale key、0 console/page error、
-  0 非中止失败请求。英文界面出现的中文仅来自已存储任务文本、报告或外部技能语料，不属于 UI 词典。
+- 验证结果：`npm --prefix apps/web run build` 全通过（4596 个双语 locale key、36 个 JS chunk、
+  bundle budget 通过）；`test_runtime_v3_frontend_contract.py` 30 passed；真实 API 浏览器矩阵在
+  隔离实例与 Kali 均覆盖 11 页面 × 中英文 × 1440/390 共 44 状态，0 文档横向溢出、0 裸 locale key、
+  0 console/page error、0 非中止失败请求。隔离实例英文界面出现的中文仅来自已存储任务文本、报告
+  或外部技能语料，不属于 UI 词典。
+- clean gate：最终代码提交 `70282c0023255372c1b857bab8a6eec3f2cc76c5` 上
+  `release_regression_gate.py` 通过：unit `1373 passed, 2 skipped`、guard `42 passed`、Runtime V3
+  R1 `322 passed`、前端 typecheck/build 通过，`dirty=false`、`failures=[]`。
+- Kali：`/home/kali/netsec` 已 fast-forward 至 `70282c002`，控制面重启后 `/health` 为 `status=ok`、
+  `build_revision=70282c002`；远端 44 状态浏览器矩阵同样 0 溢出、0 裸 key、0 失败。
+- 阶段清理：本机 `cleanup_dev_tmp.py --older-than-hours 0 --no-system-temp --apply` 释放
+  `10,337,619` bytes、`errors=[]`；13 个既有 0-byte ACL 锁定目录按策略保留。
 - 诚实边界：本轮不调用真实模型或外部平台，G5.4A/B live acceptance 仍在其后执行。
