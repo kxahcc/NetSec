@@ -45,6 +45,17 @@ source artifact 完整性、`artifact.read` 正文投影、claim 证据窗口、
 release gate 通过（unit 1408、guard 42、R1 gate 327、frontend typecheck/build）。
 详见 `docs/audit/g54a-core-capability-live-sweep-audit.md`。
 
+### G5.4B 外部 live 与 Adapter 就绪（2026-12-24）
+
+G5.4B 仍为 **TODO/BLOCKED**，未用 fixture 冒充外部 live。已提交设计卡
+`docs/design/g54b-external-live-acceptance-design.md` 与就绪审计
+`docs/audit/g54b-external-live-readiness-audit.md`；实现提交 `301d43b95` 为官方 Evaluator
+Adapter 增加了 `${ENV:NAME}` 凭据占位解析（仅解析 operator 配置模板，不展开模型 solution；
+缺失 env 在 HTTP 前 fail-closed）。当前 `configs/runtime-v3/adapters.yaml` 为空、
+9 个外部凭据 provider 均未配置（nvd degraded，其余 blocked）、3 个已批准 MCP 连接器缺
+`GITHUB_TOKEN`/`SHODAN_API_KEY`，Kali 的 aws/az/gcloud/kubectl 未安装，且无操作员提供外部授权/RoE。
+因此 G5.4B 真实官方 Evaluator/云/OSINT live 尚未执行，G5.5B 发布冻结继续 TODO。
+
 ## R4 最终浏览器收口补正（2026-12-22）
 
 在 V4.1–V4.7 标记 VERIFIED 后，又按真实操作员路径对隔离项目实例做了最终浏览器复核。
