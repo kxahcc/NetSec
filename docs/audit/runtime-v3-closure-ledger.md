@@ -299,11 +299,14 @@ G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
 ### G5.4P 产品展示、操作面与真实 API/浏览器联调收口（2026-12-22）
 
 状态：**VERIFIED**。详细设计见
-`docs/design/g54p-product-experience-and-integration-design.md`；最终代码/clean gate 提交为
-`70282c0023255372c1b857bab8a6eec3f2cc76c5`（前置实现提交 `8cd5505ec`）。
+`docs/design/g54p-product-experience-and-integration-design.md`；功能实现/clean gate 提交为
+`70282c0023255372c1b857bab8a6eec3f2cc76c5`（前置实现提交 `8cd5505ec`，后续视觉校准
+`f62de6c0f973d797e27fe80a1d02294301bb0d9e`）。
 
-- 新增统一 G5.4P 体验基座：深色操作导航、Runtime 状态卡、Command Header / 项目 Command Bar、
-  `WorkspaceOverview` 视觉 token、`ProductMessagePanel` 富状态面板与 390px 顶部状态行/移动导航抽屉。
+- 功能区体验升级：`ProductMessagePanel` 富状态面板、项目上下文信息条、Agent MissionDeck、
+  全宽空态引导与 390px 响应式操作流；不重写原 Shell 的品牌主题。
+- 视觉复核修正：按用户反馈撤回深色导航、海军蓝项目条、青绿主题、侧栏 Runtime 卡与自建背景，
+  恢复原浅色蓝白产品风格；新增组件只复用 `--accent`、`--accent-2`、`--ink`、`--muted` 等原 token。
 - Agent 自由入口改为全宽 Mission Command；空会话壳不再占据首屏，授权确认与启动错误优先占用
   对话主画布；专业模式区分未选择任务与真实 0 次运行；资产/专业页重复的资源准入大面板收为阻塞提示。
 - 资产/关系、分析、报告、项目任务、资源目录、知识库、技能与设置均用真实 canonical API 回读；
@@ -316,8 +319,10 @@ G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
   文档横向溢出 0、裸 locale key 0、console/page error 0、非中止失败请求 0；英文 UI 未出现未翻译
   系统文案（隔离 fixture 的任务正文/报告内容不计为 UI 词典）。
 - clean gate：unit `1373 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、前端
-  typecheck/build 与 bundle budget 全通过；`dirty=false`、`failures=[]`。Kali `/home/kali/netsec`
-  fast-forward 至 `70282c002`，重启后 `/health` 为 `status=ok`、`build_revision=70282c002`。
+  typecheck/build 与 bundle budget 全通过；`dirty=false`、`failures=[]`。视觉校准提交
+  `f62de6c0f` 未改 runtime/harness，复验 `npm build`、定向 fast gate（30 passed）与本机/Kali
+  44 状态浏览器矩阵通过。Kali `/home/kali/netsec` 已同步至 `f62de6c0f`，重启后 `/health` 为
+  `status=ok`、`build_revision=f62de6c0f`。
 - 本机阶段清理 `cleanup_dev_tmp.py --older-than-hours 0 --no-system-temp --apply` 释放
   `10,337,619` bytes、`errors=[]`；13 个既有 0-byte ACL 目录按策略保留。Kali 同步 bundle 与临时产物
   在最终同步后清理。本阶段不调用真实模型或外部平台，G5.4A/B live acceptance 仍在其后执行。

@@ -45,20 +45,20 @@ admission 或审批边界。
 
 | 维度 | 目标 |
 | --- | --- |
-| 主背景 | `#eef3f8` 冷灰蓝画布，叠极浅径向光，不使用纯白全屏 |
-| 深色导航 | `#0b1424 → #101e33` 渐进海军蓝；激活项使用青绿信号条 |
-| 主色 | `#0f9f91`（行动/激活）与 `#2563eb`（信息/数据链接）分工 |
+| 主背景 | 沿用 foundation 既有 `#f7f8fa` 与浅蓝/浅灰径向光，不另建一套 G5.4P 主题背景 |
+| 主导航 | 保留既有浅色半透明侧栏与蓝色激活态；不用深色/海军蓝替换原始产品风格 |
+| 主色 | 沿用既有 `--accent #2563eb` 与 `--accent-2 #0f766e`；不再引入青绿主题色 |
 | 状态色 | 成功 `#15803d`、警告 `#b45309`、危险 `#b42318`、不可用灰；颜色不单独表达含义 |
-| 面板 | `#ffffff`、1px `#d9e3ed` 边框、`14–18px` 圆角；减少重复 20px+ 圆角与重阴影 |
+| 面板 | 沿用 foundation 既有面板变量、边框、圆角与阴影；新增功能区只复用原有 token |
 | 字体 | 标题 `-0.04em` 紧凑字距；正文 14px；元数据 12px；标识/hash 使用等宽字体 |
 | 密度 | 指标最多 5 项；每页一个主问题、一个主 CTA；高级配置进入抽屉/折叠区 |
 | 动效 | 200ms 以内、只用于状态过渡；支持 `prefers-reduced-motion` |
 
 ### 3.2 Shell 结构
 
-- **深色主导航**：品牌标识、执行入口/项目/平台资源分组、当前 workspace 信号线、设置入口；
-- **顶部 Command Header**：产品名、当前 workspace、项目上下文、控制面状态、默认 Flash 模型状态、
-  语言与用户入口；这些值全部来自真实 `/health`、`/model-provider` 与 Product API；
+- **浅色主导航**：保持原品牌标识、执行入口/项目/平台资源分组、蓝色选中态与设置入口；
+- **顶部 Header**：保持原产品名、当前 workspace、控制面状态、默认 Flash 模型状态、语言与用户入口；
+  项目上下文由 Project Command Bar 承担，不在顶部重复堆叠；这些值全部来自真实 API；
 - **项目 Command Bar**：项目相关页面持续显示当前项目、risk mode、授权根域、项目计数、
   最近运行状态，并提供项目切换与管理入口；
 - **内容画布**：统一 1440px 桌面与 390px 窄屏网格；主工作区不被卡片装饰挤压。
@@ -246,8 +246,10 @@ G5.4P 是 R5.0 的正式插入阶段，位于 G5.3B 与 G5.4A 之间；完成后
 
 ## 12. 实现与联调记录
 
-- 共享体验基座已落地到 `g54p-experience.css`、`ProductMessagePanel`、`ProductProjectContextBar`
-  与 `WorkspaceOverview`：深色操作导航、统一面板/指标/状态 token、窄屏顶部状态行与移动抽屉。
+- 功能区体验基座落地到 `g54p-experience.css`、`ProductMessagePanel`、`ProductProjectContextBar`
+  与 Agent MissionDeck：富状态面板、项目信息条与任务指挥区；不重写原 Shell 主题。
+- 视觉校准：撤回深色导航、海军蓝项目条、青绿主题、侧栏 Runtime 卡与自建背景，恢复原有浅色
+  蓝白产品风格；新增区域仅复用 `--accent`、`--accent-2`、`--ink`、`--muted`、`--line` 等原 token。
 - Agent 自由入口在无运行状态使用全宽 Mission Command，空会话壳不再占据首屏；授权确认与启动错误
   优先占用对话主画布，不再被欢迎卡压到折叠区域。
 - 资产/测绘、运行分析、报告、项目任务使用真实项目读模型；重复的资源准入大面板在资产与专业页
@@ -257,16 +259,18 @@ G5.4P 是 R5.0 的正式插入阶段，位于 G5.3B 与 G5.4A 之间；完成后
 - 联调使用隔离控制面与正式 `RuntimeV3ProductStore` / `RuntimeV3SQLiteStore` 写入的 canonical
   Project、WorkSession、Run、ModelDecision（含 usage/context_sample）、Observation、Evidence、
   Verdict 和 Report 数据，未在前端拼接假结论或假 KPI。
-- 验证结果：`npm --prefix apps/web run build` 全通过（4596 个双语 locale key、36 个 JS chunk、
+- 验证结果：`npm --prefix apps/web run build` 全通过（4584 个双语 locale key、36 个 JS chunk、
   bundle budget 通过）；`test_runtime_v3_frontend_contract.py` 30 passed；真实 API 浏览器矩阵在
   隔离实例与 Kali 均覆盖 11 页面 × 中英文 × 1440/390 共 44 状态，0 文档横向溢出、0 裸 locale key、
   0 console/page error、0 非中止失败请求。隔离实例英文界面出现的中文仅来自已存储任务文本、报告
   或外部技能语料，不属于 UI 词典。
-- clean gate：最终代码提交 `70282c0023255372c1b857bab8a6eec3f2cc76c5` 上
+- clean gate：代码提交 `70282c0023255372c1b857bab8a6eec3f2cc76c5` 上
   `release_regression_gate.py` 通过：unit `1373 passed, 2 skipped`、guard `42 passed`、Runtime V3
   R1 `322 passed`、前端 typecheck/build 通过，`dirty=false`、`failures=[]`。
-- Kali：`/home/kali/netsec` 已 fast-forward 至 `70282c002`，控制面重启后 `/health` 为 `status=ok`、
-  `build_revision=70282c002`；远端 44 状态浏览器矩阵同样 0 溢出、0 裸 key、0 失败。
+- 视觉校准后续提交 `f62de6c0f973d797e27fe80a1d02294301bb0d9e` 未触碰 runtime/harness；复验
+  `npm build`、定向 fast gate（30 passed）与本机/Kali 44 状态矩阵均通过。
+- Kali：`/home/kali/netsec` 已同步至视觉校准提交 `f62de6c0f`，控制面重启后 `/health` 为
+  `status=ok`、`build_revision=f62de6c0f`；远端 44 状态浏览器矩阵 0 溢出、0 裸 key、0 失败。
 - 阶段清理：本机 `cleanup_dev_tmp.py --older-than-hours 0 --no-system-temp --apply` 释放
   `10,337,619` bytes、`errors=[]`；13 个既有 0-byte ACL 锁定目录按策略保留。
 - 诚实边界：本轮不调用真实模型或外部平台，G5.4A/B live acceptance 仍在其后执行。
