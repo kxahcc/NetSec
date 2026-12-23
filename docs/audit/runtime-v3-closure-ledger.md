@@ -78,8 +78,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B/G5.4P 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
-G5.4A 已启动 lab preflight/live_probe，但 DeepSeek Flash API 返回 HTTP 401，当前 BLOCKED；G5.4B–G5.5B 仍为 TODO**。
+状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B/G5.4P/G5.4A 已 VERIFIED，并已完成
+进入 G5.3 前的独立复核；G5.4B–G5.5B 仍为 TODO**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -435,9 +435,9 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
 - **诚实边界**：本阶段只完成 G5.4A 之前的页面/功能/设计前置与浏览器验证；未调用真实模型，
   G5.4A/B/C 仍按路线保持 TODO。G5.4C 各域高工艺设计卡在真实样本后补齐，当前无无归属设计遗漏。
 
-### G5.4A Live Acceptance 启动与 Provider 鉴权阻塞
+### G5.4A Provider 鉴权历史阻塞（已解除）
 
-状态：**BLOCKED（external provider authentication）；G5.4A 未通过，A1–A4 未执行**。证据见
+状态：**历史 BLOCKED（external provider authentication），现已解除**。当时证据见
 `docs/audit/g54a-live-provider-auth-blocker.md`。
 
 - 已完成的非模型前置：Kali `/health` 正常（`build_revision=704fe384f5ed`），`/system/status`
@@ -453,6 +453,50 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
   从项目授权与 A1–A4 继续。
 - 本轮清理：本机与 Kali 均运行清理脚本，释放 0 bytes，两端 `errors=[]`（本机保留 13 个既有
   0-byte ACL 目录；临时 SSH 隧道已关闭）。
+
+### G5.4A 本地授权 Lab 真实 Flash Live Acceptance 收口（2026-12-23）
+
+状态：**VERIFIED**。设计卡与完整审计见
+`docs/design/g54a-local-lab-live-acceptance-design.md`、
+`docs/audit/g54a-local-lab-live-acceptance-audit.md`；最终运行时代码提交为
+`19d7afd92dfb5776105649838891c3b69a4bd1c4`。
+
+- 操作员在 Kali SecretStore 注入有效 DeepSeek Flash 凭据后，真实 live probe 恢复为 `ok`；
+  `/system/status` 保持 `deepseek_official / deepseek-flash`、`fallback_active=false`、
+  LiteLLM 可用。密钥未进入仓库、日志、报告或审计证据。
+- **A1** `v3-318abe58c3794b7f8afccc3dbbc720a4`：从 Agent 对话授权卡启动，真实 Flash 完成
+  DVWA 根路径 302 与 `/login.php` 200 的只读证据路径，最终 `succeeded /
+  objective_verified`；6 turns、5 observations、3 evidence、0 duplicate、0 contract failure、
+  report final。稳态 cache `93.55%`（5 samples，>=90%），最大 context 21,202 / watermark
+  316,800，stable-prefix 变化 0、compaction 0。
+- **A2** `v3-e908c703dbeb42f48e5c01eb6831e5d2`：浏览器暂停在 sequence 82，checkpoint=82、
+  lease 释放；浏览器继续写入 sequence 83 `run.resumed`（`event_cursor=82`、幂等键
+  `operator-resume:<run>:82`），继续到 `succeeded / objective_verified`，23 turns、9 evidence、
+  0 duplicate、稳态 cache `91.96%`、最终 checkpoint=145、无残留 lease。
+- **A3** `v3-d583d57c53e5479092864e75840e6281`：真实 loopback 状态服务上完成两轮基线、可逆变更、
+  补偿恢复与同路径读回；`mutation.readback` 分别位于 sequence 39 与 111，cleanup 状态均为
+  `cleanup_verified`，运行前后与完成后实际 GET 均为 `{"state":"baseline"}`，
+  `cleanup_unverified_terminal_events=0`；最终 `succeeded / objective_verified`。
+- **A4** Sustained Operation：`operation-76d9a0dd61dc41b688ddff383490b8e2` 完成 Operation 暂停/恢复；`operation-adb8f0f6776f47adabac37aae4b69174`
+  在 `waiting/signal/user_input` 状态通过面板发送信号并从 Run sequence 12 恢复至成功；
+  `operation-930eb232cef24ddb9771bfa2c46fb646` 从浏览器确认取消，Operation/Run 均 `cancelled`。预算回读
+  `max_runs=8`、`max_total_steps=1024`、`max_duration_seconds=86400`，cleanup clear，
+  终态 lease 无活跃占用；waiting signal 的 next wakeup 为空且未伪造 timer。
+- **根因修复**：`de06d1815` 冻结环境 resume 409；`f7dd7cbeb` 模型可见命令
+  `invoke_via/effect_class`、HTTP 能力边界与 cleanup/policy 反馈；`e8580a73b` Context Inspector
+  英文桌面溢出；`8fe98be67` / `19d7afd92` 窄屏 Reports 单列网格与长 ID 换行。每项均先失败回归，
+  未放宽门禁或修改验收 oracle。
+- **最终门禁**：clean commit `19d7afd92dfb5776105649838891c3b69a4bd1c4` 上运行
+  `release_regression_gate.py` 得到 `dirty=false`、`passed=true`、`failures=[]`；unit
+  `1387 passed, 2 skipped`、guard `42 passed`、R1 gate `322 passed`、frontend typecheck/build
+  与全部 i18n/标签/分页/值/格式/分析/bundle-budget 合同通过。结果保存于
+  `output/g54a-final-release-gate.json`。
+- **Kali 与浏览器**：最终包部署为 `build_revision=19d7afd92dfb`（`dirty=false`）；
+  11 路由 × 1440×1000/390×844 × zh-CN/en-US 共 44 状态全部 0 横向溢出、0 裸 i18n key、
+  0 page error、0 失败请求、0 console error。证据目录为 `output/acceptance/g54a-*` 与
+  `output/playwright/g54a-final-*`；清理实验服务、临时脚本与检查副本已删除。本机清理
+  30 项、释放 `17,593,776` bytes（13 个既有 0-byte ACL 目录按策略保留）；Kali 清理脚本
+  错误为 0，并删除 12 个退场部署包/SHA 旁文件释放 `87,715,565` bytes，保留当前发布包。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到

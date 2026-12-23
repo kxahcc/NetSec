@@ -1,6 +1,8 @@
 # G5.4A 本地授权 Lab 真实模型 Live Acceptance 设计卡
 
-状态：**设计卡已冻结；已完成 DVWA lab preflight，但真实 DeepSeek Flash live probe 返回 HTTP 401，当前 BLOCKED，A1–A4 未执行**；本卡是 G5.4A 的 DoR/DoD 依据，不宣称 live 已完成。
+状态：**VERIFIED（2026-12-23）**。设计冻结后已用真实 DeepSeek Flash 完成 A1–A4，
+并通过最终 clean release gate、Kali 部署回读与 44 状态浏览器矩阵；证据与差异审计见
+`docs/audit/g54a-local-lab-live-acceptance-audit.md`。
 上游：`docs/design/r5.0-final-maturation-and-release-design.md`、
 `docs/design/g54p-product-experience-and-integration-design.md`、
 `docs/runtime-v3-contracts/10-delivery-governance.md`。
@@ -112,4 +114,5 @@
 
 **退出条件：** A1 至少一个真实 Flash live Run 具有可追溯终态、证据与报告；A2/A3/A4 或明确
 记录的等价授权场景完成；无未解决合同/安全/清理阻塞；所有证据与清理台账齐全。满足前保持
-G5.4A `TODO`。
+G5.4A `TODO`；2026-12-23 已满足全部退出条件并转为 `VERIFIED`，见
+`docs/audit/g54a-local-lab-live-acceptance-audit.md`。

@@ -1,6 +1,9 @@
-# G5.4A Live Acceptance 启动与 Provider 鉴权阻塞
+# G5.4A Live Acceptance 启动与 Provider 鉴权阻塞（历史记录）
 
-状态：**BLOCKED（external provider authentication）；G5.4A 未通过，A1–A4 未执行，未用 fixture 冒充 live**。
+状态：**RESOLVED（历史记录）**。该 401 阻塞发生在 2026-12-23 较早时点；随后操作员在 Kali
+SecretStore 更新有效 DeepSeek Flash 凭据，真实 live probe 恢复为 `ok`，A1–A4 已按设计完成并
+通过最终门禁。当前 G5.4A 为 **VERIFIED**，以
+`docs/audit/g54a-local-lab-live-acceptance-audit.md` 为准；本文仅保留当时的阻塞证据，不代表当前状态。
 
 ## 1. 本轮实际前置检查
 
@@ -36,17 +39,20 @@
 - 不反复重试同一无效凭据；不切换 Pro 模型、不换其它 provider 以制造成功；
 - 不创建或启动 A1/A2/A3/A4 live Run，不把 DVWA preflight、离线 fixture 或历史浏览器检查冒充
   live acceptance；
-- G5.4A 保持 **BLOCKED**，A1–A4、真实证据/报告、真实 cache/watermark/cleanup 验收均未执行；
-  G5.4B/G5.4C/G5.5A/G5.5B 保持 TODO。
+- 当时处置结论：G5.4A 保持 **BLOCKED**，A1–A4、真实证据/报告、真实
+  cache/watermark/cleanup 验收均未执行；G5.4B/G5.4C/G5.5A/G5.5B 保持 TODO。
 
 ## 4. 恢复条件
 
 操作员在 Kali SecretStore 或 Web 设置中注入有效 DeepSeek Official Flash 凭据后，先重跑
 `POST /model-provider:check`（`live_probe=true`、`include_tools=false`），必须再次得到
 `configured=true`、`provider=deepseek_official`、`model=deepseek-flash`、`probe_status=ok` 且
-`fallback_active=false`，才允许创建 G5.4A 的精确授权 lab 项目并重新执行 A1–A4。当前目标地址为
+`fallback_active=false`，才允许创建 G5.4A 的精确授权 lab 项目并重新执行 A1–A4。当时目标地址为
 `http://192.168.78.1:9100`（Kali 可达的本地 DVWA），恢复后仍需冻结 scope/RoE/risk/quota 并在
 真实 Run 中逐项验收，不得复用本次阻塞作为通过证据。
+
+2026-12-23 后续已满足本恢复条件：`live_probe=ok`，A1–A4 和最终 clean gate 全部完成，
+最新结论以 `docs/audit/g54a-local-lab-live-acceptance-audit.md` 为准。
 
 ## 5. 本轮清理
 

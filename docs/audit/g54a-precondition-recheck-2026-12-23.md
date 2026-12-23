@@ -1,6 +1,8 @@
 # G5.4A 前置设计、页面/功能支持与设计遗漏复核
 
-状态：**独立二次复核、全页面与展开操作面板深查及文案收口后，前置设计与实现 VERIFIED；G5.4A live acceptance 已启动 preflight/live_probe，但 DeepSeek Flash API 返回 401，当前 BLOCKED，A1–A4 未执行**。
+状态：**历史前置复核记录（当日前置设计与实现 VERIFIED；当时 live probe 因旧凭据返回 401）。
+后续有效凭据恢复、真实 Flash A1–A4 完成并通过最终门禁，当前 G5.4A 为 VERIFIED，以
+`docs/audit/g54a-local-lab-live-acceptance-audit.md` 为准。**
 代码提交：`48b157b13`、`df2628cdb`，独立二次复核补修 `c44b0368f`，全页面深查补修 `858e5a930`，文案收口 `704fe384f`，Kali 发布绑定提交 `704fe384f`。完整 clean gate 在 `858e5a930` 上通过：unit `1384 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、frontend typecheck/build/i18n/bundle 全通过，`dirty=false`、`failures=[]`；其后的 `704fe384f` 仅统一未配置模型状态文案并移除废弃 i18n 键，定向前端合同 `32 passed`、完整前端构建/i18n 与真实浏览器中英文复核通过。
 
 ## 1. 复核问题
@@ -78,7 +80,7 @@ G5.4P、R5.0、V4.0–V4.7 设计、运行时/产品 API、实际前端与隔离
   查询返回 404，控制面单一进程运行。
 - 二次复核阶段清理：本机释放 `8,424,341` bytes（约 8.03 MiB，剩余约 61.7 GiB，13 个既有
   0-byte ACL 目录按策略保留）；Kali 暂存目录已删除，已知临时产物 0 项，剩余约 16.4 GiB，
-  两端 `errors=[]`。结论仍是前置 ready、G5.4A/B/C 真实 live 保持 TODO。
+  两端 `errors=[]`。当时的结论是前置 ready、G5.4A/B/C 真实 live 保持 TODO。
 
 ### 4.2 全页面与展开操作面板深查（`858e5a930`）
 
@@ -129,9 +131,9 @@ G5.4P、R5.0、V4.0–V4.7 设计、运行时/产品 API、实际前端与隔离
   SHA256/55 路径/SBOM/入口校验通过，备份为
   `/home/kali/backups/netsec-runtime-pre-704fe384f-20261223T125258Z.tar.gz`；本轮清理本机释放
   `475,136` bytes，Kali 暂存删除，两端 `errors=[]`。该提交不改变后端与运行语义。
-- 结论：G5.4A 前置实现、页面展示面、展开操作面板与 Kali 发布都已完成本轮深查并关闭发现项；后续
-  G5.4A live acceptance 已启动 DVWA preflight，但 DeepSeek Flash API 鉴权返回 HTTP 401，当前保持
-  BLOCKED，A1–A4 尚未执行，不能用本审计替代真实模型与外部平台验收。
+- 当次结论：G5.4A 前置实现、页面展示面、展开操作面板与 Kali 发布都已完成深查并关闭发现项；当时
+  live acceptance 已启动 DVWA preflight，但 DeepSeek Flash API 鉴权返回 HTTP 401，因此该时点保持
+  BLOCKED，A1–A4 尚未执行。后续真实 live 收口见 `g54a-local-lab-live-acceptance-audit.md`。
 
 ## 5. 仍未做（按路线，不是遗漏）
 
