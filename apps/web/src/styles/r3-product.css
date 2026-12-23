@@ -602,6 +602,16 @@
   table-layout: fixed;
 }
 
+.r3-context-inspector .ant-descriptions-view {
+  max-width: 100%;
+}
+
+.r3-context-inspector .ant-descriptions.ant-descriptions-bordered > .ant-descriptions-view > table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+
 .r3-context-inspector .ant-descriptions-item-label {
   width: 7.2rem;
 }

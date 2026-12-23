@@ -423,6 +423,18 @@ def test_runtime_v3_workspaces_have_complete_i18n_and_structure() -> None:
         ".r3-evaluator-trace",
     ):
         assert selector in r3_styles
+    inspector_table_selector = (
+        ".r3-context-inspector "
+        ".ant-descriptions.ant-descriptions-bordered > "
+        ".ant-descriptions-view > table"
+    )
+    assert inspector_table_selector in r3_styles
+    inspector_table_rule = r3_styles.split(
+        inspector_table_selector,
+        1,
+    )[1].split("}", 1)[0]
+    assert "table-layout: fixed;" in inspector_table_rule
+    assert "width: 100%;" in inspector_table_rule
 
     index = (WEB.parent / "index.html").read_text(encoding="utf-8")
     assert "NetSec Agent V3 Console" in index
