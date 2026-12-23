@@ -76,6 +76,17 @@ replace Cockpit, Task Center, Reports or Host with bare text panels:
   keys present in both `zh-CN` and `en-US`;
 - the final report renders canonical `ReportView.markdown`; the browser never
   manufactures missing findings or report prose.
+- the console locale is submitted as `response_language` (`auto`, `zh-CN` or
+  `en-US`) when a Run starts, frozen into `TaskSpec` / `ModelVisibleContext`,
+  and inherited by delegated child Agents. Model-authored prose follows that
+  language while command lines, code, tool/capability IDs, hashes, protocol
+  fields, URLs and verbatim target/tool output remain unchanged. Deterministic
+  report headings and fallback copy use the same language; stored historical
+  reports are never rewritten.
+- UI chrome and source data are separate display categories. Bilingual
+  dictionaries own system labels and states; user/project text, external
+  Skill/MCP text, evidence excerpts and target output retain their source
+  language and are not machine-translated to make a screenshot look uniform.
 
 ## Conversation-first product hierarchy
 

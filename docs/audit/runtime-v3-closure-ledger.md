@@ -327,6 +327,38 @@ G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
   `10,337,619` bytes、`errors=[]`；13 个既有 0-byte ACL 目录按策略保留。Kali 同步 bundle 与临时产物
   在最终同步后清理。本阶段不调用真实模型或外部平台，G5.4A/B live acceptance 仍在其后执行。
 
+### G5.4P 展示、i18n 与交互复核补正（2026-12-23）
+
+状态：**VERIFIED（补正提交 `90c5d4336a98775418454d346ddc47c8c00fab33`，clean release gate 通过）**。
+2026-12-23 按真实操作员路径重新打开 11 页面及关键抽屉、筛选与窄屏状态，确认前次
+G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口：
+
+- 语言闭环：界面 locale 通过 `response_language` 贯通 Agent 对话、专业模式、Quick Start、
+  WorkSession/Run API、`TaskSpec`、`ModelVisibleContext` 与子 Agent；系统 Prompt 约束模型
+  生成内容跟随所选语言，保留命令、代码、工具/能力 ID、hash、协议字段、URL 与原文；
+  确定性报告的标题、状态与兜底文案使用同一语言。系统 UI 与项目/证据/外部语料原文分开
+  判定，历史报告不回写。
+- 报告交付面：Run Report 将 canonical Markdown 作为主阅读区，来源/哈希收进技术详情；
+  确认发现与 ProofChain 消除标题/摘要重复，主卡长 ID 使用紧凑显示并保留悬停原文。
+- 操作面和配置面：Agent 对话上下文栏提供运行中/暂停态的暂停、恢复、取消控制；主 Agent
+  角色目录修正为可委派；关系表新增等价“查看来源”入口；核心 Select 补齐 aria-label；
+  Skill 详情展示逻辑资源 URI，UI 新建 Skill 写入 `runtime/approved-skills`，不污染
+  Git 跟踪的 `skills/` 语料。
+- 分析与上下文：项目分析与 Run Harness 卡展示累计/稳态缓存对照、冷启动样本、上下文水位、
+  压缩保留比与超目标次数、活跃/常驻工具、工具面切换与工具延迟 P95/均值/最大值；上下文
+  检查器增加独立 Harness 诊断区，缺测不折算为 0。
+- 窄屏：390×844 的 Agent 对话压缩重复概览与装饰内容，项目元数据改为组件内横向滚动，
+  目标 composer 完整位于首屏（实测 top=627、bottom=785）；项目任务与报告在窄屏选择后
+  自动定位详情，避免列表与详情相隔多屏。
+- 验证：补正提交 clean gate 通过：unit `1379 passed, 2 skipped`、guard `42 passed`、Runtime V3
+  R1 `322 passed`、前端 typecheck/build 与全部 i18n/格式/bundle 合同通过，`dirty=false`、
+  `failures=[]`。隔离真实数据实例 11 页面 × zh-CN/en-US × 1440/390 共 44 状态矩阵：
+  文档横向溢出 0、裸 locale key 0、console/page error 0、非中止失败请求 0；英文界面除
+  外部 Skill 语料中的厂商专名“瑞数”外无中文系统文案。证据抽屉、关系表来源检查器、报告
+  Markdown 主区、移动端 composer 与选择后详情定位均经真实浏览器操作验证。
+- 诚实边界：既有 fixture 的任务正文、证据、报告和历史数据保留源语言；本轮不调用真实模型，
+  不将离线/浏览器检查冒充 G5.4A/B live acceptance。
+
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到
 Reports 的选中 Run handoff、离线错误文案和文档字段漂移均已修正；复核 clean gate 提交

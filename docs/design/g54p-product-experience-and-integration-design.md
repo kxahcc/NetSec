@@ -215,6 +215,12 @@ Primary workspace
 - 所有新增文案同时提供 zh-CN/en-US，英文词典不得含中文；状态/按钮/输入须有 aria-label；
 - 颜色不是唯一信息通道；焦点可见；表格/图/节点可键盘操作；
 - 长文本、ID、hash、JSON 必须截断/折叠/复制友好，不撑破布局。
+- 界面语言通过 `response_language` 冻结进 RunContract，模型生成的观察、声明、摘要和报告叙述
+  跟随该语言；命令、代码、工具/能力 ID、hash、协议字段、URL 与目标/工具原文不翻译；
+- 系统 UI 文案与用户/项目/外部语料/证据原文分开处理。来源数据保持原语言，不把数据原文误判为
+  UI 词典缺失，也不在浏览器端机器翻译证据或历史报告；
+- 报告页以 canonical `ReportView.markdown` 的最终报告正文为主阅读区，哈希、来源版本和投影信息
+  放入技术详情；结构化 `ReportBlock` 继续作为证据与分析视图。
 
 ## 9. 实施子阶段
 
@@ -274,3 +280,28 @@ G5.4P 是 R5.0 的正式插入阶段，位于 G5.3B 与 G5.4A 之间；完成后
 - 阶段清理：本机 `cleanup_dev_tmp.py --older-than-hours 0 --no-system-temp --apply` 释放
   `10,337,619` bytes、`errors=[]`；13 个既有 0-byte ACL 锁定目录按策略保留。
 - 诚实边界：本轮不调用真实模型或外部平台，G5.4A/B live acceptance 仍在其后执行。
+
+## 13. 2026-12-23 展示、i18n 与交互复核补正
+
+- 语言闭环：`response_language` 从 Agent 对话、专业模式、Quick Start 贯通到
+  `WorkSessionRunCreateRequest`、`RuntimeV3RunRequest`、`TaskSpec`、
+  `ModelVisibleContext` 与子 Agent；系统 Prompt 明确要求模型生成内容跟随所选语言，同时保留
+  命令、代码、工具/能力 ID、hash、协议字段、URL 和目标/工具原文。确定性报告标题与兜底文案
+  使用同一语言，历史已存报告不回写。
+- 报告与结果阅读：Run Report 将最终 Markdown 渲染在主要阅读区，技术详情只保留来源与哈希；
+  确认发现与 ProofChain 去掉标题/摘要重复，主卡 ID 采用可悬停的紧凑表示。
+- 操作与配置：Agent 对话上下文栏加入运行中/暂停态的暂停、恢复、取消控制；主 Agent 的角色
+  目录正确显示“可委派”；关系表提供与关系图等价的“查看来源”入口；任务与报告在窄屏选择后
+  自动定位详情；核心筛选 Select 补齐 aria-label。
+- 分析与上下文：运行分析展示累计/稳态缓存对照、冷启动样本、上下文水位、压缩保留比、活跃/
+  常驻工具与工具延迟 P95；上下文检查器增加独立 Harness 诊断区，缺测仍显示“未采集”。
+- 资源边界：UI 新建 Skill 写入运行时目录 `runtime/approved-skills`，不再修改 Git 跟踪的
+  `skills/` 语料；Skill 详情显示 `netsec://skills/...` 逻辑 URI。
+- 窄屏：390×844 下 Agent 对话隐藏重复概览指标与装饰支柱，项目条元数据改为横向滚动，
+  首个主操作（目标输入）位于首屏内；任务/报告选择后主动滚动到详情。
+- 验证：干净提交 `90c5d4336` 通过完整 release gate（unit `1379 passed, 2 skipped`、guard
+  `42 passed`、R1 `322 passed`、前端 typecheck/build/i18n/bundle 全通过、`dirty=false`、
+  `failures=[]`）；隔离业务数据实例 11 页面 × 中英文 × 1440/390 共 44 状态矩阵 0 横向溢出、
+  0 裸 key、0 console/page error、0 失败请求；390×844 Agent 首屏 composer 完整可见。
+- 诚实边界：旧 fixture/历史任务正文、证据原文与报告内容保持原语言；本轮不调用真实模型，
+  G5.4A/B live acceptance 仍按路线执行。
