@@ -1,6 +1,6 @@
-# G5.5B 本地靶场核心能力 Live Sweep 审计
+# G5.4A 后续核心能力本地靶场 Live Sweep 补验审计
 
-状态：**VERIFIED**。  
+状态：**VERIFIED（G5.4A 后补验；不改变 G5.4B/G5.5B 的 TODO 状态）**。  
 完成日期：2026-12-24（Asia/Shanghai）。  
 最终干净提交与部署版本：`45e0efda33b0708fb34ea4c77c54e4a444357218`（`build_revision=45e0efda33b0`）。
 
@@ -71,7 +71,8 @@ clean、cleanup verified。运行证据保存在本机 `output/acceptance/core-l
 - frontend：`typecheck` 与 `vite build`/bundle budget 通过
 - `failures: []`，`passed: true`
 
-本次未修改任何缓存下限、门禁阈值或验收 oracle；新增与修订的单测分别覆盖 workspace 路径、
+本次未修改任何缓存下限、门禁阈值或验收 oracle；本补验不替代 G5.4B 的外部授权 live 验收。
+新增与修订的单测分别覆盖 workspace 路径、
 query 保留、源码脱敏、`artifact.read` 历史投影、claim 证据窗口、工具 effect 描述、
 provider 协议重试、pending readback 目标与角色只读策略。
 
