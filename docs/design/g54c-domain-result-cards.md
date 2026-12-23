@@ -1,6 +1,7 @@
 # G5.4C 领域结果展示小设计卡（10 组 / 14 域）
 
-状态：**详细设计卡已冻结（2026-12-23）**，作为 G5.4C 实现与浏览器验收的输入。
+状态：**详细设计卡已冻结并完成实现（G5.4C VERIFIED，2026-12-23）**，作为实现与浏览器验收的输入；
+最终证据见 `docs/audit/g54c-domain-presentation-closure-audit.md`。
 上游框架：`docs/design/g54c-domain-presentation-closure-design.md`；数据合同：
 `packages/contracts/netsec_runtime_v3_contracts/capability_results.py`。
 

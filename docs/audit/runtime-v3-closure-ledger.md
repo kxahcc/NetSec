@@ -78,8 +78,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
-状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B/G5.4P/G5.4A 已 VERIFIED，并已完成
-进入 G5.3 前的独立复核；G5.4B–G5.5B 仍为 TODO**。
+状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B/G5.4P/G5.4A/G5.4C 已 VERIFIED，并已完成
+进入 G5.3 前的独立复核；G5.4B、G5.5A–G5.5B 仍为 TODO（G5.5B 依赖 G5.4B）**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -99,8 +99,8 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
   `unavailable`；使用独立 venv/容器/快照并记录卸载与回滚；运行中不安装包。
 - 当前能力基线：47 packs / 110 pack-declared / 114 个已注册唯一能力 ID；17 个内置能力、
   97/98 原生 adapter、117/117 外部 MCP；唯一缺失依赖仍为 `crypto.sage.factor`。
-- 后续门：G5.3 与 G5.4P 已收口；现在进入 G5.4A 真实 DeepSeek Flash live acceptance，随后完成
-  G5.4B/C 与 G5.5A/B 的发布冻结。
+- 后续门：G5.3、G5.4P、G5.4A 与 G5.4C 已收口；G5.4B 的真实外部平台/云/OSINT live 条件不足时
+  保持 TODO/unavailable，之后按依赖完成 G5.5A 与 G5.5B 发布冻结。
 
 ### G5.1A 跨领域 Golden Trace 与故障注入收口（2026-12-22）
 
@@ -497,6 +497,44 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
   `output/playwright/g54a-final-*`；清理实验服务、临时脚本与检查副本已删除。本机清理
   30 项、释放 `17,593,776` bytes（13 个既有 0-byte ACL 目录按策略保留）；Kali 清理脚本
   错误为 0，并删除 12 个退场部署包/SHA 旁文件释放 `87,715,565` bytes，保留当前发布包。
+
+### G5.4C 领域深度与最终展示面收口（2026-12-23）
+
+状态：**VERIFIED**。设计与证据见 `docs/design/g54c-domain-presentation-closure-design.md`、
+`docs/design/g54c-domain-result-cards.md`、`docs/audit/g54c-domain-presentation-closure-audit.md`；
+最终代码提交 `c2ff3f635ff3eb3af5ed0e8ea772e96c08fa1751`。
+
+- **共享结果链**：统一采用
+  `Capability handler → NormalizedCapabilityResult → typed API → CapabilityResultPanel → 10 组展示注册表`；
+  不增加领域 workflow、Kernel/Judge/Evaluator 分支，不从文本解析 Finding/Verdict，不伪造官方
+  Evaluator 成功。
+- **10 组 / 14 域**：Recon/OSINT、Web/API、Whitebox/Vuln/Repair、Crypto/RE/Pwn、
+  Forensics/Adversarial、Host/AD、Cloud/IAM/Exposure、Supply Chain/SBOM/Build、
+  Exploitation/E2E/Sustained、Competition/Benchmark/Evaluator 均有 typed 字段优先级与限制状态；
+  未知 `result_kind` 保留在“其他能力结果 / 未分类观察”。前端合约验证 110+ 公开能力的输出映射。
+- **API 与页面**：`capability-results` 支持 `run_id/result_kind/capability_id/asset_type/asset_value`
+  有界过滤，默认最新优先且过滤先于分页；Assets 新增能力结果页签，资产抽屉按规范资产值精确回查，
+  Run 详情新增能力结果页签；结果卡展示交付/覆盖摘要与首个信号，完整抽屉展示边界、证据、产物与
+  有界原始 JSON。
+- **浏览器修复**：修复分页未绑定 total、默认旧结果先返回、未知组不可筛、资产大小写/尾点匹配、
+  空分区只显示标题、资产抽屉长 ID 横向挤压、加载时页签假 0；均为浏览器实测或合同测试发现，
+  未放宽任何门禁。
+- **最终门禁**：clean commit `c2ff3f635` 上 `release_regression_gate.py` 得到
+  `dirty=false`、`passed=true`、`failures=[]`；unit `1389 passed, 2 skipped`、guard `42 passed`、
+  R1 gate `322 passed`、前端 typecheck/build 与全部合同通过。首轮门禁出现一次 Windows 临时
+  目录 `os.replace` 的 `WinError 5`，单项复跑通过后同提交干净重跑全绿，未改门禁标准。
+- **Kali 与浏览器**：部署 `build_revision=c2ff3f635ff3`（当前包
+  `netsec-agent-runtime-v3-feat-runtime-v3-capability-expansion-c2ff3f635.zip`）。真实项目
+  `g54a-dvwa-live` 62 条结果、12 张卡/页、6 页；类型/域/能力筛选、结果抽屉、资产精确回查
+  与 Run 结果页中英文均通过。11 路由 × 1440×1000/390×844 × zh-CN/en-US 共 44 状态：
+  0 横向溢出、0 裸 key、0 page/console error、0 失败请求；资产抽屉内部 `480/480` 无溢出。
+  证据：`output/acceptance/g54c-ui-audit.json`、`output/playwright/g54c-*`。
+- **清理**：本机清理 14 项、释放 `7,736,623` bytes、`errors=[]`（13 个 0-byte ACL 目录按策略
+  保留）；Kali 清理 0 项、`errors=[]`，剩余约 `17.10 GB`，删除 4 个临时部署目录和 8 个退场
+  zip/sha 文件（约 `87.84 MB`），仅保留当前包与校验文件；会话与 SSH 隧道已关闭。
+- **诚实边界**：真实 Web/Recon/OSINT/执行结果与完整 10 组/14 域注册表已验证；官方平台、云
+  账户、外部 OSINT 凭据与官方 Evaluator 的 live acceptance 仍归 G5.4B（TODO），未用 fixture
+  冒充；G5.5A/G5.5B 仍为 TODO，G5.5B 依赖 G5.4B。`skills/`、`knowledge/` 未改动。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到
