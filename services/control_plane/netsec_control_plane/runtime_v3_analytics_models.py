@@ -106,6 +106,8 @@ class ProjectModelUsageAggregate(ProductModel):
 class ProjectHarnessAggregate(ProductModel):
     cache_measured_samples: int = Field(default=0, ge=0)
     cache_missing_samples: int = Field(default=0, ge=0)
+    cache_cold_start_samples: int = Field(default=0, ge=0)
+    cache_steady_samples: int = Field(default=0, ge=0)
     overall_cache_hit_rate: float | None = None
     steady_state_cache_hit_rate: float | None = None
     context_samples: int = Field(default=0, ge=0)
@@ -113,6 +115,19 @@ class ProjectHarnessAggregate(ProductModel):
     stable_prefix_changes: int = Field(default=0, ge=0)
     compaction_count: int = Field(default=0, ge=0)
     max_prompt_tokens: int | None = None
+    max_context_watermark_tokens: int | None = None
+    context_over_watermark_samples: int = Field(default=0, ge=0)
+    max_compaction_retained_ratio: float | None = None
+    compaction_target_overrun_count: int = Field(default=0, ge=0)
+    active_tool_samples: int = Field(default=0, ge=0)
+    mean_active_tools: float | None = None
+    max_active_tools: int | None = None
+    tool_surface_changes: int = Field(default=0, ge=0)
+    tool_latency_samples: int = Field(default=0, ge=0)
+    failed_tool_latency_samples: int = Field(default=0, ge=0)
+    max_tool_p95_ms: float | None = None
+    slowest_tool_latency_ms: float | None = None
+    slowest_capability_id: str = ""
     delegation_requests: int = Field(default=0, ge=0)
     delegation_completed: int = Field(default=0, ge=0)
     delegation_blocked: int = Field(default=0, ge=0)

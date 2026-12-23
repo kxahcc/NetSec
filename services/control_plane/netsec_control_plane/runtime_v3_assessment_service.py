@@ -1695,6 +1695,7 @@ class RuntimeV3AssessmentService:
                 WorkSessionRunCreateRequest(
                     project_id=item.project_id,
                     objective=item.objective or item.title,
+                    response_language=request.response_language,
                     task_type=contract.task_type,
                     target="",
                     resource_scope_targets=item.resource_scope_targets,

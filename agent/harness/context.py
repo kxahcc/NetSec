@@ -395,6 +395,7 @@ class RuntimeV3ContextBuilder:
         )
         prefix = {
             "objective": task.objective,
+            "response_language": task.response_language,
             "task_type": task.task_type,
             "target": task.target,
             "scope_targets": " | ".join(scope_targets),
@@ -538,6 +539,7 @@ class RuntimeV3ContextBuilder:
                 adapter_id=task.adapter_id,
                 run_contract=(
                     f"objective={task.objective}\n"
+                    f"response_language={task.response_language}\n"
                     f"target={task.target}\n"
                     f"task_type={task.task_type}\n"
                     f"outcome_kind={outcome['outcome_kind']}"
@@ -692,6 +694,7 @@ class RuntimeV3ContextBuilder:
             run_id=run_id,
             step=step,
             objective=task.objective,
+            response_language=task.response_language,
             target=task.target,
             task_type=task.task_type,
             outcome_kind=outcome["outcome_kind"],

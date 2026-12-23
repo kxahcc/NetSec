@@ -981,6 +981,28 @@
     flex: 1 1 220px;
   }
 
+  .r3-project-context-bar {
+    gap: 0.65rem;
+    padding: 0.75rem;
+  }
+
+  .r3-project-context-meta {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    padding-bottom: 0.12rem;
+    scrollbar-width: none;
+  }
+
+  .r3-project-context-meta::-webkit-scrollbar {
+    display: none;
+  }
+
+  .r3-project-context-meta > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
   .r3-resource-row,
   .r3-material-row,
   .r3-professional-side-panels,

@@ -37,6 +37,38 @@ _CACHE_USAGE_KEYS = (
 )
 
 
+def response_language_instruction(language: str) -> str:
+    """Return the stable output-language contract for model-authored prose."""
+
+    normalized = str(language or "auto").strip()
+    unchanged = (
+        "Keep command lines, code, tool names, capability IDs, hashes, "
+        "protocol fields, URLs and verbatim target/tool output unchanged; "
+        "do not translate evidence when quoting it."
+    )
+    if normalized == "zh-CN":
+        return (
+            "Write all model-produced natural-language content in Simplified "
+            "Chinese (zh-CN): operator questions, reflections, observations, "
+            "claims, summaries, delegated objectives and final narrative. "
+            + unchanged
+        )
+    if normalized == "en-US":
+        return (
+            "Write all model-produced natural-language content in English "
+            "(en-US): operator questions, reflections, observations, claims, "
+            "summaries, delegated objectives and final narrative. "
+            + unchanged
+        )
+    return (
+        "Write all model-produced natural-language content in the same "
+        "language as the operator objective: questions, reflections, "
+        "observations, claims, summaries, delegated objectives and final "
+        "narrative. "
+        + unchanged
+    )
+
+
 def _model_history_projection(history: object) -> list[dict[str, Any]]:
     if not isinstance(history, (list, tuple)):
         return []
@@ -324,6 +356,7 @@ class ProviderNativeModelCall:
             ]
         stable_payload = {
             "objective": context.objective,
+            "response_language": context.response_language,
             "target": context.target,
             "task_type": context.task_type,
             "outcome_kind": context.outcome_kind,
@@ -389,8 +422,10 @@ class ProviderNativeModelCall:
             "distinct security issue, call record_observation with a concise "
             "evidence-grounded claim for independent Judge review. Identical tool "
             "calls after a completed result are reused rather than re-executed; "
-            "change arguments or change state to obtain new evidence.\n\nStable task "
-            "contract:\n"
+            "change arguments or change state to obtain new evidence.\n\nOutput "
+            "language contract:\n"
+            + response_language_instruction(context.response_language)
+            + "\n\nStable task contract:\n"
             + stable_contract_json
             + (
                 "\n\nInstalled professional commands:\n"

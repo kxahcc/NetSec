@@ -40,7 +40,7 @@ export function AgentChatPage({
   onSelectProject: (projectId: string) => void;
   onOpenWorkspace?: (workspace: WorkspaceId) => void;
 }) {
-  const { L } = useI18n();
+  const { L, locale } = useI18n();
   const { message } = AntApp.useApp();
   const queryClient = useQueryClient();
   const projectsQuery = useProductProjects();
@@ -159,6 +159,7 @@ export function AgentChatPage({
     const launched = await productApi.startWorkSessionRun(sessionId, {
       project_id: currentProjectId,
       objective: text,
+      response_language: locale,
       preset_id: "main",
       title: text.slice(0, 120),
     });

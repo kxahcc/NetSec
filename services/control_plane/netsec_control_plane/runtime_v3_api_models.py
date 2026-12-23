@@ -12,6 +12,7 @@ class RuntimeV3RunRequest(BaseModel):
 
     project_id: str = ""
     objective: str = Field(min_length=1, max_length=10000)
+    response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
     target: str = ""
     task_type: Literal[
         "web",

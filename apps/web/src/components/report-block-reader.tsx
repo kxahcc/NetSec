@@ -147,12 +147,15 @@ export function ReportBlockReader({
           <div className="v43-finding-list">
             {block.findings.map((finding) => {
               const chain = block.proof_chains.find((item) => item.finding_id === finding.finding_id);
+              const title = finding.title || finding.finding_id;
               return (
                 <article className="v43-finding-card" key={finding.record_id}>
                   <div className="v43-card-top">
                     <div>
-                      <strong>{finding.title || finding.finding_id}</strong>
-                      <Text type="secondary">{finding.summary || L("v43.reports.delivery.notAvailable")}</Text>
+                      <strong>{title}</strong>
+                      {finding.summary && finding.summary !== title ? (
+                        <Text type="secondary">{finding.summary}</Text>
+                      ) : null}
                     </div>
                     {chain ? (
                       <Tag color={chain.complete ? "green" : "red"}>

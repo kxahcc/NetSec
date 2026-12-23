@@ -788,6 +788,11 @@ class AgentRoleSummary(V3Model):
 class TaskSpec(V3Model):
     task_id: str = Field(min_length=1, max_length=200)
     objective: str = Field(min_length=1, max_length=10000)
+    # The operator-facing output language is frozen with the task so model
+    # narrative, observations and the deterministic report stay consistent
+    # across pause/resume and child delegations. Technical identifiers,
+    # commands and verbatim target/tool output are never translated.
+    response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
     task_type: Literal[
         "web",
         "api",
@@ -1361,6 +1366,7 @@ class ModelVisibleContext(V3Model):
     run_id: str
     step: int = Field(ge=0)
     objective: str
+    response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
     target: str = ""
     task_type: str = "general"
     outcome_kind: str = "open_ended"

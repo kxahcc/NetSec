@@ -13,6 +13,8 @@ import {
 } from "antd";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 import { api } from "../../api";
 import { EvidenceDrawer } from "../../components/evidence-drawer";
@@ -424,6 +426,20 @@ function RunReportWorkspace({
   onOpenProcess: () => void;
 }) {
   const { L } = useI18n();
+  const reportMainRef = useRef<HTMLElement | null>(null);
+  const shouldScrollReport = useRef(false);
+  const selectReportRun = (runId: string) => {
+    shouldScrollReport.current = true;
+    onSelectRun(runId);
+  };
+  useEffect(() => {
+    if (!shouldScrollReport.current) return;
+    shouldScrollReport.current = false;
+    if (!window.matchMedia("(max-width: 1120px)").matches) return;
+    window.requestAnimationFrame(() => {
+      reportMainRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [selectedRunId]);
   if (!runs.length) {
     return (
       <section className="panel span-12 v43-report-empty">
@@ -447,12 +463,6 @@ function RunReportWorkspace({
           <div><span>{L("v43.reports.runs.generatedAt")}</span><Text>{formatTimestamp(report.generated_at) || L("runtimeV3.run.notAvailable")}</Text></div>
           <div><span>{L("v43.reports.export.filename")}</span><Text code>{report.report_id}</Text></div>
         </div>
-        <div>
-          <Text strong>{L("v43.reports.runs.canonicalMarkdown")}</Text>
-          {report.canonical_markdown ? (
-            <pre className="v43-canonical-markdown">{report.canonical_markdown}</pre>
-          ) : <Text type="secondary">{L("v43.reports.runs.noReport")}</Text>}
-        </div>
       </div>
     ),
   }] : [];
@@ -468,7 +478,7 @@ function RunReportWorkspace({
               type="button"
               key={run.run_id}
               className={`v43-run-report-item${run.run_id === selectedRunId ? " selected" : ""}`}
-              onClick={() => onSelectRun(run.run_id)}
+              onClick={() => selectReportRun(run.run_id)}
             >
               <div className="v43-tag-row">
                 <Tag color={statusTone(run.status)}>{runtimeV3StatusLabel(L, run.status)}</Tag>
@@ -485,7 +495,7 @@ function RunReportWorkspace({
           ))}
         </div>
       </aside>
-      <section className="v43-run-report-main">
+      <section className="v43-run-report-main" ref={reportMainRef}>
         {!selectedRunId ? (
           <div className="panel v43-report-empty"><Empty description={L("v43.reports.runs.selectHint")} /></div>
         ) : reportLoading ? (
@@ -527,6 +537,22 @@ function RunReportWorkspace({
                   <Button onClick={onOpenProcess}>{L("v43.reports.run.openProcess")}</Button>
                 </Space>
               </div>
+            </section>
+            <section className="panel v43-final-report">
+              <div className="v43-final-report-head">
+                <div>
+                  <p className="eyebrow">{L("v43.reports.runs.finalReportEyebrow")}</p>
+                  <h3>{L("v43.reports.runs.finalReport")}</h3>
+                  <Text type="secondary">{L("v43.reports.runs.finalReportHint")}</Text>
+                </div>
+              </div>
+              {report.canonical_markdown ? (
+                <div className="report-markdown v43-final-report-body">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.canonical_markdown}</ReactMarkdown>
+                </div>
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("v43.reports.runs.noReport")} />
+              )}
             </section>
             <ReportBlockReader blocks={report.blocks} onOpenEvidence={onOpenEvidence} />
             {technicalItems.length ? (

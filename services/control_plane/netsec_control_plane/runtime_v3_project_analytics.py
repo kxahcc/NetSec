@@ -66,6 +66,10 @@ def build_project_run_analytics(
     cache_cached = 0
     steady_prompt = 0
     steady_cached = 0
+    active_tool_total = 0.0
+    active_tool_samples = 0
+    slowest_tool_latency_ms: float | None = None
+    slowest_capability_id = ""
 
     for brief in briefs:
         run_id = brief.run_id
@@ -147,9 +151,19 @@ def build_project_run_analytics(
             delegation = metrics.delegation
             memory = metrics.memory
             recovery = metrics.recovery
+            active_tools = metrics.active_tools
+            latency = metrics.tool_latency
+            active_tool_total += float(active_tools.mean_active_tools or 0.0) * active_tools.samples
+            active_tool_samples += active_tools.samples
+            if latency.samples > 0 and latency.max_ms is not None:
+                if slowest_tool_latency_ms is None or latency.max_ms >= slowest_tool_latency_ms:
+                    slowest_tool_latency_ms = float(latency.max_ms)
+                    slowest_capability_id = latency.slowest_capability_id
             harness = harness.model_copy(update={
                 "cache_measured_samples": harness.cache_measured_samples + cache.measured_samples,
                 "cache_missing_samples": harness.cache_missing_samples + cache.missing_telemetry_samples,
+                "cache_cold_start_samples": harness.cache_cold_start_samples + cache.cold_start_samples,
+                "cache_steady_samples": harness.cache_steady_samples + cache.steady_state_samples,
                 "context_samples": harness.context_samples + context.samples,
                 "context_missing_samples": harness.context_missing_samples + context.missing_samples,
                 "stable_prefix_changes": harness.stable_prefix_changes + context.stable_prefix_changes,
@@ -158,6 +172,34 @@ def build_project_run_analytics(
                     harness.max_prompt_tokens or 0,
                     context.max_prompt_tokens or 0,
                 ) or None,
+                "max_context_watermark_tokens": max(
+                    harness.max_context_watermark_tokens or 0,
+                    context.watermark_tokens or 0,
+                ) or None,
+                "context_over_watermark_samples": harness.context_over_watermark_samples
+                + context.over_watermark_samples,
+                "max_compaction_retained_ratio": max(
+                    harness.max_compaction_retained_ratio or 0.0,
+                    context.max_compaction_retained_ratio or 0.0,
+                ) or None,
+                "compaction_target_overrun_count": harness.compaction_target_overrun_count
+                + context.compaction_target_overrun_count,
+                "active_tool_samples": harness.active_tool_samples + active_tools.samples,
+                "max_active_tools": max(
+                    harness.max_active_tools or 0,
+                    active_tools.max_active_tools or 0,
+                ) or None,
+                "tool_surface_changes": harness.tool_surface_changes
+                + active_tools.tool_surface_changes,
+                "tool_latency_samples": harness.tool_latency_samples + latency.samples,
+                "failed_tool_latency_samples": harness.failed_tool_latency_samples
+                + latency.failed_samples,
+                "max_tool_p95_ms": max(
+                    harness.max_tool_p95_ms or 0.0,
+                    latency.p95_ms or 0.0,
+                ) or None,
+                "slowest_tool_latency_ms": slowest_tool_latency_ms,
+                "slowest_capability_id": slowest_capability_id,
                 "delegation_requests": harness.delegation_requests + delegation.requests,
                 "delegation_completed": harness.delegation_completed + delegation.completed,
                 "delegation_blocked": harness.delegation_blocked + delegation.blocked,
@@ -371,6 +413,11 @@ def build_project_run_analytics(
     harness = harness.model_copy(update={
         "overall_cache_hit_rate": overall_rate,
         "steady_state_cache_hit_rate": steady_rate,
+        "mean_active_tools": (
+            round(active_tool_total / active_tool_samples, 4)
+            if active_tool_samples > 0
+            else None
+        ),
     })
     anomalies = _aggregate_anomalies(project_id, issues)
     scope = ProjectAnalyticsScope(

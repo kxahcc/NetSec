@@ -277,12 +277,110 @@ pre {
 }
 
 @media (max-width: 760px) {
+  .workspace-overview {
+    gap: 0.62rem;
+    padding: 0.78rem;
+  }
+
+  .workspace-overview-metrics {
+    display: flex;
+    gap: 0.5rem;
+    max-width: 100%;
+    overflow-x: auto;
+    padding-bottom: 0.12rem;
+    scrollbar-width: none;
+  }
+
+  .workspace-overview-metrics::-webkit-scrollbar {
+    display: none;
+  }
+
+  .overview-metric {
+    flex: 0 0 148px;
+    min-height: 64px;
+    padding: 0.55rem 0.64rem;
+  }
+
+  .overview-metric strong {
+    font-size: 1.06rem;
+  }
+
+  .r3-agent-page > .workspace-overview {
+    padding: 0.55rem 0.7rem;
+  }
+
+  .r3-agent-page > .workspace-overview .workspace-overview-main {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .r3-agent-page > .workspace-overview .workspace-overview-title,
+  .r3-agent-page > .workspace-overview .info-hint {
+    display: none;
+  }
+
+  .r3-agent-page > .workspace-overview .workspace-overview-toolbar {
+    width: auto;
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+
+  .r3-agent-page > .workspace-overview .workspace-overview-metrics {
+    display: none;
+  }
+
+  .r3-agent-layout .r3-agent-thread {
+    order: 1;
+  }
+
+  .r3-agent-layout .r3-agent-sessions {
+    order: 2;
+  }
+
+  .r3-agent-layout .r3-agent-rail {
+    order: 3;
+  }
+
   .g54p-agent-command-deck {
     padding: 0.9rem;
   }
 
   .g54p-agent-welcome-hero {
-    grid-template-columns: 1fr;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+    border-radius: 14px;
+  }
+
+  .g54p-agent-emblem {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    font-size: 16px;
+  }
+
+  .g54p-agent-welcome-hero h3 {
+    margin-bottom: 4px;
+    font-size: 1.03rem;
+  }
+
+  .g54p-agent-welcome-description {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .g54p-agent-pillars {
+    display: none;
+  }
+
+  .g54p-agent-authorization-note {
+    padding: 7px 9px;
+    font-size: 0.78rem;
   }
 
   .g54p-agent-sessions-shelf .r3-session-group {

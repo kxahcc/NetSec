@@ -3,9 +3,6 @@ import {
   ClockCircleOutlined,
   DownloadOutlined,
   FileMarkdownOutlined,
-  PauseCircleOutlined,
-  PlayCircleOutlined,
-  StopOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
@@ -13,7 +10,6 @@ import {
   Collapse,
   Descriptions,
   Empty,
-  Popconfirm,
   Skeleton,
   Tag,
   Tabs,
@@ -33,6 +29,7 @@ import type {
   RuntimeV3RunViewModel,
 } from "../types";
 import { actorLabel } from "./agent-conversation-labels";
+import { RuntimeV3RunControls } from "./runtime-v3-run-controls";
 import { ProductRunProvenance } from "./product-run-provenance";
 import {
   formatRuntimeV3Bytes,
@@ -60,6 +57,12 @@ import {
 } from "./runtime-v3-format";
 
 const { Paragraph, Text } = Typography;
+
+function compactReference(value: string): string {
+  const trimmed = String(value || "").trim();
+  if (trimmed.length <= 28) return trimmed;
+  return `${trimmed.slice(0, 14)}…${trimmed.slice(-8)}`;
+}
 
 function downloadRunReportMarkdown(runId: string, markdown: string): void {
   const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
@@ -117,16 +120,6 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     );
     return () => controller.abort();
   }, [query.data?.summary.status, queryClient, runId]);
-  const control = useMutation({
-    mutationFn: async (operation: "pause" | "resume" | "cancel") => {
-      if (operation === "pause") return api.pauseRuntimeV3Run(runId);
-      if (operation === "resume") return api.resumeRuntimeV3Run(runId);
-      return api.cancelRuntimeV3Run(runId);
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["runtime-v3-run-view", runId] });
-    },
-  });
   const approval = useMutation({
     mutationFn: async ({ approvalId, approved }: { approvalId: string; approved: boolean }) =>
       api.decideRuntimeV3Approval(runId, approvalId, approved),
@@ -165,8 +158,6 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
 
   const view = query.data;
   const summary = view.summary;
-  const isPaused = summary.status === "paused";
-  const isActive = ["planned", "running"].includes(summary.status);
   const pendingApprovals = view.approvals.filter((item) => item.status === "pending");
   const promptTokens = Number(summary.prompt_tokens || 0);
   const cachedTokens = Number(summary.cached_prompt_tokens || 0);
@@ -181,7 +172,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   view.verdicts.forEach((verdict) => {
     if (!verdict.canonical_finding_id) return;
     const rows = verdictsByFinding.get(verdict.canonical_finding_id) || [];
-    rows.push(`${runtimeV3VerdictStatusLabel(L, verdict.status)} · ${verdict.verdict_id}`);
+    rows.push(`${runtimeV3VerdictStatusLabel(L, verdict.status)} · ${compactReference(verdict.verdict_id)}`);
     verdictsByFinding.set(verdict.canonical_finding_id, rows);
   });
 
@@ -238,34 +229,41 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     },
   ];
 
-  const renderFinding = (finding: RuntimeV3Finding) => (
-    <article className="runtime-v3-finding-card" key={finding.finding_id}>
-      <div className="runtime-v3-record-head">
-        <div>
-          <Text strong>{finding.title || L("runtimeV3.run.findingFallback")}</Text>
-          <Text type="secondary" className="runtime-v3-record-id">{finding.finding_id}</Text>
+  const renderFinding = (finding: RuntimeV3Finding) => {
+    const title = finding.title || L("runtimeV3.run.findingFallback");
+    return (
+      <article className="runtime-v3-finding-card" key={finding.finding_id}>
+        <div className="runtime-v3-record-head">
+          <div>
+            <Text strong>{title}</Text>
+            <Text type="secondary" className="runtime-v3-record-id" title={finding.finding_id}>
+              {compactReference(finding.finding_id)}
+            </Text>
+          </div>
+          <Tag color="green">{L("runtimeV3.run.metricFindings")}</Tag>
         </div>
-        <Tag color="green">{L("runtimeV3.run.metricFindings")}</Tag>
-      </div>
-      {finding.summary ? <Paragraph>{finding.summary}</Paragraph> : null}
-      <div className="runtime-v3-tag-row">
-        <Text type="secondary">{L("runtimeV3.run.evidenceRefs")}</Text>
-        {finding.evidence_ids.length ? finding.evidence_ids.map((id) => <Tag key={id}>{id}</Tag>) : <Tag>{L("runtimeV3.run.notAvailable")}</Tag>}
-      </div>
-      <div className="runtime-v3-tag-row">
-        <Text type="secondary">{L("runtimeV3.run.verdictRefs")}</Text>
-        {(verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).length
-          ? (verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).map((id) => <Tag key={id}>{id}</Tag>)
-          : <Tag>{L("runtimeV3.run.notAvailable")}</Tag>}
-      </div>
-      {finding.aliases.length ? (
+        {finding.summary && finding.summary !== title ? <Paragraph>{finding.summary}</Paragraph> : null}
         <div className="runtime-v3-tag-row">
-          <Text type="secondary">{L("runtimeV3.run.aliases")}</Text>
-          {finding.aliases.map((alias) => <Tag key={alias}>{alias}</Tag>)}
+          <Text type="secondary">{L("runtimeV3.run.evidenceRefs")}</Text>
+          {finding.evidence_ids.length
+            ? finding.evidence_ids.map((id) => <Tag key={id} title={id}>{compactReference(id)}</Tag>)
+            : <Tag>{L("runtimeV3.run.notAvailable")}</Tag>}
         </div>
-      ) : null}
-    </article>
-  );
+        <div className="runtime-v3-tag-row">
+          <Text type="secondary">{L("runtimeV3.run.verdictRefs")}</Text>
+          {(verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).length
+            ? (verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).map((id) => <Tag key={id}>{id}</Tag>)
+            : <Tag>{L("runtimeV3.run.notAvailable")}</Tag>}
+        </div>
+        {finding.aliases.length ? (
+          <div className="runtime-v3-tag-row">
+            <Text type="secondary">{L("runtimeV3.run.aliases")}</Text>
+            {finding.aliases.map((alias) => <Tag key={alias}>{alias}</Tag>)}
+          </div>
+        ) : null}
+      </article>
+    );
+  };
 
   const tabs = [
     {
@@ -566,46 +564,9 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             <Text type="secondary">{runtimeV3TaskTypeLabel(L, summary.task_type)}</Text>
           </div>
         </div>
-        <div className="runtime-v3-run-actions">
-          {isActive ? (
-            <Button
-              icon={<PauseCircleOutlined />}
-              loading={control.isPending}
-              onClick={() => control.mutate("pause")}
-            >
-              {L("runtimeV3.run.pause")}
-            </Button>
-          ) : null}
-          {isPaused ? (
-            <Button
-              type="primary"
-              icon={<PlayCircleOutlined />}
-              loading={control.isPending}
-              onClick={() => control.mutate("resume")}
-            >
-              {L("runtimeV3.run.resume")}
-            </Button>
-          ) : null}
-          {isActive || isPaused ? (
-            <Popconfirm
-              title={L("runtimeV3.run.cancelConfirm")}
-              okText={L("runtimeV3.run.cancelOk")}
-              cancelText={L("runtimeV3.run.cancelDismiss")}
-              onConfirm={() => control.mutate("cancel")}
-            >
-              <Button
-                danger
-                icon={<StopOutlined />}
-                loading={control.isPending}
-              >
-                {L("runtimeV3.run.cancel")}
-              </Button>
-            </Popconfirm>
-          ) : null}
-        </div>
+        <RuntimeV3RunControls runId={runId} status={summary.status} />
       </div>
 
-      {control.isError ? <Alert type="error" showIcon message={(control.error as Error).message} /> : null}
       {approval.isError ? <Alert type="error" showIcon message={(approval.error as Error).message} /> : null}
       {artifactDownload.isError ? <Alert type="error" showIcon message={(artifactDownload.error as Error).message} /> : null}
 

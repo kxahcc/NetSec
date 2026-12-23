@@ -380,7 +380,7 @@ export function SkillBoardPanel({
                 {
                   key: "source",
                   label: L("skills.column.source"),
-                  children: <Typography.Text copyable>{detail.skill.path || detail.skill.source}</Typography.Text>,
+                  children: <Typography.Text copyable>{detail.resource_uri}</Typography.Text>,
                 },
                 { key: "version", label: L("skills.column.version"), children: detail.skill.version },
                 { key: "description", label: L("skills.create.description"), children: detail.skill.description },

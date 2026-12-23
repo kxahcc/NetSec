@@ -3,6 +3,7 @@ import { Typography } from "antd";
 import { ProductAgentTree } from "../../components/product-agent-tree";
 import { ProductContextInspector } from "../../components/product-context-inspector";
 import { ProductDecisionPanel } from "../../components/product-decision-panel";
+import { RuntimeV3RunControls } from "../../components/runtime-v3-run-controls";
 import { useI18n } from "../../i18n";
 import type { RuntimeV3RunViewModel } from "../../types/runtime-v3";
 
@@ -24,6 +25,7 @@ export function AgentContextRail({
           <h2>{L("r3.agent.contextTitle")}</h2>
         </div>
       </div>
+      <RuntimeV3RunControls runId={activeRunId} status={runView?.summary.status || ""} />
       <ProductContextInspector view={runView} />
       <div className="r3-rail-section">
         <Text strong>{L("r3.agent.decisionTitle")}</Text>

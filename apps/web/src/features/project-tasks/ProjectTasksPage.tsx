@@ -1,7 +1,7 @@
 import { FolderOpenOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Collapse, Empty, Pagination, Select, Space, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api";
 import { ProductAgentTree } from "../../components/product-agent-tree";
@@ -77,6 +77,8 @@ export function ProjectTasksPage({
   const [selectedRunId, setSelectedRunId] = useState("");
   const [page, setPage] = useState(0);
   const [handedRunId, setHandedRunId] = useState(() => consumeSelectedRun());
+  const detailRef = useRef<HTMLElement | null>(null);
+  const shouldScrollDetail = useRef(false);
 
   useEffect(() => {
     setSelectedRunId("");
@@ -116,6 +118,20 @@ export function ProjectTasksPage({
   const tasks = tasksQuery.data?.tasks || [];
   const total = tasksQuery.data?.total || 0;
   const selectedTask = tasks.find((task) => task.run_id === selectedRunId) || null;
+
+  const selectRun = (runId: string) => {
+    shouldScrollDetail.current = true;
+    setSelectedRunId(runId);
+  };
+
+  useEffect(() => {
+    if (!shouldScrollDetail.current) return;
+    shouldScrollDetail.current = false;
+    if (!window.matchMedia("(max-width: 1080px)").matches) return;
+    window.requestAnimationFrame(() => {
+      detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [selectedRunId]);
 
   useEffect(() => {
     if (!tasks.length) {
@@ -211,11 +227,11 @@ export function ProjectTasksPage({
             <div><p className="eyebrow">{L("r3.tasks.listTitle")}</p><h2>{L("r3.tasks.listTitle")}</h2></div>
           </div>
           <div className="r3-task-filters">
-            <Select allowClear value={sourceKind || undefined} placeholder={L("r3.tasks.filterSource")} options={sourceOptions} onChange={(value) => setSourceKind(value || "")} />
-            <Select allowClear value={status || undefined} placeholder={L("r3.tasks.filterStatus")} options={STATUS_OPTIONS.map((value) => ({ value, label: runtimeV3StatusLabel(L, value) }))} onChange={(value) => setStatus(value || "")} />
-            <Select allowClear showSearch value={taskType || undefined} placeholder={L("r3.tasks.filterTaskType")} options={(catalogQuery.data?.task_types || []).map((value) => ({ value, label: runtimeV3TaskTypeLabel(L, value) }))} onChange={(value) => setTaskType(value || "")} />
-            <Select allowClear value={deliveryMode || undefined} placeholder={L("r3.tasks.filterDelivery")} options={deliveryModes.map((value) => ({ value, label: deliveryLabel(L, value) }))} onChange={(value) => setDeliveryMode(value || "")} />
-            <Select allowClear value={continuityMode || undefined} placeholder={L("r3.tasks.filterContinuity")} options={continuityModes.map((value) => ({ value, label: L(`r3.professional.continuity.${value}`) }))} onChange={(value) => setContinuityMode(value || "")} />
+            <Select aria-label={L("r3.tasks.filterSource")} allowClear value={sourceKind || undefined} placeholder={L("r3.tasks.filterSource")} options={sourceOptions} onChange={(value) => setSourceKind(value || "")} />
+            <Select aria-label={L("r3.tasks.filterStatus")} allowClear value={status || undefined} placeholder={L("r3.tasks.filterStatus")} options={STATUS_OPTIONS.map((value) => ({ value, label: runtimeV3StatusLabel(L, value) }))} onChange={(value) => setStatus(value || "")} />
+            <Select aria-label={L("r3.tasks.filterTaskType")} allowClear showSearch value={taskType || undefined} placeholder={L("r3.tasks.filterTaskType")} options={(catalogQuery.data?.task_types || []).map((value) => ({ value, label: runtimeV3TaskTypeLabel(L, value) }))} onChange={(value) => setTaskType(value || "")} />
+            <Select aria-label={L("r3.tasks.filterDelivery")} allowClear value={deliveryMode || undefined} placeholder={L("r3.tasks.filterDelivery")} options={deliveryModes.map((value) => ({ value, label: deliveryLabel(L, value) }))} onChange={(value) => setDeliveryMode(value || "")} />
+            <Select aria-label={L("r3.tasks.filterContinuity")} allowClear value={continuityMode || undefined} placeholder={L("r3.tasks.filterContinuity")} options={continuityModes.map((value) => ({ value, label: L(`r3.professional.continuity.${value}`) }))} onChange={(value) => setContinuityMode(value || "")} />
           </div>
           {tasksQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
           {tasksQuery.isError ? (
@@ -231,7 +247,7 @@ export function ProjectTasksPage({
             tasks.length ? (
               <div className="r3-task-list" role="list">
                 {tasks.map((run) => (
-                  <ProductRunCard key={run.run_id} run={run} selected={run.run_id === selectedRunId} onSelect={setSelectedRunId} />
+                  <ProductRunCard key={run.run_id} run={run} selected={run.run_id === selectedRunId} onSelect={selectRun} />
                 ))}
               </div>
             ) : (
@@ -251,7 +267,7 @@ export function ProjectTasksPage({
           ) : null}
         </section>
 
-        <section className="r3-task-detail-column">
+        <section className="r3-task-detail-column" ref={detailRef}>
           {!selectedTask ? (
             <ProductMessagePanel tone="info" title={L("r3.tasks.selectTitle")} description={L("r3.tasks.selectHint")} />
           ) : (

@@ -48,7 +48,7 @@ export function AssessmentQuickStartDrawer({
   onSaved: () => Promise<void> | void;
   onLaunched: (runId: string) => void;
 }) {
-  const { L } = useI18n();
+  const { L, locale } = useI18n();
   const { message } = AntApp.useApp();
   const projectId = project?.project_id || "";
   const roots = project?.config_snapshot.scope_snapshot.allowed_roots || [];
@@ -169,7 +169,7 @@ export function AssessmentQuickStartDrawer({
         onClose();
         return;
       }
-      const launched = await productApi.launchWorkItem(workItemId);
+      const launched = await productApi.launchWorkItem(workItemId, "", locale);
       rememberSelectedRun(launched.run_id);
       message.success(L("r4.quickStart.launched"));
       await onSaved();

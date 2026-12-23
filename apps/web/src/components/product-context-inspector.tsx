@@ -10,6 +10,7 @@ import {
   runtimeV3EnvironmentProfileLabel,
   runtimeV3PackLabel,
 } from "./runtime-v3-format";
+import { ProductContextHarnessDiagnostics } from "./product-context-harness-diagnostics";
 
 const { Text } = Typography;
 
@@ -128,6 +129,7 @@ export function ProductContextInspector({ view }: { view: RuntimeV3RunViewModel 
             : notCollected}
         </Descriptions.Item>
       </Descriptions>
+      <ProductContextHarnessDiagnostics metrics={metrics} />
       {!metrics ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("r3.agent.contextNotCollected")} />
       ) : null}

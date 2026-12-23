@@ -219,6 +219,7 @@ export interface WorkSessionCreateRequest {
 export interface WorkSessionRunCreateRequest {
   project_id?: string;
   objective?: string;
+  response_language?: "auto" | "zh-CN" | "en-US";
   task_type?: string;
   target?: string;
   asset_ids?: string[];

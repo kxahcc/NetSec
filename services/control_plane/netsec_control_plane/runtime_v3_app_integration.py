@@ -235,6 +235,7 @@ def install_runtime_v3_product_surface(
         *,
         project_id: str,
         objective: str,
+        response_language: str = "auto",
         target: str,
         task_type: str,
         scope_targets: tuple[str, ...],
@@ -309,6 +310,7 @@ def install_runtime_v3_product_surface(
         run_request = RuntimeV3RunRequest(
             project_id=project_id,
             objective=objective,
+            response_language=response_language,
             target=target,
             task_type=task_type,
             scope_targets=scope_targets,

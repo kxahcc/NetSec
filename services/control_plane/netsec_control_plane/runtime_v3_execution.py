@@ -244,6 +244,8 @@ def _validate_stored_run_request(task: TaskSpec, request: RuntimeV3RunRequest) -
     mismatches: list[str] = []
     if request.objective != task.objective:
         mismatches.append("objective")
+    if request.response_language != task.response_language:
+        mismatches.append("response_language")
     if request.task_type != task.task_type:
         mismatches.append("task_type")
     stored_scope_targets = tuple(
@@ -1407,6 +1409,7 @@ class RuntimeV3RunManager:
             task = task.model_copy(update={"live_context_policy": live_policy})
         task = task.model_copy(
             update={
+                "response_language": request.response_language,
                 "metadata": {
                     **task.metadata,
                     "session_scope_id": str(run_id)[:240],
@@ -1648,6 +1651,7 @@ class RuntimeV3RunManager:
         return RuntimeV3RunRequest(
             project_id=str(metadata.get("project_id") or ""),
             objective=task.objective,
+            response_language=task.response_language,
             target=task.target,
             task_type=task.task_type,
             scope_targets=tuple(metadata.get("scope_targets") or ()),

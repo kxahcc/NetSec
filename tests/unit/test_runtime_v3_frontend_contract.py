@@ -1068,3 +1068,67 @@ def test_g54p_experience_foundation_and_real_data_browser_fixes() -> None:
     assert zh_keys
     assert not any(key.startswith("g54p.shell.") for key in zh_keys)
     assert not re.search(r"[\u4e00-\u9fff]", en_block)
+
+
+def test_response_language_report_reading_and_display_closure_contracts() -> None:
+    agent = _read("features/agent-chat/AgentChatPage.tsx")
+    agent_rail = _read("features/agent-chat/AgentContextRail.tsx")
+    run_controls = _read("components/runtime-v3-run-controls.tsx")
+    professional = _read("features/professional/ProfessionalModePage.tsx")
+    quickstart = _read("features/projects/AssessmentQuickStartDrawer.tsx")
+    product_api = _read("product/product-api.ts")
+    reports = _read("features/reports/ReportsPage.tsx")
+    relations = _read("components/product-relation-panel.tsx")
+    assets = _read("features/assets/AssetsPage.tsx")
+    skill_board = _read("components/skill-board.tsx")
+    project_tasks = _read("features/project-tasks/ProjectTasksPage.tsx")
+    insights = _read("components/runtime-v3-analytics-insights.tsx")
+    inspector = _read("components/product-context-inspector.tsx")
+    harness_diagnostics = _read("components/product-context-harness-diagnostics.tsx")
+    experience_css = _read("styles/g54p-experience.css")
+    i18n = _read("i18n.tsx")
+
+    assert "response_language: locale" in agent
+    assert "RuntimeV3RunControls" in agent_rail
+    assert 'className="runtime-v3-run-actions"' in run_controls
+    assert "response_language: locale" in professional
+    assert "launchWorkItem(workItemId, \"\", locale)" in quickstart
+    assert "response_language: responseLanguage" in product_api
+
+    assert 'import ReactMarkdown from "react-markdown"' in reports
+    assert 'className="panel v43-final-report"' in reports
+    assert 'v43-final-report-body' in reports
+    assert "v43-canonical-markdown" not in reports
+
+    assert 'onClick={() => onInspect(record)}' in relations
+    assert "summary && summary !== title" in assets
+    assert "detail.resource_uri" in skill_board
+    assert "detail.skill.path" not in skill_board
+    assert "scrollIntoView({ behavior: \"smooth\", block: \"start\" })" in project_tasks
+
+    assert "harnessContextWatermark" in insights
+    assert "harnessToolLatency" in insights
+    assert "harnessCompactionRetained" in insights
+    assert "ProductContextHarnessDiagnostics" in inspector
+    assert "harnessContextWatermark" in harness_diagnostics
+    assert "harnessToolLatency" in harness_diagnostics
+
+    assert ".r3-agent-page > .workspace-overview .workspace-overview-metrics" in experience_css
+    assert ".g54p-agent-pillars" in experience_css
+    assert "max-width: 760px" in experience_css
+
+    for key in (
+        "analytics.harnessContextWatermark",
+        "analytics.harnessToolLatency",
+        "analytics.harnessCompactionRetained",
+    ):
+        assert i18n.count(f'"{key}"') == 2, key
+
+    locales_root = WEB / "locales"
+    for filename, keys in (
+        ("r4Assessment.ts", ("r4.assets.columnActions", "r4.assets.inspectRelation")),
+        ("v43Reports.ts", ("v43.reports.runs.finalReport", "v43.reports.runs.finalReportHint")),
+    ):
+        source = (locales_root / filename).read_text(encoding="utf-8")
+        for key in keys:
+            assert source.count(f'"{key}"') == 2, key

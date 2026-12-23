@@ -567,6 +567,7 @@ class WorkItemView(ProductModel):
 class WorkItemLaunchRequest(ProductModel):
     idempotency_key: str = Field(default="", max_length=200)
     reason: str = Field(default="work item launched", max_length=1000)
+    response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
 
 
 class WorkItemLaunchResponse(ProductModel):

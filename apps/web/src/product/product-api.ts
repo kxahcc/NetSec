@@ -301,10 +301,17 @@ export const productApi = {
       body: JSON.stringify({ reason }),
     }),
 
-  launchWorkItem: (workItemId: string, idempotencyKey = "") =>
+  launchWorkItem: (
+    workItemId: string,
+    idempotencyKey = "",
+    responseLanguage: "auto" | "zh-CN" | "en-US" = "auto",
+  ) =>
     requestJson<AssessmentWorkItemLaunchResponse>(`/runtime-v3/work-items/${enc(workItemId)}:launch`, {
       method: "POST",
-      body: JSON.stringify({ idempotency_key: idempotencyKey }),
+      body: JSON.stringify({
+        idempotency_key: idempotencyKey,
+        response_language: responseLanguage,
+      }),
     }),
 
   listTriggerRules: (projectId: string) =>

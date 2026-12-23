@@ -153,6 +153,7 @@ class RuntimeV3WorkSessionRuntimeMixin:
         launched = self._start_run(
             project_id=project_id,
             objective=objective,
+            response_language=request.response_language,
             target=versioned_value(
                 "target",
                 request.target.strip(),

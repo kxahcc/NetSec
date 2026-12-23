@@ -222,6 +222,7 @@ class SkillRegistry:
         extra_roots: tuple[str | Path, ...] = (),
         availability_store: SkillAvailabilityStore | None = None,
         plugin_root: str | Path | None = None,
+        created_skills_root: str | Path | None = None,
         user_root: str | Path | None = None,
         catalog_cache_path: str | Path | None = None,
     ) -> None:
@@ -234,6 +235,23 @@ class SkillRegistry:
         self.availability_store = availability_store or SkillAvailabilityStore()
         self.user_root = Path(user_root) if user_root is not None else Path("runtime/users")
         self.plugin_root = Path(plugin_root) if plugin_root is not None else (Path(root) if root is not None else default_skills_root())
+        if created_skills_root is not None:
+            self.created_skills_root = Path(created_skills_root)
+        elif root is not None:
+            # Explicit-root registries are disposable test/tenant trees, so
+            # their created Skills remain inside that tree.
+            self.created_skills_root = self.plugin_root
+        else:
+            configured_created_root = str(
+                os.environ.get("NETSEC_RUNTIME_V3_CREATED_SKILLS_ROOT") or ""
+            ).strip()
+            self.created_skills_root = (
+                Path(configured_created_root).expanduser()
+                if configured_created_root
+                else default_runtime_approved_skills_root()
+            )
+        if self.created_skills_root not in self.roots:
+            self.roots = (self.created_skills_root, *self.roots)
         # The checked-in ``skills/`` directory is the operator's plugin
         # directory. A package copied there must not gain the stronger
         # "distilled experience" meaning from upstream frontmatter. Experience
@@ -279,7 +297,7 @@ class SkillRegistry:
 
     def _effective_plugin_root(self) -> Path:
         overlay = self._overlay_root()
-        return overlay if overlay is not None else self.plugin_root
+        return overlay if overlay is not None else self.created_skills_root
 
     def _effective_availability_store(self) -> SkillAvailabilityStore:
         overlay = self._overlay_root()
@@ -306,6 +324,7 @@ class SkillRegistry:
                     and skill.path
                     and (
                         _is_within(Path(skill.path), self.plugin_root)
+                        or _is_within(Path(skill.path), self.created_skills_root)
                         or (overlay is not None and _is_within(Path(skill.path), overlay))
                     )
                 )

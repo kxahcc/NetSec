@@ -295,6 +295,7 @@ class RuntimeV3AgentInstanceResolver:
         child_task = TaskSpec(
             task_id=f"{parent_task.task_id}-delegate-{depth}",
             objective=child_objective,
+            response_language=parent_task.response_language,
             task_type=resolution.task_type,
             target=parent_task.target,
             resource_scope_targets=parent_task.resource_scope_targets,

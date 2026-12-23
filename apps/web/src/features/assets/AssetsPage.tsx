@@ -261,6 +261,7 @@ export function AssetsPage({
           </div>
           <Space wrap>
             <Select
+              aria-label={L("r4.assets.filterPerspective")}
               value={activePerspective?.perspective_id}
               placeholder={L("r4.assets.filterPerspective")}
               options={overview.perspectives.map((item) => ({
@@ -351,6 +352,7 @@ export function AssetsPage({
                   <>
                     <div className="r4-surface-toolbar">
                       <Select
+                        aria-label={L("r4.assets.filterType")}
                         allowClear
                         value={assetType || undefined}
                         placeholder={L("r4.assets.filterType")}
@@ -358,6 +360,7 @@ export function AssetsPage({
                         onChange={(value) => { setAssetType(value || ""); assetPaging.reset(); }}
                       />
                       <Select
+                        aria-label={L("r4.assets.filterRun")}
                         allowClear
                         value={runId || undefined}
                         placeholder={L("r4.assets.filterRun")}
@@ -367,6 +370,7 @@ export function AssetsPage({
                         onChange={(value) => { setRunId(value || ""); assetPaging.reset(); }}
                       />
                       <Select
+                        aria-label={L("r4.assets.filterCapability")}
                         allowClear
                         value={capability || undefined}
                         placeholder={L("r4.assets.filterCapability")}
@@ -377,6 +381,7 @@ export function AssetsPage({
                         onChange={(value) => { setCapability(value || ""); assetPaging.reset(); }}
                       />
                       <Select
+                        aria-label={L("r4.assets.filterEvidence")}
                         value={evidenceFilter}
                         placeholder={L("r4.assets.filterEvidence")}
                         options={[
@@ -476,6 +481,7 @@ export function AssetsPage({
                     <ProductCoverageMatrix dimensions={activePerspective?.dimensions || []} />
                     <div className="r4-surface-toolbar">
                       <Select
+                        aria-label={L("r4.assets.filterCoverageState")}
                         allowClear
                         value={coverageState || undefined}
                         placeholder={L("r4.assets.filterCoverageState")}
@@ -563,12 +569,18 @@ export function AssetsPage({
                       {
                         title: L("r4.assets.columnValue"),
                         dataIndex: "title",
-                        render: (value: string, record) => (
-                          <div>
-                            <strong>{observedText(value || record.summary || record.finding_id)}</strong>
-                            <Text type="secondary">{observedText(record.summary)}</Text>
-                          </div>
-                        ),
+                        render: (value: string, record) => {
+                          const title = observedText(value || record.summary || record.finding_id);
+                          const summary = observedText(record.summary);
+                          return (
+                            <div>
+                              <strong>{title}</strong>
+                              {summary && summary !== title ? (
+                                <Text type="secondary">{summary}</Text>
+                              ) : null}
+                            </div>
+                          );
+                        },
                       },
                       { title: L("r4.assets.provenanceRunIds"), dataIndex: "run_id", width: 190 },
                       {

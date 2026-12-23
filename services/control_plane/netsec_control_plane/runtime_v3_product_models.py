@@ -467,6 +467,7 @@ class WorkSessionListResponse(ProductModel):
 class WorkSessionRunCreateRequest(ProductModel):
     project_id: str = Field(default="", max_length=200)
     objective: str = Field(default="", max_length=10000)
+    response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
     task_type: str = Field(default="", max_length=80)
     target: str = Field(default="", max_length=2000)
     resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)

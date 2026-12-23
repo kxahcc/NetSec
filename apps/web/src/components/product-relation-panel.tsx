@@ -291,6 +291,16 @@ export function ProductRelationPanel({
                     width: 110,
                     render: (value: string[]) => formatCount(value.length),
                   },
+                  {
+                    title: L("r4.assets.columnActions"),
+                    key: "actions",
+                    width: 118,
+                    render: (_value, record) => (
+                      <Button size="small" type="link" onClick={() => onInspect(record)}>
+                        {L("r4.assets.inspectRelation")}
+                      </Button>
+                    ),
+                  },
                 ]}
               />
             ),

@@ -23,6 +23,78 @@ def _redact(value: object, limit: int = 4000) -> str:
     return redact_evidence_text(text, max(limit, len(text) * 2))
 
 
+_ZH_STATUS_LABELS = {
+    "planned": "计划中",
+    "running": "运行中",
+    "paused": "已暂停",
+    "succeeded": "已完成",
+    "partial": "部分完成",
+    "failed": "失败",
+    "cancelled": "已取消",
+}
+
+_ZH_TERMINATION_LABELS = {
+    "objective_verified": "目标已验证",
+    "evaluator_accepted": "Evaluator 已接受",
+    "model_finished": "模型已结束",
+    "budget_exhausted": "预算已耗尽",
+    "policy_blocked": "策略已阻止",
+    "provider_failed": "模型供应商失败",
+    "platform_failed": "平台失败",
+    "deadline_exceeded": "超过执行时限",
+    "model_protocol_failed": "模型协议失败",
+    "tool_failed": "工具失败",
+    "cancelled": "已取消",
+    "awaiting_user": "等待用户",
+    "awaiting_approval": "等待审批",
+    "evaluator_pending": "等待 Evaluator",
+    "evaluator_rejected": "Evaluator 已拒绝",
+    "verification_pending": "等待验证",
+    "cleanup_unverified": "清理尚未验证",
+}
+
+
+def _effective_report_language(task: TaskSpec) -> str:
+    configured = str(task.response_language or "auto").strip()
+    if configured in {"zh-CN", "en-US"}:
+        return configured
+    return "zh-CN" if any("\u4e00" <= char <= "\u9fff" for char in task.objective) else "en-US"
+
+
+def _report_copy(language: str) -> dict[str, str]:
+    if language == "zh-CN":
+        return {
+            "title": "运行",
+            "objective": "目标",
+            "status": "状态",
+            "termination": "终止原因",
+            "findings": "确认发现",
+            "evidence": "证据",
+            "aliases": "别名",
+            "verdicts": "判定",
+            "target": "目标",
+            "no_findings": "未记录已确认的发现。",
+            "observations": "观察记录",
+            "no_evidence": "未记录规范化证据。",
+            "no_observations": "未记录观察。",
+        }
+    return {
+        "title": "Run",
+        "objective": "Objective",
+        "status": "Status",
+        "termination": "Termination",
+        "findings": "Findings",
+        "evidence": "Evidence",
+        "aliases": "Aliases",
+        "verdicts": "Verdicts",
+        "target": "target",
+        "no_findings": "No accepted findings were recorded.",
+        "observations": "Observations",
+        "no_evidence": "No normalized evidence was recorded.",
+        "no_observations": "No observations were recorded.",
+    }
+
+
 class RuntimeReportBuilder:
     """Build an auditable deterministic fallback without inventing findings."""
 
@@ -54,14 +126,26 @@ class RuntimeReportBuilder:
                 )
             )
         )
+        language = _effective_report_language(task)
+        copy = _report_copy(language)
+        status_label = (
+            f"{_ZH_STATUS_LABELS.get(status.value, status.value)}（{status.value}）"
+            if language == "zh-CN"
+            else status.value
+        )
+        termination_label = (
+            f"{_ZH_TERMINATION_LABELS.get(reason.value, reason.value)}（{reason.value}）"
+            if language == "zh-CN"
+            else reason.value
+        )
         lines = [
-            f"# Run {run_id}",
+            f"# {copy['title']} {run_id}",
             "",
-            f"Objective: {_redact(task.objective, 4000)}",
-            f"Status: {status.value}",
-            f"Termination: {reason.value}",
+            f"{copy['objective']}: {_redact(task.objective, 4000)}",
+            f"{copy['status']}: {status_label}",
+            f"{copy['termination']}: {termination_label}",
             "",
-            "## Findings",
+            f"## {copy['findings']}",
         ]
         if findings:
             for finding in findings:
@@ -69,26 +153,26 @@ class RuntimeReportBuilder:
                     (
                         f"### {finding.finding_id}",
                         _redact(finding.summary, 2000),
-                        "Evidence: " + ", ".join(finding.evidence_refs),
-                        "Aliases: " + ", ".join(finding.aliases),
-                        "Verdicts: " + ", ".join(finding.verdict_ids),
+                        f"{copy['evidence']}: " + ", ".join(finding.evidence_refs),
+                        f"{copy['aliases']}: " + ", ".join(finding.aliases),
+                        f"{copy['verdicts']}: " + ", ".join(finding.verdict_ids),
                         "",
                     )
                 )
         else:
-            lines.extend(("No accepted findings were recorded.", ""))
-        lines.extend(("## Evidence",))
+            lines.extend((copy["no_findings"], ""))
+        lines.extend((f"## {copy['evidence']}",))
         if evidence_records:
             for item in evidence_records:
                 lines.append(
-                    f"- {item.evidence_id} [{item.kind}] target={_redact(item.target, 2048)}: "
+                    f"- {item.evidence_id} [{item.kind}] {copy['target']}={_redact(item.target, 2048)}: "
                     f"{_redact(item.summary, 2000)}"
                 )
         else:
-            lines.append("No normalized evidence was recorded.")
-        lines.extend(("", "## Observations"))
+            lines.append(copy["no_evidence"])
+        lines.extend(("", f"## {copy['observations']}"))
         if not observations:
-            lines.append("No observations were recorded.")
+            lines.append(copy["no_observations"])
         for item in observations:
             lines.append(
                 f"- {item.observation_id} [{item.kind}/{item.status}/"

@@ -76,6 +76,8 @@ def test_runtime_v3_model_role_catalog_is_runtime_roles_not_legacy_pipeline_role
     assert "report_writer" not in names
     assert all(item.group in {"core", "domain"} for item in definitions)
     assert all(item.domains or item.group == "core" for item in definitions)
+    main_agent = next(item for item in definitions if item.role == "main_agent")
+    assert main_agent.delegation_enabled is True
 
 
 def test_model_config_persists_v3_role_override_and_rejects_retired_roles(tmp_path: Path) -> None:

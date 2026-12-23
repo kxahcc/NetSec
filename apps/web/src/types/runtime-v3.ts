@@ -243,6 +243,8 @@ export interface ProjectRunAnalyticsView {
   harness: {
     cache_measured_samples: number;
     cache_missing_samples: number;
+    cache_cold_start_samples: number;
+    cache_steady_samples: number;
     overall_cache_hit_rate: number | null;
     steady_state_cache_hit_rate: number | null;
     context_samples: number;
@@ -250,6 +252,19 @@ export interface ProjectRunAnalyticsView {
     stable_prefix_changes: number;
     compaction_count: number;
     max_prompt_tokens: number | null;
+    max_context_watermark_tokens: number | null;
+    context_over_watermark_samples: number;
+    max_compaction_retained_ratio: number | null;
+    compaction_target_overrun_count: number;
+    active_tool_samples: number;
+    mean_active_tools: number | null;
+    max_active_tools: number | null;
+    tool_surface_changes: number;
+    tool_latency_samples: number;
+    failed_tool_latency_samples: number;
+    max_tool_p95_ms: number | null;
+    slowest_tool_latency_ms: number | null;
+    slowest_capability_id: string;
     delegation_requests: number;
     delegation_completed: number;
     delegation_blocked: number;

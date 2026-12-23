@@ -44,7 +44,7 @@ export function ProfessionalModePage({
   onSelectProject: (projectId: string) => void;
   onOpenWorkspace?: (workspace: WorkspaceId) => void;
 }) {
-  const { L } = useI18n();
+  const { L, locale } = useI18n();
   const { message } = AntApp.useApp();
   const queryClient = useQueryClient();
   const projectsQuery = useProductProjects();
@@ -154,6 +154,7 @@ export function ProfessionalModePage({
     const launched = await productApi.startWorkSessionRun(sessionId, {
       project_id: currentProjectId,
       objective,
+      response_language: locale,
       title,
     });
     await invalidateProject(sessionId);

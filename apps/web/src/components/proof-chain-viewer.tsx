@@ -48,7 +48,7 @@ export function ProofChainViewer({
             <div className="v43-proof-head">
               <div>
                 <strong>{chain.finding_title || chain.finding_id}</strong>
-                {chain.finding_summary ? (
+                {chain.finding_summary && chain.finding_summary !== (chain.finding_title || chain.finding_id) ? (
                   <Text type="secondary">{chain.finding_summary}</Text>
                 ) : null}
               </div>
