@@ -137,6 +137,92 @@ def test_adapter_rejects_evaluator_kind_mismatch() -> None:
         )
 
 
+def test_evaluator_adapter_resolves_env_placeholders_for_operator_fields_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NETSEC_EVALUATOR_TOKEN", "eval-secret-token")
+    calls: list[dict[str, Any]] = []
+
+    def transport(method: str, url: str, **kwargs: Any):
+        calls.append({"method": method, "url": url, **kwargs})
+        return {
+            "status": 200,
+            "headers": {"content-type": "application/json"},
+            "body": b'{"status":"accepted","message":"official acceptance"}',
+            "url": url,
+        }
+
+    evaluator = EvaluatorContract(
+        evaluator_id="fixture-env-evaluator",
+        submission=SubmissionContract(
+            url="https://oracle.test/submit",
+            headers={"Authorization": "Bearer ${ENV:NETSEC_EVALUATOR_TOKEN}"},
+            body_template={
+                "api_key": "${ENV:NETSEC_EVALUATOR_TOKEN}",
+                "candidate": "{{solution}}",
+                "task": "{{task_id}}",
+            },
+        ),
+        response=EvaluatorResponseContract(),
+        scope_targets=("https://oracle.test",),
+    )
+    spec = _spec("benchmark").model_copy(update={"evaluator": evaluator})
+    adapter = DeclarativeTaskAdapter(spec, transport=transport)
+    task = adapter.compile_task(task_id="task-env-evaluator")
+    feedback = adapter.evaluator_port().submit(
+        task,
+        AgentAction(
+            kind=ActionKind.SUBMIT_SOLUTION,
+            solution="${ENV:NETSEC_EVALUATOR_TOKEN}",
+        ),
+        (),
+    )
+
+    assert feedback.status == "accepted"
+    assert len(calls) == 1
+    assert calls[0]["headers"]["Authorization"] == "Bearer eval-secret-token"
+    payload = json.loads(calls[0]["body"].decode("utf-8"))
+    assert payload["api_key"] == "eval-secret-token"
+    assert payload["candidate"] == "${ENV:NETSEC_EVALUATOR_TOKEN}"
+    assert "eval-secret-token" not in spec.model_dump_json()
+
+
+def test_evaluator_adapter_missing_env_placeholder_fails_closed_before_http(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("NETSEC_MISSING_EVALUATOR_TOKEN", raising=False)
+    http_calls = 0
+
+    def transport(method: str, url: str, **kwargs: Any):
+        nonlocal http_calls
+        del method, url, kwargs
+        http_calls += 1
+        raise AssertionError("missing evaluator credential must not reach HTTP")
+
+    evaluator = EvaluatorContract(
+        evaluator_id="fixture-missing-credential",
+        submission=SubmissionContract(
+            url="https://oracle.test/submit",
+            headers={"Authorization": "Bearer ${ENV:NETSEC_MISSING_EVALUATOR_TOKEN}"},
+        ),
+        response=EvaluatorResponseContract(),
+        scope_targets=("https://oracle.test",),
+    )
+    adapter = DeclarativeTaskAdapter(
+        _spec("benchmark").model_copy(update={"evaluator": evaluator}),
+        transport=transport,
+    )
+    feedback = adapter.evaluator_port().submit(
+        adapter.compile_task(task_id="task-missing-evaluator-credential"),
+        AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="candidate"),
+        (),
+    )
+
+    assert feedback.status == "unreachable"
+    assert "NETSEC_MISSING_EVALUATOR_TOKEN" in feedback.message
+    assert http_calls == 0
+
+
 def test_ctf_adapter_uses_same_kernel_and_official_acceptance() -> None:
     def transport(method: str, url: str, **kwargs: Any):
         return {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import time
 from collections.abc import Mapping
@@ -21,6 +22,7 @@ from agent.runtime.scope import ScopeEnvelope
 
 
 EvaluatorTransport = Callable[..., Mapping[str, Any]]
+_ENV_PLACEHOLDER = re.compile(r"\$\{ENV:([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 def _render_template(value: Any, replacements: Mapping[str, str]) -> Any:
@@ -38,6 +40,34 @@ def _render_template(value: Any, replacements: Mapping[str, str]) -> Any:
         return [_render_template(item, replacements) for item in value]
     if isinstance(value, tuple):
         return tuple(_render_template(item, replacements) for item in value)
+    return value
+
+
+def _resolve_env_templates(value: Any) -> Any:
+    """Resolve operator-authored ${ENV:NAME} placeholders at evaluator call time."""
+
+    if isinstance(value, str):
+
+        def replace(match: re.Match[str]) -> str:
+            name = match.group(1)
+            resolved = os.environ.get(name)
+            if not resolved:
+                raise ValueError(
+                    "required evaluator credential environment variable is missing: "
+                    + name
+                )
+            return resolved
+
+        return _ENV_PLACEHOLDER.sub(replace, value)
+    if isinstance(value, Mapping):
+        return {
+            key: _resolve_env_templates(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_resolve_env_templates(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_resolve_env_templates(item) for item in value)
     return value
 
 
@@ -216,6 +246,20 @@ class AdapterEvaluator:
             "task_id": task.task_id,
             "adapter_id": task.adapter_id,
         }
+        try:
+            headers_template = _resolve_env_templates(contract.submission.headers)
+            body_template = (
+                _resolve_env_templates(contract.submission.body_template)
+                if contract.submission.body_mode in {"template", "form", "multipart"}
+                else contract.submission.body_template
+            )
+            raw_body_template = (
+                _resolve_env_templates(contract.submission.raw_body)
+                if contract.submission.body_mode in {"raw_text", "raw_bytes"}
+                else contract.submission.raw_body
+            )
+        except ValueError as exc:
+            return EvaluatorFeedback(status="unreachable", message=str(exc))
         if contract.submission.body_mode == "solution_json":
             try:
                 payload = json.loads(action.solution)
@@ -231,7 +275,7 @@ class AdapterEvaluator:
                 )
         else:
             payload = _render_template(
-                contract.submission.body_template,
+                body_template,
                 replacements,
             )
             if not payload:
@@ -240,11 +284,11 @@ class AdapterEvaluator:
             encoding_contract = contract.submission.model_copy(
                 update={
                     "headers": _render_template(
-                        contract.submission.headers,
+                        headers_template,
                         replacements,
                     ),
                     "raw_body": _render_template(
-                        contract.submission.raw_body,
+                        raw_body_template,
                         replacements,
                     ),
                 }
@@ -309,7 +353,12 @@ class AdapterEvaluator:
         oracle = contract.oracle
         assert oracle is not None
         replacements = {"task_id": task.task_id, "adapter_id": task.adapter_id}
-        body = _render_template(oracle.body_template, replacements)
+        try:
+            oracle_headers = _resolve_env_templates(oracle.headers)
+            oracle_body_template = _resolve_env_templates(oracle.body_template)
+        except ValueError as exc:
+            return EvaluatorFeedback(status="unreachable", message=str(exc))
+        body = _render_template(oracle_body_template, replacements)
         started = time.monotonic()
         last_feedback = EvaluatorFeedback(
             status="pending",
@@ -329,7 +378,7 @@ class AdapterEvaluator:
                 response = self.http.request(
                     oracle.method,
                     oracle.url,
-                    headers=oracle.headers,
+                    headers=oracle_headers,
                     body=(json.dumps(body, ensure_ascii=False).encode("utf-8") if body else None),
                     timeout=max(0.1, min(oracle.timeout_seconds, remaining)),
                 )
