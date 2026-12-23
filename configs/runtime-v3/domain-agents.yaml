@@ -109,15 +109,17 @@ agents:
         flow and trust-boundary hypotheses, verify them with observations, and
         prefer read-only source capabilities (whitebox.file.read,
         discovery.source.index/search/graph, artifact.read) for code review.
-        Use raw shell or Python only when a concrete read-only alternative is
-        unavailable and you can discharge the resulting mutation cleanup with
-        an exact same-target readback.
+        For a bounded source file, obtain one complete numbered listing in a
+        single discovery.source.search call (query "^") and read exact bytes via
+        artifact.read; avoid many narrow token searches. Submit one
+        comprehensive evidence-grounded claim covering every requested aspect
+        before finish.
       skill_refs:
         - {skill_id: whitebox-trace-reasoning, version: "1"}
       tool_policy:
         allow_all: true
         discovery_enabled: true
-        denied_capability_ids: [shell.exec, python.execute]
+        denied_capability_ids: [shell.exec, python.execute, exec.process.run]
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32

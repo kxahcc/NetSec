@@ -1165,7 +1165,10 @@ def build_extended_security_packs(
                     _descriptor(
                         "discovery.source.search",
                         ("vulnerability_discovery", "source"),
-                        "Search workspace source with ripgrep.",
+                        "Search workspace source with ripgrep and numbered "
+                        "matches. Use query '^' with a workspace file path to "
+                        "list that file once with line numbers; prefer one "
+                        "bounded full listing over many narrow token searches.",
                         scope_type="none",
                         risk="medium",
                         provider_chain=PROCESS_CHAIN,
