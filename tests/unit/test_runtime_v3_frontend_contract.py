@@ -1344,6 +1344,7 @@ def test_g54c_normalized_result_presentation_contract() -> None:
     assert "capabilityResultsQuery.isLoading" in assets
     assert 'capabilityResultsQuery.data ? formatCount(capabilityResultsQuery.data.total) : "…"' in assets
     assert "function ProvenanceIdList(" in assets
+    assert "function compactProvenanceId(" in assets
     assert "r4-asset-provenance-drawer" in assets
     assert "<ProvenanceIdList values={selectedAsset.observation_ids} />" in assets
     assert "<ProvenanceIdList values={selectedAsset.evidence_ids} />" in assets

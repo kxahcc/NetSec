@@ -55,6 +55,12 @@ const ASSET_TYPE_TONES: Record<string, string> = {
   hash: "default",
 };
 
+function compactProvenanceId(value: string): string {
+  const raw = String(value || "");
+  if (raw.length <= 42) return raw;
+  return `${raw.slice(0, 18)}…${raw.slice(-12)}`;
+}
+
 function ProvenanceIdList({ values }: { values: string[] }) {
   const { L } = useI18n();
   if (!values.length) {
@@ -64,7 +70,9 @@ function ProvenanceIdList({ values }: { values: string[] }) {
   return (
     <Space wrap size={[4, 4]} className="r4-provenance-id-list">
       {visible.map((value) => (
-        <Tag className="r4-provenance-id-tag" key={value} title={value}>{value}</Tag>
+        <Tag className="r4-provenance-id-tag" key={value} title={value}>
+          {compactProvenanceId(value)}
+        </Tag>
       ))}
       {values.length > visible.length ? <Tag>+{values.length - visible.length}</Tag> : null}
     </Space>
@@ -703,16 +711,18 @@ export function AssetsPage({
                     <Space wrap>
                       {selectedAsset.run_ids.map((runId) => (
                         <Button
+                          aria-label={runId}
                           className="r4-provenance-run-link"
                           key={runId}
                           size="small"
+                          title={runId}
                           type="link"
                           onClick={() => {
                             rememberSelectedRun(runId);
                             onOpenWorkspace?.("project_tasks");
                           }}
                         >
-                          {runId}
+                          {compactProvenanceId(runId)}
                         </Button>
                       ))}
                     </Space>
