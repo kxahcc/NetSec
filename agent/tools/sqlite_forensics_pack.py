@@ -154,6 +154,7 @@ def inspect_sqlite(
                 object_types = {
                     str(item["name"]): str(item["type"]) for item in objects
                 }
+                requested_table_missing = ""
                 if selected_name and selected_name not in object_types:
                     direct = connection.execute(
                         """
@@ -164,17 +165,17 @@ def inspect_sqlite(
                         (selected_name,),
                     ).fetchone()
                     if direct is None:
-                        raise CapabilityArgumentError(
-                            "requested table or view is not present in sqlite_master"
-                        )
-                    record = {
-                        "type": str(direct["type"]),
-                        "name": str(direct["name"]),
-                        "table": str(direct["tbl_name"]),
-                        "sql": _bounded_text(str(direct["sql"] or "")),
-                    }
-                    objects.append(record)
-                    object_types[selected_name] = record["type"]
+                        requested_table_missing = selected_name
+                        selected_name = ""
+                    else:
+                        record = {
+                            "type": str(direct["type"]),
+                            "name": str(direct["name"]),
+                            "table": str(direct["tbl_name"]),
+                            "sql": _bounded_text(str(direct["sql"] or "")),
+                        }
+                        objects.append(record)
+                        object_types[selected_name] = record["type"]
                 if selected_name:
                     sample_names = [selected_name]
                     tables_truncated = False
@@ -272,6 +273,24 @@ def inspect_sqlite(
     }
     if integrity is not None:
         payload["quick_check"] = integrity
+    if requested_table_missing:
+        available = [
+            str(item["name"])
+            for item in objects
+            if item["type"] in {"table", "view"}
+        ]
+        payload["requested_table"] = requested_table_missing
+        payload["table_found"] = False
+        payload["available_tables"] = available[:SQLITE_TABLE_LIMIT]
+        return {
+            "kind": "forensics_sqlite",
+            "status": "ok",
+            "summary": (
+                f"requested table or view {requested_table_missing!r} is not present; "
+                f"available tables/views: {', '.join(available[:8]) or 'none'}"
+            ),
+            "payload": payload,
+        }
     return {
         "kind": "forensics_sqlite",
         "status": "ok",

@@ -413,6 +413,40 @@ def test_sqlite_forensics_uses_an_isolated_copy_and_bounds_samples(
     assert sorted(path.name for path in workspace.iterdir()) == before_entries
 
 
+def test_sqlite_forensics_unknown_table_returns_available_schema(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    database = workspace / "history.sqlite"
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)")
+    connection.execute("INSERT INTO users VALUES (1, 'alice')")
+    connection.commit()
+    connection.close()
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    result = _execute(
+        registry,
+        run_id="sqlite-missing-table",
+        capability_id="forensics.sqlite.inspect",
+        arguments={
+            "path": "history.sqlite",
+            "table": "missing_table",
+            "include_samples": True,
+            "quick_check": True,
+        },
+        pack="forensics-sqlite",
+        task_type="forensics",
+    )
+
+    assert result.status == "ok"
+    assert result.error_code is None
+    assert result.payload["table_found"] is False
+    assert result.payload["requested_table"] == "missing_table"
+    assert result.payload["quick_check"] == "ok"
+    assert "users" in result.payload["available_tables"]
+    assert any(item["name"] == "users" for item in result.payload["tables"])
+
+
 def test_wave3_pack_errors_are_structured_and_tool_runtime_captures_evidence(
     tmp_path: Path,
 ) -> None:
