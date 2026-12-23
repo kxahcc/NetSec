@@ -45,7 +45,7 @@ export function AgentRunContextControls({
             value={targetContext}
             options={["lab", "live", "competition"].map((value) => ({
               value,
-              label: L(`r3.professional.targetContext.${value}`),
+              label: L(`r3.agent.targetContext.${value}`),
             }))}
             onChange={(value) => onTargetContextChange(value as AgentTargetContext)}
           />
@@ -57,7 +57,7 @@ export function AgentRunContextControls({
             value={continuityMode}
             options={["single_run", "sustained"].map((value) => ({
               value,
-              label: L(`r3.professional.continuity.${value}`),
+              label: L(`r3.agent.continuity.${value}`),
             }))}
             onChange={(value) => onContinuityModeChange(value as AgentContinuityMode)}
           />
