@@ -145,7 +145,7 @@ function SettingsPageContent(props: SettingsPageProps) {
   const liveProbePassed = Boolean(modelProviderCheck?.live_probe && modelProviderCheck.probe_status === "ok");
   const liveProbeFailed = Boolean(modelProviderCheck?.live_probe && modelProviderCheck.probe_status === "failed");
   const modelStatus = !modelProvider?.configured
-    ? L("generated.notSaved")
+    ? L("settings.model.notConfigured")
     : liveProbePassed
       ? L("generated.liveVerified")
       : liveProbeFailed

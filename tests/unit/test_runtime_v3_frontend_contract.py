@@ -198,6 +198,8 @@ def test_v4_1_drafts_are_scoped_by_project_and_session() -> None:
 
 def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     controller = _read("features/settings/use-settings-controller.ts")
+    settings_page = _read("features/settings/SettingsPage.tsx")
+    i18n_source = _read("i18n.tsx")
     assert "api.runtimeV3ModelRoles()" in controller
     assert "api.mcpConnectors()" in controller
     assert "api.toolInventory(" in controller or "api.toolInventory()" in _read("features/settings/tool-runtime-settings.tsx")
@@ -212,6 +214,10 @@ def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     sections = _read("features/settings/settings-sections.tsx")
     assert "maintenance_dispatcher" not in sections
     assert "settings.runtimeV3KernelDetail" in sections
+    assert 'L("settings.model.notConfigured")' in settings_page
+    assert 'L("generated.notSaved")' not in settings_page
+    assert '"settings.model.notConfigured": "待配置"' in i18n_source
+    assert '"settings.model.notConfigured": "Not configured"' in i18n_source
 
     knowledge = _read("features/settings/runtime-knowledge-backends-settings.tsx")
     vector = _read("features/settings/runtime-vector-reranker-settings.tsx")
