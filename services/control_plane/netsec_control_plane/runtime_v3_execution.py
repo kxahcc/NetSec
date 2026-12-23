@@ -1605,7 +1605,7 @@ class RuntimeV3RunManager:
             raise ValueError(
                 f"{task.task_type} execution requires a registered adapter and evaluator"
             )
-        environment = self._environment_for_task(request=request)
+        environment = self._environment_for_task(task=task, request=request)
         if (
             task.environment_id
             and (request.environment is not None or request.environment_profile)

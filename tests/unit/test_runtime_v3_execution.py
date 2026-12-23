@@ -1824,6 +1824,60 @@ def test_environment_profile_request_is_resolved_server_side(
     manager.store.close()
 
 
+def test_resume_uses_frozen_environment_when_profile_is_recorded(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Resume with the frozen environment.",
+        target="https://target.test",
+        task_type="web",
+        environment_profile="kali-full",
+        capability_packs=("web-api",),
+    )
+    task = manager._task_for("run-profile-resume", request)
+    frozen_environment = ExecutionEnvironmentSpec.model_validate(
+        task.metadata["environment"]
+    )
+    store.create_run("run-profile-resume", task)
+    store.append_event("run-profile-resume", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-profile-resume",
+        RunEventType.RUN_PAUSED,
+        {"reason": "awaiting_user"},
+    )
+    started: list[RuntimeV3RunRequest] = []
+
+    def fake_start(resume_request, *, run_id, bundle_factory=None):
+        assert run_id == "run-profile-resume"
+        assert bundle_factory is None
+        started.append(resume_request)
+        return run_id
+
+    monkeypatch.setattr(manager, "start", fake_start)
+
+    summary = manager.resume("run-profile-resume", reason="continue live run")
+
+    assert summary.status == RunStatus.RUNNING
+    assert len(started) == 1
+    assert started[0].environment == frozen_environment
+    assert started[0].environment_profile == "kali-full"
+    persisted = store.task("run-profile-resume")
+    assert ExecutionEnvironmentSpec.model_validate(
+        persisted.metadata["environment"]
+    ) == frozen_environment
+    assert persisted.metadata["environment_profile"] == "kali-full"
+    store.close()
+
+
 def test_stored_run_request_preserves_explicit_agent_role_for_recovery(
     tmp_path: Path,
 ) -> None:
