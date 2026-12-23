@@ -1156,6 +1156,27 @@ def test_response_language_report_reading_and_display_closure_contracts() -> Non
             assert source.count(f'"{key}"') == 2, key
 
 
+def test_v43_report_single_column_grids_are_bounded_on_narrow_viewports() -> None:
+    css = _read("styles/v43-reports.css")
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+    for selector in (
+        ".v43-dossier-workspace",
+        ".v43-report-blocks",
+        ".v43-finding-list",
+        ".v43-finding-card",
+        ".v43-run-report-layout",
+    ):
+        assert any(
+            selector in selectors
+            and re.search(
+                r"grid-template-columns:\s*minmax\(0,\s*1fr\)",
+                body,
+            )
+            for selectors, body in rules
+        ), selector
+    assert "grid-template-columns: 1fr;" not in css
+
+
 def test_project_run_context_and_sustained_operation_controls_are_wired() -> None:
     agent = _read("features/agent-chat/AgentChatPage.tsx")
     agent_launch = _read("features/agent-chat/agent-chat-launch.ts")
