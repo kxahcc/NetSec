@@ -10,6 +10,7 @@ import { R4_RUNTIME_POLICY_EN, R4_RUNTIME_POLICY_ZH } from "./locales/r4RuntimeP
 import { V43_REPORTS_EN, V43_REPORTS_ZH } from "./locales/v43Reports";
 import { V44_RESOURCES_EN, V44_RESOURCES_ZH } from "./locales/v44Resources";
 import { G54P_EXPERIENCE_EN, G54P_EXPERIENCE_ZH } from "./locales/g54pExperience";
+import { G54C_RESULTS_EN, G54C_RESULTS_ZH } from "./locales/g54cResults";
 // Stage prefixes are pipeline proper nouns: declared once, never localized
 // (see product/stage-labels.ts and scripts/check-stage-labels.mjs).
 
@@ -32,6 +33,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...V43_REPORTS_ZH,
     ...V44_RESOURCES_ZH,
     ...G54P_EXPERIENCE_ZH,
+    ...G54C_RESULTS_ZH,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "新建授权项目",
     "scope.projectCount": "项目数",
@@ -2270,6 +2272,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...V43_REPORTS_EN,
     ...V44_RESOURCES_EN,
     ...G54P_EXPERIENCE_EN,
+    ...G54C_RESULTS_EN,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "Create authorized project",
     "scope.projectCount": "Projects",

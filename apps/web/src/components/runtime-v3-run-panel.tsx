@@ -30,6 +30,7 @@ import type {
 } from "../types";
 import { actorLabel } from "./agent-conversation-labels";
 import { RuntimeV3RunControls } from "./runtime-v3-run-controls";
+import { RunCapabilityResultsPanel } from "./capability-results-workspace";
 import { ProductRunProvenance } from "./product-run-provenance";
 import {
   formatRuntimeV3Bytes,
@@ -275,6 +276,16 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         </div>
       ) : (
         <EmptyBlock title={L("runtimeV3.run.noFindings")} hint={L("runtimeV3.run.noFindingsHint")} />
+      ),
+    },
+    {
+      key: "results",
+      label: L("g54c.result.tabResults"),
+      children: (
+        <RunCapabilityResultsPanel
+          projectId={view.summary.project_id || ""}
+          runId={runId}
+        />
       ),
     },
     {

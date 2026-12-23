@@ -25,6 +25,7 @@ from .runtime_v3_project_read_model import (
     build_project_read_model,
     build_project_run_briefs,
     build_run_agent_tree,
+    canonical_asset_key,
 )
 from .runtime_v3_project_analytics import build_project_run_analytics
 from .runtime_v3_report_models import (
@@ -378,13 +379,53 @@ class RuntimeV3ProductService(
         project_id: str,
         *,
         run_id: str = "",
+        result_kind: str = "",
+        capability_id: str = "",
+        asset_type: str = "",
+        asset_value: str = "",
     ) -> tuple[Any, ...]:
         self.ensure_project(project_id)
-        return build_project_capability_results(
+        results = build_project_capability_results(
             project_id,
             runtime_store=self.runtime_store,
             product_store=self.product_store,
             run_id=run_id,
+        )
+        kind = str(result_kind or "").strip()
+        capability = str(capability_id or "").strip()
+        normalized_asset_type = str(asset_type or "").strip().casefold()
+        normalized_asset_value = str(asset_value or "").strip()
+        if (
+            not kind
+            and not capability
+            and not normalized_asset_type
+            and not normalized_asset_value
+        ):
+            return results
+
+        def matches_asset(item: Any) -> bool:
+            if not normalized_asset_type and not normalized_asset_value:
+                return True
+            for entry in item.assets:
+                if (
+                    normalized_asset_type
+                    and entry.asset_type.casefold() != normalized_asset_type
+                ):
+                    continue
+                if normalized_asset_value and (
+                    canonical_asset_key(entry.asset_type, entry.value)
+                    != canonical_asset_key(entry.asset_type, normalized_asset_value)
+                ):
+                    continue
+                return True
+            return False
+
+        return tuple(
+            item
+            for item in results
+            if (not kind or item.result_kind == kind)
+            and (not capability or item.capability_id == capability)
+            and matches_asset(item)
         )
 
     def run_agent_tree(self, run_id: str) -> Any:

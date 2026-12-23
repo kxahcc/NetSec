@@ -277,6 +277,88 @@ export interface ProductAsset {
   result_kinds: string[];
 }
 
+export interface CapabilityResultAsset {
+  asset_type: string;
+  value: string;
+  attributes: Record<string, unknown>;
+  confidence: number | null;
+}
+
+export interface CapabilityResultCoverage {
+  surface: string;
+  subject: string;
+  state: "observed" | "observed_negative" | "unknown" | "blocked" | "unavailable";
+  summary: string;
+  details: Record<string, unknown>;
+}
+
+export interface CapabilityResultSignal {
+  signal_type: string;
+  summary: string;
+  details: Record<string, unknown>;
+  confidence: number | null;
+}
+
+export interface CapabilityResultRelation {
+  relation_type: string;
+  source_type: string;
+  source_value: string;
+  target_type: string;
+  target_value: string;
+  attributes: Record<string, unknown>;
+  confidence: number | null;
+}
+
+export interface CapabilityResultDelivery {
+  kind: "flag_candidate" | "answer" | "submission" | "evaluator" | "repair";
+  status: "accepted" | "rejected" | "pending" | "unknown" | "unverified";
+  answer_present: boolean;
+  answer: string;
+  answer_sha256: string;
+  submission_id: string;
+  score: number | null;
+}
+
+export interface NormalizedCapabilityResult {
+  schema_version: string;
+  result_id: string;
+  project_id: string;
+  work_session_id: string;
+  run_id: string;
+  observation_id: string;
+  capability_id: string;
+  result_kind: string;
+  target: string;
+  status: string;
+  trust_level: string;
+  provider: string;
+  capability_version: string;
+  action_id: string;
+  duration_ms: number | null;
+  environment_id: string;
+  environment_kind: string;
+  redaction_state: "structured_bounded" | "unknown";
+  observed_at: string;
+  assets: CapabilityResultAsset[];
+  coverage: CapabilityResultCoverage[];
+  signals: CapabilityResultSignal[];
+  relations: CapabilityResultRelation[];
+  delivery: CapabilityResultDelivery | null;
+  evidence_ids: string[];
+  artifact_ids: string[];
+  truncated: boolean;
+  unclassified: boolean;
+}
+
+export interface ProjectCapabilityResultsResponse {
+  schema_version: string;
+  project_id: string;
+  results: NormalizedCapabilityResult[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
 export interface ProductCoverageRecord {
   coverage_key: string;
   surface: string;

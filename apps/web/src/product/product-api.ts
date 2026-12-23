@@ -14,6 +14,7 @@ import type {
   AssessmentPerspectiveId,
   ProductConfigSnapshot,
   ProductCreateRequest,
+  ProjectCapabilityResultsResponse,
   ProductReadModel,
   ProjectResourceMatrixView,
   ProductResourceOptions,
@@ -261,6 +262,30 @@ export const productApi = {
 
   getProjectReadModel: (projectId: string) =>
     requestJson<ProductReadModel>(`/runtime-v3/projects/${enc(projectId)}/read-model`),
+
+  getProjectCapabilityResults: (
+    projectId: string,
+    options: {
+      runId?: string;
+      resultKind?: string;
+      capabilityId?: string;
+      assetType?: string;
+      assetValue?: string;
+      offset?: number;
+      limit?: number;
+    } = {},
+  ) =>
+    requestJson<ProjectCapabilityResultsResponse>(
+      `/runtime-v3/projects/${enc(projectId)}/capability-results${queryString({
+        run_id: options.runId,
+        result_kind: options.resultKind,
+        capability_id: options.capabilityId,
+        asset_type: options.assetType,
+        asset_value: options.assetValue,
+        offset: options.offset,
+        limit: options.limit,
+      })}`,
+    ),
 
   getProjectAnalytics: (projectId: string) =>
     requestJson<ProjectRunAnalyticsView>(

@@ -92,7 +92,10 @@ def build_project_capability_results(
                 events=events,
             )
         )
-    results.sort(key=lambda item: (item.observed_at, item.run_id, item.observation_id))
+    results.sort(
+        key=lambda item: (item.observed_at, item.run_id, item.observation_id),
+        reverse=True,
+    )
     return tuple(results)
 
 

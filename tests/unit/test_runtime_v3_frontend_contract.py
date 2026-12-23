@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -1235,3 +1236,227 @@ def test_project_run_context_and_sustained_operation_controls_are_wired() -> Non
         "r3.operation.waitReason.run_resume_failed",
     ):
         assert r3_locale.count(f'"{key}"') == 2, key
+
+
+def test_g54c_normalized_result_presentation_contract() -> None:
+    registry = _read("components/domain-result-registry.ts")
+    panel = _read("components/domain-result-panel.tsx")
+    workspace = _read("components/capability-results-workspace.tsx")
+    product_result_panel = _read("components/product-result-panel.tsx")
+    assets = _read("features/assets/AssetsPage.tsx")
+    run_panel = _read("components/runtime-v3-run-panel.tsx")
+    product_api = _read("product/product-api.ts")
+    product_types = _read("types/product-v3.ts")
+    locales = _read("locales/g54cResults.ts")
+    i18n = _read("i18n.tsx")
+    css = _read("styles/g54c-results.css")
+    root_styles = _read("styles.css")
+    api_service = (ROOT / CONTROL / "runtime_v3_product_service.py").read_text(
+        encoding="utf-8"
+    )
+    api_routes = (
+        ROOT / CONTROL / "route_runtime_v3_product_reads.py"
+    ).read_text(encoding="utf-8")
+
+    assert "G54C_RESULTS_ZH" in i18n and "G54C_RESULTS_EN" in i18n
+    assert '@import "./styles/g54c-results.css";' in root_styles
+    assert "g54c-result-grid" in css
+    assert "g54c-result-glance" in css
+    assert "grid-template-columns: minmax(0, 1fr)" in css
+    assert "overflow-wrap: anywhere" in css
+    assert "@media (max-width: 1120px)" in css
+    assert "@media (max-width: 760px)" in css
+    assert "@media (max-width: 560px)" in css
+
+    for field in (
+        "interface NormalizedCapabilityResult",
+        "interface CapabilityResultAsset",
+        "interface CapabilityResultCoverage",
+        "interface CapabilityResultSignal",
+        "interface CapabilityResultRelation",
+        "interface CapabilityResultDelivery",
+        "evidence_ids: string[]",
+        "artifact_ids: string[]",
+        "truncated: boolean",
+        "unclassified: boolean",
+    ):
+        assert field in product_types, field
+
+    assert "getProjectCapabilityResults" in product_api
+    for query_name in (
+        "run_id",
+        "result_kind",
+        "capability_id",
+        "asset_type",
+        "asset_value",
+    ):
+        assert query_name in product_api, query_name
+        assert query_name in api_routes, query_name
+        assert query_name in api_service, query_name
+    assert "item.result_kind == kind" in api_service
+    assert "item.capability_id == capability" in api_service
+    assert "entry.asset_type.casefold() != normalized_asset_type" in api_service
+    assert "canonical_asset_key(" in api_service
+
+    assert "DOMAIN_RESULT_FILTER_GROUPS" in registry
+    assert "domainResultGroup(" in registry
+    assert "orderedResultFields" in registry
+    assert "unknown" in registry
+
+    for token in (
+        "CapabilityResultPanel",
+        "AssetCard",
+        "CoverageRow",
+        "SignalRow",
+        "RelationRow",
+        "DeliveryCard",
+        "evidence_ids",
+        "artifact_ids",
+        "unclassified",
+        "truncated",
+        "redaction_state",
+        "trust_level",
+    ):
+        assert token in panel, token
+    for forbidden in ("JSON.parse(", "verdict", "finding_id", "official_claim"):
+        assert forbidden not in panel, forbidden
+
+    assert "useProjectCapabilityResults" in workspace
+    assert "useProjectAssetCapabilityResults" in workspace
+    assert "CapabilityResultsWorkspace" in workspace
+    assert "RunCapabilityResultsPanel" in workspace
+    assert "destroyOnHidden" in workspace
+    assert "usePaging(" in workspace
+    assert "setKind(" in workspace and "setCapability(" in workspace
+    assert "setRunFilter(" in workspace
+    assert "result={result}" in product_result_panel
+    assert "CapabilityResultPanel" in product_result_panel
+
+    assert "useProjectAssetCapabilityResults(" in assets
+    assert "useProjectCapabilityResults(projectId)" in assets
+    assert "g54c.result.tabResults" in assets
+    assert "capabilityResultsQuery.isLoading" in assets
+    assert "RunCapabilityResultsPanel" in run_panel
+    assert "projectId={view.summary.project_id || \"\"}" in run_panel
+
+    zh_block, en_block = locales.split("export const G54C_RESULTS_EN", 1)
+    zh_keys = set(re.findall(r'"(g54c\.[^"]+)":', zh_block))
+    en_keys = set(re.findall(r'"(g54c\.[^"]+)":', en_block))
+    assert zh_keys == en_keys
+    assert len(zh_keys) >= 70
+    assert not re.search(r"[\u4e00-\u9fff]", en_block)
+
+    manifest = json.loads(
+        (ROOT / "tests/fixtures/runtime-v3/g51b-domain-holdouts.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    domain_ids = {item["domain_id"] for item in manifest["domains"]}
+    assert domain_ids == {
+        "reconnaissance",
+        "web_api",
+        "whitebox_vuln_repair",
+        "cryptography",
+        "reverse_pwn",
+        "forensics",
+        "host_ad",
+        "cloud",
+        "supply_chain",
+        "osint",
+        "adversarial",
+        "misc",
+        "integrated_pentest_e2e",
+        "competition_benchmark",
+    }
+
+    exact_block = registry.split("const EXACT_GROUPS", 1)[1].split(
+        "const PREFIX_GROUPS", 1
+    )[0]
+    prefix_block = registry.split("const PREFIX_GROUPS", 1)[1].split(
+        "const CAPABILITY_PREFIX_GROUPS", 1
+    )[0]
+    capability_prefix_block = registry.split(
+        "const CAPABILITY_PREFIX_GROUPS", 1
+    )[1].split("export function domainResultGroup", 1)[0]
+    exact_groups = dict(
+        re.findall(
+            r'^\s*([A-Za-z0-9_]+):\s*"([a-z0-9_]+)"',
+            exact_block,
+            re.MULTILINE,
+        )
+    )
+    prefix_groups = re.findall(
+        r'\["([^"]+)",\s*"([a-z0-9_]+)"\]', prefix_block
+    )
+    capability_prefix_groups = re.findall(
+        r'\["([^"]+)",\s*"([a-z0-9_]+)"\]', capability_prefix_block
+    )
+
+    def mapped_group(result_kind: str, capability_id: str) -> str:
+        kind = result_kind.lower()
+        capability = capability_id.lower()
+        if kind in exact_groups:
+            return exact_groups[kind]
+        for prefix, group in prefix_groups:
+            if kind.startswith(prefix):
+                return group
+        for prefix, group in capability_prefix_groups:
+            if capability.startswith(prefix):
+                return group
+        return "unknown"
+
+    output_source = (ROOT / "agent/tools/capability_outputs.py").read_text(
+        encoding="utf-8"
+    )
+    capability_outputs = {
+        capability: tuple(re.findall(r'"([^"]+)"', kinds))
+        for capability, kinds in re.findall(
+            r'"([^"]+)": \(([^)]*)\)', output_source
+        )
+    }
+    assert len(capability_outputs) >= 110
+    covered_groups: set[str] = set()
+    unmapped: list[tuple[str, str]] = []
+    for capability_id, result_kinds in capability_outputs.items():
+        for result_kind in result_kinds:
+            group = mapped_group(result_kind, capability_id)
+            if group == "unknown":
+                unmapped.append((capability_id, result_kind))
+            else:
+                covered_groups.add(group)
+    assert unmapped == [
+        ("assessment.plan.propose", "assessment_plan_proposal")
+    ]
+    assert covered_groups == {
+        "recon_osint",
+        "web_api",
+        "whitebox_repair",
+        "crypto_re_pwn",
+        "forensics_adversarial",
+        "host_ad",
+        "cloud",
+        "supply_chain",
+        "exploitation_e2e",
+        "competition",
+    }
+
+    for domain in manifest["domains"]:
+        for capability_id in domain["holdout_capability_ids"]:
+            assert capability_id in capability_outputs
+            for result_kind in capability_outputs[capability_id]:
+                assert mapped_group(result_kind, capability_id) != "unknown"
+
+    for key in (
+        "g54c.result.group.reconOsint",
+        "g54c.result.group.webApi",
+        "g54c.result.group.whiteboxRepair",
+        "g54c.result.group.cryptoRePwn",
+        "g54c.result.group.forensicsAdversarial",
+        "g54c.result.group.hostAd",
+        "g54c.result.group.cloud",
+        "g54c.result.group.supplyChain",
+        "g54c.result.group.exploitationE2e",
+        "g54c.result.group.competition",
+        "g54c.result.group.unknown",
+    ):
+        assert key in zh_keys and key in en_keys, key

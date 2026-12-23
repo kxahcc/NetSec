@@ -6,6 +6,8 @@ import {
   runtimeV3StructuredFieldLabel,
 } from "./runtime-v3-format";
 import { useI18n } from "../i18n";
+import type { NormalizedCapabilityResult } from "../types/product-v3";
+import { CapabilityResultPanel } from "./domain-result-panel";
 
 const { Text } = Typography;
 
@@ -45,8 +47,32 @@ function boundedValue(value: unknown, L: (key: string) => string): string {
   }
 }
 
-export function ProductResultPanel({ view, label: explicitLabel }: { view: ProductResultView; label?: string }) {
+export function ProductResultPanel({
+  view,
+  label: explicitLabel,
+  result,
+  density = "full",
+  onOpenDetail,
+}: {
+  view?: ProductResultView;
+  label?: string;
+  result?: NormalizedCapabilityResult;
+  density?: "compact" | "full";
+  onOpenDetail?: () => void;
+}) {
   const { L } = useI18n();
+  if (result) {
+    return (
+      <CapabilityResultPanel
+        density={density}
+        result={result}
+        onOpen={onOpenDetail}
+      />
+    );
+  }
+  if (!view) {
+    return null;
+  }
   const labelKey = RESULT_KIND_KEYS[view.result_kind];
   const label = explicitLabel || (labelKey ? L(labelKey) : runtimeV3ObservationKindLabel(L, view.result_kind));
   const entries = Object.entries(view.structured || {}).slice(0, 24);

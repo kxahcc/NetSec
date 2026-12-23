@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -23,7 +24,13 @@ from agent.runtime import (  # noqa: E402
 from netsec_control_plane.runtime_v3_product_store import (  # noqa: E402
     RuntimeV3ProductStore,
 )
-from netsec_runtime_v3_contracts import TaskSpec  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ArtifactRef,
+    EvidenceRef,
+    Observation,
+    RunEventType,
+    TaskSpec,
+)
 from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
@@ -873,3 +880,222 @@ def test_project_run_context_defaults_and_operations_route_are_readable(
     payload = operations.json()
     assert payload["project_id"] == "proj-run-context"
     assert payload["operations"] == []
+
+
+def test_project_capability_results_filters_before_pagination(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    _create_project(client, "proj-g54c-filters")
+    runtime_store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+
+    for run_id, task_id in (
+        ("run-g54c-dns", "task-g54c-dns"),
+        ("run-g54c-web", "task-g54c-web"),
+    ):
+        runtime_store.create_run(
+            run_id,
+            TaskSpec(
+                task_id=task_id,
+                objective="Inspect normalized capability results.",
+                metadata={
+                    "project_id": "proj-g54c-filters",
+                    "environment": {
+                        "environment_id": "kali-g54c",
+                        "kind": "local_vm",
+                    },
+                },
+            ),
+        )
+
+    def append_observation(
+        run_id: str,
+        *,
+        observation_id: str,
+        kind: str,
+        capability_id: str,
+        payload: dict,
+        target: str,
+        observed_at: datetime,
+        evidence_id: str = "",
+        artifact_id: str = "",
+    ) -> None:
+        evidence_refs = (
+            (
+                EvidenceRef(
+                    evidence_id=evidence_id,
+                    observation_id=observation_id,
+                    target=target,
+                    kind=kind,
+                    summary=kind,
+                ),
+            )
+            if evidence_id
+            else ()
+        )
+        artifact_refs = (
+            (
+                ArtifactRef(
+                    artifact_id=artifact_id,
+                    uri=f"artifact://{artifact_id}",
+                    sha256="a" * 64,
+                ),
+            )
+            if artifact_id
+            else ()
+        )
+        observation = Observation(
+            observation_id=observation_id,
+            run_id=run_id,
+            step=1,
+            kind=kind,
+            source_capability=capability_id,
+            trust_level="capability",
+            summary=f"{kind} fixture",
+            target=target,
+            evidence_refs=evidence_refs,
+            artifact_refs=artifact_refs,
+            payload=payload,
+            observed_at=observed_at,
+        )
+        runtime_store.append_event(
+            run_id,
+            RunEventType.OBSERVATION_RECORDED,
+            {"observation": observation.model_dump(mode="json")},
+            idempotency_key=f"observe-{observation_id}",
+        )
+        if evidence_id:
+            runtime_store.append_event(
+                run_id,
+                RunEventType.EVIDENCE_BOUND,
+                {
+                    "evidence": EvidenceRef(
+                        evidence_id=evidence_id,
+                        observation_id=observation_id,
+                        target=target,
+                        kind=kind,
+                        summary=kind,
+                        artifact=artifact_refs[0] if artifact_refs else None,
+                    ).model_dump(mode="json")
+                },
+                idempotency_key=f"evidence-{evidence_id}",
+            )
+
+    append_observation(
+        "run-g54c-dns",
+        observation_id="obs-g54c-dns-old",
+        kind="dns_records",
+        capability_id="recon.dns.resolve",
+        payload={"host": "app.example.test", "addresses": ["203.0.113.7"]},
+        target="app.example.test",
+        observed_at=datetime(2026, 12, 20, 8, 0, tzinfo=timezone.utc),
+        evidence_id="ev-g54c-dns-old",
+        artifact_id="art-g54c-dns-old",
+    )
+    append_observation(
+        "run-g54c-dns",
+        observation_id="obs-g54c-dns-new",
+        kind="dns_records",
+        capability_id="recon.dns.resolve",
+        payload={"host": "app.example.test", "addresses": ["203.0.113.8"]},
+        target="app.example.test",
+        observed_at=datetime(2026, 12, 20, 8, 1, tzinfo=timezone.utc),
+        evidence_id="ev-g54c-dns-new",
+        artifact_id="art-g54c-dns-new",
+    )
+    append_observation(
+        "run-g54c-web",
+        observation_id="obs-g54c-http",
+        kind="http_response",
+        capability_id="web.http.request",
+        payload={
+            "url": "https://app.example.test/login.php",
+            "status": 200,
+            "body_truncated": True,
+            "truncated": True,
+            "capability_provider": "python_runtime",
+            "capability_version": "3.0",
+        },
+        target="https://app.example.test/login.php",
+        observed_at=datetime(2026, 12, 20, 8, 2, tzinfo=timezone.utc),
+        evidence_id="ev-g54c-http",
+        artifact_id="art-g54c-http",
+    )
+    append_observation(
+        "run-g54c-web",
+        observation_id="obs-g54c-unknown",
+        kind="mystery_observation",
+        capability_id="fixture.unknown",
+        payload={"explicitly_unclassified": True},
+        target="app.example.test",
+        observed_at=datetime(2026, 12, 20, 8, 3, tzinfo=timezone.utc),
+    )
+
+    endpoint = "/runtime-v3/projects/proj-g54c-filters/capability-results"
+    newest_page = client.get(f"{endpoint}?offset=0&limit=2")
+    assert newest_page.status_code == 200, newest_page.text
+    newest_body = newest_page.json()
+    assert newest_body["total"] == 4
+    assert newest_body["offset"] == 0
+    assert newest_body["limit"] == 2
+    assert [item["observation_id"] for item in newest_body["results"]] == [
+        "obs-g54c-unknown",
+        "obs-g54c-http",
+    ]
+    assert newest_body["results"][0]["unclassified"] is True
+    assert newest_body["results"][1]["truncated"] is True
+
+    filtered_dns = client.get(
+        f"{endpoint}?capability_id=recon.dns.resolve&asset_type=domain"
+        "&asset_value=APP.EXAMPLE.TEST."
+        "&offset=0&limit=1"
+    )
+    assert filtered_dns.status_code == 200, filtered_dns.text
+    dns_body = filtered_dns.json()
+    assert dns_body["total"] == 2
+    assert len(dns_body["results"]) == 1
+    assert dns_body["results"][0]["observation_id"] == "obs-g54c-dns-new"
+
+    older_dns = client.get(
+        f"{endpoint}?capability_id=recon.dns.resolve&asset_type=domain"
+        "&asset_value=APP.EXAMPLE.TEST."
+        "&offset=1&limit=1"
+    )
+    assert older_dns.status_code == 200, older_dns.text
+    assert older_dns.json()["total"] == 2
+    assert older_dns.json()["results"][0]["observation_id"] == "obs-g54c-dns-old"
+
+    http_results = client.get(f"{endpoint}?result_kind=http_response")
+    assert http_results.status_code == 200, http_results.text
+    http_body = http_results.json()
+    assert http_body["total"] == 1
+    http = http_body["results"][0]
+    assert http["run_id"] == "run-g54c-web"
+    assert http["capability_id"] == "web.http.request"
+    assert http["provider"] == "python_runtime"
+    assert http["capability_version"] == "3.0"
+    assert http["environment_id"] == "kali-g54c"
+    assert http["environment_kind"] == "local_vm"
+    assert http["evidence_ids"] == ["ev-g54c-http"]
+    assert http["artifact_ids"] == ["art-g54c-http"]
+    assert http["truncated"] is True
+    assert http["assets"][0]["value"] == "https://app.example.test/login.php"
+    assert http["coverage"]
+
+    unknown_results = client.get(f"{endpoint}?result_kind=mystery_observation")
+    assert unknown_results.status_code == 200, unknown_results.text
+    assert unknown_results.json()["total"] == 1
+    assert unknown_results.json()["results"][0]["unclassified"] is True
+
+    missing = client.get(f"{endpoint}?result_kind=does_not_exist")
+    assert missing.status_code == 200, missing.text
+    assert missing.json()["total"] == 0
+    assert missing.json()["results"] == []
+
+    mismatched = client.get(
+        f"{endpoint}?run_id=run-g54c-dns&result_kind=http_response"
+    )
+    assert mismatched.status_code == 200, mismatched.text
+    assert mismatched.json()["total"] == 0
+    runtime_store.close()

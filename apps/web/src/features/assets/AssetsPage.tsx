@@ -5,6 +5,11 @@ import { useEffect, useMemo, useState } from "react";
 
 import { AssessmentAdmissionBanner } from "../../components/assessment-admission-banner";
 import { AssetsSurfaceSummary } from "../../components/assets-surface-summary";
+import {
+  CapabilityResultsWorkspace,
+  useProjectAssetCapabilityResults,
+  useProjectCapabilityResults,
+} from "../../components/capability-results-workspace";
 import { ProductCoverageMatrix } from "../../components/product-coverage-matrix";
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { ProductRelationPanel, RelationProvenance } from "../../components/product-relation-panel";
@@ -97,6 +102,12 @@ export function AssetsPage({
     enabled: Boolean(projectId),
     refetchInterval: 8000,
   });
+  const capabilityResultsQuery = useProjectCapabilityResults(projectId);
+  const selectedAssetResultsQuery = useProjectAssetCapabilityResults(
+    projectId,
+    selectedAsset?.asset_type || "",
+    selectedAsset?.value || "",
+  );
 
   const overview = overviewQuery.data || null;
   const readModel = readModelQuery.data || null;
@@ -169,9 +180,11 @@ export function AssetsPage({
     [coverageState, perspectiveCoverage],
   );
   const filteredRelations = perspectiveRelations;
+  const capabilityResults = capabilityResultsQuery.data?.results || [];
+  const selectedAssetResults = selectedAssetResultsQuery.data?.results || [];
   const roots = project?.config_snapshot.scope_snapshot.allowed_roots || [];
   const unclassifiedCount = readModel?.unclassified_observation_count || 0;
-  const hasAnyData = assets.length + coverage.length + findings.length + relations.length + unclassifiedCount > 0;
+  const hasAnyData = assets.length + coverage.length + findings.length + relations.length + capabilityResults.length + unclassifiedCount > 0;
 
   useEffect(() => {
     setPerspectiveId("");
@@ -238,7 +251,7 @@ export function AssetsPage({
         ]}
         actions={(
           <Space wrap>
-            <Button icon={<ReloadOutlined />} loading={overviewQuery.isFetching || readModelQuery.isFetching || relationsQuery.isFetching} onClick={() => { void overviewQuery.refetch(); void readModelQuery.refetch(); void relationsQuery.refetch(); }}>
+            <Button icon={<ReloadOutlined />} loading={overviewQuery.isFetching || readModelQuery.isFetching || relationsQuery.isFetching || capabilityResultsQuery.isFetching} onClick={() => { void overviewQuery.refetch(); void readModelQuery.refetch(); void relationsQuery.refetch(); void capabilityResultsQuery.refetch(); }}>
               {L("r3.common.refresh")}
             </Button>
             <Button icon={<FolderOpenOutlined />} onClick={() => onOpenWorkspace?.("project_tasks")}>{L("r4.assets.openRuns")}</Button>
@@ -323,7 +336,7 @@ export function AssetsPage({
         />
       ) : null}
 
-      {!hasAnyData && !overviewQuery.isLoading && !readModelQuery.isLoading && !relationsQuery.isLoading && !relationsQuery.isError ? (
+      {!hasAnyData && !overviewQuery.isLoading && !readModelQuery.isLoading && !relationsQuery.isLoading && !relationsQuery.isError && !capabilityResultsQuery.isLoading && !capabilityResultsQuery.isError ? (
         <section className="panel span-12 r4-surface-empty">
           <span className="r4-empty-icon"><ApartmentOutlined /></span>
           <strong>{L("r4.assets.emptyTitle")}</strong>
@@ -345,6 +358,20 @@ export function AssetsPage({
           <Tabs
             destroyOnHidden
             items={[
+              {
+                key: "results",
+                label: `${L("g54c.result.tabResults")} · ${formatCount(capabilityResultsQuery.data?.total || 0)}`,
+                children: (
+                  <CapabilityResultsWorkspace
+                    projectId={projectId}
+                    runLabels={runLabels}
+                    onOpenRun={(selectedRunId) => {
+                      rememberSelectedRun(selectedRunId);
+                      onOpenWorkspace?.("project_tasks");
+                    }}
+                  />
+                ),
+              },
               {
                 key: "assets",
                 label: `${L("r4.assets.tabAssets")} · ${formatCount(perspectiveAssets.length)}`,
@@ -695,18 +722,42 @@ export function AssetsPage({
                 {L("r4.assets.viewSourceReport")}
               </Button>
             ) : null}
-            <ProductResultPanel
-              label={runtimeV3AssetTypeLabel(L, selectedAsset.asset_type)}
-              view={{
-                result_kind: selectedAsset.asset_type,
-                structured: selectedAsset.attributes,
-                provenance: {
-                  run_ids: selectedAsset.run_ids,
-                  evidence_ids: selectedAsset.evidence_ids,
-                  capabilities: selectedAsset.capabilities,
-                },
-              }}
-            />
+            {selectedAssetResultsQuery.isLoading ? (
+              <ProductLoadingPanel label={L("r3.state.loadingTitle")} />
+            ) : selectedAssetResultsQuery.isError ? (
+              <Alert
+                type="warning"
+                showIcon
+                message={L("r3.state.failedTitle")}
+                description={userFacingErrorMessage(selectedAssetResultsQuery.error, L)}
+                action={<Button size="small" onClick={() => void selectedAssetResultsQuery.refetch()}>{L("r3.common.retry")}</Button>}
+              />
+            ) : selectedAssetResults.length ? (
+              <div className="g54c-asset-results">
+                <Text strong>{L("g54c.result.tabResults")}</Text>
+                {selectedAssetResults.slice(0, 4).map((result) => (
+                  <ProductResultPanel density="full" key={result.result_id} result={result} />
+                ))}
+                {selectedAssetResults.length > 4 ? (
+                  <Text type="secondary">
+                    {L("g54c.result.meta.more", { count: selectedAssetResults.length - 4 })}
+                  </Text>
+                ) : null}
+              </div>
+            ) : (
+              <ProductResultPanel
+                label={runtimeV3AssetTypeLabel(L, selectedAsset.asset_type)}
+                view={{
+                  result_kind: selectedAsset.asset_type,
+                  structured: selectedAsset.attributes,
+                  provenance: {
+                    run_ids: selectedAsset.run_ids,
+                    evidence_ids: selectedAsset.evidence_ids,
+                    capabilities: selectedAsset.capabilities,
+                  },
+                }}
+              />
+            )}
           </div>
         ) : null}
       </Drawer>

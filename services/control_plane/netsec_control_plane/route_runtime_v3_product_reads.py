@@ -236,11 +236,22 @@ def register_runtime_v3_product_read_routes(
         project_id: str,
         http_request: Request,
         run_id: str = Query(default="", max_length=200),
+        result_kind: str = Query(default="", max_length=120),
+        capability_id: str = Query(default="", max_length=160),
+        asset_type: str = Query(default="", max_length=80),
+        asset_value: str = Query(default="", max_length=2000),
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=100, ge=1, le=500),
     ) -> dict[str, Any]:
         require_project(http_request, project_id)
-        results = service.project_capability_results(project_id, run_id=run_id)
+        results = service.project_capability_results(
+            project_id,
+            run_id=run_id,
+            result_kind=result_kind,
+            capability_id=capability_id,
+            asset_type=asset_type,
+            asset_value=asset_value,
+        )
         page, size = _page(results, offset, limit)
         return {
             "schema_version": "netsec.runtime_v3_capability_results/1",
