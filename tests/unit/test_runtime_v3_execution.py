@@ -3862,3 +3862,55 @@ def test_native_tool_descriptions_expose_effect_class_and_cleanup_obligations() 
         "fixture.side_effect"
     ]
     assert "[effect_class=read_only; risk=low]" in by_name["fixture.read_only"]
+
+
+def test_model_provider_adapter_retries_protocol_error_and_merges_usage() -> None:
+    calls = 0
+
+    class Call:
+        def __init__(self) -> None:
+            self.last_usage: dict[str, object] = {}
+
+        def __call__(self, context, capabilities) -> AgentAction:
+            nonlocal calls
+            del context, capabilities
+            calls += 1
+            if calls == 1:
+                self.last_usage = {
+                    "prompt_tokens": 100,
+                    "cached_prompt_tokens": 40,
+                    "uncached_prompt_tokens": 60,
+                    "completion_tokens": 10,
+                    "estimated_cost_usd": 0.001,
+                    "provider": "fixture",
+                    "model": "fixture-flash",
+                }
+                raise ModelProtocolError("model returned no native tool call")
+            self.last_usage = {
+                "prompt_tokens": 120,
+                "cached_prompt_tokens": 100,
+                "uncached_prompt_tokens": 20,
+                "completion_tokens": 5,
+                "estimated_cost_usd": 0.002,
+                "provider": "fixture",
+                "model": "fixture-flash",
+            }
+            return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+    adapter = ModelProviderAdapter(call=Call(), max_attempts=2)
+    action = adapter.decide(
+        ModelVisibleContext(
+            run_id="run-protocol-retry",
+            step=1,
+            objective="Retry a malformed model response.",
+        ),
+        (),
+    )
+
+    assert calls == 2
+    assert action.kind == ActionKind.FINISH
+    assert adapter.last_usage["prompt_tokens"] == 220
+    assert adapter.last_usage["cached_prompt_tokens"] == 140
+    assert adapter.last_usage["uncached_prompt_tokens"] == 80
+    assert adapter.last_usage["completion_tokens"] == 15
+    assert abs(float(adapter.last_usage["estimated_cost_usd"]) - 0.003) < 1e-9

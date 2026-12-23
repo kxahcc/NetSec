@@ -21,7 +21,7 @@ ModelCall = Callable[
 
 
 class ModelProviderAdapter:
-    """Validate model output and retry only transient provider failures."""
+    """Validate model output and retry transient provider/protocol failures."""
 
     def __init__(self, *, call: ModelCall, max_attempts: int = 2) -> None:
         self.call = call
@@ -36,23 +36,51 @@ class ModelProviderAdapter:
     ) -> AgentAction:
         self.last_usage = {}
         self.last_model_invocation = True
+        accumulated_usage: dict[str, Any] = {}
         last_error: Exception | None = None
-        for _attempt in range(self.max_attempts):
+        for attempt in range(self.max_attempts):
             try:
                 raw = self.call(context, capabilities)
-                self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
+                accumulated_usage = _merge_usage(
+                    accumulated_usage,
+                    dict(getattr(self.call, "last_usage", {}) or {}),
+                )
+                self.last_usage = accumulated_usage
                 self.last_model_invocation = bool(
                     getattr(self.call, "last_model_invocation", True)
                 )
             except (ProviderUnavailableError, ConnectionError) as exc:
-                self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
+                accumulated_usage = _merge_usage(
+                    accumulated_usage,
+                    dict(getattr(self.call, "last_usage", {}) or {}),
+                )
+                self.last_usage = accumulated_usage
                 self.last_model_invocation = bool(
                     getattr(self.call, "last_model_invocation", True)
                 )
                 last_error = exc
+                if attempt + 1 >= self.max_attempts:
+                    break
+                continue
+            except ModelProtocolError as exc:
+                accumulated_usage = _merge_usage(
+                    accumulated_usage,
+                    dict(getattr(self.call, "last_usage", {}) or {}),
+                )
+                self.last_usage = accumulated_usage
+                self.last_model_invocation = bool(
+                    getattr(self.call, "last_model_invocation", True)
+                )
+                if attempt + 1 >= self.max_attempts:
+                    raise
+                last_error = exc
                 continue
             except Exception:
-                self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
+                accumulated_usage = _merge_usage(
+                    accumulated_usage,
+                    dict(getattr(self.call, "last_usage", {}) or {}),
+                )
+                self.last_usage = accumulated_usage
                 self.last_model_invocation = bool(
                     getattr(self.call, "last_model_invocation", True)
                 )
@@ -62,8 +90,32 @@ class ModelProviderAdapter:
             try:
                 return AgentAction.model_validate(raw)
             except ValidationError as exc:
-                raise ModelProtocolError(str(exc)) from exc
+                last_error = ModelProtocolError(str(exc))
+                if attempt + 1 >= self.max_attempts:
+                    raise last_error from exc
         raise ProviderUnavailableError(str(last_error or "provider unavailable"))
+
+
+def _merge_usage(first: Mapping[str, Any], second: Mapping[str, Any]) -> dict[str, Any]:
+    if not first:
+        return dict(second)
+    if not second:
+        return dict(first)
+    merged = dict(first)
+    for key, value in second.items():
+        if key == "estimated_cost_usd" and isinstance(value, (int, float)):
+            merged[key] = float(first.get(key) or 0.0) + float(value)
+        elif (
+            key.endswith("_tokens")
+            and isinstance(value, (int, float))
+            and not isinstance(value, bool)
+        ):
+            merged[key] = int(first.get(key) or 0) + int(value)
+        elif key == "cache_telemetry_reported":
+            merged[key] = bool(first.get(key)) and bool(value)
+        else:
+            merged[key] = value
+    return merged
 
 
 def decode_model_action(raw: object) -> AgentAction:
