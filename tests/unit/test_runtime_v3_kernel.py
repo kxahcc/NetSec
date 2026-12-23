@@ -707,6 +707,49 @@ def test_kernel_returns_truthful_partial_when_step_budget_is_exhausted() -> None
     assert result.reason == TerminationReason.BUDGET_EXHAUSTED
 
 
+def test_kernel_exposes_remaining_step_budget_to_model_context() -> None:
+    class RecordingQueueModel(QueueModel):
+        def __init__(self, actions: list[AgentAction]) -> None:
+            super().__init__(actions)
+            self.contexts: list[ModelVisibleContext] = []
+
+        def decide(
+            self,
+            context: ModelVisibleContext,
+            capabilities: tuple[CapabilityDescriptor, ...],
+        ) -> AgentAction:
+            self.contexts.append(context)
+            return super().decide(context, capabilities)
+
+    model = RecordingQueueModel(
+        [
+            AgentAction(kind=ActionKind.TOOL, tool_id="shell.execute"),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+        ]
+    )
+    result = AgentKernel(
+        model=model,
+        tools=RecordingTools(
+            [
+                Observation(
+                    observation_id="obs-remaining-step",
+                    run_id="run-remaining-step",
+                    step=0,
+                    kind="tool",
+                    summary="step consumed",
+                )
+            ]
+        ),
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        verifier=ConstantVerifier("accepted"),
+        max_steps=3,
+    ).run(_task("general"), run_id="run-remaining-step")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert [context.remaining_steps for context in model.contexts] == [3, 2]
+
+
 def test_model_finish_without_a_platform_verifier_is_not_success() -> None:
     model = QueueModel(
         [AgentAction(kind=ActionKind.FINISH, finish_reason="model says done")]

@@ -282,6 +282,7 @@ class AgentKernel:
             self.memory, task=task, run_id=run_id, step=step,
             limit=self.context_builder.memory_record_limit,
         )
+        compaction = self._context_compactions.get(run_id)
         context = self.context_builder.build(
             run_id=run_id,
             step=step,
@@ -293,9 +294,8 @@ class AgentKernel:
             pending_mutation_ids=pending_mutation_ids,
             memory_records=memory_records,
             transcript=tuple(self._transcripts.get(run_id, ())),
-            context_compaction=self._context_compactions.get(run_id),
+            context_compaction=compaction, remaining_steps=max(0, self.max_steps - step),
         )
-        compaction = self._context_compactions.get(run_id)
         self._last_context_samples[run_id] = build_context_metric_sample(
             run_id=run_id, task=task, context=context,
             raw_memory_records=memory_records,

@@ -1365,6 +1365,7 @@ class ProjectMaterialContextEntry(V3Model):
 class ModelVisibleContext(V3Model):
     run_id: str
     step: int = Field(ge=0)
+    remaining_steps: int | None = Field(default=None, ge=0)
     objective: str
     response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
     target: str = ""

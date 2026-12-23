@@ -473,6 +473,7 @@ class RuntimeV3ContextBuilder:
         memory_records: Sequence[dict[str, Any]] = (),
         transcript: Sequence[Mapping[str, Any]] = (),
         context_compaction: RunContextCompaction | Mapping[str, Any] | None = None,
+        remaining_steps: int | None = None,
     ) -> ModelVisibleContext:
         outcome = task_outcome_projection(task)
         profile = task.agent_profile
@@ -693,6 +694,7 @@ class RuntimeV3ContextBuilder:
         return ModelVisibleContext(
             run_id=run_id,
             step=step,
+            remaining_steps=remaining_steps,
             objective=task.objective,
             response_language=task.response_language,
             target=task.target,

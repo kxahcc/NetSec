@@ -28,6 +28,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityProviderKind,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
+    ModelVisibleContext,
     Observation,
     SkillManifest,
     TaskSpec,
@@ -451,3 +452,42 @@ def test_role_skill_is_baseline_and_cannot_be_deactivated_by_catalog_payload(
 
     assert [item.skill_id for item in context.skills] == [manifest.skill_id]
     assert context.dynamic_skills == ()
+
+
+def test_model_runtime_exposes_remaining_steps_and_batch_budget_guidance() -> None:
+    captured: list[dict] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            captured.append({"messages": messages, **kwargs})
+            tool_call = {
+                "id": "call_finish",
+                "type": "function",
+                "function": {"name": "finish", "arguments": '{"message":"done"}'},
+            }
+            return SimpleNamespace(
+                message={"content": "", "tool_calls": [tool_call]},
+                tool_calls=(tool_call,),
+                usage={},
+            )
+
+    model = ProviderNativeModelCall(
+        Provider(),
+        provider_identity="fixture",
+        model_identity="fixture-flash",
+    )
+    context = ModelVisibleContext(
+        run_id="run-budget-guidance",
+        step=2,
+        remaining_steps=3,
+        objective="Stay inside the remaining step budget.",
+    )
+    model(context, ())
+
+    messages = captured[0]["messages"]
+    system = messages[0]["content"]
+    state = json.loads(messages[-1]["content"].split(": ", 1)[1])
+    assert state["remaining_steps"] == 3
+    assert "Each batched call consumes one step of remaining_steps" in system
+    assert "reserve at least one step for your final synthesis/finish call" in system
+    assert "keep prompt-cache reuse high" in system
