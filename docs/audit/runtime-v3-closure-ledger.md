@@ -400,6 +400,8 @@ typecheck/build/i18n/bundle 合同通过，`dirty=false`、`failures=[]`。
   `knowledge/`。重启后 `/health` 为 `status=ok`、`build_revision=65a527100411`；OpenAPI 注册
   6 条 Operation 路由，`/runtime-v3/projects` 与 `/app/` 为 200，缺失项目的 Operation 请求为
   404，无 5xx。该回读只证明前置代码与部署一致，不替代 G5.4A live acceptance。
+- **阶段清理**：本机释放 `8,869,244` bytes（约 8.46 MiB，剩余约 62.6 GiB），13 个既有
+  0-byte ACL 目录按策略保留；Kali 已知临时产物 0 项，剩余约 16.2 GiB，两端 `errors=[]`。
 - **诚实边界**：本阶段只完成 G5.4A 之前的页面/功能/设计前置与浏览器验证；未调用真实模型，
   G5.4A/B/C 仍按路线保持 TODO。G5.4C 各域高工艺设计卡在真实样本后补齐，当前无无归属设计遗漏。
 
