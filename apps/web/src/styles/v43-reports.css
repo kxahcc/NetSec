@@ -102,6 +102,9 @@
 
 .v43-tag-row .ant-tag {
   margin-inline-end: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .v43-report-blocks {

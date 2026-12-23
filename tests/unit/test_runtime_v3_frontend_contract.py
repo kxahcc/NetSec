@@ -1174,6 +1174,14 @@ def test_v43_report_single_column_grids_are_bounded_on_narrow_viewports() -> Non
             )
             for selectors, body in rules
         ), selector
+    tag_rule = next(
+        body
+        for selectors, body in rules
+        if ".v43-tag-row .ant-tag" in selectors
+    )
+    assert "max-width: 100%;" in tag_rule
+    assert "white-space: normal;" in tag_rule
+    assert "overflow-wrap: anywhere;" in tag_rule
     assert "grid-template-columns: 1fr;" not in css
 
 
