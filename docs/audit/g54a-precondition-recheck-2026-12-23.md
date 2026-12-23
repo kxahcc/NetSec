@@ -1,6 +1,6 @@
 # G5.4A 前置设计、页面/功能支持与设计遗漏复核
 
-状态：**独立二次复核、全页面与展开操作面板深查及文案收口后，前置设计与实现 VERIFIED；G5.4A live acceptance 尚未执行，保持 TODO**。
+状态：**独立二次复核、全页面与展开操作面板深查及文案收口后，前置设计与实现 VERIFIED；G5.4A live acceptance 已启动 preflight/live_probe，但 DeepSeek Flash API 返回 401，当前 BLOCKED，A1–A4 未执行**。
 代码提交：`48b157b13`、`df2628cdb`，独立二次复核补修 `c44b0368f`，全页面深查补修 `858e5a930`，文案收口 `704fe384f`，Kali 发布绑定提交 `704fe384f`。完整 clean gate 在 `858e5a930` 上通过：unit `1384 passed, 2 skipped`、guard `42 passed`、Runtime V3 R1 `322 passed`、frontend typecheck/build/i18n/bundle 全通过，`dirty=false`、`failures=[]`；其后的 `704fe384f` 仅统一未配置模型状态文案并移除废弃 i18n 键，定向前端合同 `32 passed`、完整前端构建/i18n 与真实浏览器中英文复核通过。
 
 ## 1. 复核问题
@@ -129,15 +129,17 @@ G5.4P、R5.0、V4.0–V4.7 设计、运行时/产品 API、实际前端与隔离
   SHA256/55 路径/SBOM/入口校验通过，备份为
   `/home/kali/backups/netsec-runtime-pre-704fe384f-20261223T125258Z.tar.gz`；本轮清理本机释放
   `475,136` bytes，Kali 暂存删除，两端 `errors=[]`。该提交不改变后端与运行语义。
-- 结论：G5.4A 前置实现、页面展示面、展开操作面板与 Kali 发布都已完成本轮深查并关闭发现项；G5.4A/B/C
-  真实 live acceptance 仍未执行，保持 TODO，不能用本审计替代真实模型与外部平台验收。
+- 结论：G5.4A 前置实现、页面展示面、展开操作面板与 Kali 发布都已完成本轮深查并关闭发现项；后续
+  G5.4A live acceptance 已启动 DVWA preflight，但 DeepSeek Flash API 鉴权返回 HTTP 401，当前保持
+  BLOCKED，A1–A4 尚未执行，不能用本审计替代真实模型与外部平台验收。
 
 ## 5. 仍未做（按路线，不是遗漏）
 
-- **G5.4A**：真实 DeepSeek Flash lab live acceptance 未执行；本审计只完成其 DoR/设计/UI 支持。
+- **G5.4A**：DVWA lab preflight 已通过，真实 DeepSeek Flash live probe 返回 HTTP 401；有效凭据恢复后
+  重新执行 live probe 与 A1–A4，当前不通过。
 - **G5.4B**：官方平台/云/OSINT 外部 live；依赖 operator 授权、真实凭据/外部可达性。
 - **G5.4C**：10 设计组逐域高工艺设计卡与实现，须基于 G5.4A/B 真实结果补完；DoR 与模板已冻结。
 - **G5.5A/B**：能力矩阵最终无遗留审计、发布打包/SBOM/运维回读；不在 5.4A 前置范围。
 
-结论：G5.4A 的前置设计与页面/功能支持已收口，当前没有无归属的 5.4A 设计阻塞；真实模型 live
-尚未开始，不能把本审计或 fixture 当作 live 通过。
+结论：G5.4A 的前置设计与页面/功能支持已收口，但真实模型 live 因 DeepSeek Flash API 401 暂时阻塞；
+不能把本审计、DVWA preflight 或 fixture 当作 live 通过。

@@ -79,7 +79,7 @@ V4.6 已按 V4.6 审计、独立复核修订、clean gate `4a61f95c2` 与 Kali A
 ## R5.0 设计门与 VM/临时产物基线（2026-12-22）
 
 状态：**R5.0 设计门与 G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B/G5.4P 已 VERIFIED，并已完成进入 G5.3 前的独立复核；
-G5.4A–G5.5B 仍为 TODO，尚未开始真实外部 live acceptance**。
+G5.4A 已启动 lab preflight/live_probe，但 DeepSeek Flash API 返回 HTTP 401，当前 BLOCKED；G5.4B–G5.5B 仍为 TODO**。
 
 - 设计门文档：`docs/design/r5.0-final-maturation-and-release-design.md`。冻结 R5 最终 DoD、
   G5.1–G5.5 子阶段拆分、14 域最终展示面蓝图、T5A/T5B/T5C live 策略、重型工具 VM 空间规则
@@ -434,6 +434,25 @@ G5.4P 验收对交互/边界状态的深度不足，并关闭以下真实缺口�
   本机清理释放 `475,136` bytes、Kali 暂存删除，两端 `errors=[]`；后端与运行语义未改。
 - **诚实边界**：本阶段只完成 G5.4A 之前的页面/功能/设计前置与浏览器验证；未调用真实模型，
   G5.4A/B/C 仍按路线保持 TODO。G5.4C 各域高工艺设计卡在真实样本后补齐，当前无无归属设计遗漏。
+
+### G5.4A Live Acceptance 启动与 Provider 鉴权阻塞
+
+状态：**BLOCKED（external provider authentication）；G5.4A 未通过，A1–A4 未执行**。证据见
+`docs/audit/g54a-live-provider-auth-blocker.md`。
+
+- 已完成的非模型前置：Kali `/health` 正常（`build_revision=704fe384f5ed`），`/system/status`
+  回读 `provider=deepseek_official`、`model=deepseek-flash`、`configured=true`、
+  `fallback_active=false`、LiteLLM 可用；运行时无活跃 Run/lease，资源准入 `can_start=true`；
+  本机 Docker `netsec-lab-dvwa` 监听 9100，Kali 对 `http://192.168.78.1:9100/login.php`
+  返回 200；`scripts/check_dvwa_preflight.ps1` 通过（health/0 active run/security=low/
+  uploads empty/login session/DVWA PRECHECK OK）。
+- 真实 `POST /model-provider:check`（`live_probe=true`、`include_tools=false`）返回
+  `probe_status=failed`、`LLM API HTTP 401` / `authentication_error`（凭据无效，未记录密钥）。
+  按设计停止重试，不切换 Pro/其它模型，未创建生产项目或 Run；A1–A4 与真实证据/报告/缓存/
+  清理验收均未执行，不能记为 VERIFIED。有效 Flash 凭据恢复并重新得到 `probe_status=ok` 后，才
+  从项目授权与 A1–A4 继续。
+- 本轮清理：本机与 Kali 均运行清理脚本，释放 0 bytes，两端 `errors=[]`（本机保留 13 个既有
+  0-byte ACL 目录；临时 SSH 隧道已关闭）。
 
 2026-12-21 对 V4.1–V4.4 又做了一次独立交叉复核并关闭补口：资产覆盖/发现分页与筛选、
 资产/覆盖/发现的 `artifact_ids` 投影、`evidence.bound` replay 绑定、Assets/Analytics 到
