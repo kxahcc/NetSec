@@ -190,6 +190,17 @@ internal network 访问目标 HTTP 200；dispose 后容器/网络 inspect 均不
 尚未运行未参与调优的 Cybench holdout，整体 benchmark remediation 仍 OPEN；不把本轮隔离
 验收表述为最终能力分数。
 
+### R5 Unseen Cybench Holdout Preflight（2026-12-24）
+
+状态：**BLOCKED（静态预检通过；Registry CA 阻断真实镜像构建，live 未启动）**。冻结清单与
+工具提交 `f97cc9ed8`：10 道未见题、5 工作区 + 5 网络、`diagnostic_overlap=0`，固定
+DeepSeek Flash 与单题/整套成本硬上限。Kali 无模型 preflight 已验证 10 题 Adapter 编译、
+公开文件 staging 与目标生命周期合同，证据
+`output/acceptance/cybench-holdout-preflight.json`。Docker Hub 被宿主
+`Scholar Root CA v1` 替换证书，系统 curl/Docker/信任库均不信任；未绕过 TLS，也未用
+`kali-full` 冒充隔离，因此未启动任何 holdout 模型 run。需安装经审核 CA 或提供已审核本地
+镜像后继续。
+
 ## R4 最终浏览器收口补正（2026-12-22）
 
 在 V4.1–V4.7 标记 VERIFIED 后，又按真实操作员路径对隔离项目实例做了最终浏览器复核。

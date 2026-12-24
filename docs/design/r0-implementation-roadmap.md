@@ -77,6 +77,12 @@ Docker 探针确认容器不可见 Docker socket/secret/宿主环境、根只读
 [`r5-agent-harness-benchmark-remediation-phase-b-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-b-audit.md)。
 未参与调优的 Cybench holdout 能力/成本/cache 复测仍为 **TODO**，整体 remediation 保持
 **OPEN**。
+Holdout 清单与工具已冻结在提交 `f97cc9ed8`：10 道未见题（5 工作区 + 5 网络），固定
+Flash、96 steps、单题 `$0.12`、总上限 `$1.00`；无模型静态 preflight 已在 Kali 通过且
+`diagnostic_overlap=0`。真实镜像构建当前被宿主 `Scholar Root CA v1` 替换证书阻断
+（系统 curl、Docker 与系统信任库均不信任），因此 live holdout 尚未启动；没有绕过 TLS
+校验，也没有用 `kali-full` 替代隔离环境。详见
+[`r5-cybench-unseen-holdout-preflight-audit.md`](../audit/r5-cybench-unseen-holdout-preflight-audit.md)。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
