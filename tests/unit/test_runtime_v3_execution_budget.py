@@ -19,6 +19,7 @@ from agent.runtime import (  # noqa: E402
 from agent.kernel.execution_budget import (  # noqa: E402
     ExecutionBudgetLedger,
     ExecutionBudgetLimits,
+    execution_budget_guidance,
 )
 from netsec_control_plane.runtime_v3_budget_policy import (  # noqa: E402
     build_execution_budget_ledger,
@@ -302,6 +303,45 @@ def test_kernel_stops_before_tool_when_model_call_crosses_uncached_budget() -> N
     assert tools.executions == 0
     assert any(item.kind == "budget_exhausted" for item in result.observations)
     assert ledger.snapshot("run-budget-root")["run"]["usage"]["uncached_tokens"] == 550
+
+
+def test_execution_budget_guidance_warns_then_reserves_headroom() -> None:
+    ledger = ExecutionBudgetLedger(
+        run_limits=ExecutionBudgetLimits(
+            max_uncached_tokens=1_000,
+            max_cost_usd=10.0,
+            max_tool_calls=10,
+        ),
+        root_instance_id="run-guidance-root",
+    )
+    ledger.register_instance("run-guidance-root")
+    ledger.record_model_usage(
+        "run-guidance-root",
+        {"prompt_tokens": 800, "uncached_prompt_tokens": 800},
+    )
+    warning = execution_budget_guidance(
+        ledger.snapshot("run-guidance-root"),
+        max_steps=20,
+        remaining_steps=7,
+    )
+    assert any("Budget convergence warning" in item for item in warning)
+    assert any("run uncached_tokens" in item for item in warning)
+    assert any("steps" in item for item in warning)
+    assert not any("FINALIZATION RESERVE" in item for item in warning)
+
+    ledger.record_model_usage(
+        "run-guidance-root",
+        {"prompt_tokens": 160, "uncached_prompt_tokens": 160},
+    )
+    reserve = execution_budget_guidance(
+        ledger.snapshot("run-guidance-root"),
+        max_steps=20,
+        remaining_steps=2,
+    )
+    assert any("FINALIZATION RESERVE" in item for item in reserve)
+    assert any("uncached_tokens" in item for item in reserve)
+    assert any("steps" in item for item in reserve)
+    assert ledger.check("run-guidance-root") is None
 
 
 def test_kernel_counts_judge_and_verifier_usage_in_the_shared_ledger() -> None:

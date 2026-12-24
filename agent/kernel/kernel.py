@@ -83,6 +83,7 @@ from agent.kernel.execution_budget import (
     ExecutionBudgetLedger,
     budget_instance_id,
     enforce_execution_budget,
+    execution_budget_guidance,
     execution_budget_snapshot,
     record_budget_model_usage,
 )
@@ -283,6 +284,17 @@ class AgentKernel:
             limit=self.context_builder.memory_record_limit,
         )
         compaction = self._context_compactions.get(run_id)
+        remaining_steps = max(0, self.max_steps - step)
+        budget_snapshot = execution_budget_snapshot(
+            self.execution_budget,
+            task=task,
+            run_id=run_id,
+        )
+        budget_guidance = execution_budget_guidance(
+            budget_snapshot,
+            max_steps=self.max_steps,
+            remaining_steps=remaining_steps,
+        )
         context = self.context_builder.build(
             run_id=run_id,
             step=step,
@@ -294,7 +306,9 @@ class AgentKernel:
             pending_mutation_ids=pending_mutation_ids,
             memory_records=memory_records,
             transcript=tuple(self._transcripts.get(run_id, ())),
-            context_compaction=compaction, remaining_steps=max(0, self.max_steps - step),
+            context_compaction=compaction,
+            remaining_steps=remaining_steps,
+            runtime_guidance=budget_guidance,
         )
         self._last_context_samples[run_id] = build_context_metric_sample(
             run_id=run_id, task=task, context=context,

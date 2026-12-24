@@ -18,6 +18,10 @@ from agent.kernel.errors import (  # noqa: E402
     DeadlineExceededError,
     ModelProtocolError,
 )
+from agent.kernel.execution_budget import (  # noqa: E402
+    ExecutionBudgetLedger,
+    ExecutionBudgetLimits,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
@@ -812,6 +816,75 @@ def test_kernel_exposes_remaining_step_budget_to_model_context() -> None:
 
     assert result.status == RunStatus.SUCCEEDED
     assert [context.remaining_steps for context in model.contexts] == [3, 2]
+
+
+def test_kernel_reminds_model_of_finalization_reserve_without_changing_stable_prefix() -> None:
+    class RecordingUsageModel(QueueModel):
+        def __init__(self, actions: list[AgentAction]) -> None:
+            super().__init__(actions)
+            self.contexts: list[ModelVisibleContext] = []
+            self.last_usage: dict[str, Any] = {}
+
+        def decide(
+            self,
+            context: ModelVisibleContext,
+            capabilities: tuple[CapabilityDescriptor, ...],
+        ) -> AgentAction:
+            self.contexts.append(context)
+            self.last_usage = (
+                {
+                    "prompt_tokens": 600,
+                    "cached_prompt_tokens": 50,
+                    "uncached_prompt_tokens": 550,
+                    "completion_tokens": 400,
+                    "estimated_cost_usd": 0.01,
+                }
+                if len(self.contexts) == 1
+                else {}
+            )
+            return super().decide(context, capabilities)
+
+    ledger = ExecutionBudgetLedger(
+        run_limits=ExecutionBudgetLimits(
+            max_uncached_tokens=1_000,
+            max_cost_usd=10.0,
+            max_tool_calls=10,
+        ),
+        root_instance_id="run-reserve-root",
+    )
+    ledger.register_instance("run-reserve-root")
+    model = RecordingUsageModel(
+        [
+            AgentAction(kind=ActionKind.TOOL, tool_id="shell.execute"),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+        ]
+    )
+    result = AgentKernel(
+        model=model,
+        tools=RecordingTools(
+            [
+                Observation(
+                    observation_id="obs-reserve",
+                    run_id="run-reserve",
+                    step=0,
+                    kind="tool",
+                    summary="step consumed",
+                )
+            ]
+        ),
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        verifier=ConstantVerifier("accepted"),
+        max_steps=10,
+        execution_budget=ledger,
+    ).run(_task("general"), run_id="run-reserve")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert len(model.contexts) == 2
+    assert model.contexts[0].stable_prefix_sha256 == model.contexts[1].stable_prefix_sha256
+    reminder = "\n".join(model.contexts[1].workboard.capability_guidance)
+    assert "FINALIZATION RESERVE" in reminder
+    assert "uncached_tokens" in reminder
 
 
 def test_model_finish_without_a_platform_verifier_is_not_success() -> None:

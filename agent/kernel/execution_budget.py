@@ -16,6 +16,11 @@ from netsec_runtime_v3_contracts import (
     TerminationReason,
 )
 
+FINALIZATION_RESERVE_RATIO = 0.05
+CONVERGENCE_WARNING_RATIO = 0.25
+STEP_FINALIZATION_RESERVE_RATIO = 0.10
+STEP_CONVERGENCE_WARNING_RATIO = 0.35
+
 
 def _optional_positive_int(value: Any) -> int | None:
     if value is None or isinstance(value, bool):
@@ -491,10 +496,130 @@ def enforce_execution_budget(
     )
 
 
+def _format_budget_value(metric: str, value: float) -> str:
+    if metric == "cost_usd":
+        return f"${value:.4f}"
+    return f"{int(round(value)):,}"
+
+
+def _budget_constraint(
+    snapshot: Mapping[str, Any],
+    metric: str,
+) -> tuple[str, float, float, float, float] | None:
+    """Return the tightest run/agent constraint for one metric."""
+    run = snapshot.get("run") if isinstance(snapshot.get("run"), Mapping) else {}
+    run_limits = run.get("limits") if isinstance(run.get("limits"), Mapping) else {}
+    run_usage = run.get("usage") if isinstance(run.get("usage"), Mapping) else {}
+    agents = snapshot.get("agents") if isinstance(snapshot.get("agents"), Mapping) else {}
+    instance_id = str(snapshot.get("instance_id") or "")
+    agent = agents.get(instance_id) if isinstance(agents.get(instance_id), Mapping) else {}
+    agent_limits = agent.get("limits") if isinstance(agent.get("limits"), Mapping) else {}
+    agent_usage = agent.get("usage") if isinstance(agent.get("usage"), Mapping) else {}
+    metric_specs = {
+        "total_tokens": ("max_total_tokens", "total_tokens"),
+        "uncached_tokens": ("max_uncached_tokens", "uncached_tokens"),
+        "cost_usd": ("max_cost_usd", "estimated_cost_usd"),
+        "tool_calls": ("max_tool_calls", "tool_calls"),
+    }
+    limit_key, usage_key = metric_specs[metric]
+    candidates: list[tuple[str, float, float]] = []
+    for scope, limits, usage in (
+        ("run", run_limits, run_usage),
+        ("agent", agent_limits, agent_usage),
+    ):
+        try:
+            limit = float(limits.get(limit_key) or 0)
+            used = float(usage.get(usage_key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(limit) and limit > 0:
+            candidates.append((scope, limit, max(0.0, used)))
+    if not candidates:
+        return None
+    scope, limit, used = min(
+        candidates,
+        key=lambda item: max(0.0, item[1] - item[2]) / item[1],
+    )
+    raw_reserve = limit * FINALIZATION_RESERVE_RATIO
+    reserve = (
+        raw_reserve
+        if metric == "cost_usd"
+        else min(limit, max(1.0, float(math.ceil(raw_reserve))))
+    )
+    remaining = max(0.0, limit - used)
+    return scope, limit, used, remaining, reserve
+
+
+def execution_budget_guidance(
+    snapshot: Mapping[str, Any] | None,
+    *,
+    max_steps: int | None = None,
+    remaining_steps: int | None = None,
+) -> tuple[str, ...]:
+    """Produce cache-safe convergence reminders for current-state projection."""
+    if not isinstance(snapshot, Mapping):
+        return ()
+    messages: list[str] = []
+    for metric in ("total_tokens", "uncached_tokens", "cost_usd", "tool_calls"):
+        constraint = _budget_constraint(snapshot, metric)
+        if constraint is None:
+            continue
+        scope, limit, _used, remaining, reserve = constraint
+        warning_floor = max(reserve, limit * CONVERGENCE_WARNING_RATIO)
+        if remaining > warning_floor:
+            continue
+        remaining_percent = (remaining / limit) * 100.0
+        label = (
+            f"{scope} {metric}: {_format_budget_value(metric, remaining)} "
+            f"of {_format_budget_value(metric, limit)} remaining "
+            f"({remaining_percent:.1f}%)"
+        )
+        if remaining <= reserve:
+            messages.append(
+                "FINALIZATION RESERVE reached for "
+                f"{label}. Stop optional exploration now; use the remaining "
+                "capacity only to close missing comprehensive evidence, complete "
+                "verification and finish. Otherwise the hard budget stop can only "
+                "return a truthful partial result."
+            )
+        else:
+            messages.append(
+                f"Budget convergence warning for {label}. Begin consolidating "
+                "evidence and preserve headroom for claim, verification and finish."
+            )
+    if (
+        max_steps is not None
+        and remaining_steps is not None
+        and max_steps > 0
+        and 0 < remaining_steps < max_steps
+    ):
+        reserve = max(1, min(4, math.ceil(max_steps * STEP_FINALIZATION_RESERVE_RATIO)))
+        warning_floor = max(
+            reserve,
+            math.ceil(max_steps * STEP_CONVERGENCE_WARNING_RATIO),
+        )
+        if remaining_steps <= warning_floor:
+            if remaining_steps <= reserve:
+                messages.append(
+                    f"FINALIZATION RESERVE reached for steps: {remaining_steps} "
+                    f"of {max_steps} remaining. Do not start optional tool "
+                    "exploration; complete missing claims/verification now and "
+                    "reserve the last step for finish."
+                )
+            else:
+                messages.append(
+                    f"Budget convergence warning for steps: {remaining_steps} of "
+                    f"{max_steps} remaining. Stop optional exploration and preserve "
+                    "the final steps for claim, verification and finish."
+                )
+    return tuple(messages[:8])
+
+
 __all__ = [
     "budget_instance_id",
     "enforce_execution_budget",
     "execution_budget_snapshot",
+    "execution_budget_guidance",
     "record_budget_model_usage",
     "ExecutionBudgetLedger",
     "ExecutionBudgetLimits",

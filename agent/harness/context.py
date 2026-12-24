@@ -476,6 +476,7 @@ class RuntimeV3ContextBuilder:
         transcript: Sequence[Mapping[str, Any]] = (),
         context_compaction: RunContextCompaction | Mapping[str, Any] | None = None,
         remaining_steps: int | None = None,
+        runtime_guidance: Sequence[str] = (),
     ) -> ModelVisibleContext:
         outcome = task_outcome_projection(task)
         profile = task.agent_profile
@@ -713,7 +714,11 @@ class RuntimeV3ContextBuilder:
                     "instead of continuing optional exploration."
                 ),
             )
-        if remaining_steps is not None and remaining_steps <= 5:
+        if (
+            remaining_steps is not None
+            and remaining_steps <= 5
+            and not runtime_guidance
+        ):
             capability_guidance = (
                 *capability_guidance,
                 (
@@ -754,6 +759,15 @@ class RuntimeV3ContextBuilder:
                     f"observation of exactly this target: {target}. A different "
                     "path, query or URL does not close the mutation."
                     for target in pending_targets[:4]
+                ),
+            )
+        if runtime_guidance:
+            capability_guidance = (
+                *capability_guidance,
+                *(
+                    _redact(str(item)[:1000])
+                    for item in tuple(runtime_guidance)[:8]
+                    if str(item).strip()
                 ),
             )
         evaluator_feedback = (
