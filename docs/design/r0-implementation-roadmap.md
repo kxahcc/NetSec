@@ -26,6 +26,16 @@ Flash 本地 lab live acceptance 与 G5.4C 领域深度展示均已 `VERIFIED`�
 （G5.5B 依赖 G5.4B）。2026-12-21 的
 [`V4.1–V4.4 收口交叉复核`](../audit/v4.1-v4.4-closure-recheck-2026-12-21.md) 已确认四个
 阶段无未闭合功能/证据链缺口，复核补口 clean gate 为 `11c083df9`。
+
+其后 G5.4A 多域本地只读能力补验在干净提交 `448e356d64be` 上通过：真实 DeepSeek Flash
+分别完成 crypto、reverse、SQLite forensics、IaC/cloud config 四域，均
+`succeeded/objective_verified`，总成本 `$0.063449`，steady cache `0.920–0.946`，
+无契约错误/重复动作/未清理副作用；同时补齐 SQLite 只读完整性/有界行数能力、模型可见参数
+边界与不影响缓存前缀的预算收敛提醒。证据见
+[`g54a-domain-capability-live-sweep-audit.md`](../audit/g54a-domain-capability-live-sweep-audit.md)；
+后续本地车道、预算/时间上限与失败退出规则见
+[`r5-local-live-validation-campaign-design.md`](r5-local-live-validation-campaign-design.md)。
+G5.4B 外部 live 与 G5.5B 发布冻结仍保持 TODO/BLOCKED。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

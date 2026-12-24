@@ -45,6 +45,40 @@ source artifact 完整性、`artifact.read` 正文投影、claim 证据窗口、
 release gate 通过（unit 1408、guard 42、R1 gate 327、frontend typecheck/build）。
 详见 `docs/audit/g54a-core-capability-live-sweep-audit.md`。
 
+### G5.4A 多域本地只读能力补验（2026-12-24）
+
+状态：**VERIFIED（只覆盖本地授权材料域；G5.4B/G5.5B 仍为 TODO/BLOCKED）**。
+在干净提交 `448e356d64befa7a2024da0f4fff48b304a872ea`（Kali
+`build_revision=448e356d64be`）上，使用真实 `deepseek_official/deepseek-flash` 串行跑通：
+
+- cryptography：`v3-d4b0daaea4f049b280f57ab9ee4b8862`，成本 `$0.011627`，steady cache
+  `0.945868`；
+- static reverse：`v3-0a44e2474d4b4beb88a99c16becfc2a1`，成本 `$0.018170`，cache
+  `0.919680`；
+- SQLite forensics：`v3-707a9ef021f84ff1841f8021ec689b44`，成本 `$0.014791`，cache
+  `0.926858`，仅使用专用 SQLite/只读能力，无 raw shell/python/process、重复动作或契约错误；
+- cloud/IaC config：`v3-008fc96938c44f6f83ac624ce7197650`，成本 `$0.018861`，cache
+  `0.932428`。
+
+四轮均为 `succeeded/objective_verified`，final report、evidence/artifact/capability results、
+context samples、stable prefix、memory scope 与 cleanup 全通过；总成本 `$0.063449`，结束后
+预算恢复为 `1,000,000 / $1.5 / 2,000` 且 `active_global=0`。最终干净提交完整 release gate
+通过：unit `1416 passed, 2 skipped`、guard `42 passed`、R1 gate `328 passed`、frontend
+typecheck/build/bundle budget 通过，`failures=[]`、`dirty=false`。
+
+本轮关闭的真实缺口：rejected verdict 不再错误关闭证据窗口；未知 SQLite 表返回可用 schema；
+15 组有界整数参数边界进入模型可见 schema；SQLite 隔离副本取证新增有界
+`integrity_check`/确定行数与截断标记，并补全 forensics role/skill 工具使用指导；执行预算新增
+成本/token/tool-call 预警和收口 reserve，步数末段也提示收束。提醒只进入动态 current-state，
+不改变 stable prefix，不牺牲 prompt cache；投影逻辑下沉到 `execution_budget.py`，保持
+`kernel.py` 架构边界。修复提交为 `9ab5c06e0`、`52b063ca5`、`5cd6ec735`、`2a7ffa8a6`、
+`a2d00456b` 与 `448e356d6`。
+
+完整证据与诚实边界见 `docs/audit/g54a-domain-capability-live-sweep-audit.md`；后续本地车道、
+预算/时间控制与退出规则见 `docs/design/r5-local-live-validation-campaign-design.md`。本轮
+不证明外部官方 Evaluator、云账户、外部 OSINT/MCP 或生产 AD live 已通过；这些仍归 G5.4B，
+G5.5B 继续 TODO/BLOCKED。
+
 ### G5.4B 外部 live 与 Adapter 就绪（2026-12-24）
 
 G5.4B 仍为 **TODO/BLOCKED**，未用 fixture 冒充外部 live。已提交设计卡
