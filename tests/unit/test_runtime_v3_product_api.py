@@ -29,7 +29,9 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     EvidenceRef,
     Observation,
     RunEventType,
+    RunStatus,
     TaskSpec,
+    TerminationReason,
 )
 from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
@@ -709,6 +711,139 @@ def test_r2_sustained_work_session_run_creates_real_operation(
     task = client.get("/runtime-v3/projects/eng-r2-sustained/tasks").json()["tasks"][0]
     assert task["operation_id"] == body["operation_id"]
     assert task["run_id"] == body["run_id"]
+
+
+def test_product_sustained_run_freezes_and_executes_bounded_continuation_policy(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    project_id = "eng-r2-sustained-policy"
+    created = client.post(
+        "/runtime-v3/projects",
+        json={
+            "project_id": project_id,
+            "title": "Sustained policy project",
+            "targets": ["example.test"],
+            "risk_mode": "manual_review",
+        },
+    )
+    assert created.status_code == 201, created.text
+    chat = client.post(
+        "/runtime-v3/work-sessions",
+        json={"kind": "agent_chat", "title": "Bounded continuation"},
+    )
+    assert chat.status_code == 201, chat.text
+    session_id = chat.json()["session"]["work_session_id"]
+
+    rejected = client.post(
+        f"/runtime-v3/work-sessions/{session_id}/runs",
+        json={
+            "project_id": project_id,
+            "objective": "Reject operation policy on a single run.",
+            "task_type": "general",
+            "continuity_mode": "single_run",
+            "max_steps": 1,
+            "operation_policy": {"max_runs": 2},
+        },
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert "requires continuity_mode=sustained" in rejected.json()["detail"]
+
+    surface = client.app.state.runtime_v3_product_surface
+    manager = surface.manager
+    original_start = manager.start
+    completed_runs: list[str] = []
+
+    def deterministic_start(request, *, run_id: str = "", **kwargs):
+        del kwargs
+        task = manager._task_for(run_id, request)
+        manager.store.create_run(run_id, task)
+        lease = manager.store.acquire_lease(
+            run_id,
+            "product-sustained-policy-test",
+            ttl_seconds=60,
+        )
+        try:
+            manager.store.append_event(
+                run_id,
+                RunEventType.RUN_STARTED,
+                {"task_id": task.task_id},
+                lease=lease,
+                idempotency_key=f"started:{run_id}",
+            )
+            manager.store.append_event(
+                run_id,
+                RunEventType.RUN_FINISHED,
+                {
+                    "status": RunStatus.SUCCEEDED.value,
+                    "reason": TerminationReason.OBJECTIVE_VERIFIED.value,
+                },
+                lease=lease,
+                idempotency_key=f"finished:{run_id}",
+            )
+        finally:
+            manager.store.release_lease(lease)
+        completed_runs.append(run_id)
+        return run_id
+
+    manager.start = deterministic_start
+    try:
+        launched = client.post(
+            f"/runtime-v3/work-sessions/{session_id}/runs",
+            json={
+                "project_id": project_id,
+                "objective": "Continue within a two-run product operation.",
+                "task_type": "general",
+                "continuity_mode": "sustained",
+                "max_steps": 1,
+                "operation_policy": {
+                    "max_runs": 2,
+                    "max_total_steps": 4,
+                    "max_duration_seconds": 300,
+                    "max_resume_attempts": 1,
+                    "retry_backoff_seconds": 0,
+                    "continue_after_statuses": ["succeeded"],
+                    "continue_after_reasons": ["objective_verified"],
+                },
+            },
+        )
+        assert launched.status_code == 202, launched.text
+        launch = launched.json()
+        operation_id = launch["operation_id"]
+        assert launch["run_id"] == f"{operation_id}-run-001"
+
+        initial = client.get(f"/runtime-v3/operations/{operation_id}")
+        assert initial.status_code == 200, initial.text
+        initial_payload = initial.json()
+        assert initial_payload["policy"]["max_runs"] == 2
+        assert initial_payload["policy"]["continue_after_statuses"] == ["succeeded"]
+        assert initial_payload["policy"]["continue_after_reasons"] == [
+            "objective_verified"
+        ]
+
+        manager.tick_sustained_operations()
+        manager.tick_sustained_operations()
+        manager.tick_sustained_operations()
+        terminal = client.get(f"/runtime-v3/operations/{operation_id}")
+        assert terminal.status_code == 200, terminal.text
+        terminal_payload = terminal.json()
+        assert terminal_payload["status"] == "succeeded"
+        assert terminal_payload["runs_started"] == 2
+        assert [run["sequence"] for run in terminal_payload["runs"]] == [1, 2]
+        assert terminal_payload["budget"]["remaining_runs"] == 0
+        assert completed_runs == [
+            f"{operation_id}-run-001",
+            f"{operation_id}-run-002",
+        ]
+        second_task = manager.store.task(f"{operation_id}-run-002")
+        assert second_task.metadata["sustained_operation_id"] == operation_id
+        assert second_task.metadata["sustained_run_sequence"] == 2
+        assert second_task.metadata["previous_run_id"] == f"{operation_id}-run-001"
+        assert second_task.metadata["work_session_id"] == session_id
+    finally:
+        manager.start = original_start
+        client.close()
 
 
 def test_r2_project_and_session_access_is_owner_scoped(tmp_path: Path, monkeypatch) -> None:

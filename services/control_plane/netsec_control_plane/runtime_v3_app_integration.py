@@ -249,6 +249,7 @@ def install_runtime_v3_product_surface(
         preset_id: str = "",
         target_context: str = "lab",
         continuity_mode: str = "single_run",
+        operation_policy: Any | None = None,
         actor_id: str = "operator",
         title: str = "",
         metadata: dict[str, Any] | None = None,
@@ -259,6 +260,7 @@ def install_runtime_v3_product_surface(
         max_steps: int = 96,
     ) -> dict[str, Any]:
         from .runtime_v3_execution import RuntimeV3RunRequest
+        from agent.runtime import SustainedOperationPolicy
 
         service = service_holder.get("service")
         if service is None:
@@ -267,6 +269,15 @@ def install_runtime_v3_product_surface(
             raise ControlPlaneContractError(
                 f"{task_type} execution requires an explicit adapter and evaluator"
             )
+        if operation_policy is not None and continuity_mode != "sustained":
+            raise ControlPlaneContractError(
+                "operation_policy requires continuity_mode=sustained"
+            )
+        frozen_operation_policy = (
+            SustainedOperationPolicy.model_validate(operation_policy)
+            if operation_policy is not None
+            else None
+        )
         project, config, resolved_resources = service.prepare_run_resources(
             project_id,
             requested_capability_packs=tuple(capability_packs or ()),
@@ -369,6 +380,7 @@ def install_runtime_v3_product_surface(
                     operation_id=operation_id,
                     project_id=project_id,
                     work_session_id=work_session_id,
+                    policy=frozen_operation_policy,
                 )
                 if not any(run.run_id == run_id for run in operation.runs):
                     raise ValueError(

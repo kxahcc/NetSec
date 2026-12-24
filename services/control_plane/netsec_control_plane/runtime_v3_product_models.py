@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from agent.runtime import SustainedOperationPolicy
 from netsec_runtime_v3_contracts import (
     CAPABILITY_RESULT_SCHEMA_VERSION as CAPABILITY_RESULT_SCHEMA_VERSION,
     CapabilityAsset as CapabilityAsset,
@@ -484,6 +485,7 @@ class WorkSessionRunCreateRequest(ProductModel):
     preset_id: str = Field(default="", max_length=160)
     target_context: Literal["lab", "live", "competition"] | None = None
     continuity_mode: Literal["single_run", "sustained"] | None = None
+    operation_policy: SustainedOperationPolicy | None = None
     adapter_id: str = Field(default="", max_length=160)
     title: str = Field(default="", max_length=180)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)

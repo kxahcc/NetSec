@@ -150,6 +150,15 @@ class RuntimeV3WorkSessionRuntimeMixin:
                 for item in material_manifest.get("materials", [])
                 if isinstance(item, dict) and str(item.get("material_id") or "")
             ]
+        continuity_mode = versioned_value(
+            "continuity_mode",
+            request.continuity_mode,
+            contract.continuity_mode if contract is not None else "",
+        ) or "single_run"
+        if request.operation_policy is not None and continuity_mode != "sustained":
+            raise ValueError(
+                "operation_policy requires continuity_mode=sustained"
+            )
         launched = self._start_run(
             project_id=project_id,
             objective=objective,
@@ -200,12 +209,8 @@ class RuntimeV3WorkSessionRuntimeMixin:
                 contract.target_context if contract is not None else "",
             )
             or "lab",
-            continuity_mode=versioned_value(
-                "continuity_mode",
-                request.continuity_mode,
-                contract.continuity_mode if contract is not None else "",
-            )
-            or "single_run",
+            continuity_mode=continuity_mode,
+            operation_policy=request.operation_policy,
             actor_id=request.actor_id,
             title=request.title.strip() or session.title or objective[:120],
             metadata=metadata,
