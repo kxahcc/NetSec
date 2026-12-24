@@ -725,9 +725,11 @@ class RuntimeV3ContextBuilder:
                 *capability_guidance,
                 (
                     "A domain capability already returned an evidence-bound result. "
-                    "Use its observation or referenced artifact; do not re-read the "
-                    "same raw inputs with generic file tools unless required data is "
-                    "missing or truncated."
+                    "Use its observation or referenced artifact; do not re-read the same "
+                    "raw inputs with generic file tools unless required data is missing "
+                    "or truncated. Keep claims concise and assert only fields directly "
+                    "visible in the cited bounded evidence; detailed context belongs in "
+                    "the final report only when evidence supports it."
                 ),
             )
         if any(

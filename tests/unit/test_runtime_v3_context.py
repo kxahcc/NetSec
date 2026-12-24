@@ -170,6 +170,7 @@ def test_context_discourages_raw_duplicate_reads_after_domain_result() -> None:
     guidance = "\n".join(context.workboard.capability_guidance)
     assert "already returned an evidence-bound result" in guidance
     assert "do not re-read the same raw inputs" in guidance
+    assert "only fields directly visible" in guidance
 
 
 def test_context_guides_claim_revision_after_rejected_verdict() -> None:
