@@ -518,7 +518,7 @@ def run_holdout(
         )
         installed_pack_ids = build_domain_pack_registry(
             workspace=temp_root / "registry-probe"
-        ).installed_pack_ids()
+        ).installed_pack_ids
         output.mkdir(parents=True, exist_ok=True)
         results: list[dict[str, Any]] = []
         campaign_cost = 0.0
