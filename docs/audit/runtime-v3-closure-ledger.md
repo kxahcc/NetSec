@@ -79,6 +79,35 @@ typecheck/build/bundle budget 通过，`failures=[]`、`dirty=false`。
 不证明外部官方 Evaluator、云账户、外部 OSINT/MCP 或生产 AD live 已通过；这些仍归 G5.4B，
 G5.5B 继续 TODO/BLOCKED。
 
+### G5.4A 扩展本地能力域与项目管理 Live 验证（2026-12-24）
+
+状态：**VERIFIED（本地授权 bounded coverage；不改变 G5.4B/G5.5B 的 TODO/BLOCKED）**。
+运行时提交 `92fa444f6c22` 上的 9 场景 Campaign `passed=true`，总成本 `$0.163976`、9/9
+`succeeded/objective_verified`、35 个必需能力全部实际成功、观测到 40 个能力、缓存全部
+`>=0.90`、`active_runs_after=0`：
+
+- Web+browser `v3-f309dbd4d9d74b0b8f4200be6c2c210f`；API contracts
+  `v3-6b1f749bc8634ce8bbe11c11c4051883`；Binary formats
+  `v3-229d9ed0c8a7422081424e8aa2639875`；Pwn/ELF core
+  `v3-732ae10b41374ab89efdf16be7a88dd9`；
+- Host/AD files `v3-5384d8bc954140cd949dc8f9473f39bf`；Supply chain
+  `v3-8f257460ce2b4a098cd57e6f937fe4c0`；Forensics artifacts
+  `v3-b818274f7c9f4e0f8ff0c1e232d3a845`；Local recon
+  `v3-b79d8032405f416e8763e044ea227174`；Local OSINT
+  `v3-95ea00ccb130464d9c9edebc416be1b7`。
+
+项目管理生命周期 Run `v3-69955bf944814d9485a3c01392dda647` 在项目
+`project-management-live-20261224-02` 上 `succeeded/objective_verified`，成本 `$0.011557`；
+验证 `v1→v5` 不可变配置快照、资源 allowlist、文件/归档材料、agent_chat + professional_task
+两会话、任务/报告/dossier/analytics/read-model 关联、材料归档和旧 Run 配置冻结。
+
+本轮关闭的通用缺口：workspace path 与 persisted artifact_id 混淆、目录文件读取被作为
+transport error、批量重读导致 cache 降低、被 Judge 拒绝后重复过度声明。修复提交
+`87c47705d`、`cccb85972`、`7ec6980ef`、`0708e8bdb`、`723aaa64d`、`92fa444f6`；测试同步
+`f5b7bb12d`。代码/测试收口完整 release gate 通过：unit 1422、guard 42、R1 331、frontend
+全绿、`failures=[]`。详细能力覆盖与未覆盖边界见
+`docs/audit/r5-expanded-domain-live-validation-audit.md`。
+
 ### G5.4B 外部 live 与 Adapter 就绪（2026-12-24）
 
 G5.4B 仍为 **TODO/BLOCKED**，未用 fixture 冒充外部 live。已提交设计卡

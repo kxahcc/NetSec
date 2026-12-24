@@ -1,7 +1,14 @@
 # R5 本地 Live 验证 Campaign 设计与执行计划
 
-状态：**设计生效；L1/L2 已形成本轮通过基线，L3/L4 为后续本地验证车道，G5.4B 外部 live 仍为
+状态：**设计生效；2026-12-24 扩展本地 Campaign 的 9 个能力场景与项目管理生命周期已在
+实际部署上通过；L3 预算压力车道与 L4 真实协议服务闭环仍待后续执行，G5.4B 外部 live 仍为
 TODO/BLOCKED**。
+
+执行证据：9 场景在运行时提交 `92fa444f6` 上 `9/9 passed`，总成本 `$0.163976`，
+35 个必需能力全部成功、实际观测 40 个能力，所有场景 steady cache `>= 0.90` 且 cleanup
+verified；项目管理生命周期 Run `v3-69955bf944814d9485a3c01392dda647` 通过配置快照、
+材料、双会话、任务关联、报告/read-model/dossier/analytics 与配置冻结检查。详见
+`docs/audit/r5-expanded-domain-live-validation-audit.md`。
 
 ## 1. 原则
 

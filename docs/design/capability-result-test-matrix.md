@@ -7,6 +7,12 @@ G5.1B holdout、G5.4C 结果展示与当前注册表复核。本文件保留 R0 
 `tests/fixtures/runtime-v3/g55a-capability-closure.json` 和 G5.5A 审计为准。表中“剩余边界”
 是已归属的扩展方向，不是未归属 TODO。
 
+2026-12-24 的扩展本地 Live Campaign 已为 35 个必需能力提供真实 Flash `objective_verified`
+证据，并在 9 个场景中实际观测 40 个能力；其中 Web+browser、API 契约、ELF/PE/Mach-O/APK、
+ELF core、Host/AD 文件面、Supply chain、扩展 Forensics、Recon 和本地 OSINT 均获得 live
+结果链证据。覆盖与仍未 live 的边界见
+`docs/audit/r5-expanded-domain-live-validation-audit.md`；该证据不替代 G5.4B 外部 live。
+
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)

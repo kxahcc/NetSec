@@ -36,6 +36,16 @@ Flash 本地 lab live acceptance 与 G5.4C 领域深度展示均已 `VERIFIED`�
 后续本地车道、预算/时间上限与失败退出规则见
 [`r5-local-live-validation-campaign-design.md`](r5-local-live-validation-campaign-design.md)。
 G5.4B 外部 live 与 G5.5B 发布冻结仍保持 TODO/BLOCKED。
+
+随后扩展本地 Campaign 在运行时提交 `92fa444f6c22` 上完成 9 场景、总成本 `$0.163976`：
+Web+browser、API 契约、Binary formats、Pwn/ELF core、Host/AD 文件面、Supply chain、
+Forensics 多工件、Local recon、Local OSINT 均为 `succeeded/objective_verified`；35 个
+必需能力全部成功，实际观测 40 个能力，缓存全部 `>=0.90`，无契约/重复/未清理副作用。
+项目管理生命周期另以真实 API 验证配置快照 `v1→v5`、材料上传/归档、两 WorkSession、真实
+Flash Run、任务/报告/read-model/dossier/analytics 关联与 Run 配置冻结。证据见
+[`r5-expanded-domain-live-validation-audit.md`](../audit/r5-expanded-domain-live-validation-audit.md)。
+认证浏览器交互、API 真传输、pwn interactive/ROP、repair 变更闭环与真实本地 Host/AD 协议
+仍列为后续本地 lane；G5.4B/G5.5B 仍保持 TODO/BLOCKED。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

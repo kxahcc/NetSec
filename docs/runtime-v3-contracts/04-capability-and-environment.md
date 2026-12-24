@@ -48,6 +48,16 @@ port and normalized path) so equivalent URL spellings share one baseline,
 readback and evidence identity. A provider response cannot replace the
 policy-normalized target with a different target string.
 
+Workspace paths and persisted artifact references are different namespaces.
+Project material `workspace_path` values and local files are read with
+`whitebox.file.read` or a domain capability that accepts a workspace path.
+`artifact.read.ref` accepts only a persisted `artifact_id` shown in
+`evidence_pointers` or `artifact_refs`; a workspace path is invalid there.
+`whitebox.file.read` reads one file and returns a structured directory error for
+directory inputs; callers use a directory-aware capability for trees or archives.
+These distinctions must be stated identically in the capability descriptor,
+model-visible schema and dynamic context guidance.
+
 HTTP target authority includes the wire-level `Host` authority. A supplied
 `Host` header must resolve to the exact scheme-normalized authority of the
 authorized request URL; duplicate or mismatched `Host` headers fail as invalid
