@@ -221,6 +221,18 @@ def _browser_handler(driver=None):
 def _file_read_handler(arguments: Mapping[str, Any], task: Any, provider: CapabilityProviderKind):
     del task, provider
     path = Path(str(arguments["path"]))
+    if path.is_dir():
+        return {
+            "kind": "source_file",
+            "status": "error",
+            "target": str(path),
+            "summary": (
+                f"{path.name} is a directory; whitebox.file.read reads one file. "
+                "Use a directory-aware capability (for example "
+                "host.linux.config.inspect for host baselines) or inspect its named files."
+            ),
+            "payload": {"exists": True, "is_directory": True},
+        }
     try:
         with path.open("rb") as handle:
             body = handle.read(32 * 1024 * 1024 + 1)
@@ -870,10 +882,10 @@ def build_domain_pack_registry(
                     _descriptor(
                         "whitebox.file.read",
                         ("whitebox", "source"),
-                        "Read a workspace source file.",
+                        "Read one workspace source file, not a directory or archive. Use a directory-aware or archive capability when the material is a tree.",
                         scope_type="workspace",
                         input_schema={
-                            "path": {"type": "string", "required": True},
+                            "path": {"type": "string", "required": True, "description": "Path to one workspace file; directory paths return a structured directory error."},
                         },
                     ),
                     python_base_capability(python_binary),

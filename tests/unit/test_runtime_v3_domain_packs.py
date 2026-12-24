@@ -311,6 +311,46 @@ def test_whitebox_missing_file_is_a_normal_observation_not_a_crash(tmp_path: Pat
     assert "does not exist" in observation.summary
 
 
+def test_whitebox_directory_is_a_structured_observation_not_transport_error(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    bundle = workspace / "inputs" / "host_baseline"
+    bundle.mkdir(parents=True)
+    registry = build_domain_pack_registry(workspace=workspace)
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_persistent_workspace=True,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(()), workspace=workspace),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+    )
+    task = TaskSpec(
+        task_id="task-directory-source",
+        objective="Inspect a directory-backed project material.",
+        task_type="host",
+        capability_packs=("exec-whitebox",),
+    )
+
+    observation = runtime.execute(
+        run_id="run-directory-source",
+        step=0,
+        task=task,
+        capability_id="whitebox.file.read",
+        arguments={"path": "inputs/host_baseline"},
+    )
+
+    assert observation.kind == "source_file"
+    assert observation.status == "error"
+    assert observation.error_code is None
+    assert observation.payload["is_directory"] is True
+    assert "directory" in observation.summary
+    assert "directory-aware capability" in observation.summary
+
+
 def test_whitebox_source_read_resolves_task_workspace_paths(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     source_dir = workspace / "inputs" / "svc"

@@ -580,9 +580,9 @@ def build_host_baseline_pack(workspace: Path) -> CapabilityPack:
                 descriptor(
                     "host.linux.config.inspect",
                     ("host", "linux", "baseline", "configuration"),
-                    "Inspect workspace-confined sshd_config, sudoers, authorized_keys, passwd and shadow files without disclosing key material or password hashes.",
+                    "Recursively inspect a workspace directory root (or one file) for sshd_config, sudoers, authorized_keys, passwd and shadow files. Returns bounded per-file results with relative paths and redacts key material and password hashes.",
                     input_schema={
-                        "path": {"type": "string", "required": False},
+                        "path": {"type": "string", "required": False, "description": "Workspace file or directory root to scan recursively (default workspace root)."},
                     },
                 ),
             ),
