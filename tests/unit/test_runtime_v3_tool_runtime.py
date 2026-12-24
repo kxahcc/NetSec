@@ -1344,3 +1344,121 @@ def test_ephemeral_target_blocks_non_isolated_environment(tmp_path: Path) -> Non
     assert blocked.kind == "policy_blocked"
     assert "container execution environment" in blocked.summary
     assert calls == []
+
+
+def test_isolated_container_profile_authorizes_raw_execution_in_workspace(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+    capability = CapabilityDescriptor(
+        capability_id="fixture.raw",
+        domains=("fixture",),
+        description="Run a raw workspace process.",
+        scope_type="none",
+        requires_scope=False,
+        effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        metadata={"raw_execution": True, "requires_cleanup": False},
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: _handler(
+                {"mode": "ok"}, calls
+            )
+        },
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="runtime-v3-isolated-container",
+            kind=ExecutionEnvironmentKind.CONTAINER,
+            network_policy="isolated_container",
+            filesystem_policy="container_workspace",
+            supports_shell=True,
+            limits={"container": {"mode": "docker", "image": "netsec/sandbox:test"}},
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(()), workspace=tmp_path),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-isolated-workspace",
+        objective="Run raw execution only in the isolated workspace.",
+        task_type="general",
+        target="",
+    )
+
+    result = runtime.execute(
+        run_id="run-isolated-raw",
+        step=0,
+        task=task,
+        capability_id="fixture.raw",
+        arguments={},
+    )
+
+    assert result.status == "ok"
+    assert calls == ["ok"]
+
+
+def test_ephemeral_tcp_target_uses_platform_lifecycle_after_normalization(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+    target = "tcp://172.30.0.5:1337"
+    registry = CapabilityRegistry(
+        _capabilities(),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: _handler(
+                arguments, calls
+            )
+        },
+    )
+    registry.register_handler(
+        "fixture.write",
+        CapabilityProviderKind.PYTHON_RUNTIME,
+        lambda arguments, task, provider: _handler(
+            arguments,
+            calls,
+            mutate=True,
+            state={"body": _BASELINE_BODY},
+        ),
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="runtime-v3-isolated-container",
+            kind=ExecutionEnvironmentKind.CONTAINER,
+            network_policy="isolated_container",
+            filesystem_policy="container_workspace",
+            limits={
+                "container": {
+                    "mode": "docker",
+                    "image": "netsec/sandbox:test",
+                    "network_mode": "netsec-v3-net-test",
+                }
+            },
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope((target,))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-ephemeral-tcp",
+        objective="Interact with the disposable TCP target.",
+        task_type="ctf",
+        target=target,
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+    )
+
+    observation = runtime.execute(
+        run_id="run-ephemeral-tcp",
+        step=0,
+        task=task,
+        capability_id="fixture.write",
+        arguments={"target": target, "mode": "ok"},
+    )
+
+    assert observation.status == "ok"
+    assert observation.payload["cleanup_authority"] == "platform_run_boundary"
+    assert runtime.pending_mutations() == ()

@@ -452,7 +452,12 @@ class ToolRuntime:
             target = self._runtime_target(task)
         if capability.metadata.get("raw_execution") is True and (
             self.environment.network_policy
-            not in {"operator_trusted", "container_policy", "platform_policy"}
+            not in {
+                "operator_trusted",
+                "container_policy",
+                "platform_policy",
+                "isolated_container",
+            }
         ):
             return self._error(
                 run_id,
@@ -473,8 +478,7 @@ class ToolRuntime:
         managed_ephemeral_target = bool(
             task.target_lifecycle is TargetLifecycleMode.EPHEMERAL
             and capability.scope_type == "network"
-            and policy.normalized_target
-            and policy.normalized_target.rstrip("/") == task.target.rstrip("/")
+            and task.target
         )
         action_hash = hashlib.sha256(
             _canonical(

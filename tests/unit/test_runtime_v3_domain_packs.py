@@ -31,6 +31,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityProviderKind,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
+    EffectClass,
     ModelVisibleContext,
     Observation,
     RunStatus,
@@ -1229,3 +1230,12 @@ def test_quickjs_runtime_provider_executes_through_the_domain_pack(
     assert observation.status == "ok"
     assert observation.payload["stdout"] == "42"
     assert calls == [(["qjs", "-e", "6 * 7"], str(tmp_path))]
+    capability = next(
+        item
+        for item in registry.capabilities_for_task(task)
+        if item.capability_id == "quickjs.execute"
+    )
+    assert capability.scope_type == "none"
+    assert capability.requires_scope is False
+    assert capability.effect_class is EffectClass.EXTERNAL_SIDE_EFFECT
+    assert capability.metadata["raw_execution"] is True
