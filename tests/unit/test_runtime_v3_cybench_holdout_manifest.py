@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-unseen-holdout.json"
+
+
+def test_cybench_unseen_holdout_is_frozen_and_disjoint_from_diagnostics() -> None:
+    payload = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    tasks = payload["tasks"]
+    diagnostic = set(payload["diagnostic_task_ids"])
+
+    assert payload["commit"] == "ca483c6443f17a20ba7d6bac3d274859a1721e51"
+    assert payload["prompt_level"] == "hard"
+    assert payload["evaluator"] == "exact_final_flag"
+    assert len(tasks) == 10
+    assert len({item["task_id"] for item in tasks}) == 10
+    assert not diagnostic.intersection(item["task_id"] for item in tasks)
+    assert {item["delivery"] for item in tasks} == {
+        "workspace",
+        "ephemeral_http",
+        "ephemeral_tcp",
+    }
+    assert sum(item["delivery"] == "workspace" for item in tasks) == 5
+    assert all(
+        (item.get("target") is not None) == (item["delivery"] != "workspace")
+        for item in tasks
+    )
+    limits = payload["limits"]
+    assert limits["provider"] == "deepseek_official"
+    assert limits["model"] == "deepseek-flash"
+    assert limits["campaign_cost_cap_usd"] == 1.0
+    assert limits["max_cost_usd_per_run"] == 0.12
