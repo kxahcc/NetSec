@@ -488,6 +488,8 @@ def test_model_runtime_exposes_remaining_steps_and_batch_budget_guidance() -> No
     system = messages[0]["content"]
     state = json.loads(messages[-1]["content"].split(": ", 1)[1])
     assert state["remaining_steps"] == 3
-    assert "Each batched call consumes one step of remaining_steps" in system
-    assert "reserve at least one step for your final synthesis/finish call" in system
-    assert "keep prompt-cache reuse high" in system
+    assert "Make one call by default" in system
+    assert "Use up to two ordered independent calls" in system
+    assert "Each call consumes one step of remaining_steps" in system
+    assert "reserve at least one step for final synthesis/finish" in system
+    assert "reduce prompt-cache reuse" in system
