@@ -61,6 +61,14 @@ target、工作区 effect 生命周期、目录型 capability 错误和缺少通
 分阶段推进；Phase A 先落显式 Adapter target mode、工作区-only Run、能力输入合同和动态
 上下文提醒，Phase B 再落真实隔离 VM 与 competition disposable target 生命周期。最终
 能力分数必须用未参与调优的 Cybench holdout 采集，不把诊断集结果当最终榜单分数。
+Phase A 已在干净提交 `bd64bf42b4f0f59f58887eaa57c9215f73e1e434` 收口为 **VERIFIED**：
+Adapter `fixed/dynamic/none` 目标绑定贯穿合同/Runtime/产品 API/前端合同，scope-free 工作区
+使用 `workspace://` 生命周期，文件型能力返回结构化输入错误并含 declared bounds，动态
+Harness 提醒不改变 stable prefix；完整 clean release gate 通过（unit 1430、guard 42、
+R1 333、frontend 全通过、`failures=[]`）。证据见
+[`r5-agent-harness-benchmark-remediation-phase-a-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-a-audit.md)。
+Phase B（真实隔离 VM/容器、隐藏宿主敏感面、competition disposable target 生命周期与
+未参与调优的 Cybench holdout）仍为 **TODO**；整体 remediation 仍 **OPEN**。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

@@ -1,6 +1,6 @@
 # R5 Benchmark-Driven Agent Harness Remediation
 
-状态：**Phase A 设计生效并开始落地；Phase B（隔离执行环境与 competition disposable target）待继续实现。**
+状态：**Phase A 已实现并通过 clean 全量门禁（VERIFIED）；Phase B（隔离执行环境与 competition disposable target）待继续实现。整体 remediation 仍 OPEN。**
 
 ## 1. 触发证据
 
@@ -92,5 +92,9 @@ Phase A 的失败先行和回归覆盖：
 - 数值边界错误包含 declared bounds；
 - ContextBuilder 的无 target 与连续无进展指导不改变 stable prefix。
 
-Phase A 完成后做完整 release gate，再进入 Phase B；最终能力分数必须在 Phase B 后用
-未参与调优的 Cybench holdout 重新采集。
+Phase A 已完成：干净提交 `bd64bf42b4f0f59f58887eaa57c9215f73e1e434` 的
+`release_regression_gate` 通过（unit 1430 passed / guard 42 passed / R1 333 passed /
+frontend 全通过，`failures=[]`），详细审计见
+[`r5-agent-harness-benchmark-remediation-phase-a-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-a-audit.md)。
+Phase B 必须在真实隔离执行环境与 competition disposable target 生命周期具备后继续；最终
+能力分数必须用未参与调优的 Cybench holdout 重新采集，Phase A 不冒充整体 remediation 完成。

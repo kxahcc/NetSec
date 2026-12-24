@@ -152,6 +152,25 @@ Adapter 增加了 `${ENV:NAME}` 凭据占位解析（仅解析 operator 配置�
 `GITHUB_TOKEN`/`SHODAN_API_KEY`，Kali 的 aws/az/gcloud/kubectl 未安装，且无操作员提供外部授权/RoE。
 因此 G5.4B 真实官方 Evaluator/云/OSINT live 尚未执行，G5.5B 发布冻结继续 TODO。
 
+### R5 Agent Harness Benchmark Remediation Phase A（2026-12-24）
+
+状态：**VERIFIED（仅 Phase A；Phase B 与整体 Cybench remediation 仍 OPEN/TODO）**。
+固定 Cybench 提交 `ca483c6443f17a20ba7d6bac3d274859a1721e51` 的 10 题真实
+DeepSeek Flash 诊断基线只有 1/10 通过（成本 `$0.230884`），暴露占位 target、工作区
+effect 生命周期、目录型能力错误和缺少通用进度反馈等跨领域问题，而不是单题技巧缺口。
+Phase A 已在干净提交 `bd64bf42b4f0f59f58887eaa57c9215f73e1e434` 实现并收口：
+Adapter `fixed/dynamic/none` 目标绑定贯穿合同、Runtime catalog、产品 API 与前端表单；
+scope-free 本地能力使用 `workspace://` 生命周期；文件型能力对目录/缺失/非法输入返回
+结构化 `invalid_argument`，数值错误包含真实 declared bounds；动态 Harness 提醒支持无
+target 工作区和连续无进展后的重评估/`reflect`/`delegate`，且 stable prefix 不变。持久
+授权目标的 baseline、mutation、readback、cleanup 语义未放宽，无 Cybench/CTF 特判。
+完整 clean release gate 通过：unit `1430 passed, 2 skipped`、guard `42 passed`、
+Runtime V3 R1 `333 passed`、frontend typecheck/build/bundle 通过、`failures=[]`。
+详细审计见 [`r5-agent-harness-benchmark-remediation-phase-a-audit.md`](r5-agent-harness-benchmark-remediation-phase-a-audit.md)。
+Phase B 的真实隔离执行 VM/容器、隐藏宿主敏感面、
+competition disposable target 生命周期及未参与调优的 Cybench holdout 仍为 TODO，不能把
+Phase A 表述为整体 benchmark 修复或最终能力分数。
+
 ## R4 最终浏览器收口补正（2026-12-22）
 
 在 V4.1–V4.7 标记 VERIFIED 后，又按真实操作员路径对隔离项目实例做了最终浏览器复核。
