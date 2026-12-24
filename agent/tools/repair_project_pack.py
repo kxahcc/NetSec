@@ -524,8 +524,8 @@ def build_repair_project_pack(workspace: Path) -> CapabilityPack:
                     "Inspect bounded project manifests and declared build, test and script surfaces without executing them.",
                     input_schema={
                         "path": {"type": "string", "required": False},
-                        "max_files": {"type": "integer", "required": False},
-                        "limit": {"type": "integer", "required": False},
+                        "max_files": {"type": "integer", "required": False, "minimum": 1, "maximum": 2000},
+                        "limit": {"type": "integer", "required": False, "minimum": 1, "maximum": 256},
                     },
                 ),
             ),

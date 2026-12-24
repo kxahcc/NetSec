@@ -359,7 +359,7 @@ def build_ad_ldif_pack(workspace: Path) -> CapabilityPack:
                     input_schema={
                         "path": {"type": "string", "required": False},
                         "data": {"type": "string", "required": False},
-                        "limit": {"type": "integer", "required": False},
+                        "limit": {"type": "integer", "required": False, "minimum": 1, "maximum": 1000},
                     },
                 ),
             ),

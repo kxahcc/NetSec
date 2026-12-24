@@ -539,7 +539,7 @@ def build_advanced_security_packs(
                 input_schema={
                     "data": {"type": "string", "required": False},
                     "path": {"type": "string", "required": False},
-                    "limit": {"type": "integer", "required": False},
+                    "limit": {"type": "integer", "required": False, "minimum": 1, "maximum": 100_000},
                 },
             ),),
         ),

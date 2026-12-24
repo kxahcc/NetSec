@@ -822,8 +822,8 @@ def build_source_graph_pack(workspace: Path) -> CapabilityPack:
                     input_schema={
                         "path": {"type": "string", "required": False},
                         "extensions": {"type": "array", "required": False},
-                        "max_files": {"type": "integer", "required": False},
-                        "max_nodes": {"type": "integer", "required": False},
+                        "max_files": {"type": "integer", "required": False, "minimum": 1, "maximum": 1000},
+                        "max_nodes": {"type": "integer", "required": False, "minimum": 1, "maximum": 5000},
                     },
                 ),
             ),

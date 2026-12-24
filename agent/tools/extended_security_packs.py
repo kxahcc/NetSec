@@ -857,7 +857,7 @@ def build_extended_security_packs(
                         scope_type="network",
                         input_schema={
                             "target": {"type": "string", "required": True},
-                            "limit": {"type": "integer", "required": False},
+                            "limit": {"type": "integer", "required": False, "minimum": 1, "maximum": 4096},
                         },
                     ),
                     _descriptor(
@@ -1215,7 +1215,7 @@ def build_extended_security_packs(
                         "Generate a deterministic cyclic pattern for crash-offset analysis.",
                         scope_type="none",
                         input_schema={
-                            "length": {"type": "integer", "required": False},
+                            "length": {"type": "integer", "required": False, "minimum": 1, "maximum": 1_000_000},
                             "alphabet": {"type": "string", "required": False},
                         },
                     ),

@@ -813,7 +813,7 @@ def build_api_graphql_pack(workspace: Path) -> CapabilityPack:
                     input_schema={
                         "path": {"type": "string", "required": False},
                         "data": {"type": "string", "required": False},
-                        "limit": {"type": "integer", "required": False},
+                        "limit": {"type": "integer", "required": False, "minimum": 1, "maximum": 500},
                     },
                 ),
             ),

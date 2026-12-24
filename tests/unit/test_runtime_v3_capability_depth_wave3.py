@@ -25,6 +25,7 @@ from agent.runtime import (  # noqa: E402
     build_domain_pack_registry,
 )
 from agent.tools import capability_pack_support  # noqa: E402
+from agent.tools.model_tools import provider_tool_parameters  # noqa: E402
 from agent.kernel.arguments import (  # noqa: E402
     CapabilityArgumentError,
 )
@@ -445,6 +446,54 @@ def test_sqlite_forensics_unknown_table_returns_available_schema(tmp_path: Path)
     assert result.payload["quick_check"] == "ok"
     assert "users" in result.payload["available_tables"]
     assert any(item["name"] == "users" for item in result.payload["tables"])
+
+
+def test_bounded_integer_arguments_are_declared_in_model_visible_schemas(
+    tmp_path: Path,
+) -> None:
+    registry = build_domain_pack_registry(workspace=tmp_path)
+    expected_bounds = {
+        ("workspace.git.log", "limit"): (1, 50),
+        ("workspace.git.clone", "depth"): (1, 10),
+        ("binary.strings", "limit"): (1, 1000),
+        ("ctf.flag.scan", "limit"): (1, 100),
+        ("recon.network.expand", "limit"): (1, 4096),
+        ("adversarial.telemetry.jsonl", "limit"): (1, 100_000),
+        ("api.graphql.inspect", "limit"): (1, 500),
+        ("discovery.source.graph", "max_files"): (1, 1000),
+        ("discovery.source.graph", "max_nodes"): (1, 5000),
+        ("forensics.sqlite.inspect", "limit"): (1, 100),
+        ("cloud.terraform.inspect", "limit"): (1, 1000),
+        ("repair.project.inspect", "max_files"): (1, 2000),
+        ("repair.project.inspect", "limit"): (1, 256),
+        ("ad.ldap.ldif.inspect", "limit"): (1, 1000),
+        ("pwn.pattern.generate", "length"): (1, 1_000_000),
+    }
+    descriptors = {
+        capability.capability_id: capability
+        for pack in registry._packs.values()
+        for capability in pack.definition.capabilities
+    }
+
+    for (capability_id, argument), (minimum, maximum) in expected_bounds.items():
+        descriptor = descriptors[capability_id]
+        schema = descriptor.input_schema.get("properties", descriptor.input_schema)
+        property_schema = schema[argument]
+        assert property_schema.get("minimum") == minimum, (
+            capability_id,
+            argument,
+            property_schema,
+        )
+        assert property_schema.get("maximum") == maximum, (
+            capability_id,
+            argument,
+            property_schema,
+        )
+        model_property = provider_tool_parameters(descriptor.input_schema)[
+            "properties"
+        ][argument]
+        assert model_property.get("minimum") == minimum
+        assert model_property.get("maximum") == maximum
 
 
 def test_wave3_pack_errors_are_structured_and_tool_runtime_captures_evidence(

@@ -320,7 +320,13 @@ def build_sqlite_forensics_pack(workspace: Path) -> CapabilityPack:
                     input_schema={
                         "path": {"type": "string", "required": True},
                         "table": {"type": "string", "required": False},
-                        "limit": {"type": "integer", "required": False},
+                        "limit": {
+                            "type": "integer",
+                            "required": False,
+                            "minimum": 1,
+                            "maximum": 100,
+                            "description": "Maximum sample rows per table (default 5).",
+                        },
                         "include_samples": {"type": "boolean", "required": False},
                         "quick_check": {"type": "boolean", "required": False},
                     },

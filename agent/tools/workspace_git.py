@@ -100,7 +100,7 @@ def workspace_git_capabilities() -> tuple[CapabilityDescriptor, ...]:
             "Show bounded recent commit history for a workspace Git repository.",
             input_schema={
                 "path": {"type": "string", "required": False},
-                "limit": {"type": "integer", "required": False},
+                "limit": {"type": "integer", "required": False, "minimum": 1, "maximum": _MAX_LOG_LIMIT},
             },
         ),
         _descriptor(
@@ -129,7 +129,7 @@ def workspace_git_capabilities() -> tuple[CapabilityDescriptor, ...]:
             input_schema={
                 "repository_url": {"type": "string", "required": True},
                 "destination": {"type": "string", "required": True},
-                "depth": {"type": "integer", "required": False},
+                "depth": {"type": "integer", "required": False, "minimum": 1, "maximum": 10},
             },
         ),
         _descriptor(
