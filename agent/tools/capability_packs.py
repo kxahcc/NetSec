@@ -151,19 +151,14 @@ class CapabilityPackRegistry(CapabilityRegistry):
         artifact_read = CapabilityDescriptor(
             capability_id="artifact.read",
             domains=("core", "artifact"),
-            description=(
-                "Read a bounded slice from a persisted artifact_id shown in "
-                "evidence_pointers or artifact_refs. Never pass a workspace path; "
-                "use whitebox.file.read or a domain capability for workspace files. "
-                "Use offset and limit for long output."
-            ),
+            description="Read a bounded slice by persisted artifact_id; never a workspace path.",
             input_schema={
                 "ref": {
                     "type": "string",
                     "required": True,
                     "description": (
-                        "Persisted artifact_id from evidence_pointers/artifact_refs; "
-                        "never a workspace path. Use whitebox.file.read for workspace files."
+                        "artifact_id from evidence_pointers/artifact_refs, never a "
+                        "workspace path; workspace files use whitebox.file.read."
                     ),
                 },
                 "offset": {"type": "integer", "required": False},
