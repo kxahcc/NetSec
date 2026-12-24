@@ -57,7 +57,6 @@ from agent.harness.harness_context import build_context_metric_sample
 from agent.harness.context_compaction import (
     checkpoint_context_fields,
     commit_context_compaction,
-    model_prompt_tokens,
     restore_memory_context_compaction_state,
     restore_context_compaction_state,
 )
@@ -82,9 +81,10 @@ from agent.kernel.evidence_projection import (
 from agent.kernel.execution_budget import (
     ExecutionBudgetLedger,
     budget_instance_id,
+    context_budget_guidance,
     enforce_execution_budget,
-    execution_budget_guidance,
     execution_budget_snapshot,
+    record_model_context_usage,
     record_budget_model_usage,
 )
 
@@ -284,17 +284,6 @@ class AgentKernel:
             limit=self.context_builder.memory_record_limit,
         )
         compaction = self._context_compactions.get(run_id)
-        remaining_steps = max(0, self.max_steps - step)
-        budget_snapshot = execution_budget_snapshot(
-            self.execution_budget,
-            task=task,
-            run_id=run_id,
-        )
-        budget_guidance = execution_budget_guidance(
-            budget_snapshot,
-            max_steps=self.max_steps,
-            remaining_steps=remaining_steps,
-        )
         context = self.context_builder.build(
             run_id=run_id,
             step=step,
@@ -307,8 +296,11 @@ class AgentKernel:
             memory_records=memory_records,
             transcript=tuple(self._transcripts.get(run_id, ())),
             context_compaction=compaction,
-            remaining_steps=remaining_steps,
-            runtime_guidance=budget_guidance,
+            remaining_steps=max(0, self.max_steps - step),
+            runtime_guidance=context_budget_guidance(
+                self.execution_budget, task=task, run_id=run_id,
+                max_steps=self.max_steps, step=step,
+            ),
         )
         self._last_context_samples[run_id] = build_context_metric_sample(
             run_id=run_id, task=task, context=context,
@@ -353,18 +345,6 @@ class AgentKernel:
         if proposed is not None:
             self._context_compactions[run_id] = proposed
             self._last_prompt_tokens[run_id] = 0
-
-    def _observe_model_usage(self, run_id: str, task: TaskSpec | None = None) -> None:
-        prompt_tokens = model_prompt_tokens(self.model)
-        if prompt_tokens:
-            self._last_prompt_tokens[run_id] = prompt_tokens
-        if task is not None:
-            record_budget_model_usage(
-                self.execution_budget,
-                task=task,
-                run_id=run_id,
-                usage=dict(getattr(self.model, "last_usage", {}) or {}),
-            )
 
     def _record_transcript_action(
         self,
@@ -1321,7 +1301,13 @@ class AgentKernel:
                 try:
                     raw_action = self.model.decide(context, capabilities)
                 finally:
-                    self._observe_model_usage(run_id, task=task)
+                    record_model_context_usage(
+                        self.execution_budget,
+                        self.model,
+                        task=task,
+                        run_id=run_id,
+                        prompt_samples=self._last_prompt_tokens,
+                    )
             except DeadlineExceededError as exc:
                 observation = Observation(
                     observation_id=f"obs-{run_id}-{step}-deadline",

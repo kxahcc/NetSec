@@ -615,11 +615,52 @@ def execution_budget_guidance(
     return tuple(messages[:8])
 
 
+def context_budget_guidance(
+    ledger: ExecutionBudgetLedger | None,
+    *,
+    task: TaskSpec,
+    run_id: str,
+    max_steps: int,
+    step: int,
+) -> tuple[str, ...]:
+    """Build the cache-safe budget projection used by the Kernel context call."""
+    return execution_budget_guidance(
+        execution_budget_snapshot(ledger, task=task, run_id=run_id),
+        max_steps=max_steps,
+        remaining_steps=max(0, max_steps - step),
+    )
+
+
+def record_model_context_usage(
+    ledger: ExecutionBudgetLedger | None,
+    model: Any,
+    *,
+    task: TaskSpec | None,
+    run_id: str,
+    prompt_samples: dict[str, int],
+) -> None:
+    """Update context sampling and shared execution-budget usage in one place."""
+    from agent.harness.context_compaction import model_prompt_tokens
+
+    prompt_tokens = model_prompt_tokens(model)
+    if prompt_tokens:
+        prompt_samples[run_id] = prompt_tokens
+    if task is not None:
+        record_budget_model_usage(
+            ledger,
+            task=task,
+            run_id=run_id,
+            usage=dict(getattr(model, "last_usage", {}) or {}),
+        )
+
+
 __all__ = [
     "budget_instance_id",
+    "context_budget_guidance",
     "enforce_execution_budget",
     "execution_budget_snapshot",
     "execution_budget_guidance",
+    "record_model_context_usage",
     "record_budget_model_usage",
     "ExecutionBudgetLedger",
     "ExecutionBudgetLimits",
