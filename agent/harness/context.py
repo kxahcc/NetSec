@@ -715,6 +715,22 @@ class RuntimeV3ContextBuilder:
                 ),
             )
         if any(
+            observation.status == "ok"
+            and observation.source_capability
+            not in {"", "artifact.read", "whitebox.file.read"}
+            and observation.evidence_refs
+            for observation in observations
+        ):
+            capability_guidance = (
+                *capability_guidance,
+                (
+                    "A domain capability already returned an evidence-bound result. "
+                    "Use its observation or referenced artifact; do not re-read the "
+                    "same raw inputs with generic file tools unless required data is "
+                    "missing or truncated."
+                ),
+            )
+        if any(
             item.kind == "verdict" and item.status == "ok" for item in observations
         ):
             capability_guidance = (

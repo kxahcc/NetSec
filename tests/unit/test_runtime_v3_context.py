@@ -136,6 +136,42 @@ def test_project_material_guidance_distinguishes_workspace_reads_from_artifact_r
     assert "never a workspace path" in guidance
 
 
+def test_context_discourages_raw_duplicate_reads_after_domain_result() -> None:
+    task = TaskSpec(
+        task_id="task-domain-result-guidance",
+        objective="Use successful domain capability evidence.",
+        task_type="api",
+    )
+    evidence = EvidenceRef(
+        evidence_id="evidence-api",
+        observation_id="obs-api",
+        target="inputs/schema.graphql",
+        kind="api_graphql_schema",
+        summary="parsed GraphQL schema",
+    )
+    observation = Observation(
+        observation_id="obs-api",
+        run_id="run-domain-result-guidance",
+        step=0,
+        kind="api_graphql_schema",
+        status="ok",
+        source_capability="api.graphql.inspect",
+        evidence_refs=(evidence,),
+        summary="parsed GraphQL schema",
+    )
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-domain-result-guidance",
+        step=1,
+        task=task,
+        observations=(observation,),
+        capabilities=(),
+    )
+
+    guidance = "\n".join(context.workboard.capability_guidance)
+    assert "already returned an evidence-bound result" in guidance
+    assert "do not re-read the same raw inputs" in guidance
+
+
 def test_challenge_context_names_the_goal_and_official_submission_requirement() -> None:
     context = RuntimeV3ContextBuilder().build(
         run_id="run-challenge",

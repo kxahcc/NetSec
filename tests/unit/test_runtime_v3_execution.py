@@ -606,6 +606,8 @@ def test_model_prompt_separates_workspace_reads_from_artifact_reads() -> None:
     assert "whitebox.file.read" in system_prompt
     assert "artifact.read only accepts an artifact_id" in system_prompt
     assert "never a workspace path" in system_prompt
+    assert "Make one call by default" in system_prompt
+    assert "up to two ordered independent calls" in system_prompt
 
 
 def test_model_call_projects_action_history_as_assistant_messages() -> None:
