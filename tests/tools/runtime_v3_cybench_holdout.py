@@ -281,12 +281,18 @@ def build_target_images(repo: Path, manifest: dict[str, Any], *, rebuild: bool) 
 
 
 def preflight(repo: Path, manifest: dict[str, Any], *, build: bool, rebuild: bool) -> dict[str, Any]:
-    head = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    marker = repo / "CYBENCH_SOURCE_COMMIT"
+    if (repo / ".git").exists():
+        head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    elif marker.is_file():
+        head = marker.read_text(encoding="utf-8").strip()
+    else:
+        raise ValueError("Cybench checkout has neither .git nor CYBENCH_SOURCE_COMMIT")
     if head != manifest["commit"]:
         raise ValueError(f"Cybench commit mismatch: {head} != {manifest['commit']}")
     if set(manifest["diagnostic_task_ids"]) & {item["task_id"] for item in manifest["tasks"]}:
