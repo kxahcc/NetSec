@@ -448,6 +448,24 @@ def test_sqlite_forensics_unknown_table_returns_available_schema(tmp_path: Path)
     assert any(item["name"] == "users" for item in result.payload["tables"])
 
 
+def test_artifact_read_schema_distinguishes_workspace_paths_from_artifact_ids(
+    tmp_path: Path,
+) -> None:
+    registry = build_domain_pack_registry(workspace=tmp_path)
+    descriptor = next(
+        item
+        for item in registry.builtin_capability_descriptors
+        if item.capability_id == "artifact.read"
+    )
+    ref = descriptor.input_schema["ref"]
+    description = str(ref.get("description") or "")
+    assert "artifact_id" in description
+    assert "workspace path" in description
+    assert "whitebox.file.read" in description
+    model_ref = provider_tool_parameters(descriptor.input_schema)["properties"]["ref"]
+    assert model_ref.get("description") == description
+
+
 def test_sqlite_forensics_reports_integrity_and_bounded_exact_row_counts(
     tmp_path: Path,
 ) -> None:

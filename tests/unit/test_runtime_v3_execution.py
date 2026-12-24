@@ -579,6 +579,35 @@ def test_native_capability_catalog_changes_only_provider_tools() -> None:
     assert "fixture.beta" in tools_b
 
 
+def test_model_prompt_separates_workspace_reads_from_artifact_reads() -> None:
+    calls: list[dict[str, object]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            calls.append({"messages": messages, **kwargs})
+            return _native_tool_result("finish", {"message": "done"})
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    call(
+        ModelVisibleContext(
+            run_id="run-read-contract",
+            step=0,
+            objective="Read a workspace material and a persisted artifact.",
+            task_type="osint",
+        ),
+        (),
+    )
+
+    system_prompt = str(calls[0]["messages"][0]["content"])
+    assert "whitebox.file.read" in system_prompt
+    assert "artifact.read only accepts an artifact_id" in system_prompt
+    assert "never a workspace path" in system_prompt
+
+
 def test_model_call_projects_action_history_as_assistant_messages() -> None:
     calls: list[list[dict[str, str]]] = []
 

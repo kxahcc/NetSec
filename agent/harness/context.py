@@ -703,6 +703,17 @@ class RuntimeV3ContextBuilder:
                     if not profile.tool_policy.allows(item)
                 ),
             )
+        if project_materials:
+            capability_guidance = (
+                *capability_guidance,
+                (
+                    "Project material entries are workspace paths, not persisted "
+                    "artifact IDs. Read them with whitebox.file.read or a domain "
+                    "capability that accepts a workspace path. artifact.read only "
+                    "accepts an artifact_id from evidence_pointers/artifact_refs and "
+                    "never a workspace path."
+                ),
+            )
         if any(
             item.kind == "verdict" and item.status == "ok" for item in observations
         ):

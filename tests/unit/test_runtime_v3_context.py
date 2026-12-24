@@ -104,6 +104,38 @@ def test_dynamic_capability_activation_does_not_rewrite_the_stable_prefix() -> N
     assert write_context.active_capabilities == ("fixture.write",)
 
 
+def test_project_material_guidance_distinguishes_workspace_reads_from_artifact_reads() -> None:
+    task = TaskSpec(
+        task_id="task-material-guidance",
+        objective="Read the uploaded project material.",
+        task_type="osint",
+        metadata={
+            "project_material_manifest": {
+                "materials": [
+                    {
+                        "name": "osint_note",
+                        "kind": "file",
+                        "workspace_path": "inputs/osint_note/note.md",
+                        "content_sha256": "a" * 64,
+                    }
+                ]
+            }
+        },
+    )
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-material-guidance",
+        step=0,
+        task=task,
+        observations=(),
+        capabilities=(),
+    )
+
+    guidance = "\n".join(context.workboard.capability_guidance)
+    assert "whitebox.file.read" in guidance
+    assert "artifact_id" in guidance
+    assert "never a workspace path" in guidance
+
+
 def test_challenge_context_names_the_goal_and_official_submission_requirement() -> None:
     context = RuntimeV3ContextBuilder().build(
         run_id="run-challenge",
