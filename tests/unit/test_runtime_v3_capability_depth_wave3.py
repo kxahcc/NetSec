@@ -448,6 +448,52 @@ def test_sqlite_forensics_unknown_table_returns_available_schema(tmp_path: Path)
     assert any(item["name"] == "users" for item in result.payload["tables"])
 
 
+def test_sqlite_forensics_reports_integrity_and_bounded_exact_row_counts(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    database = workspace / "evidence.sqlite"
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE accounts (id INTEGER PRIMARY KEY, name TEXT)")
+    connection.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
+    connection.executemany(
+        "INSERT INTO accounts (name) VALUES (?)",
+        [("alice",), ("bob",)],
+    )
+    connection.executemany(
+        "INSERT INTO notes (body) VALUES (?)",
+        [(f"note-{index}",) for index in range(10001)],
+    )
+    connection.commit()
+    connection.close()
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    result = _execute(
+        registry,
+        run_id="sqlite-integrity-count",
+        capability_id="forensics.sqlite.inspect",
+        arguments={
+            "path": "evidence.sqlite",
+            "limit": 1,
+            "quick_check": True,
+            "integrity_check": True,
+            "include_row_counts": True,
+        },
+        pack="forensics-sqlite",
+        task_type="forensics",
+    )
+
+    assert result.status == "ok"
+    assert result.payload["quick_check"] == "ok"
+    assert result.payload["integrity_check"] == "ok"
+    tables = {item["name"]: item for item in result.payload["tables"]}
+    assert tables["accounts"]["row_count"] == 2
+    assert tables["accounts"]["row_count_truncated"] is False
+    assert tables["notes"]["row_count"] == 10_000
+    assert tables["notes"]["row_count_truncated"] is True
+
+
 def test_bounded_integer_arguments_are_declared_in_model_visible_schemas(
     tmp_path: Path,
 ) -> None:

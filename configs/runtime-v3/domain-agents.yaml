@@ -221,7 +221,11 @@ agents:
       mission_guidance: >-
         Preserve source artifacts and chain of custody. Derive findings from
         file, media, network or timeline evidence, with exact offsets, hashes or
-        records supporting each conclusion.
+        records supporting each conclusion. Prefer specialized read-only artifact
+        capabilities for routine inspection; use generic process execution only
+        when no specialized capability covers the required tool. For SQLite
+        artifacts, use forensics.sqlite.inspect with bounded row counts and
+        integrity_check instead of spawning the sqlite3 CLI.
       skill_refs:
         - {skill_id: forensic-evidence-reasoning, version: "1"}
       tool_policy: {allow_all: true, discovery_enabled: true}
@@ -243,7 +247,10 @@ agents:
           Prefer read-only inspection and preserve content hashes. Correlate
           evidence across sources before concluding. Distinguish absence of an
           observed artifact from proof that it never existed, and retain offsets,
-          timestamps and parser assumptions.
+          timestamps and parser assumptions. Use SQLite's isolated-copy inspection
+          capability for schema, bounded counts and integrity checks before
+          considering raw process tools whose effects require independent cleanup
+          verification.
 
   - task_types: [ctf]
     pack_id: ctf

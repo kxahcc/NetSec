@@ -25,6 +25,7 @@ SQLITE_COLUMN_LIMIT = 128
 SQLITE_SAMPLE_CELL_LIMIT = 5000
 SQLITE_TEXT_LIMIT = 2000
 SQLITE_BLOB_PREVIEW = 1024
+SQLITE_ROW_COUNT_LIMIT = 10_000
 
 
 def _quote_identifier(value: str) -> str:
@@ -125,6 +126,20 @@ def _sample_rows(
     )
 
 
+def _bounded_row_count(
+    connection: sqlite3.Connection,
+    name: str,
+) -> tuple[int, bool]:
+    """Count at most SQLITE_ROW_COUNT_LIMIT + 1 rows without unbounded scans."""
+    row = connection.execute(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM "
+        f"{_quote_identifier(name)} LIMIT ?)",
+        (SQLITE_ROW_COUNT_LIMIT + 1,),
+    ).fetchone()
+    observed = int(row[0]) if row is not None else 0
+    return min(observed, SQLITE_ROW_COUNT_LIMIT), observed > SQLITE_ROW_COUNT_LIMIT
+
+
 def inspect_sqlite(
     arguments: Mapping[str, Any],
     workspace: Path,
@@ -135,7 +150,9 @@ def inspect_sqlite(
         raise CapabilityArgumentError("SQLite path must be a workspace file")
     limit = bounded_int(arguments, "limit", default=5, minimum=1, maximum=100)
     include_samples = bool(arguments.get("include_samples", True))
+    include_row_counts = bool(arguments.get("include_row_counts", True))
     quick_check = bool(arguments.get("quick_check", False))
+    run_integrity_check = bool(arguments.get("integrity_check", False))
     selected_name = str(arguments.get("table") or "").strip()
     source = f"workspace:{path.relative_to(workspace.resolve()).as_posix()}"
 
@@ -190,6 +207,7 @@ def inspect_sqlite(
                 tables: list[dict[str, Any]] = []
                 sample_cell_budget = SQLITE_SAMPLE_CELL_LIMIT
                 samples_truncated = False
+                row_counts_truncated = False
                 for name in sample_names:
                     columns = _columns(connection, name)
                     record: dict[str, Any] = {
@@ -197,6 +215,16 @@ def inspect_sqlite(
                         "type": object_types[name],
                         "columns": columns,
                     }
+                    if include_row_counts:
+                        row_count, row_count_truncated = _bounded_row_count(
+                            connection,
+                            name,
+                        )
+                        record["row_count"] = row_count
+                        record["row_count_truncated"] = row_count_truncated
+                        row_counts_truncated = (
+                            row_counts_truncated or row_count_truncated
+                        )
                     if include_samples:
                         column_names = [str(item["name"]) for item in columns]
                         column_count = max(
@@ -234,10 +262,16 @@ def inspect_sqlite(
                     "application_id": _pragma_value(connection, "application_id"),
                     "journal_mode": _pragma_value(connection, "journal_mode"),
                 }
-                integrity: str | None = None
+                quick_check_result: str | None = None
                 if quick_check:
                     check = connection.execute("PRAGMA quick_check(1)").fetchone()
-                    integrity = str(check[0]) if check else "unknown"
+                    quick_check_result = str(check[0]) if check else "unknown"
+                integrity_check_result: str | None = None
+                if run_integrity_check:
+                    check = connection.execute(
+                        "PRAGMA integrity_check(1)"
+                    ).fetchone()
+                    integrity_check_result = str(check[0]) if check else "unknown"
             finally:
                 connection.close()
     except CapabilityArgumentError:
@@ -266,13 +300,20 @@ def inspect_sqlite(
         "views": by_type["view"],
         "indexes": by_type["index"],
         "triggers": by_type["trigger"],
-        "limits": {"limit": limit, "table_limit": SQLITE_TABLE_LIMIT},
+        "limits": {
+            "limit": limit,
+            "table_limit": SQLITE_TABLE_LIMIT,
+            "row_count_limit": SQLITE_ROW_COUNT_LIMIT,
+        },
         "truncated": objects_truncated
         or tables_truncated
-        or samples_truncated,
+        or samples_truncated
+        or row_counts_truncated,
     }
-    if integrity is not None:
-        payload["quick_check"] = integrity
+    if quick_check_result is not None:
+        payload["quick_check"] = quick_check_result
+    if integrity_check_result is not None:
+        payload["integrity_check"] = integrity_check_result
     if requested_table_missing:
         available = [
             str(item["name"])
@@ -316,7 +357,7 @@ def build_sqlite_forensics_pack(workspace: Path) -> CapabilityPack:
                 descriptor(
                     "forensics.sqlite.inspect",
                     ("forensics", "sqlite", "database"),
-                    "Inspect a workspace SQLite database through a temporary evidence copy, including schema, bounded samples, pragmas and optional quick_check.",
+                    "Inspect a workspace SQLite database through a temporary evidence copy, including schema, bounded samples, bounded exact row counts, pragmas and optional quick_check or integrity_check. Prefer this capability for routine read-only SQLite analysis.",
                     input_schema={
                         "path": {"type": "string", "required": True},
                         "table": {"type": "string", "required": False},
@@ -328,7 +369,17 @@ def build_sqlite_forensics_pack(workspace: Path) -> CapabilityPack:
                             "description": "Maximum sample rows per table (default 5).",
                         },
                         "include_samples": {"type": "boolean", "required": False},
+                        "include_row_counts": {
+                            "type": "boolean",
+                            "required": False,
+                            "description": "Count up to 10000 rows per table or view (default true).",
+                        },
                         "quick_check": {"type": "boolean", "required": False},
+                        "integrity_check": {
+                            "type": "boolean",
+                            "required": False,
+                            "description": "Run bounded PRAGMA integrity_check(1) on the isolated copy.",
+                        },
                     },
                 ),
             ),
