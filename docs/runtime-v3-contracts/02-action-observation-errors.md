@@ -73,3 +73,8 @@ Each error declares retryability, budget consumption, possible mutation, cleanup
 requirement and whether provider fallback is allowed. Runtime control may not
 branch on arbitrary natural-language error strings.
 
+Schema validation errors name the rejected field and, for numeric bounds, the
+declared minimum or maximum. Directory-vs-file misuse is an
+`invalid_argument` error with an actionable next capability, not a
+`tool_crashed` error.
+

@@ -467,13 +467,17 @@ export interface RuntimeV3CatalogEnvironment {
   allowed_packs: string[];
 }
 
+export type RuntimeV3AdapterTargetMode = "fixed" | "dynamic" | "none";
+
 export interface RuntimeV3CatalogAdapter {
   adapter_id: string;
   version: string;
   task_type: string;
   objective: string;
+  target?: string;
   capability_packs: string[];
   has_evaluator: boolean;
+  target_mode?: RuntimeV3AdapterTargetMode;
 }
 
 export interface RuntimeV3CatalogResponse {

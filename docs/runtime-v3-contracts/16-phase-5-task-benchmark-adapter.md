@@ -8,11 +8,25 @@ Adapters declare only:
 
 - adapter identity/version;
 - task type and objective;
-- authorized target and environment ID;
+- authorized target binding (`fixed`, `dynamic` or `none`) and environment ID;
 - capability IDs or capability packs;
 - OutcomeContract;
 - optional submission and evaluator response mapping;
 - termination policy.
+
+### Target binding
+
+`target_mode: fixed` requires a declared target and authorizes that target
+through the project scope. `target_mode: dynamic` lets the Run supply an
+authorized target; existing product callers may still use the project default
+target. `target_mode: none` declares a workspace-only task: the Run keeps an
+empty target and empty network scope, never inherits a project root as a fake
+target, and local process side effects use the task workspace lifecycle.
+
+The catalog exposes `target`, `target_mode` and `has_evaluator` so the product
+composer can show a fixed target, edit a dynamic target or hide/clear the target
+for workspace-only adapters. Target mode is a typed adapter contract, not a
+benchmark- or task-name branch.
 
 They do not contain kernel branches, finding generation, Judge logic or report
 field schemas.

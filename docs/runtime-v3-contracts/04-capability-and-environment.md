@@ -58,6 +58,15 @@ directory inputs; callers use a directory-aware capability for trees or archives
 These distinctions must be stated identically in the capability descriptor,
 model-visible schema and dynamic context guidance.
 
+A workspace-only task has no network target and therefore no synthetic scope.
+`shell.exec`, `python.execute` and other scope-free capabilities use the
+`workspace://` lifecycle for local effects; they must not be charged against a
+project root that the Run did not select. File-reading capabilities return an
+`invalid_argument` observation when given a directory path and name the
+directory-indexing capability to use instead. Missing files, malformed inline
+data and out-of-range numeric arguments follow the same typed invalid-input
+boundary rather than surfacing as provider crashes.
+
 HTTP target authority includes the wire-level `Host` authority. A supplied
 `Host` header must resolve to the exact scheme-normalized authority of the
 authorized request URL; duplicate or mismatched `Host` headers fail as invalid

@@ -97,5 +97,8 @@ This directory contains maintained design documents that support the root
   campaign lanes, hard budget/time bounds and failure-exit rules.
 - `r5-local-benchmark-sustained-pilot-design.md`: local controlled evaluator
   benchmark plus cross-process sustained-operation restart pilot.
+- `r5-agent-harness-benchmark-remediation-design.md`: benchmark-driven target
+  binding, workspace lifecycle, capability input diagnostics and progress
+  guidance remediation with the isolation phases that remain.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.

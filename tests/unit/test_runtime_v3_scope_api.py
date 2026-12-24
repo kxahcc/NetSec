@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
 from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
@@ -459,3 +460,95 @@ def test_benchmark_adapter_id_passes_the_product_start_guard(
 
     assert launched.status_code == 202, launched.text
     assert launched.json()["run_id"].startswith("v3-")
+
+
+def test_workspace_only_adapter_never_inherits_a_project_network_target(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    adapter_config = tmp_path / "workspace-adapters.yaml"
+    adapter_config.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "netsec.runtime_v3_adapters/1",
+                "adapters": [
+                    {
+                        "adapter_id": "fixture-workspace-only",
+                        "task_type": "general",
+                        "objective": "Analyze local challenge materials.",
+                        "target_mode": "none",
+                        "outcome_contract": {
+                            "outcome_id": "outcome-fixture-workspace-only",
+                            "kind": "open_ended",
+                            "evaluator_required": False,
+                        },
+                    },
+                    {
+                        "adapter_id": "fixture-dynamic-target",
+                        "task_type": "general",
+                        "objective": "Analyze an explicitly supplied target.",
+                        "target_mode": "dynamic",
+                        "outcome_contract": {
+                            "outcome_id": "outcome-fixture-dynamic",
+                            "kind": "open_ended",
+                            "evaluator_required": False,
+                        },
+                    },
+                ],
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_RUNTIME_V3_ADAPTER_CONFIG", str(adapter_config))
+    client = _client(tmp_path, monkeypatch)
+
+    launched = _start_run(
+        client,
+        {
+            "objective": "Analyze the uploaded challenge files.",
+            "task_type": "general",
+            "adapter_id": "fixture-workspace-only",
+            "max_steps": 1,
+        },
+    )
+    assert launched.status_code == 202, launched.text
+    run_id = launched.json()["run_id"]
+    frozen = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3").task(run_id)
+    assert frozen.target == ""
+    assert frozen.metadata["target_mode"] == "none"
+    assert frozen.metadata["scope_targets"] == []
+
+    catalog = client.get("/runtime-v3/projects/eng-v3-scope/catalog").json()
+    adapter_rows = {item["adapter_id"]: item for item in catalog["adapters"]}
+    assert adapter_rows["fixture-workspace-only"]["target"] == ""
+    assert adapter_rows["fixture-workspace-only"]["target_mode"] == "none"
+    assert adapter_rows["fixture-dynamic-target"]["target_mode"] == "dynamic"
+
+    rejected = _start_run(
+        client,
+        {
+            "objective": "Do not inject a target into a workspace-only task.",
+            "task_type": "general",
+            "adapter_id": "fixture-workspace-only",
+            "target": "example.test",
+            "max_steps": 1,
+        },
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert "workspace-only adapter" in rejected.json()["detail"]
+
+    dynamic_missing = _start_run(
+        client,
+        {
+            "objective": "A dynamic adapter may use the project default target.",
+            "task_type": "general",
+            "adapter_id": "fixture-dynamic-target",
+            "max_steps": 1,
+        },
+    )
+    assert dynamic_missing.status_code == 202, dynamic_missing.text
+    dynamic_task = RuntimeV3SQLiteStore(
+        tmp_path / "runtime-v3.sqlite3"
+    ).task(dynamic_missing.json()["run_id"])
+    assert dynamic_task.target == "example.test"

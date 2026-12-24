@@ -10,6 +10,8 @@ from uuid import uuid4
 
 from fastapi import HTTPException, Request
 
+from netsec_runtime_v3_contracts import AdapterTargetMode
+
 from .control_plane_errors import ControlPlaneContractError
 from .runtime_v3_product_scope import authorize_product_scope
 from .runtime_v3_project_scope import normalize_task_resource_scope_targets
@@ -287,10 +289,53 @@ def install_runtime_v3_product_surface(
         environment = None
         environment_profile = resolved_resources.environment_profile
         capability_packs = resolved_resources.capability_packs
-        target, scope_targets = authorized_scope(
-            project=project,
-            requested_targets=scope_targets or ((target,) if target else ()),
+        adapter_spec = (
+            next(
+                (
+                    spec
+                    for spec in manager.adapter_registry.specs()
+                    if spec.adapter_id == adapter_id
+                ),
+                None,
+            )
+            if adapter_id
+            else None
         )
+        requested_target = str(target or "").strip()
+        requested_scope_targets = tuple(
+            str(item).strip() for item in (scope_targets or ()) if str(item).strip()
+        )
+        if adapter_spec is not None and adapter_spec.target_mode is AdapterTargetMode.NONE:
+            if requested_target or requested_scope_targets:
+                raise ControlPlaneContractError(
+                    f"workspace-only adapter {adapter_id!r} does not accept a target"
+                )
+            target, scope_targets = "", ()
+        elif adapter_spec is not None and adapter_spec.target_mode is AdapterTargetMode.FIXED:
+            declared_target = adapter_spec.target.strip()
+            if requested_target and requested_target.rstrip("/") != declared_target.rstrip("/"):
+                raise ControlPlaneContractError(
+                    "request target does not match adapter target"
+                )
+            target, scope_targets = authorized_scope(
+                project=project,
+                requested_targets=(
+                    declared_target,
+                    *requested_scope_targets,
+                ),
+            )
+        elif adapter_spec is not None and adapter_spec.target_mode is AdapterTargetMode.DYNAMIC:
+            target, scope_targets = authorized_scope(
+                project=project,
+                requested_targets=requested_scope_targets
+                or ((requested_target,) if requested_target else ()),
+            )
+        else:
+            target, scope_targets = authorized_scope(
+                project=project,
+                requested_targets=requested_scope_targets
+                or ((requested_target,) if requested_target else ()),
+            )
         try:
             resource_scope_targets = normalize_task_resource_scope_targets(
                 project.scope_snapshot.allowed_roots,

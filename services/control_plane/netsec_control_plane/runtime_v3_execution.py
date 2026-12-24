@@ -57,6 +57,7 @@ from agent.kernel.execution_limits import (
     remaining_timeout_seconds,
 )
 from netsec_runtime_v3_contracts import (
+    AdapterTargetMode,
     CapabilityPreflightItem,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
@@ -578,8 +579,10 @@ class RuntimeV3RunManager:
                 version=spec.version,
                 task_type=spec.task_type,
                 objective=spec.objective,
+                target=spec.target,
                 capability_packs=spec.capability_packs,
                 has_evaluator=spec.evaluator is not None,
+                target_mode=spec.target_mode.value,
             )
             for spec in self.adapter_registry.specs()
         )
@@ -1314,6 +1317,7 @@ class RuntimeV3RunManager:
             return stored_task
         if request.adapter_id:
             try:
+                adapter_spec = self.adapter_registry.spec(request.adapter_id)
                 task = self.adapter_registry.compile(
                     request.adapter_id,
                     task_id=f"task-{run_id}",
@@ -1324,18 +1328,22 @@ class RuntimeV3RunManager:
                 ) from exc
             if task.task_type != request.task_type:
                 raise ValueError("request task type does not match adapter")
+            if adapter_spec.target_mode is AdapterTargetMode.NONE and request.target:
+                raise ValueError(
+                    "workspace-only adapter does not accept a target"
+                )
             if (
                 request.target
                 and task.target
                 and request.target.rstrip("/") != task.target.rstrip("/")
             ):
                 raise ValueError("request target does not match adapter target")
-            if not task.target and request.target:
+            if adapter_spec.target_mode is AdapterTargetMode.DYNAMIC and request.target:
                 task = task.model_copy(update={"target": request.target})
             _authorize_adapter_scope(
                 task,
                 request.scope_targets,
-                evaluator=self.adapter_registry.spec(request.adapter_id).evaluator,
+                evaluator=adapter_spec.evaluator,
             )
         else:
             if request.task_type in {"ctf", "benchmark"}:

@@ -992,7 +992,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "binary.inspect",
                         ("binary", "reverse"),
-                        "Identify a binary, hash it, calculate entropy, inspect ELF metadata and extract bounded strings.",
+                        "Identify one binary file, hash it, calculate entropy, inspect ELF metadata and extract bounded strings. Directory paths are invalid; use discovery.source.index for directory trees.",
                         scope_type="workspace",
                         input_schema={
                             "path": {"type": "string", "required": False},
@@ -1003,7 +1003,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "binary.strings",
                         ("binary", "reverse"),
-                        "Extract bounded ASCII and UTF-16LE printable strings from a binary artifact.",
+                        "Extract bounded ASCII and UTF-16LE printable strings from one binary file. Directory paths are invalid; use discovery.source.index for directory trees.",
                         scope_type="workspace",
                         input_schema={
                             "path": {"type": "string", "required": False},
@@ -1082,7 +1082,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "forensics.inspect",
                         ("forensics",),
-                        "Identify and hash an evidence artifact and report entropy, filesystem metadata and embedded file signatures.",
+                        "Identify and hash one evidence file and report entropy, filesystem metadata and embedded file signatures. Directory paths are invalid; use discovery.source.index for directory trees.",
                         scope_type="workspace",
                         input_schema={
                             "path": {"type": "string", "required": False},
@@ -1140,7 +1140,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "ctf.archive.list",
                         ("ctf", "challenge"),
-                        "List ZIP or TAR entries without extracting or executing archived content.",
+                        "List entries in one ZIP or TAR archive file without extracting or executing content. Directory paths are invalid; use discovery.source.index for directory trees.",
                         scope_type="workspace",
                         input_schema={
                             "path": {"type": "string", "required": False},
@@ -1151,7 +1151,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "ctf.flag.scan",
                         ("ctf", "challenge", "flags"),
-                        "Scan a workspace artifact or text for flag-like candidates using generic patterns or an operator-supplied regex. A candidate is not an accepted result.",
+                        "Scan one workspace file, inline data, or base64 for flag-like candidates using generic patterns or an operator-supplied regex. A candidate is not an accepted result. Directory paths are invalid; use discovery.source.index for directory trees.",
                         scope_type="workspace",
                         input_schema={
                             "path": {"type": "string", "required": False},

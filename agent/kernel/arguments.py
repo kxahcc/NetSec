@@ -190,9 +190,9 @@ def _validate_value(value: Any, spec: Any, path: str) -> None:
         minimum = spec.get("minimum")
         maximum = spec.get("maximum")
         if isinstance(minimum, (int, float)) and value < minimum:
-            raise CapabilityArgumentError(f"{path} is below its minimum")
+            raise CapabilityArgumentError(f"{path} is below its minimum ({minimum})")
         if isinstance(maximum, (int, float)) and value > maximum:
-            raise CapabilityArgumentError(f"{path} exceeds its maximum")
+            raise CapabilityArgumentError(f"{path} exceeds its maximum ({maximum})")
 
     if isinstance(value, (list, tuple)):
         min_items = spec.get("minItems")

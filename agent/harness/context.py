@@ -24,6 +24,7 @@ from netsec_runtime_v3_contracts import (
 from agent.tools.capabilities import capabilities_after_preflight
 from agent.kernel.live_context import model_visible_live_context
 from agent.harness.prompt_composer import PromptComposer
+from agent.harness.runtime_guidance import append_operational_guidance
 from agent.runtime.coverage_context import (
     coverage_blueprint_refs,
     coverage_gap_dimensions,
@@ -692,6 +693,11 @@ class RuntimeV3ContextBuilder:
             (*preflight_guidance, "No capability provider is available for the active task.")
             if not active_capabilities
             else preflight_guidance
+        )
+        capability_guidance = append_operational_guidance(
+            capability_guidance,
+            task=task,
+            recent=recent,
         )
         if profile is not None:
             capability_guidance = (

@@ -139,8 +139,10 @@ class RuntimeV3CatalogAdapter(BaseModel):
     version: str
     task_type: str
     objective: str
+    target: str = ""
     capability_packs: tuple[str, ...] = ()
     has_evaluator: bool = False
+    target_mode: Literal["fixed", "dynamic", "none"] = "dynamic"
 
 
 class RuntimeV3CatalogResponse(BaseModel):

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote, unquote_to_bytes
 
+from agent.kernel.arguments import CapabilityArgumentError
 from netsec_runtime_v3_contracts import CapabilityProviderKind
 
 
@@ -29,14 +30,42 @@ _FLAG_PATTERNS = (
 def _read_bytes(arguments: Mapping[str, Any]) -> bytes:
     body = arguments.get("data")
     if body is not None:
-        data = body.encode("utf-8") if isinstance(body, str) else bytes(body)
+        if isinstance(body, str):
+            data = body.encode("utf-8")
+        elif isinstance(body, (bytes, bytearray)):
+            data = bytes(body)
+        else:
+            raise CapabilityArgumentError("input data must be text or bytes")
     elif arguments.get("base64"):
-        data = base64.b64decode(str(arguments["base64"]), validate=True)
+        try:
+            data = base64.b64decode(str(arguments["base64"]), validate=True)
+        except (TypeError, ValueError) as exc:
+            raise CapabilityArgumentError("base64 input is invalid") from exc
     else:
-        path = Path(str(arguments.get("path") or ""))
-        data = path.read_bytes()
+        raw_path = str(arguments.get("path") or "").strip()
+        if not raw_path:
+            raise CapabilityArgumentError(
+                "input requires data, base64, or a workspace file path"
+            )
+        path = Path(raw_path)
+        try:
+            if path.is_dir():
+                raise CapabilityArgumentError(
+                    "input path is a directory; use discovery.source.index to enumerate a workspace directory"
+                )
+            data = path.read_bytes()
+        except CapabilityArgumentError:
+            raise
+        except FileNotFoundError as exc:
+            raise CapabilityArgumentError("input path does not exist") from exc
+        except OSError as exc:
+            raise CapabilityArgumentError(
+                f"input path could not be read: {type(exc).__name__}"
+            ) from exc
     if len(data) > _MAX_INPUT_BYTES:
-        raise ValueError(f"input exceeds {_MAX_INPUT_BYTES} bytes")
+        raise CapabilityArgumentError(
+            f"input exceeds {_MAX_INPUT_BYTES} bytes"
+        )
     return data
 
 
@@ -330,7 +359,9 @@ def archive_list(arguments: Mapping[str, Any], task: Any, provider: CapabilityPr
                 for info in archive.getmembers()[:500]:
                     entries.append({"name": info.name, "size": info.size, "type": "file" if info.isfile() else "other", "mtime": info.mtime})
         except tarfile.TarError as exc:
-            raise ValueError("input is neither a readable ZIP nor TAR archive") from exc
+            raise CapabilityArgumentError(
+                "input is neither a readable ZIP nor TAR archive"
+            ) from exc
     return {"kind": "archive_listing", "status": "ok", "summary": f"listed {len(entries)} archive entries", "payload": {"entries": entries, "count": len(entries), "truncated": len(entries) >= 500}}
 
 

@@ -282,6 +282,11 @@ agents:
         triggers: [attachment, challenge prompt, flag, solution, submission]
         guidance: >-
           Determine the requested result and validation channel from the task.
+          Inspect supplied materials and the declared target/scope before choosing
+          actions; when no target is declared, do not invent or probe one.
+          Track concrete progress, and after a blocked or error result, reflect and
+          change the approach instead of repeating the same call. Delegate a bounded
+          specialist subtask when domain depth or independent verification would help.
           Treat candidate flags and vulnerability observations as provisional.
           Submit only when the result is well supported, consume official
           feedback, and revise the solution when the evaluator rejects it.
@@ -709,6 +714,11 @@ agents:
         triggers: [attachment, challenge prompt, flag, solution, submission]
         guidance: >-
           Determine the requested result and validation channel from the task.
+          Inspect supplied materials and the declared target/scope before choosing
+          actions; when no target is declared, do not invent or probe one.
+          Track concrete progress, and after a blocked or error result, reflect and
+          change the approach instead of repeating the same call. Delegate a bounded
+          specialist subtask when domain depth or independent verification would help.
           Treat candidate flags and vulnerability observations as provisional.
           Submit only when the result is well supported, consume official
           feedback, and revise the solution when the evaluator rejects it.

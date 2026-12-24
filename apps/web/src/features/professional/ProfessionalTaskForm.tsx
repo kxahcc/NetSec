@@ -1,4 +1,4 @@
-import { Alert, Button, Col, Collapse, Form, Input, InputNumber, Row, Select, Space, Tag, Typography } from "antd";
+import { Alert, Button, Col, Collapse, Form, Input, Row, Select, Space, Tag, Typography } from "antd";
 import { useEffect, useMemo } from "react";
 
 import { useI18n } from "../../i18n";
@@ -10,6 +10,7 @@ import type {
 } from "../../types/product-v3";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 import { ProfessionalPackageUpload } from "./ProfessionalPackageUpload";
+import { ProfessionalExecutionTargetFields } from "./ProfessionalExecutionTargetFields";
 import { draftFromFormValues } from "./professional-draft";
 import { allowedPackIds, environmentPolicyAllows } from "./professional-support";
 
@@ -104,6 +105,8 @@ export function ProfessionalTaskForm({
       value: adapter.adapter_id,
       label: `${adapter.adapter_id}@${adapter.version}${adapter.has_evaluator ? ` · ${L("r3.professional.adapterEvaluator")}` : ""}`,
       hasEvaluator: adapter.has_evaluator,
+      targetMode: adapter.target_mode || "dynamic",
+      target: adapter.target || "",
     })), [L, catalog.adapters, taskType]);
 
   const selectedAdapter = adapterOptions.find((option) => option.value === adapterId) || null;
@@ -227,7 +230,11 @@ export function ProfessionalTaskForm({
           adapter_id: String(values.adapter_id || ""),
           task_package: String(values.task_package || "").trim(),
           max_steps: Number(values.max_steps || catalog.default_max_steps || 96),
-          target: String(values.target || "").trim(),
+          target: adapter?.targetMode === "none"
+            ? ""
+            : adapter?.targetMode === "fixed"
+              ? String(adapter.target || "").trim()
+              : String(values.target || "").trim(),
           resource_scope_targets: lines(values.resource_scope_targets),
         });
       }}
@@ -335,12 +342,15 @@ export function ProfessionalTaskForm({
                       options={adapterOptions.map(({ value, label }) => ({ value, label }))}
                       placeholder={L("r3.professional.fieldAdapter")}
                       onChange={(value) => {
+                        const nextAdapter = adapterOptions.find((option) => option.value === value);
+                        if (nextAdapter?.targetMode === "none") {
+                          form.setFieldValue("target", "");
+                        }
                         if (!value) {
                           if (deliveryMode === "evaluator") form.setFieldValue("verification_mode", catalog.default_delivery_mode);
                           return;
                         }
-                        const adapter = adapterOptions.find((option) => option.value === value);
-                        if (adapter?.hasEvaluator) {
+                        if (nextAdapter?.hasEvaluator) {
                           form.setFieldValue("verification_mode", "evaluator");
                         } else if (deliveryMode === "evaluator") {
                           form.setFieldValue("verification_mode", catalog.default_delivery_mode);
@@ -362,18 +372,13 @@ export function ProfessionalTaskForm({
                   onInstalled={(packageName) => form.setFieldValue("task_package", packageName)}
                 />
               ) : null}
-              <Row gutter={16}>
-                <Col xs={24} lg={8}>
-                  <Form.Item name="max_steps" label={L("r3.professional.fieldMaxSteps")}>
-                    <InputNumber min={1} max={catalog.max_steps_limit || 10000} style={{ width: "100%" }} />
-                  </Form.Item>
-                </Col>
-                <Col xs={24} lg={16}>
-                  <Form.Item name="target" label={L("r3.professional.fieldTarget")}>
-                    <Input placeholder={L("r3.professional.fieldTarget")} />
-                  </Form.Item>
-                </Col>
-              </Row>
+              <ProfessionalExecutionTargetFields
+                adapter={selectedAdapter}
+                maxStepsLabel={L("r3.professional.fieldMaxSteps")}
+                maxStepsLimit={catalog.max_steps_limit || 10000}
+                targetLabel={L("r3.professional.fieldTarget")}
+                workspaceOnlyMessage={L("r3.professional.workspaceOnlyAdapter")}
+              />
               <Form.Item name="resource_scope_targets" label={L("r3.professional.fieldResourceScope")}>
                 <TextArea rows={2} placeholder="aws:account:123456789012" />
               </Form.Item>

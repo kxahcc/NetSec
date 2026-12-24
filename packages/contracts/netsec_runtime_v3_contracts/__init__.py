@@ -3,6 +3,7 @@
 from .models import (
     ActionErrorCode,
     ActionKind,
+    AdapterTargetMode,
     BASE_MODEL_ACTIONS,
     default_allowed_actions,
     ActionRecord,

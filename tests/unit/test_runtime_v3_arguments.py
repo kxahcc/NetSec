@@ -111,6 +111,23 @@ def test_object_arguments_follow_json_schema_additional_properties_default() -> 
         )
 
 
+def test_numeric_schema_errors_report_the_declared_bounds() -> None:
+    capability = _capability(
+        {
+            "limit": {
+                "type": "integer",
+                "required": False,
+                "minimum": 1,
+                "maximum": 100,
+            }
+        }
+    )
+    with pytest.raises(CapabilityArgumentError, match=r"maximum \(100\)"):
+        validate_capability_arguments(capability, {"limit": 101})
+    with pytest.raises(CapabilityArgumentError, match=r"minimum \(1\)"):
+        validate_capability_arguments(capability, {"limit": 0})
+
+
 def test_http_target_alias_cannot_bypass_scope_or_reach_transport(tmp_path: Path) -> None:
     requests: list[str] = []
 

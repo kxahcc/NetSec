@@ -568,6 +568,10 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
         assert catalog_field in form
     assert "DEFAULT_PRESETS" not in form
     assert "DEFAULT_DELIVERY_MODES" not in form
+    assert "targetMode" in form
+    assert "workspaceOnlyAdapter" in form
+    assert 'adapter?.targetMode === "none"' in form
+    assert 'adapter?.targetMode === "fixed"' in form
     for forbidden in ("tool_sequence", "workflow_steps", "command_parser", "argv"):
         assert forbidden not in form.casefold()
 

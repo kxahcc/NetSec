@@ -144,6 +144,19 @@ class ContinuityMode(StrEnum):
     SUSTAINED = "sustained"
 
 
+class AdapterTargetMode(StrEnum):
+    """How an adapter binds a task to a target.
+
+    Fixed adapters own a declared target. Dynamic adapters require the Run to
+    supply an authorized target. Workspace-only adapters operate only on local
+    materials and must not inherit a project target.
+    """
+
+    FIXED = "fixed"
+    DYNAMIC = "dynamic"
+    NONE = "none"
+
+
 class CapabilityProviderKind(StrEnum):
     NATIVE_PROCESS = "native_process"
     CONTAINER_PROCESS = "container_process"
@@ -991,6 +1004,7 @@ class TaskAdapterSpec(V3Model):
     objective: str = Field(min_length=1, max_length=10000)
     operator_context: str = Field(default="", max_length=10000)
     target: str = ""
+    target_mode: AdapterTargetMode = AdapterTargetMode.DYNAMIC
     resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     environment_id: str = ""
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
@@ -1002,6 +1016,31 @@ class TaskAdapterSpec(V3Model):
     evaluator: EvaluatorContract | None = None
     termination: TerminationContract = Field(default_factory=TerminationContract)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_target_mode(cls, value: Any) -> Any:
+        if not isinstance(value, Mapping):
+            return value
+        updated = dict(value)
+        if not str(updated.get("target_mode") or "").strip():
+            updated["target_mode"] = (
+                AdapterTargetMode.FIXED.value
+                if str(updated.get("target") or "").strip()
+                else AdapterTargetMode.DYNAMIC.value
+            )
+        return updated
+
+    @model_validator(mode="after")
+    def validate_target_mode(self) -> TaskAdapterSpec:
+        has_target = bool(self.target.strip())
+        if self.target_mode is AdapterTargetMode.FIXED and not has_target:
+            raise ValueError("fixed adapter target mode requires a declared target")
+        if self.target_mode is AdapterTargetMode.DYNAMIC and has_target:
+            raise ValueError("dynamic adapter target mode must not declare a fixed target")
+        if self.target_mode is AdapterTargetMode.NONE and has_target:
+            raise ValueError("workspace-only adapter target mode must not declare a target")
+        return self
 
     @model_validator(mode="after")
     def validate_adapter_authority(self) -> TaskAdapterSpec:
@@ -1047,6 +1086,7 @@ class TaskAdapterSpec(V3Model):
                 **self.metadata,
                 "adapter_id": self.adapter_id,
                 "adapter_version": self.version,
+                "target_mode": self.target_mode.value,
                 "termination_mode": self.termination.mode,
             },
         )

@@ -19,6 +19,7 @@ from agent.runtime import (  # noqa: E402
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
+    AdapterTargetMode,
     AgentAction,
     CapabilityDescriptor,
     EvaluatorContract,
@@ -119,6 +120,64 @@ def test_adapter_schema_roundtrip_and_task_compilation() -> None:
     assert task.outcome_contract.evaluator_required is True
     assert "Operator-provided task context" in task.objective
     assert "username: username" in task.objective
+
+
+def test_adapter_target_mode_distinguishes_fixed_dynamic_and_workspace_only() -> None:
+    fixed = _spec("ctf")
+    assert fixed.target_mode is AdapterTargetMode.FIXED
+
+    dynamic = TaskAdapterSpec(
+        adapter_id="fixture-dynamic",
+        task_type="general",
+        objective="Analyze the explicit run target.",
+        outcome_contract=OutcomeContract(
+            outcome_id="outcome-dynamic",
+            kind=OutcomeKind.OPEN_ENDED,
+            evaluator_required=False,
+        ),
+    )
+    workspace = TaskAdapterSpec(
+        adapter_id="fixture-workspace",
+        task_type="general",
+        objective="Analyze only the supplied workspace materials.",
+        target_mode=AdapterTargetMode.NONE,
+        outcome_contract=OutcomeContract(
+            outcome_id="outcome-workspace",
+            kind=OutcomeKind.OPEN_ENDED,
+            evaluator_required=False,
+        ),
+    )
+
+    assert dynamic.target_mode is AdapterTargetMode.DYNAMIC
+    compiled = DeclarativeTaskAdapter(workspace).compile_task(task_id="task-workspace")
+    assert compiled.target == ""
+    assert compiled.metadata["target_mode"] == "none"
+
+    with pytest.raises(ValueError, match="workspace-only"):
+        TaskAdapterSpec(
+            adapter_id="bad-workspace",
+            task_type="general",
+            objective="Invalid workspace target.",
+            target="https://target.test",
+            target_mode=AdapterTargetMode.NONE,
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-bad-workspace",
+                kind=OutcomeKind.OPEN_ENDED,
+                evaluator_required=False,
+            ),
+        )
+    with pytest.raises(ValueError, match="fixed"):
+        TaskAdapterSpec(
+            adapter_id="bad-fixed",
+            task_type="general",
+            objective="Invalid fixed target.",
+            target_mode=AdapterTargetMode.FIXED,
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-bad-fixed",
+                kind=OutcomeKind.OPEN_ENDED,
+                evaluator_required=False,
+            ),
+        )
 
 
 def test_adapter_rejects_evaluator_kind_mismatch() -> None:

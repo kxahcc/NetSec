@@ -546,6 +546,34 @@ def test_forensics_pack_identifies_toy_png(tmp_path: Path) -> None:
     assert result.observations[1].payload["media_type"] == "png"
 
 
+def test_workspace_file_capabilities_return_actionable_directory_errors(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    directory = workspace / "bundle"
+    directory.mkdir(parents=True)
+
+    for query, capability_id, arguments in (
+        ("ctf archive list", "ctf.archive.list", {"path": str(directory)}),
+        ("binary reverse strings inspect", "binary.inspect", {"path": str(directory)}),
+        ("forensics artifact evidence", "forensics.inspect", {"path": str(directory)}),
+    ):
+        result, _registry = _run(
+            tmp_path,
+            query=query,
+            capability_id=capability_id,
+            arguments=arguments,
+        )
+        observation = next(
+            item
+            for item in result.observations
+            if item.error_code == ActionErrorCode.INVALID_ARGUMENT
+        )
+        assert observation.error_code == ActionErrorCode.INVALID_ARGUMENT
+        assert "directory" in observation.summary.lower()
+        assert "discovery.source.index" in observation.summary
+
+
 def test_host_ad_pack_queries_toy_directory(tmp_path: Path) -> None:
     def directory_query(arguments: Mapping[str, Any]):
         return {"query": arguments["query"], "entries": ["user1", "user2"]}

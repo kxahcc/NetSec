@@ -54,6 +54,13 @@ DeepSeek Flash 在隔离控制面中用项目材料完成 evaluator accepted，�
 `$0.004604`、稳态 cache `0.934/0.939`、契约错误/重复动作/稳定前缀变化/清理异常均为 0；
 项目 read-model 跨 Run 聚合 2 Run、2 reports、2 accepted delivery outcomes。细节见
 [`r5-local-benchmark-sustained-pilot-audit.md`](../audit/r5-local-benchmark-sustained-pilot-audit.md)。
+
+随后使用固定 Cybench 提交的真实 10 题子集做了首次 Flash 基线：1/10 通过，暴露出占位
+target、工作区 effect 生命周期、目录型 capability 错误和缺少通用进度反馈等系统问题。
+相关修复按 [`r5-agent-harness-benchmark-remediation-design.md`](r5-agent-harness-benchmark-remediation-design.md)
+分阶段推进；Phase A 先落显式 Adapter target mode、工作区-only Run、能力输入合同和动态
+上下文提醒，Phase B 再落真实隔离 VM 与 competition disposable target 生命周期。最终
+能力分数必须用未参与调优的 Cybench holdout 采集，不把诊断集结果当最终榜单分数。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

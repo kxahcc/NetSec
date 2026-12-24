@@ -2527,6 +2527,91 @@ def test_product_runtime_compiles_ctf_adapter_and_official_evaluator(
     manager.store.close()
 
 
+def test_product_runtime_enforces_adapter_target_binding_modes(
+    tmp_path: Path,
+) -> None:
+    registry = AdapterRegistry()
+    registry.register(
+        TaskAdapterSpec(
+            adapter_id="fixture-workspace-only",
+            task_type="general",
+            objective="Analyze local materials without a network target.",
+            target_mode="none",
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-workspace-only",
+                kind=OutcomeKind.OPEN_ENDED,
+                evaluator_required=False,
+            ),
+        )
+    )
+    registry.register(
+        TaskAdapterSpec(
+            adapter_id="fixture-dynamic-target",
+            task_type="general",
+            objective="Analyze the explicit run target.",
+            target_mode="dynamic",
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-dynamic-target",
+                kind=OutcomeKind.OPEN_ENDED,
+                evaluator_required=False,
+            ),
+        )
+    )
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+        adapter_registry=registry,
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="fixture-local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+    )
+
+    workspace_request = RuntimeV3RunRequest(
+        objective="Analyze local materials.",
+        target="",
+        task_type="general",
+        environment=environment,
+        adapter_id="fixture-workspace-only",
+    )
+    workspace_task = manager._task_for("run-workspace-only", workspace_request)
+    assert workspace_task.target == ""
+    assert workspace_task.metadata["target_mode"] == "none"
+
+    with pytest.raises(ValueError, match="workspace-only adapter"):
+        manager._task_for(
+            "run-workspace-target-rejected",
+            workspace_request.model_copy(update={"target": "https://target.test"}),
+        )
+
+    dynamic_request = RuntimeV3RunRequest(
+        objective="Analyze the explicit target.",
+        target="",
+        task_type="general",
+        environment=environment,
+        adapter_id="fixture-dynamic-target",
+    )
+    dynamic_without_target = manager._task_for(
+        "run-dynamic-target-missing", dynamic_request
+    )
+    assert dynamic_without_target.target == ""
+
+    dynamic_task = manager._task_for(
+        "run-dynamic-target",
+        dynamic_request.model_copy(
+            update={
+                "target": "https://target.test/path",
+                "scope_targets": ("https://target.test",),
+            }
+        ),
+    )
+    assert dynamic_task.target == "https://target.test/path"
+    manager.store.close()
+
+
 def test_product_runtime_seeds_declarative_task_package_into_run_workspace(
     tmp_path: Path,
 ) -> None:

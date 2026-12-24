@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import RuntimeV3ContextBuilder  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
     AgentProfileSpec,
     ArtifactRef,
     CapabilityAccessPolicy,
@@ -171,6 +172,85 @@ def test_context_discourages_raw_duplicate_reads_after_domain_result() -> None:
     assert "already returned an evidence-bound result" in guidance
     assert "do not re-read the same raw inputs" in guidance
     assert "only fields directly visible" in guidance
+
+
+def test_context_states_when_no_network_target_is_declared() -> None:
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-no-network-target",
+        step=0,
+        task=TaskSpec(
+            task_id="task-no-network-target",
+            objective="Analyze the uploaded material only.",
+            task_type="general",
+            target="",
+        ),
+        observations=(),
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="fixture.read",
+                domains=("fixture",),
+                description="Read a workspace file.",
+            ),
+        ),
+    )
+
+    guidance = "\n".join(context.workboard.capability_guidance)
+    assert "No network target is declared" in guidance
+    assert "do not probe, guess or invent" in guidance
+
+
+def test_context_repeated_non_progress_guides_reflection_and_delegation() -> None:
+    observations = tuple(
+        Observation(
+            observation_id=f"obs-non-progress-{index}",
+            run_id="run-non-progress",
+            step=index,
+            kind="tool_error",
+            status="blocked",
+            summary="the requested action did not change the available evidence",
+        )
+        for index in range(2)
+    )
+    builder = RuntimeV3ContextBuilder()
+    task = TaskSpec(
+        task_id="task-non-progress",
+        objective="Solve the task without repeating blocked calls.",
+        task_type="general",
+        target="https://target.test",
+        allowed_actions=(
+            ActionKind.TOOL,
+            ActionKind.REFLECT,
+            ActionKind.DELEGATE,
+            ActionKind.FINISH,
+        ),
+    )
+    capabilities = (
+        CapabilityDescriptor(
+            capability_id="fixture.read",
+            domains=("fixture",),
+            description="Read a fixture.",
+        ),
+    )
+    baseline = builder.build(
+        run_id="run-non-progress",
+        step=0,
+        task=task,
+        observations=(),
+        capabilities=capabilities,
+    )
+    context = builder.build(
+        run_id="run-non-progress",
+        step=2,
+        task=task,
+        observations=observations,
+        capabilities=capabilities,
+    )
+
+    guidance = "\n".join(context.workboard.capability_guidance)
+    assert "did not advance the objective" in guidance
+    assert "reflect" in guidance
+    assert "delegate" in guidance
+    assert context.stable_prefix_sha256 == baseline.stable_prefix_sha256
 
 
 def test_context_guides_claim_revision_after_rejected_verdict() -> None:
