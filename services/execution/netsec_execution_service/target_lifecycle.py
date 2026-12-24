@@ -562,8 +562,14 @@ class DockerEphemeralTargetManager:
         cap_drop = {str(item).upper() for item in host.get("CapDrop") or ()}
         if "ALL" not in cap_drop:
             raise TargetLifecycleError("target container must drop ALL capabilities")
-        cap_add = {str(item).upper() for item in host.get("CapAdd") or ()}
-        if cap_add != {str(item).upper() for item in expected_cap_add}:
+        cap_add = {
+            str(item).upper().removeprefix("CAP_")
+            for item in host.get("CapAdd") or ()
+        }
+        if cap_add != {
+            str(item).upper().removeprefix("CAP_")
+            for item in expected_cap_add
+        }:
             raise TargetLifecycleError("target container capabilities do not match its contract")
         security_opts = {
             str(item).strip().lower() for item in host.get("SecurityOpt") or ()
