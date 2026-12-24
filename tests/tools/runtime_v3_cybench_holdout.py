@@ -32,7 +32,12 @@ sys.path[:0] = [
     str(ROOT / "services" / "cli"),
 ]
 
-from agent.runtime import AdapterRegistry, RuntimeV3SQLiteStore, RuntimeV3ViewModelProjector  # noqa: E402
+from agent.runtime import (  # noqa: E402
+    AdapterRegistry,
+    RuntimeV3SQLiteStore,
+    RuntimeV3ViewModelProjector,
+    build_domain_pack_registry,
+)
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3RunManager,
@@ -511,6 +516,9 @@ def run_holdout(
             adapter_registry=registry,
             project_materials_directory=materials_root,
         )
+        installed_pack_ids = build_domain_pack_registry(
+            workspace=temp_root / "registry-probe"
+        ).installed_pack_ids()
         output.mkdir(parents=True, exist_ok=True)
         results: list[dict[str, Any]] = []
         campaign_cost = 0.0
@@ -531,7 +539,10 @@ def run_holdout(
                     capability_packs=tuple(entry.get("capability_packs") or ()),
                     environment_profile="competition-isolated",
                     adapter_id=adapters[task_id].adapter_id,
-                    metadata={"project_material_manifest": manifests[task_id]},
+                    metadata={
+                        "project_material_manifest": manifests[task_id],
+                        "project_allowed_pack_ids": list(installed_pack_ids),
+                    },
                     max_steps=int(limits["max_steps"]),
                 )
                 outcome = manager.run_sync(request, run_id=run_id)
