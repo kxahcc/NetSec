@@ -1,14 +1,20 @@
 # R5 本地 Live 验证 Campaign 设计与执行计划
 
-状态：**设计生效；2026-12-24 扩展本地 Campaign 的 9 个能力场景与项目管理生命周期已在
-实际部署上通过；L3 预算压力车道与 L4 真实协议服务闭环仍待后续执行，G5.4B 外部 live 仍为
-TODO/BLOCKED**。
+状态：**设计生效；2026-12-24 扩展本地 Campaign 的 9 个能力场景、项目管理生命周期与本地
+Benchmark/Evaluator + 跨重启 Sustained Operation pilot 已在实际部署上通过；L3 预算压力车道
+与 L4 真实协议服务闭环仍待后续执行，G5.4B 外部 live 仍为 TODO/BLOCKED**。
 
 执行证据：9 场景在运行时提交 `92fa444f6` 上 `9/9 passed`，总成本 `$0.163976`，
 35 个必需能力全部成功、实际观测 40 个能力，所有场景 steady cache `>= 0.90` 且 cleanup
 verified；项目管理生命周期 Run `v3-69955bf944814d9485a3c01392dda647` 通过配置快照、
 材料、双会话、任务关联、报告/read-model/dossier/analytics 与配置冻结检查。详见
 `docs/audit/r5-expanded-domain-live-validation-audit.md`。
+
+本地受控 Benchmark 与跨重启 Sustained Operation 试点在 `d5ac0d1b56f0` 上通过：真实 Flash
+经 `whitebox.file.read` + 两次 `crypto.transform` + `submit_solution` 在两个有界 Run 中获得
+`succeeded/evaluator_accepted`，并在隔离控制面重启后由 supervisor 续跑 Run 2；总成本
+`$0.004604`，稳态 cache `0.934/0.939`，无第 3 个 Run。详见
+`docs/audit/r5-local-benchmark-sustained-pilot-audit.md`。
 
 ## 1. 原则
 

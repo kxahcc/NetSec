@@ -93,5 +93,9 @@ This directory contains maintained design documents that support the root
 - `g53b-sustained-pressure-and-slo-ratchet-design.md`: G5.3B sustained background
   continuation admission, multi-project/multi-session pressure, restart
   takeover, long-history recovery/retention and SLO ratchet design.
+- `r5-local-live-validation-campaign-design.md`: G5.4A local Flash live
+  campaign lanes, hard budget/time bounds and failure-exit rules.
+- `r5-local-benchmark-sustained-pilot-design.md`: local controlled evaluator
+  benchmark plus cross-process sustained-operation restart pilot.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.

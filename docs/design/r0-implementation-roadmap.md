@@ -46,6 +46,14 @@ Flash Run、任务/报告/read-model/dossier/analytics 关联与 Run 配置冻�
 [`r5-expanded-domain-live-validation-audit.md`](../audit/r5-expanded-domain-live-validation-audit.md)。
 认证浏览器交互、API 真传输、pwn interactive/ROP、repair 变更闭环与真实本地 Host/AD 协议
 仍列为后续本地 lane；G5.4B/G5.5B 仍保持 TODO/BLOCKED。
+
+本地受控 Benchmark 与持久作战试点已在干净提交 `d5ac0d1b56f0` 收口为 **VERIFIED**
+（G5.4B/G5.5B 不变）：产品 API 的 `SustainedOperationPolicy` 已冻结进 Operation，真实
+DeepSeek Flash 在隔离控制面中用项目材料完成 evaluator accepted，并在控制面重启后由 supervisor
+接管同一 Operation 自动完成第 2 个有界 Run；达到 `max_runs=2` 后无第 3 个 Run。两 Run 总成本
+`$0.004604`、稳态 cache `0.934/0.939`、契约错误/重复动作/稳定前缀变化/清理异常均为 0；
+项目 read-model 跨 Run 聚合 2 Run、2 reports、2 accepted delivery outcomes。细节见
+[`r5-local-benchmark-sustained-pilot-audit.md`](../audit/r5-local-benchmark-sustained-pilot-audit.md)。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

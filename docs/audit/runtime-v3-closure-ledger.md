@@ -108,6 +108,39 @@ transport error、批量重读导致 cache 降低、被 Judge 拒绝后重复过
 全绿、`failures=[]`。详细能力覆盖与未覆盖边界见
 `docs/audit/r5-expanded-domain-live-validation-audit.md`。
 
+### G5.4A 本地 Benchmark Evaluator 与跨重启 Sustained Operation Pilot（2026-12-24）
+
+状态：**VERIFIED（本地受控 evaluator/benchmark + 跨进程持久续跑；G5.4B/G5.5B 仍为
+TODO/BLOCKED）**。干净代码提交 `d5ac0d1b56f0e74d9e2e987aa25b11b69b9c1506`
+（Kali `build_revision=d5ac0d1b56f0`）通过完整 release gate：unit 1423、guard 42、R1 331、
+frontend typecheck/build/bundle budget 全通过，`failures=[]`。
+
+该提交关闭的产品缺口：业务 API 虽能创建 `sustained` Operation，但原调用链未把
+`SustainedOperationPolicy` 传入 `start_sustained`，默认 `continue_after_statuses=()` 使
+Operation 在首个 Run 后无法按策略续跑。修复后策略是 typed、仅在有效 `sustained` 连续性下
+接受、随 Operation spec 冻结并可由重启后的 supervisor 回读；无 Benchmark 特判，未改 Kernel、
+Judge、Evaluator、结算或前端领域流程。失败先行/续跑回归位于
+`tests/unit/test_runtime_v3_product_api.py`。
+
+真实 `deepseek_official/deepseek-flash` 实测在隔离控制面运行，Operation
+`operation-f45e3537b0dd4d6991d350e9a0b89cd1`、项目 `r5-local-benchmark-sustained-pilot`、
+WorkSession `ws_e2b7831543dc488ca4c64b3175ad4746`：
+
+- run-001 `succeeded/evaluator_accepted`，成本 `$0.003431`，steady cache `0.93423`；
+- run-002 在控制面重启后由 supervisor 接管并从同一持久化 Operation 自动创建，
+  `succeeded/evaluator_accepted`，成本 `$0.001173`，steady cache `0.93945`；
+- 总成本 `$0.004604`；每个 Run 3 次模型调用、4 turns，`whitebox.file.read` +
+  两次 `crypto.transform` + `submit_solution`，Evaluator `local-bench-001/002` 均 accepted、score 1.0；
+- 两个 Run 均 `contract_failure_count=0`、`duplicate_action_count=0`、cleanup verified、
+  final report/evidence/artifact 完整，稳定前缀变化与 memory scope violation 均为 0；
+- 重启前 `runs_started=1`、重启后 `runs_started=2`，达到 `max_runs=2` 后无第 3 个 Run；
+  项目 read-model `run_count=2`、2 reports、2 accepted delivery outcomes、2 assets；
+- 生产 `configs/runtime-v3/adapters.yaml` 未改，隔离临时脚本/库/secret/evaluator 与远端发布包已清理；
+  生产 `/health=ok`、Flash 预算恢复为 `1,000,000 / $1.5 / 2,000`、`active_global=0`。
+
+详细证据与诚实边界见 `docs/audit/r5-local-benchmark-sustained-pilot-audit.md`。外部官方
+Evaluator/平台仍未接入；本地促进不代表 G5.4B/G5.5B 解锁。
+
 ### G5.4B 外部 live 与 Adapter 就绪（2026-12-24）
 
 G5.4B 仍为 **TODO/BLOCKED**，未用 fixture 冒充外部 live。已提交设计卡

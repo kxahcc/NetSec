@@ -24,7 +24,7 @@ Benchmark，并同时验证 Sustained Operation 的持久化多 Run 能力：
 | 模型 | 仅 `deepseek_official / deepseek-flash`；禁止 Pro、fallback 或模型替换 |
 | 目标 | 本机 `127.0.0.1` 受控 evaluator 与项目上传材料；不访问外部网络 |
 | Adapter | 临时 operator 配置注入隔离控制面；不写入生产 `configs/runtime-v3/adapters.yaml` |
-| 单 Run 上限 | `max_steps=16`、成本 `<= $0.06`、uncached `<= 150,000`、tool calls `<= 48` |
+| 单 Run 上限 | `max_steps=12`、成本 `<= $0.06`、uncached `<= 150,000`、tool calls `<= 48` |
 | Operation 上限 | `max_runs=2`、总步数 `<= 24`、时间窗 `<= 900s` |
 | 总 campaign 计划上限 | 两个有界 Run 合计不超过 `$0.12`；任一失败立即停止，不盲目重跑 |
 | 持久化隔离 | 使用独立临时运行库、memory、workspace、artifact、material 与模型配置副本 |
@@ -60,11 +60,12 @@ Operation 时冻结进 `SustainedOperationSpec`，后续控制面视图、审计
   "max_resume_attempts": 1,
   "retry_backoff_seconds": 0,
   "continue_after_statuses": ["succeeded"],
-  "continue_after_reasons": ["objective_verified"]
+  "continue_after_reasons": ["evaluator_accepted"]
 }
 ```
 
-Run 1 成功并清理完成后，Operation 可创建 sequence=2 的 Run 2；到达 `max_runs=2` 后收口为 terminal，
+Run 1 成功并得到 Evaluator accepted、且清理完成后，Operation 可创建 sequence=2 的 Run 2；到达
+`max_runs=2` 后收口为 terminal，
 不会创建 Run 3。两个 Run 继续共享项目、WorkSession、冻结配置与 Operation 身份，项目 read-model
 聚合跨 Run 结果。
 
@@ -74,7 +75,7 @@ Run 1 成功并清理完成后，Operation 可创建 sequence=2 的 Run 2；到�
 
 1. 启动 evaluator 与隔离控制面，核对 `/health`、Flash provider 与预算回读；
 2. 上传挑战材料，创建项目和 `sustained` WorkSession Run，策略如上；
-3. 等待 Run 1 为 `succeeded / objective_verified`，Evaluator accepted，cleanup verified；
+3. 等待 Run 1 为 `succeeded / evaluator_accepted`，cleanup verified；
 4. 在 Run 2 创建前停止隔离控制面进程，保留同一临时运行库与目录；
 5. 用同一配置重启隔离控制面，等待 supervisor 接管 Operation 并完成 Run 2；
 6. 确认 Operation 两个 sequence 完整、Run 3 未创建、项目 read-model/report 与远端资产聚合正确；
@@ -91,6 +92,6 @@ Operation 超界或重启后状态不一致，均判本轮试点失败。修复�
 
 通过后记录本地 Benchmark Adapter 与 Sustained Operation 的真实证据，明确：
 
-- 本地 evaluator 合同、Flash 提交/修订与跨重启多 Run 是否通过；
+- 本地 evaluator 合同、Flash 材料读取/分析/提交与跨重启多 Run 是否通过；
 - 本轮总成本与两个 Run 的独立成本；
 - 外部官方 G5.4B 仍为 `TODO/BLOCKED`，G5.5B 仍依赖 G5.4B。
