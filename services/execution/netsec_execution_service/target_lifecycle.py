@@ -180,6 +180,7 @@ class DockerEphemeralTargetManager:
                 run_id=run_id,
                 network_name=names[1],
                 expected_signature=signature,
+                expected_readonly_root=not spec.writable_root,
             )
             actual_target = self._target_address(info, names[1], spec)
             if actual_target != str(handle.get("target") or ""):
@@ -372,7 +373,6 @@ class DockerEphemeralTargetManager:
             f"netsec.v3.target_spec_sha256={signature}",
             "--network",
             network_name,
-            "--read-only",
             "--cap-drop",
             "ALL",
             "--security-opt",
@@ -386,6 +386,8 @@ class DockerEphemeralTargetManager:
             "--tmpfs",
             f"/tmp:rw,noexec,nosuid,nodev,size={spec.tmpfs_size}",
         ]
+        if not spec.writable_root:
+            command.append("--read-only")
         if spec.user.strip():
             command.extend(("--user", spec.user.strip()))
         for key in sorted(spec.environment):
@@ -408,6 +410,7 @@ class DockerEphemeralTargetManager:
                 run_id=run_id,
                 network_name=network_name,
                 expected_signature=signature,
+                expected_readonly_root=not spec.writable_root,
             )
             target = self._target_address(info, network_name, spec)
             handle = {
@@ -453,6 +456,7 @@ class DockerEphemeralTargetManager:
             run_id=run_id,
             network_name=network_name,
             expected_signature=signature,
+            expected_readonly_root=not spec.writable_root,
         )
         network = self._inspect_network(engine, network_name)
         if network is None:
@@ -528,6 +532,7 @@ class DockerEphemeralTargetManager:
         run_id: str,
         network_name: str,
         expected_signature: str = "",
+        expected_readonly_root: bool = True,
     ) -> None:
         labels = self._labels(info)
         if labels.get("netsec.v3.run_id") != run_id:
@@ -542,7 +547,7 @@ class DockerEphemeralTargetManager:
         host = info.get("HostConfig") if isinstance(info.get("HostConfig"), Mapping) else {}
         if host.get("Privileged") is True:
             raise TargetLifecycleError("privileged target containers are forbidden")
-        if host.get("ReadonlyRootfs") is not True:
+        if expected_readonly_root and host.get("ReadonlyRootfs") is not True:
             raise TargetLifecycleError("target container root filesystem must be read-only")
         cap_drop = {str(item).upper() for item in host.get("CapDrop") or ()}
         if "ALL" not in cap_drop:

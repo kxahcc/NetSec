@@ -110,7 +110,9 @@ class FakeDocker:
             "State": {"Running": True},
             "Config": {"Labels": labels},
             "HostConfig": {
-                "ReadonlyRootfs": not self.insecure_container,
+                "ReadonlyRootfs": (
+                    "--read-only" in args and not self.insecure_container
+                ),
                 "CapDrop": ["ALL"],
                 "SecurityOpt": ["no-new-privileges:true"],
                 "PidMode": "",
@@ -125,7 +127,7 @@ class FakeDocker:
         return DockerCommandResult(0, "container-id")
 
 
-def _task(*, target: str = "") -> TaskSpec:
+def _task(*, target: str = "", writable_root: bool = False) -> TaskSpec:
     return TaskSpec(
         task_id="task-ephemeral",
         objective="Solve the isolated challenge.",
@@ -145,6 +147,7 @@ def _task(*, target: str = "") -> TaskSpec:
                 container_port=8080,
                 health_path="/ready",
                 environment={"CHALLENGE_MODE": "test"},
+                writable_root=writable_root,
             ).model_dump(mode="json")
         },
     )
@@ -305,3 +308,23 @@ def test_ephemeral_target_refuses_container_that_violates_isolation() -> None:
         )
     assert not fake.containers
     assert not fake.networks
+
+
+def test_ephemeral_challenge_target_can_opt_into_writable_container_layer() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+
+    materialized = manager.materialize(
+        run_id="run-writable-root",
+        task=_task(writable_root=True),
+        environment=_environment(),
+    )
+
+    assert materialized.provisioned is True
+    run_call = next(call for call in fake.calls if call[1] == "run")
+    assert "--read-only" not in run_call
+    assert run_call[run_call.index("--cap-drop") + 1] == "ALL"
+    assert "-v" not in run_call and "--volume" not in run_call
+    assert not any("docker.sock" in item for item in run_call)
+    proof = manager.dispose(run_id="run-writable-root", task=materialized.task)
+    assert proof is not None and proof["cleanup_verified"] is True

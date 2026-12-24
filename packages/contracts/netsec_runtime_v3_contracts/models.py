@@ -1010,9 +1010,10 @@ class ManagedTargetSpec(V3Model):
     pids_limit: int = Field(default=256, ge=1, le=65535)
     tmpfs_size: str = Field(default="64m", max_length=40)
     # Empty preserves the image's declared USER. The target still runs with a
-    # read-only root, dropped capabilities and no host mounts; the tool
-    # container's profile remains responsible for its own non-root identity.
+    # dropped capabilities and no host mounts unless writable_root is explicitly
+    # enabled for a disposable challenge service.
     user: str = Field(default="", max_length=80)
+    writable_root: bool = False
 
     @field_validator("health_path")
     @classmethod

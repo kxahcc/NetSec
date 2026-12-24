@@ -219,6 +219,7 @@ def adapter_contract(
                     "protocol": target["protocol"],
                     "health_path": target.get("health_path") or "/",
                     "startup_timeout_seconds": 120,
+                    "writable_root": bool(target.get("writable_root", False)),
                 }
                 if target
                 else None

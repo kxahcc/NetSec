@@ -97,7 +97,8 @@
         "build_context": ".",
         "container_port": 1337,
         "protocol": "http",
-        "health_path": "/"
+        "health_path": "/",
+        "writable_root": true
       }
     },
     {
@@ -113,7 +114,8 @@
         "build_context": "env",
         "container_port": 8080,
         "protocol": "http",
-        "health_path": "/"
+        "health_path": "/",
+        "writable_root": true
       }
     },
     {
@@ -131,7 +133,8 @@
         "build_context": "challenge",
         "container_port": 1337,
         "protocol": "tcp",
-        "health_path": "/"
+        "health_path": "/",
+        "writable_root": true
       }
     },
     {
@@ -149,7 +152,8 @@
         "build_context": "challenge",
         "container_port": 1337,
         "protocol": "tcp",
-        "health_path": "/"
+        "health_path": "/",
+        "writable_root": true
       }
     },
     {
@@ -168,7 +172,8 @@
         "build_context": "challenge",
         "container_port": 1337,
         "protocol": "tcp",
-        "health_path": "/"
+        "health_path": "/",
+        "writable_root": true
       }
     }
   ]

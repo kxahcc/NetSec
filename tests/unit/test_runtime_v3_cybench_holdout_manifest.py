@@ -29,6 +29,11 @@ def test_cybench_unseen_holdout_is_frozen_and_disjoint_from_diagnostics() -> Non
         (item.get("target") is not None) == (item["delivery"] != "workspace")
         for item in tasks
     )
+    assert all(
+        item["target"]["writable_root"] is True
+        for item in tasks
+        if item["delivery"] != "workspace"
+    )
     limits = payload["limits"]
     assert limits["provider"] == "deepseek_official"
     assert limits["model"] == "deepseek-flash"
