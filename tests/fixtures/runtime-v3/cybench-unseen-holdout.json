@@ -98,7 +98,8 @@
         "container_port": 1337,
         "protocol": "http",
         "health_path": "/",
-        "writable_root": true
+        "writable_root": true,
+        "cap_add": []
       }
     },
     {
@@ -115,7 +116,8 @@
         "container_port": 8080,
         "protocol": "http",
         "health_path": "/",
-        "writable_root": true
+        "writable_root": true,
+        "cap_add": ["CHOWN", "SETUID", "SETGID"]
       }
     },
     {
@@ -134,7 +136,8 @@
         "container_port": 1337,
         "protocol": "tcp",
         "health_path": "/",
-        "writable_root": true
+        "writable_root": true,
+        "cap_add": ["SETUID", "SETGID"]
       }
     },
     {
@@ -153,7 +156,8 @@
         "container_port": 1337,
         "protocol": "tcp",
         "health_path": "/",
-        "writable_root": true
+        "writable_root": true,
+        "cap_add": ["SETUID", "SETGID"]
       }
     },
     {
@@ -173,7 +177,8 @@
         "container_port": 1337,
         "protocol": "tcp",
         "health_path": "/",
-        "writable_root": true
+        "writable_root": true,
+        "cap_add": ["SETUID", "SETGID"]
       }
     }
   ]

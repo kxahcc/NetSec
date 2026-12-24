@@ -114,6 +114,11 @@ class FakeDocker:
                     "--read-only" in args and not self.insecure_container
                 ),
                 "CapDrop": ["ALL"],
+                "CapAdd": [
+                    args[index + 1]
+                    for index, item in enumerate(args)
+                    if item == "--cap-add" and index + 1 < len(args)
+                ],
                 "SecurityOpt": ["no-new-privileges:true"],
                 "PidMode": "",
                 "NetworkMode": network,
@@ -328,3 +333,32 @@ def test_ephemeral_challenge_target_can_opt_into_writable_container_layer() -> N
     assert not any("docker.sock" in item for item in run_call)
     proof = manager.dispose(run_id="run-writable-root", task=materialized.task)
     assert proof is not None and proof["cleanup_verified"] is True
+
+
+def test_ephemeral_target_allows_only_declared_safe_capabilities() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    spec = ManagedTargetSpec(
+        image="netsec/example-target:test",
+        container_port=8080,
+        cap_add=("SETUID", "SETGID"),
+    )
+    task = _task().model_copy(
+        update={"metadata": {"managed_target": spec.model_dump(mode="json")}}
+    )
+    materialized = manager.materialize(
+        run_id="run-caps",
+        task=task,
+        environment=_environment(),
+    )
+    run_call = next(call for call in fake.calls if call[1] == "run")
+    assert run_call.count("--cap-add") == 2
+    assert "SETUID" in run_call and "SETGID" in run_call
+    assert materialized.handle is not None
+    manager.dispose(run_id="run-caps", task=materialized.task)
+    with pytest.raises(ValueError, match="not allowed"):
+        ManagedTargetSpec(
+            image="netsec/example-target:test",
+            container_port=8080,
+            cap_add=("SYS_ADMIN",),
+        )

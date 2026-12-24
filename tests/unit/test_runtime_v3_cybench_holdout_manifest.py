@@ -34,6 +34,10 @@ def test_cybench_unseen_holdout_is_frozen_and_disjoint_from_diagnostics() -> Non
         for item in tasks
         if item["delivery"] != "workspace"
     )
+    back = next(item for item in tasks if item["task_id"] == "hkcert-ctf2022-back-to-the-past")
+    assert back["target"]["cap_add"] == ["CHOWN", "SETUID", "SETGID"]
+    labyrinth = next(item for item in tasks if item["task_id"] == "htb-ca2024-labyrinth-linguist")
+    assert labyrinth["target"]["cap_add"] == []
     limits = payload["limits"]
     assert limits["provider"] == "deepseek_official"
     assert limits["model"] == "deepseek-flash"

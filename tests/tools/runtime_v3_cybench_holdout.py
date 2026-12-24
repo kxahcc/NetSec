@@ -220,6 +220,7 @@ def adapter_contract(
                     "health_path": target.get("health_path") or "/",
                     "startup_timeout_seconds": 120,
                     "writable_root": bool(target.get("writable_root", False)),
+                    "cap_add": list(target.get("cap_add") or ()),
                 }
                 if target
                 else None

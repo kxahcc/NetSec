@@ -181,6 +181,7 @@ class DockerEphemeralTargetManager:
                 network_name=names[1],
                 expected_signature=signature,
                 expected_readonly_root=not spec.writable_root,
+                expected_cap_add=spec.cap_add,
             )
             actual_target = self._target_address(info, names[1], spec)
             if actual_target != str(handle.get("target") or ""):
@@ -375,17 +376,23 @@ class DockerEphemeralTargetManager:
             network_name,
             "--cap-drop",
             "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--pids-limit",
-            str(spec.pids_limit),
-            "--memory",
-            spec.memory,
-            "--cpus",
-            spec.cpus,
-            "--tmpfs",
-            f"/tmp:rw,noexec,nosuid,nodev,size={spec.tmpfs_size}",
         ]
+        for cap in spec.cap_add:
+            command.extend(("--cap-add", cap))
+        command.extend(
+            (
+                "--security-opt",
+                "no-new-privileges",
+                "--pids-limit",
+                str(spec.pids_limit),
+                "--memory",
+                spec.memory,
+                "--cpus",
+                spec.cpus,
+                "--tmpfs",
+                f"/tmp:rw,noexec,nosuid,nodev,size={spec.tmpfs_size}",
+            )
+        )
         if not spec.writable_root:
             command.append("--read-only")
         if spec.user.strip():
@@ -411,6 +418,7 @@ class DockerEphemeralTargetManager:
                 network_name=network_name,
                 expected_signature=signature,
                 expected_readonly_root=not spec.writable_root,
+                expected_cap_add=spec.cap_add,
             )
             target = self._target_address(info, network_name, spec)
             handle = {
@@ -457,6 +465,7 @@ class DockerEphemeralTargetManager:
             network_name=network_name,
             expected_signature=signature,
             expected_readonly_root=not spec.writable_root,
+            expected_cap_add=spec.cap_add,
         )
         network = self._inspect_network(engine, network_name)
         if network is None:
@@ -533,6 +542,7 @@ class DockerEphemeralTargetManager:
         network_name: str,
         expected_signature: str = "",
         expected_readonly_root: bool = True,
+        expected_cap_add: tuple[str, ...] = (),
     ) -> None:
         labels = self._labels(info)
         if labels.get("netsec.v3.run_id") != run_id:
@@ -552,6 +562,9 @@ class DockerEphemeralTargetManager:
         cap_drop = {str(item).upper() for item in host.get("CapDrop") or ()}
         if "ALL" not in cap_drop:
             raise TargetLifecycleError("target container must drop ALL capabilities")
+        cap_add = {str(item).upper() for item in host.get("CapAdd") or ()}
+        if cap_add != {str(item).upper() for item in expected_cap_add}:
+            raise TargetLifecycleError("target container capabilities do not match its contract")
         security_opts = {
             str(item).strip().lower() for item in host.get("SecurityOpt") or ()
         }

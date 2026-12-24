@@ -27,6 +27,9 @@ _WORKFLOW_METADATA_KEYS = frozenset(
         "solve_steps",
     }
 )
+_TARGET_SAFE_CAPABILITIES = frozenset(
+    {"CHOWN", "DAC_OVERRIDE", "SETUID", "SETGID", "NET_BIND_SERVICE"}
+)
 
 
 def _reject_workflow_metadata(value: Any) -> None:
@@ -1014,6 +1017,7 @@ class ManagedTargetSpec(V3Model):
     # enabled for a disposable challenge service.
     user: str = Field(default="", max_length=80)
     writable_root: bool = False
+    cap_add: tuple[str, ...] = Field(default_factory=tuple)
 
     @field_validator("health_path")
     @classmethod
@@ -1032,6 +1036,18 @@ class ManagedTargetSpec(V3Model):
                 raise ValueError("managed target environment contains an invalid entry")
             normalized[key] = item
         return normalized
+
+    @field_validator("cap_add")
+    @classmethod
+    def validate_cap_add(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        normalized: list[str] = []
+        for raw in value:
+            cap = str(raw).strip().upper()
+            if cap not in _TARGET_SAFE_CAPABILITIES:
+                raise ValueError(f"target capability is not allowed: {cap}")
+            if cap not in normalized:
+                normalized.append(cap)
+        return tuple(normalized)
 
 
 class TaskAdapterSpec(V3Model):
