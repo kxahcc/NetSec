@@ -67,8 +67,16 @@ Adapter `fixed/dynamic/none` 目标绑定贯穿合同/Runtime/产品 API/前端�
 Harness 提醒不改变 stable prefix；完整 clean release gate 通过（unit 1430、guard 42、
 R1 333、frontend 全通过、`failures=[]`）。证据见
 [`r5-agent-harness-benchmark-remediation-phase-a-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-a-audit.md)。
-Phase B（真实隔离 VM/容器、隐藏宿主敏感面、competition disposable target 生命周期与
-未参与调优的 Cybench holdout）仍为 **TODO**；整体 remediation 仍 **OPEN**。
+Phase B 已在干净提交 `44b90fea271bbbb3943186f39fa7b9ccf6c0c018` 实现并收口为
+**VERIFIED**：`competition-isolated` 容器档位、Docker per-Run internal network、目标容器
+inspect 安全校验、平台 provision/reset/recover/dispose、Kernel 终态前清理与
+`partial/cleanup_unverified` 降级、产品 API/表单/时间线以及 portable bundle 全部落地；完整
+clean gate 通过（unit 1444、guard 42、R1 335、frontend 全通过、`failures=[]`）。Kali 上真实
+Docker 探针确认容器不可见 Docker socket/secret/宿主环境、根只读、外网阻断、目标内部网络
+可达、dispose 后容器与网络 inspect 均不存在。证据见
+[`r5-agent-harness-benchmark-remediation-phase-b-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-b-audit.md)。
+未参与调优的 Cybench holdout 能力/成本/cache 复测仍为 **TODO**，整体 remediation 保持
+**OPEN**。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

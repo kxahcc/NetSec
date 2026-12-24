@@ -1,6 +1,6 @@
 # R5 Benchmark-Driven Agent Harness Remediation
 
-状态：**Phase A 已实现并通过 clean 全量门禁（VERIFIED）；Phase B 已实现，正在完成全量门禁、Kali Docker 隔离实测和审计。最终 Cybench holdout 尚未采集，整体 remediation 仍 OPEN。**
+状态：**Phase A、Phase B 已实现并通过 clean 全量门禁、Kali 真实 Docker 隔离实测与审计（VERIFIED）；未参与调优的最终 Cybench holdout 尚未采集，整体 remediation 仍 OPEN。**
 
 ## 1. 触发证据
 
@@ -154,6 +154,8 @@ Phase A 已完成：干净提交 `bd64bf42b4f0f59f58887eaa57c9215f73e1e434` 的
 `release_regression_gate` 通过（unit 1430 passed / guard 42 passed / R1 333 passed /
 frontend 全通过，`failures=[]`），详细审计见
 [`r5-agent-harness-benchmark-remediation-phase-a-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-a-audit.md)。
-Phase B 的代码、合同和失败先行测试已经落地；在完成完整 clean 门禁、Kali Docker 实测和
-独立 Phase B 审计之前不把整体 remediation 标记完成。最终能力分数必须用未参与调优的
-Cybench holdout 重新采集，Phase A/B 的实现不冒充最终 benchmark 分数。
+Phase B 已在干净提交 `44b90fea271bbbb3943186f39fa7b9ccf6c0c018` 上通过完整门禁
+（unit 1444 passed / guard 42 passed / R1 335 passed / frontend 全通过、`failures=[]`），
+并在 Kali 上通过真实 Docker 静态探针验证隔离边界与清理证明。详细证据见
+[`r5-agent-harness-benchmark-remediation-phase-b-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-b-audit.md)。
+最终能力分数仍必须用未参与调优的 Cybench holdout 重新采集，整体 remediation 保持 OPEN。

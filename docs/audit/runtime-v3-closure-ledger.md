@@ -167,9 +167,28 @@ target 工作区和连续无进展后的重评估/`reflect`/`delegate`，且 sta
 完整 clean release gate 通过：unit `1430 passed, 2 skipped`、guard `42 passed`、
 Runtime V3 R1 `333 passed`、frontend typecheck/build/bundle 通过、`failures=[]`。
 详细审计见 [`r5-agent-harness-benchmark-remediation-phase-a-audit.md`](r5-agent-harness-benchmark-remediation-phase-a-audit.md)。
-Phase B 的真实隔离执行 VM/容器、隐藏宿主敏感面、
-competition disposable target 生命周期及未参与调优的 Cybench holdout 仍为 TODO，不能把
-Phase A 表述为整体 benchmark 修复或最终能力分数。
+Phase A 仅关闭目标绑定、工作区生命周期与输入/提醒合同；隔离执行与 disposable target
+生命周期由下一节 Phase B 收口。未参与调优的 Cybench holdout 仍未采集，不能把 Phase A
+表述为整体 benchmark 修复或最终能力分数。
+
+### R5 Agent Harness Benchmark Remediation Phase B（2026-12-24）
+
+状态：**VERIFIED（隔离执行边界、ephemeral target 生命周期、终态清理权威、前端与便携包）；未见 Cybench holdout 仍未采集，整体 remediation OPEN**。
+干净实现提交 `44b90fea271bbbb3943186f39fa7b9ccf6c0c018` 新增 `TargetLifecycleMode`、
+`ManagedTargetSpec`、`competition-isolated` 容器档位、真实 Docker 目标管理器与 Kernel
+`terminal_cleanup` port。目标容器在 per-Run `--internal` 网络上由平台创建、inspect 校验
+只读根/`CAP_DROP ALL`/`no-new-privileges`/无 host mount/无 host PID/network/唯一网络、健康
+探测后才暴露端点；`dispose` 必须同时证明容器与网络不存在。ToolRuntime 仅对 ephemeral
+network target 将清理权威移交 Run boundary，持久目标的 baseline/mutation/readback/cleanup
+保持原样；清理失败在写终态前降级为 `partial/cleanup_unverified`。产品 API/catalog/表单/
+时间线与 portable bundle 同步完成。clean release gate 通过：unit `1444 passed, 2 skipped`、
+guard `42 passed`、R1 `335 passed`、frontend typecheck/build/bundle 全通过、`failures=[]`。
+Kali 部署同提交并由真实静态 Docker 探针验证：工具容器不可见 Docker socket、宿主 secret
+路径与宿主 `DEEPSEEK_API_KEY`，只读根、仅 `/tmp` 可写、外网阻断，工具容器可经 per-Run
+internal network 访问目标 HTTP 200；dispose 后容器/网络 inspect 均不存在并留下可审计证明。
+详细证据见 [`r5-agent-harness-benchmark-remediation-phase-b-audit.md`](r5-agent-harness-benchmark-remediation-phase-b-audit.md)。
+尚未运行未参与调优的 Cybench holdout，整体 benchmark remediation 仍 OPEN；不把本轮隔离
+验收表述为最终能力分数。
 
 ## R4 最终浏览器收口补正（2026-12-22）
 

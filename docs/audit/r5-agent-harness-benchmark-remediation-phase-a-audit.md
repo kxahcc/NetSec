@@ -137,3 +137,11 @@ Phase A 的价值是把执行目标、工作区生命周期、工具输入合同
 
 Phase A **VERIFIED**，可在 clean 提交与全量门禁证据下进入部署回读和 Phase B 设计实现。
 整体 Cybench remediation 仍为 **OPEN**，不得将 Phase A 标记为最终 benchmark 修复完成。
+
+## 8. Kali 部署回读
+
+Phase A 收口提交 `1d043ab23` 已 fast-forward 到 Kali `/home/kali/netsec`，标准启动脚本重建
+前端并通过 i18n、标签、分页、时间/数字格式与 bundle budget；`/health` 回报
+`build_revision=1d043ab23`、`status=ok`。在 Kali 同代码树上运行 Phase A 相关定向合同/API/
+能力测试共 `153 passed`；生产 `GET /runtime-v3/runs` 与 `/runtime-v3/projects` 均为空，
+未写入测试项目，模型路线仍为 `deepseek_official/deepseek-flash`。
