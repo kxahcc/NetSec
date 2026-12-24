@@ -26,7 +26,6 @@ from agent.runtime import (
     McpToolAdapter,
     ModelProviderAdapter,
     PolicyEngine,
-    RunIdentityConflict,
     RuntimeV3HarnessRegistry,
     RuntimeV3DomainAgentRegistry,
     RuntimeV3SQLiteStore,
@@ -50,7 +49,6 @@ from agent.runtime.sustained_operation import (
     SustainedOperationSpec,
 )
 from agent.kernel.live_context import (
-    live_policy_matches_stored,
     resolve_task_live_context_policy,
 )
 from agent.kernel.execution_limits import (
@@ -65,16 +63,28 @@ from netsec_runtime_v3_contracts import (
     OutcomeKind,
     RunEventType,
     RunStatus,
+    TargetLifecycleMode,
     TaskSpec,
     TerminationReason,
+    execution_environment_isolation_reason,
 )
 from netsec_execution_service import (
     create_browser_driver,
     create_process_runner,
+    ephemeral_execution_boundary_reason,
     load_execution_environment,
     load_runtime_v3_environment_profiles,
     process_provider_kind,
     resolve_execution_environment,
+)
+from .runtime_v3_target_lifecycle import (
+    RuntimeV3TargetLifecycle,
+    resolve_task_environment,
+)
+from .runtime_v3_run_validation import (
+    merged_task_metadata as _merged_task_metadata,
+    policy_resolution_metadata as _policy_resolution_metadata,
+    validate_stored_run_request as _validate_stored_run_request,
 )
 
 from .runtime_v3_api_models import (
@@ -174,56 +184,6 @@ def _metadata_str_tuple(
     )
 
 
-_PROJECT_POLICY_METADATA_KEYS = frozenset(
-    {
-        "capability_packs_explicit",
-        "project_resource_policy",
-        "project_allowed_pack_ids",
-        "project_allowed_skill_ids",
-        "project_allowed_mcp_connector_ids",
-        "project_allowed_knowledge_collection_ids",
-    }
-)
-
-
-def _request_project_policy(metadata: Mapping[str, Any]) -> dict[str, Any]:
-    """Return only platform-frozen project policy fields from a request."""
-
-    return {
-        key: metadata[key]
-        for key in _PROJECT_POLICY_METADATA_KEYS
-        if key in metadata
-    }
-
-
-def _policy_resolution_metadata(
-    request_metadata: Mapping[str, Any],
-    task_metadata: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Merge metadata for policy resolution without trusting adapter policy overrides."""
-
-    merged = {
-        key: value
-        for key, value in task_metadata.items()
-        if key not in _PROJECT_POLICY_METADATA_KEYS
-    }
-    merged.update(_request_project_policy(request_metadata))
-    return merged
-
-
-def _merged_task_metadata(
-    request_metadata: Mapping[str, Any],
-    task_metadata: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Preserve existing metadata precedence while keeping project policy immutable."""
-
-    merged = {**request_metadata, **task_metadata}
-    for key in _PROJECT_POLICY_METADATA_KEYS:
-        merged.pop(key, None)
-    merged.update(_request_project_policy(request_metadata))
-    return merged
-
-
 def _effective_allowed_pack_ids(
     task: TaskSpec,
     environment: ExecutionEnvironmentSpec,
@@ -239,63 +199,6 @@ def _effective_allowed_pack_ids(
     return tuple(
         sorted(set(project_allowed) & set(environment_allowed))
     )
-
-
-def _validate_stored_run_request(task: TaskSpec, request: RuntimeV3RunRequest) -> None:
-    mismatches: list[str] = []
-    if request.objective != task.objective:
-        mismatches.append("objective")
-    if request.response_language != task.response_language:
-        mismatches.append("response_language")
-    if request.task_type != task.task_type:
-        mismatches.append("task_type")
-    stored_scope_targets = tuple(
-        str(item) for item in (task.metadata.get("scope_targets") or ()) if str(item)
-    )
-    if tuple(request.scope_targets) != stored_scope_targets:
-        mismatches.append("scope_targets")
-    if request.target and request.target.rstrip("/") != task.target.rstrip("/"):
-        mismatches.append("target")
-    if (
-        request.resource_scope_targets
-        and request.resource_scope_targets != task.resource_scope_targets
-    ):
-        mismatches.append("resource_scope_targets")
-    if request.capability_packs and request.capability_packs != task.capability_packs:
-        mismatches.append("capability_packs")
-    for key in sorted(_PROJECT_POLICY_METADATA_KEYS):
-        if key in request.metadata and request.metadata.get(key) != task.metadata.get(key):
-            mismatches.append(key)
-    if not live_policy_matches_stored(task, request.live_context_policy):
-        mismatches.append("live_context_policy")
-    if request.adapter_id != task.adapter_id:
-        mismatches.append("adapter_id")
-    profile = task.agent_profile
-    if profile is not None:
-        if request.agent_role and request.agent_role != profile.role:
-            mismatches.append("agent_role")
-        if request.agent_profile_id and request.agent_profile_id != profile.profile_id:
-            mismatches.append("agent_profile_id")
-        stored_preset = profile.preset_id or "general"
-        if request.preset_id and request.preset_id != stored_preset:
-            mismatches.append("preset_id")
-        stored_context = (
-            profile.target_context.value if profile.target_context is not None else "lab"
-        )
-        if request.target_context != stored_context:
-            mismatches.append("target_context")
-        stored_continuity = (
-            profile.continuity_mode.value
-            if profile.continuity_mode is not None
-            else "single_run"
-        )
-        if request.continuity_mode != stored_continuity:
-            mismatches.append("continuity_mode")
-    if mismatches:
-        raise RunIdentityConflict(
-            "existing run request does not match frozen TaskSpec: "
-            + ",".join(mismatches)
-        )
 
 
 class RuntimeV3RunManager:
@@ -321,6 +224,7 @@ class RuntimeV3RunManager:
         domain_agent_registry: RuntimeV3DomainAgentRegistry | None = None,
         harness_registry: RuntimeV3HarnessRegistry | None = None,
         skill_registry: Any | None = None,
+        ephemeral_target_manager: Any | None = None,
     ) -> None:
         self.store = store
         self.artifact_directory = Path(artifact_directory)
@@ -379,6 +283,7 @@ class RuntimeV3RunManager:
         self._maintenance_callbacks: list[Callable[[], None]] = []
         self._lock = threading.RLock()
         self.target_execution_gate = TargetExecutionGate()
+        self.target_lifecycle = RuntimeV3TargetLifecycle(ephemeral_target_manager)
         self.operation_store = RuntimeV3OperationStore(self.store.path)
         self._operation_coordinator = SustainedOperationCoordinator(
             operation_store=self.operation_store,
@@ -583,6 +488,8 @@ class RuntimeV3RunManager:
                 capability_packs=spec.capability_packs,
                 has_evaluator=spec.evaluator is not None,
                 target_mode=spec.target_mode.value,
+                target_lifecycle=spec.target_lifecycle.value,
+                environment_id=spec.environment_id,
             )
             for spec in self.adapter_registry.specs()
         )
@@ -881,13 +788,25 @@ class RuntimeV3RunManager:
     ) -> str:
         effective_id = run_id or self.new_run_id()
         task = self._task_for(effective_id, request)
-        self.store.create_run(effective_id, task)
+        environment = self._environment_for_task(task=task, request=request)
+        task, target_provisioned = self.target_lifecycle.materialize(
+            effective_id, task, environment
+        )
+        try:
+            self.store.create_run(effective_id, task)
+            self.target_lifecycle.record_provisioned(self.store, effective_id, task)
+            self._acquire_lease(effective_id)
+        except Exception as exc:
+            if target_provisioned:
+                self.target_lifecycle.dispose_after_setup_failure(
+                    self.store, effective_id, task, exc
+                )
+            raise
         with self._lock:
             if effective_id in self._threads:
                 raise ValueError(f"runtime v3 run already active: {effective_id}")
             if bundle_factory is not None:
                 self._bundle_factories[effective_id] = bundle_factory
-        self._acquire_lease(effective_id)
         with self._lock:
             thread = threading.Thread(
                 target=self._execute,
@@ -914,8 +833,20 @@ class RuntimeV3RunManager:
     ) -> RuntimeV3ExecutionOutcome:
         effective_id = run_id or self.new_run_id()
         task = self._task_for(effective_id, request)
-        self.store.create_run(effective_id, task)
-        self._acquire_lease(effective_id)
+        environment = self._environment_for_task(task=task, request=request)
+        task, target_provisioned = self.target_lifecycle.materialize(
+            effective_id, task, environment
+        )
+        try:
+            self.store.create_run(effective_id, task)
+            self.target_lifecycle.record_provisioned(self.store, effective_id, task)
+            self._acquire_lease(effective_id)
+        except Exception as exc:
+            if target_provisioned:
+                self.target_lifecycle.dispose_after_setup_failure(
+                    self.store, effective_id, task, exc
+                )
+            raise
         return self._execute(
             RuntimeV3ExecutionSpec(effective_id, request),
             task=task,
@@ -1105,6 +1036,7 @@ class RuntimeV3RunManager:
                 memory=self.memory,
                 context_builder=self._effective_context_builder(),
                 lease=lease,
+                terminal_cleanup=self.target_lifecycle.cleanup_before_terminal,
             )
         finally:
             try:
@@ -1206,8 +1138,19 @@ class RuntimeV3RunManager:
         request = spec.request
         task = task or self._task_for(spec.run_id, request)
         terminal_persisted = False
+        terminal_status = RunStatus.FAILED
         try:
+            environment = self._environment_for_task(task=task, request=request)
+            task, _provisioned = self.target_lifecycle.materialize(
+                spec.run_id, task, environment
+            )
             self.store.create_run(spec.run_id, task)
+            self.target_lifecycle.record_provisioned(
+                self.store,
+                spec.run_id,
+                task,
+                lease=self._leases.get(spec.run_id),
+            )
             builder = bundle_factory or self._production_bundle
             bundle = builder(task, request)
             execution_budget = bundle.execution_budget
@@ -1236,11 +1179,13 @@ class RuntimeV3RunManager:
                 context_builder=self._effective_context_builder(),
                 lease=self._leases.get(spec.run_id),
                 execution_budget=execution_budget,
+                terminal_cleanup=self.target_lifecycle.cleanup_before_terminal,
             )
             with self._lock:
                 self._kernels[spec.run_id] = kernel
             result = kernel.run(task, run_id=spec.run_id)
             terminal_persisted = True
+            terminal_status = result.status
             view = RuntimeV3ViewModelProjector().project(spec.run_id, self.store)
             outcome = RuntimeV3ExecutionOutcome(
                 run_id=spec.run_id,
@@ -1258,6 +1203,17 @@ class RuntimeV3RunManager:
                     item.event_type in {RunEventType.RUN_FINISHED, RunEventType.RUN_CANCELLED}
                     for item in events
                 ):
+                    cleanup_proof = self.target_lifecycle.dispose(
+                        run_id=spec.run_id,
+                        task=task,
+                    )
+                    if cleanup_proof is not None:
+                        self.target_lifecycle.record_disposed(
+                            self.store,
+                            spec.run_id,
+                            cleanup_proof,
+                            lease=self._leases.get(spec.run_id),
+                        )
                     self.store.append_event(
                         spec.run_id,
                         RunEventType.RUN_FINISHED,
@@ -1265,6 +1221,7 @@ class RuntimeV3RunManager:
                             "status": RunStatus.FAILED.value,
                             "reason": TerminationReason.PLATFORM_FAILED.value,
                             "summary": f"runtime v3 execution crashed: {type(exc).__name__}: {exc}",
+                            "target_lifecycle_cleanup": cleanup_proof or {},
                         },
                         actor="platform",
                         idempotency_key=f"runtime-v3-crash:{spec.run_id}",
@@ -1281,7 +1238,14 @@ class RuntimeV3RunManager:
                 evidence_count=0,
                 report_status="failed",
             )
+            terminal_status = outcome.status
         finally:
+            if (
+                task.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+                and terminal_status is not RunStatus.PAUSED
+                and not terminal_persisted
+            ):
+                self.target_lifecycle.dispose(run_id=spec.run_id, task=task)
             self._release_lease(spec.run_id)
             with self._lock:
                 runtime = self._runtimes.pop(spec.run_id, None)
@@ -1328,6 +1292,12 @@ class RuntimeV3RunManager:
                 ) from exc
             if task.task_type != request.task_type:
                 raise ValueError("request task type does not match adapter")
+            if adapter_spec.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+                if request.target or request.scope_targets:
+                    raise ValueError(
+                        "ephemeral adapter target is provisioned by the platform; "
+                        "caller target and scope values are not accepted"
+                    )
             if adapter_spec.target_mode is AdapterTargetMode.NONE and request.target:
                 raise ValueError(
                     "workspace-only adapter does not accept a target"
@@ -1474,7 +1444,7 @@ class RuntimeV3RunManager:
             run_id=run_id,
             root_instance_id=root_instance_id,
         )
-        environment = self._environment_for_task(request=request)
+        environment = self._environment_for_task(task=task, request=request)
         if task.environment_id:
             if (
                 (request.environment is not None or request.environment_profile)
@@ -1483,10 +1453,18 @@ class RuntimeV3RunManager:
                 raise ValueError(
                     "request environment does not match adapter environment_id"
                 )
-            if request.environment is None and not request.environment_profile:
+            if (
+                task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL
+                and request.environment is None
+                and not request.environment_profile
+            ):
                 environment = environment.model_copy(
                     update={"environment_id": task.environment_id}
                 )
+        if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+            isolation_reason = execution_environment_isolation_reason(environment)
+            if isolation_reason:
+                raise ValueError(isolation_reason)
         _validate_adapter_task_contract(task)
         policy_metadata = _policy_resolution_metadata(
             request.metadata,
@@ -1622,6 +1600,12 @@ class RuntimeV3RunManager:
             raise ValueError(
                 "request environment does not match adapter environment_id"
             )
+        if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+            reason = execution_environment_isolation_reason(environment)
+            if reason:
+                raise ValueError(reason)
+            if not isinstance(task.metadata.get("target_lifecycle_handle"), Mapping):
+                raise ValueError("ephemeral target has no platform lifecycle handle")
         _validate_adapter_task_contract(task)
 
     def _request_from_operation(
@@ -1771,6 +1755,13 @@ class RuntimeV3RunManager:
             environment,
             workspace=workspace,
         )
+        if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+            boundary_reason = ephemeral_execution_boundary_reason(
+                environment,
+                process_runner,
+            )
+            if boundary_reason:
+                raise ValueError(boundary_reason)
         stage_workspace = getattr(process_runner, "stage_workspace", None)
         if callable(stage_workspace):
             self._stage_remote_workspace(
@@ -1778,11 +1769,21 @@ class RuntimeV3RunManager:
                 workspace=workspace,
                 task=task,
             )
+        stored_scope_targets = task.metadata.get("scope_targets") or ()
         scope_targets = tuple(
             dict.fromkeys(
-                item
-                for item in (request.target, *request.scope_targets)
-                if item
+                str(item)
+                for item in (
+                    task.target,
+                    *(
+                        stored_scope_targets
+                        if isinstance(stored_scope_targets, (list, tuple))
+                        else ()
+                    ),
+                    request.target,
+                    *request.scope_targets,
+                )
+                if str(item or "")
             )
         )
         policy = PolicyEngine(
@@ -2237,22 +2238,11 @@ class RuntimeV3RunManager:
         task: TaskSpec | None = None,
         request: RuntimeV3RunRequest | None = None,
     ) -> ExecutionEnvironmentSpec:
-        environment = resolve_execution_environment(
-            task_environment=(
-                task.metadata.get("environment") if task is not None else None
-            ),
-            requested_profile=(
-                request.environment_profile if request is not None else ""
-            ),
-            requested_environment=(
-                request.environment if request is not None else None
-            ),
+        return resolve_task_environment(
+            task=task,
+            request=request,
             default_environment=self.default_environment,
-        )
-        if environment.workspace:
-            return environment
-        return environment.model_copy(
-            update={"workspace": str(self.workspace_directory.resolve())}
+            workspace_directory=self.workspace_directory,
         )
 
     def artifact_content(self, run_id: str, artifact_id: str) -> tuple[bytes, str]:

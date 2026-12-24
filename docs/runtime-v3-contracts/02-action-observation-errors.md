@@ -78,3 +78,12 @@ declared minimum or maximum. Directory-vs-file misuse is an
 `invalid_argument` error with an actionable next capability, not a
 `tool_crashed` error.
 
+## Terminal lifecycle events
+
+`target.provisioned` records the platform-owned ephemeral target identity and
+redacted lifecycle handle before the Run starts. `target.disposed` is appended
+before `run.finished`/`run.cancelled` and contains the cleanup proof. A trace is
+valid only when the proof says `cleanup_verified=true`; command success alone is
+not proof. Failed or unreadable disposal downgrades a successful Run to
+`partial/cleanup_unverified` and remains visible in the terminal payload.
+

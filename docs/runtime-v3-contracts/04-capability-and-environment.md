@@ -193,6 +193,27 @@ Container/current mode does not imply that the development Kali is the submissio
 environment. The outer competition container, its network and its mounted
 workspace remain the isolation authority.
 
+### Ephemeral competition target boundary
+
+`competition-isolated` is the only checked-in profile eligible for
+`target_lifecycle: ephemeral`. It uses `container.mode=docker`, an isolated
+network policy, a container-owned workspace and no browser process on the Host.
+`kali-full`, remote shell and the `current` container mode cannot authorize
+ephemeral lifecycle semantics.
+
+The platform manager creates a deterministic per-Run internal Docker network and
+target container, verifies the inspected container configuration before exposing
+the endpoint, and connects the tool container to that same internal network. The
+target has a read-only root filesystem, no host/volume mounts, no Docker socket,
+no host environment inheritance, dropped capabilities, `no-new-privileges` and
+bounded memory/CPU/PID/tmpfs limits. Disposal requires both container and
+network inspect to report absence.
+
+For an ephemeral target action, ToolRuntime still records scope, effect class,
+evidence and possible side effects, but assigns cleanup authority to the
+platform Run boundary. Persistent targets keep per-action baseline, mutation,
+rollback and same-target readback semantics without exception.
+
 ### Resource scope
 
 Cloud, Kubernetes and other non-network resource capabilities use

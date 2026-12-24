@@ -111,6 +111,7 @@ def create_app(
     knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None = None,
     user_store: Any | None = None,
     enable_background_services: bool = False,
+    ephemeral_target_manager: Any | None = None,
 ) -> FastAPI:
     requested_settings = resolve_server_settings_paths(settings or ServerSettings())
     require_safe_bind(requested_settings)
@@ -348,6 +349,7 @@ def create_app(
         knowledge_catalog_store=knowledge.catalog_store,
         owner_resolver=tenant_owner,
         product_store=product_store,
+        ephemeral_target_manager=ephemeral_target_manager,
     )
 
     register_health_routes(app, active_settings=active_settings)

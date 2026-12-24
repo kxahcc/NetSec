@@ -516,6 +516,7 @@ class RuntimeV3ViewModelProjector:
                 ),
                 environment_kind=str(environment_meta.get("kind") or ""),
                 adapter_id=task.adapter_id,
+                target_lifecycle=task.target_lifecycle.value,
                 task_package=str(task.metadata.get("task_package") or ""),
                 project_materials=project_material_context_entries(task),
                 status=status,

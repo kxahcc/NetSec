@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Iterable, Literal, Mapping
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from .base import V3Model, utc_now
 from .base_tools import is_resident_base_capability
@@ -157,6 +157,20 @@ class AdapterTargetMode(StrEnum):
     NONE = "none"
 
 
+class TargetLifecycleMode(StrEnum):
+    """Who owns cleanup of a task target.
+
+    Persistent targets keep the strict per-action baseline, compensating
+    rollback and same-target readback lifecycle. Ephemeral targets are
+    provisioned inside an isolated execution boundary and destroyed by the
+    platform at the Run boundary, so individual actions do not accumulate
+    per-action rollback debt against a disposable challenge instance.
+    """
+
+    PERSISTENT = "persistent"
+    EPHEMERAL = "ephemeral"
+
+
 class CapabilityProviderKind(StrEnum):
     NATIVE_PROCESS = "native_process"
     CONTAINER_PROCESS = "container_process"
@@ -239,6 +253,8 @@ class RunEventType(StrEnum):
     REPORT_STARTED = "report.started"
     REPORT_COMPLETED = "report.completed"
     CONTEXT_COMPACTED = "context.compacted"
+    TARGET_PROVISIONED = "target.provisioned"
+    TARGET_DISPOSED = "target.disposed"
     RUN_PAUSED = "run.paused"
     RUN_RESUMED = "run.resumed"
     RUN_CANCELLED = "run.cancelled"
@@ -840,6 +856,7 @@ class TaskSpec(V3Model):
     skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
     adapter_id: str = ""
     environment_id: str = ""
+    target_lifecycle: TargetLifecycleMode = TargetLifecycleMode.PERSISTENT
     outcome_contract: OutcomeContract | None = None
     live_context_policy: LiveContextPolicy | None = None
     allowed_actions: tuple[ActionKind, ...] = Field(default_factory=tuple)
@@ -971,6 +988,48 @@ class TerminationContract(V3Model):
     partial_allowed: bool = True
 
 
+class ManagedTargetSpec(V3Model):
+    """Platform-owned disposable target provisioned by an execution service.
+
+    The specification deliberately has no host-mount or docker-socket field.
+    A provisioner may create only an isolated container on a dedicated internal
+    network, with a read-only root filesystem and no inherited host secret
+    environment. The target exposes only its declared service port.
+    """
+
+    runtime: Literal["docker"] = "docker"
+    image: str = Field(min_length=1, max_length=400)
+    container_port: int = Field(ge=1, le=65535)
+    protocol: Literal["http", "tcp"] = "http"
+    health_path: str = Field(default="/", max_length=500)
+    command: tuple[str, ...] = Field(default_factory=tuple)
+    environment: dict[str, str] = Field(default_factory=dict)
+    startup_timeout_seconds: int = Field(default=60, ge=1, le=900)
+    memory: str = Field(default="512m", max_length=40)
+    cpus: str = Field(default="1", max_length=40)
+    pids_limit: int = Field(default=256, ge=1, le=65535)
+    tmpfs_size: str = Field(default="64m", max_length=40)
+    user: str = Field(default="65532:65532", max_length=80)
+
+    @field_validator("health_path")
+    @classmethod
+    def validate_health_path(cls, value: str) -> str:
+        path = str(value or "/").strip()
+        return path if path.startswith("/") else "/" + path
+
+    @field_validator("environment")
+    @classmethod
+    def validate_environment(cls, value: dict[str, str]) -> dict[str, str]:
+        normalized: dict[str, str] = {}
+        for raw_key, raw_value in value.items():
+            key = str(raw_key).strip()
+            item = str(raw_value)
+            if not key or "=" in key or "\x00" in item or "\n" in item:
+                raise ValueError("managed target environment contains an invalid entry")
+            normalized[key] = item
+        return normalized
+
+
 class TaskAdapterSpec(V3Model):
     schema_version: Literal["netsec.runtime_v3_task_adapter/1"] = (
         "netsec.runtime_v3_task_adapter/1"
@@ -1005,6 +1064,8 @@ class TaskAdapterSpec(V3Model):
     operator_context: str = Field(default="", max_length=10000)
     target: str = ""
     target_mode: AdapterTargetMode = AdapterTargetMode.DYNAMIC
+    target_lifecycle: TargetLifecycleMode = TargetLifecycleMode.PERSISTENT
+    managed_target: ManagedTargetSpec | None = None
     resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     environment_id: str = ""
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
@@ -1040,6 +1101,33 @@ class TaskAdapterSpec(V3Model):
             raise ValueError("dynamic adapter target mode must not declare a fixed target")
         if self.target_mode is AdapterTargetMode.NONE and has_target:
             raise ValueError("workspace-only adapter target mode must not declare a target")
+        if self.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+            if has_target:
+                raise ValueError(
+                    "ephemeral adapter target must be provisioned by the platform"
+                )
+            if self.target_mode is AdapterTargetMode.NONE:
+                raise ValueError("ephemeral target lifecycle requires a target binding")
+            if self.task_type not in {"ctf", "benchmark"} or self.evaluator is None:
+                raise ValueError(
+                    "ephemeral target lifecycle is reserved for evaluated ctf/benchmark adapters"
+                )
+            if self.managed_target is None:
+                raise ValueError(
+                    "ephemeral target lifecycle requires a managed_target provisioner contract"
+                )
+            if not self.environment_id.strip():
+                raise ValueError(
+                    "ephemeral adapter requires an isolated execution environment_id"
+                )
+            if self.live_context_policy is not None:
+                raise ValueError(
+                    "ephemeral target lifecycle cannot combine with live context policy"
+                )
+        elif self.managed_target is not None:
+            raise ValueError(
+                "managed_target is only valid with target_lifecycle=ephemeral"
+            )
         return self
 
     @model_validator(mode="after")
@@ -1081,12 +1169,19 @@ class TaskAdapterSpec(V3Model):
             skills=self.skills,
             adapter_id=self.adapter_id,
             environment_id=self.environment_id,
+            target_lifecycle=self.target_lifecycle,
             outcome_contract=self.outcome_contract,
             metadata={
                 **self.metadata,
                 "adapter_id": self.adapter_id,
                 "adapter_version": self.version,
                 "target_mode": self.target_mode.value,
+                "target_lifecycle": self.target_lifecycle.value,
+                "managed_target": (
+                    self.managed_target.model_dump(mode="json")
+                    if self.managed_target is not None
+                    else None
+                ),
                 "termination_mode": self.termination.mode,
             },
         )
@@ -1516,6 +1611,7 @@ class RunSummary(V3Model):
     environment_id: str = ""
     environment_kind: str = ""
     adapter_id: str = ""
+    target_lifecycle: str = TargetLifecycleMode.PERSISTENT.value
     task_package: str = ""
     project_materials: tuple[ProjectMaterialContextEntry, ...] = Field(default_factory=tuple)
     status: RunStatus = RunStatus.PLANNED

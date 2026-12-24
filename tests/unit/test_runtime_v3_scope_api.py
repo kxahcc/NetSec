@@ -12,10 +12,13 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "execution"))
 
 from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
 from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
+from netsec_execution_service import TargetMaterialization  # noqa: E402
+from netsec_runtime_v3_contracts import TargetLifecycleMode  # noqa: E402
 from tests.unit.runtime_v3_control_plane_support import runtime_v3_settings  # noqa: E402
 
 
@@ -25,6 +28,7 @@ def _client(
     *,
     auth_enabled: bool = False,
     allow_self_registration: bool = False,
+    ephemeral_target_manager=None,
 ) -> TestClient:
     monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
     monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "AdminPass123!")
@@ -43,6 +47,7 @@ def _client(
         create_app(
             model_config_store=model_store,
             settings=settings,
+            ephemeral_target_manager=ephemeral_target_manager,
         )
     )
     if not auth_enabled:
@@ -552,3 +557,151 @@ def test_workspace_only_adapter_never_inherits_a_project_network_target(
         tmp_path / "runtime-v3.sqlite3"
     ).task(dynamic_missing.json()["run_id"])
     assert dynamic_task.target == "example.test"
+
+
+def test_product_api_ephemeral_adapter_uses_isolated_profile_and_platform_target(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    class LifecycleDouble:
+        def __init__(self) -> None:
+            self.disposed: list[str] = []
+
+        def materialize(self, *, run_id: str, task, environment):
+            target = "http://172.30.0.9:8080"
+            metadata = {
+                **task.metadata,
+                "scope_targets": [target],
+                "target_lifecycle_handle": {
+                    "schema_version": "netsec.runtime_v3_target_handle/1",
+                    "lifecycle": "ephemeral",
+                    "owner": "platform",
+                    "run_id": run_id,
+                    "target": target,
+                    "container_name": "netsec-v3-target-api",
+                    "network_name": "netsec-v3-net-api",
+                },
+            }
+            updated = task.model_copy(
+                update={
+                    "target": target,
+                    "target_lifecycle": TargetLifecycleMode.EPHEMERAL,
+                    "metadata": metadata,
+                }
+            )
+            return TargetMaterialization(
+                task=updated,
+                environment=environment,
+                handle=metadata["target_lifecycle_handle"],
+                provisioned=True,
+            )
+
+        def dispose(self, *, run_id: str, task):
+            del task
+            self.disposed.append(run_id)
+            return {
+                "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "run_id": run_id,
+                "cleanup_verified": True,
+                "container_absent": True,
+                "network_absent": True,
+                "errors": [],
+            }
+
+    adapter_config = tmp_path / "ephemeral-adapters.yaml"
+    adapter_config.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "netsec.runtime_v3_adapters/1",
+                "adapters": [
+                    {
+                        "adapter_id": "fixture-ephemeral",
+                        "task_type": "ctf",
+                        "objective": "Solve the isolated challenge.",
+                        "target_lifecycle": "ephemeral",
+                        "managed_target": {
+                            "image": "netsec/challenge:test",
+                            "container_port": 8080,
+                        },
+                        "environment_id": "runtime-v3-isolated-container",
+                        "outcome_contract": {
+                            "outcome_id": "outcome-fixture-ephemeral",
+                            "kind": "ctf",
+                            "evaluator_required": True,
+                        },
+                        "evaluator": {
+                            "evaluator_id": "fixture-ephemeral-oracle",
+                            "submission": {
+                                "url": "https://oracle.test/submit",
+                                "body_template": {"flag": "{{solution}}"},
+                            },
+                            "response": {},
+                            "scope_targets": ["https://oracle.test"],
+                        },
+                        "termination": {"mode": "evaluator", "partial_allowed": True},
+                    }
+                ],
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_RUNTIME_V3_ADAPTER_CONFIG", str(adapter_config))
+    lifecycle = LifecycleDouble()
+    client = _client(
+        tmp_path,
+        monkeypatch,
+        ephemeral_target_manager=lifecycle,
+    )
+
+    catalog = client.get("/runtime-v3/projects/eng-v3-scope/catalog").json()
+    adapter = next(
+        item for item in catalog["adapters"] if item["adapter_id"] == "fixture-ephemeral"
+    )
+    assert adapter["target_lifecycle"] == "ephemeral"
+    assert adapter["environment_id"] == "runtime-v3-isolated-container"
+
+    launched = _start_run(
+        client,
+        {
+            "objective": "Solve the isolated challenge.",
+            "task_type": "ctf",
+            "adapter_id": "fixture-ephemeral",
+            "max_steps": 1,
+        },
+    )
+    assert launched.status_code == 202, launched.text
+    run_id = launched.json()["run_id"]
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    frozen = store.task(run_id)
+    store.close()
+    assert frozen.target == "http://172.30.0.9:8080"
+    assert frozen.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+    assert frozen.metadata["scope_targets"] == ["http://172.30.0.9:8080"]
+
+    rejected = _start_run(
+        client,
+        {
+            "objective": "Do not supply an external ephemeral target.",
+            "task_type": "ctf",
+            "adapter_id": "fixture-ephemeral",
+            "target": "https://attacker.invalid",
+            "max_steps": 1,
+        },
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert "provisioned by the platform" in rejected.json()["detail"]
+    rejected_environment = _start_run(
+        client,
+        {
+            "objective": "Do not run an ephemeral target on the host profile.",
+            "task_type": "ctf",
+            "adapter_id": "fixture-ephemeral",
+            "environment_profile": "kali-full",
+            "max_steps": 1,
+        },
+    )
+    assert rejected_environment.status_code == 400, rejected_environment.text
+    assert "requires environment profile" in rejected_environment.json()["detail"]

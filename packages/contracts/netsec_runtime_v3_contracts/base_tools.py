@@ -64,3 +64,37 @@ def environment_support_reason(
     if not missing:
         return ""
     return "environment unsupported: " + ",".join(missing)
+
+
+def execution_environment_isolation_reason(environment: Any) -> str:
+    """Return why an environment is not a verified isolated container boundary.
+
+    This is a structural contract check. The execution service must still build a
+    real container runner and fail closed when the engine or image is missing;
+    a profile name alone can never authorize ephemeral target semantics.
+    """
+
+    kind = getattr(environment, "kind", None)
+    kind_value = str(getattr(kind, "value", kind) or "").strip().lower()
+    if kind_value != "container":
+        return "ephemeral target requires a container execution environment"
+    if str(getattr(environment, "network_policy", "") or "") != "isolated_container":
+        return "ephemeral target requires network_policy=isolated_container"
+    if str(getattr(environment, "filesystem_policy", "") or "") != "container_workspace":
+        return "ephemeral target requires filesystem_policy=container_workspace"
+    limits = getattr(environment, "limits", None)
+    if not isinstance(limits, dict):
+        return "ephemeral target environment limits are missing"
+    if limits.get("remote_shell") is not None:
+        return "ephemeral target cannot use a remote shell process provider"
+    raw = limits.get("container")
+    if not isinstance(raw, dict):
+        return "ephemeral target requires container execution limits"
+    if str(raw.get("mode") or "").strip().lower() != "docker":
+        return "ephemeral target requires container.mode=docker"
+    network_mode = str(raw.get("network_mode") or "none").strip().lower()
+    if not network_mode or network_mode == "host":
+        return "ephemeral target container network must not be host networking"
+    if not str(raw.get("image") or "").strip():
+        return "ephemeral target requires a configured isolated image"
+    return ""

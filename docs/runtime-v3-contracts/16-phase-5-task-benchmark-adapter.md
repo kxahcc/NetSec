@@ -28,6 +28,14 @@ composer can show a fixed target, edit a dynamic target or hide/clear the target
 for workspace-only adapters. Target mode is a typed adapter contract, not a
 benchmark- or task-name branch.
 
+`target_lifecycle: ephemeral` is a separate, explicit contract for evaluated
+`ctf/benchmark` adapters. It requires `managed_target` and a matching isolated
+`environment_id`, rejects caller-supplied targets, and is exposed in the catalog
+with `target_lifecycle` and `environment_id`. The platform provisions, verifies,
+recovers and disposes the target; the model does not own per-action rollback of a
+disposable challenge container. Persistent adapters retain the original safety
+semantics and default to `target_lifecycle: persistent`.
+
 They do not contain kernel branches, finding generation, Judge logic or report
 field schemas.
 

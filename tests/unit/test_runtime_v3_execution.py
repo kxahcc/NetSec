@@ -5,6 +5,7 @@ import json
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -44,8 +45,10 @@ from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3RunRequest,
 )
 from netsec_execution_service import (  # noqa: E402
+    TargetMaterialization,
     create_browser_driver,
     create_process_runner,
+    ephemeral_execution_boundary_reason,
     process_provider_kind,
 )
 from netsec_control_plane.runtime_v3_bundle import mcp_effect_class  # noqa: E402
@@ -75,7 +78,9 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     JudgeDecision,
+    ManagedTargetSpec,
     EvaluatorContract,
+    EvaluatorFeedback,
     EvaluatorResponseContract,
     ModelVisibleContext,
     Observation,
@@ -84,6 +89,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     SubmissionContract,
     RunEventType,
     RunStatus,
+    TargetLifecycleMode,
     TaskSpec,
     TaskAdapterSpec,
     TerminationContract,
@@ -1913,6 +1919,11 @@ def test_product_catalog_derives_options_from_registered_runtime_data(
     assert any(item.role == "web_security_analyst" for item in catalog.roles)
     assert all(item.delegation_enabled for item in catalog.roles)
     assert any(item.pack_id == "cloud" for item in catalog.capability_packs)
+    assert any(
+        item.profile_id == "competition-isolated"
+        and item.network_policy == "isolated_container"
+        for item in catalog.environments
+    )
     assert any(item.pack_id == "pwn-interactive" for item in catalog.capability_packs)
     assert {
         "api-graphql",
@@ -2223,6 +2234,169 @@ def test_product_runtime_builds_remote_shell_from_environment_limits() -> None:
     assert runner.known_hosts_file == "/workspace/known_hosts"
 
 
+def test_ephemeral_adapter_run_uses_platform_target_events_and_disposal(
+    tmp_path: Path,
+) -> None:
+    class LifecycleDouble:
+        def __init__(self) -> None:
+            self.disposed: list[str] = []
+
+        def materialize(self, *, run_id: str, task: TaskSpec, environment):
+            existing_handle = task.metadata.get("target_lifecycle_handle")
+            if isinstance(existing_handle, dict):
+                return TargetMaterialization(
+                    task=task,
+                    environment=environment,
+                    handle=existing_handle,
+                    provisioned=False,
+                )
+            target = "http://172.30.0.5:8080"
+            updated = task.model_copy(
+                update={
+                    "target": target,
+                    "target_lifecycle": TargetLifecycleMode.EPHEMERAL,
+                    "metadata": {
+                        **task.metadata,
+                        "scope_targets": [target],
+                        "target_lifecycle_handle": {
+                            "schema_version": "netsec.runtime_v3_target_handle/1",
+                            "lifecycle": "ephemeral",
+                            "owner": "platform",
+                            "run_id": run_id,
+                            "container_name": "netsec-v3-target-test",
+                            "network_name": "netsec-v3-net-test",
+                            "target": target,
+                        },
+                    },
+                }
+            )
+            return TargetMaterialization(
+                task=updated,
+                environment=environment,
+                handle=updated.metadata["target_lifecycle_handle"],
+                provisioned=True,
+            )
+
+        def dispose(self, *, run_id: str, task: TaskSpec | None):
+            del task
+            self.disposed.append(run_id)
+            return {
+                "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "run_id": run_id,
+                "cleanup_verified": True,
+                "container_absent": True,
+                "network_absent": True,
+                "errors": [],
+            }
+
+    class AcceptingEvaluator:
+        def submit(self, task, action, observations):
+            del task, action, observations
+            return EvaluatorFeedback(status="accepted", message="accepted")
+
+    registry = AdapterRegistry()
+    registry.register(
+        TaskAdapterSpec(
+            adapter_id="fixture-ephemeral-adapter",
+            task_type="ctf",
+            objective="Solve a disposable challenge target.",
+            target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+            managed_target=ManagedTargetSpec(
+                image="netsec/challenge:test",
+                container_port=8080,
+            ),
+            environment_id="runtime-v3-isolated-container",
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-fixture-ephemeral",
+                kind=OutcomeKind.CTF,
+                evaluator_required=True,
+            ),
+            evaluator=EvaluatorContract(
+                evaluator_id="fixture-ephemeral-oracle",
+                submission=SubmissionContract(
+                    url="https://oracle.test/submit",
+                    body_template={"flag": "{{solution}}"},
+                ),
+                response=EvaluatorResponseContract(),
+                scope_targets=("https://oracle.test",),
+            ),
+            termination=TerminationContract(mode="evaluator"),
+        )
+    )
+    lifecycle = LifecycleDouble()
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+        adapter_registry=registry,
+        ephemeral_target_manager=lifecycle,
+    )
+    request = RuntimeV3RunRequest(
+        objective="Solve the isolated challenge.",
+        target="",
+        task_type="ctf",
+        scope_targets=(),
+        adapter_id="fixture-ephemeral-adapter",
+    )
+    with pytest.raises(ValueError, match="provisioned by the platform"):
+        manager._task_for(
+            "run-ephemeral-caller-target",
+            request.model_copy(update={"target": "http://attacker.invalid"}),
+        )
+    with pytest.raises(ValueError, match="environment_id"):
+        manager._task_for(
+            "run-ephemeral-host-environment",
+            request.model_copy(update={"environment_profile": "kali-full"}),
+        )
+
+    model = QueueModel()
+    model.actions = [
+        AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
+        AgentAction(
+            kind=ActionKind.OBSERVATION,
+            observation="fixture returned a stable marker",
+            evidence_refs=("evidence-fixture",),
+        ),
+        AgentAction(
+            kind=ActionKind.SUBMIT_SOLUTION,
+            solution="flag{fixture}",
+        ),
+        AgentAction(kind=ActionKind.FINISH, finish_reason="submitted"),
+    ]
+
+    def bundle_factory(task, run):
+        del task, run
+        return replace(_bundle(model), evaluator=AcceptingEvaluator())
+
+    outcome = manager.run_sync(
+        request,
+        run_id="run-ephemeral-adapter",
+        bundle_factory=bundle_factory,
+    )
+
+    assert outcome.status == RunStatus.SUCCEEDED
+    stored = manager.store.task("run-ephemeral-adapter")
+    assert stored.target == "http://172.30.0.5:8080"
+    assert stored.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+    assert stored.metadata["target_lifecycle_handle"]["owner"] == "platform"
+    events = manager.store.events("run-ephemeral-adapter")
+    event_types = [item.event_type for item in events]
+    provisioned = [item for item in events if item.event_type == RunEventType.TARGET_PROVISIONED]
+    disposed = [item for item in events if item.event_type == RunEventType.TARGET_DISPOSED]
+    assert len(provisioned) == 1
+    assert len(disposed) == 1
+    assert disposed[0].payload["cleanup_verified"] is True
+    assert event_types.index(RunEventType.TARGET_DISPOSED) < event_types.index(
+        RunEventType.RUN_FINISHED
+    )
+    assert lifecycle.disposed == ["run-ephemeral-adapter"]
+    manager.store.close()
+
+
 def test_product_runtime_uses_current_container_boundary_for_portable_mode(
     tmp_path: Path,
 ) -> None:
@@ -2287,6 +2461,58 @@ def test_product_runtime_builds_isolated_container_runner_for_docker_mode(
     assert runner.image == "netsec/portable:test"
     assert runner.network_mode == "none"
     assert runner.env_allowlist == frozenset({"SAFE_VALUE"})
+
+
+def test_ephemeral_target_requires_real_isolated_process_runner(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    environment = ExecutionEnvironmentSpec(
+        environment_id="runtime-v3-isolated-container",
+        kind=ExecutionEnvironmentKind.CONTAINER,
+        network_policy="isolated_container",
+        filesystem_policy="container_workspace",
+        limits={
+            "container": {
+                "mode": "docker",
+                "engine": "docker",
+                "image": "netsec/sandbox:test",
+                "network_mode": "none",
+            }
+        },
+    )
+    runner = ContainerProcessRunner(
+        engine="docker",
+        image="netsec/sandbox:test",
+        workspace=workspace,
+        network_mode="none",
+    )
+
+    assert ephemeral_execution_boundary_reason(environment, runner) == ""
+    non_isolated = environment.model_copy(
+        update={
+            "kind": ExecutionEnvironmentKind.LOCAL_VM,
+            "network_policy": "operator_trusted",
+        }
+    )
+    assert "container execution environment" in ephemeral_execution_boundary_reason(
+        non_isolated,
+        runner,
+    )
+    assert "live container process runner" in ephemeral_execution_boundary_reason(
+        environment,
+        None,
+    )
+    env_leaking_runner = ContainerProcessRunner(
+        engine="docker",
+        image="netsec/sandbox:test",
+        workspace=workspace,
+        network_mode="none",
+        env_allowlist=("DEEPSEEK_API_KEY",),
+    )
+    assert "environment allowlist" in ephemeral_execution_boundary_reason(
+        environment,
+        env_leaking_runner,
+    )
 
 
 def test_product_runtime_exposes_optional_playwright_browser_driver() -> None:

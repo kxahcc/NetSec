@@ -156,6 +156,57 @@ profiles:
         memory_mb: 256
         workspace_mb: 256
       approval_policy: auto
+  competition-isolated:
+    environment_id: runtime-v3-isolated-container
+    kind: container
+    network_policy: isolated_container
+    filesystem_policy: container_workspace
+    supports_shell: true
+    supports_browser: false
+    supports_binary_execution: true
+    supports_long_running_process: true
+    supports_persistent_workspace: true
+    allowed_packs:
+      - web-api
+      - exec-whitebox
+      - crypto
+      - binary-re
+      - forensics
+      - ctf
+      - repair
+      - binary-pwn
+      - pwn-interactive
+      - whitebox-sourcegraph
+      - binary-formats
+      - forensics-sqlite
+      - crypto-rsa
+      - forensics-artifacts
+      - pwn-core
+      - crypto-analysis
+      - crypto-solvers
+      - assessment-planning
+    available_providers: [internal_service, container_process, python_runtime, quickjs_runtime]
+    limits:
+      resource_reservation:
+        cpu_cores: 1
+        memory_mb: 1024
+        workspace_mb: 2048
+      container:
+        mode: docker
+        engine: docker
+        image: netsec-runtime-v3-sandbox:latest
+        image_env: NETSEC_RUNTIME_V3_SANDBOX_IMAGE
+        network_mode: none
+        workspace_mount: /workspace
+        user: 65532:65532
+        memory: 1g
+        cpus: '2'
+        pids_limit: 256
+        tmpfs_size: 128m
+        timeout_seconds: 300
+        output_limit: 1000000
+        env_allowlist: []
+      approval_policy: auto
   mcp-only:
     kind: remote_mcp
     network_policy: platform_policy

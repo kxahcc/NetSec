@@ -3,7 +3,10 @@ import type {
   ProductResourceSelection,
   WorkSessionRecord,
 } from "../../types/product-v3";
-import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
+import type {
+  RuntimeV3CatalogPreset,
+  RuntimeV3CatalogResponse,
+} from "../../types/runtime-v3";
 
 export function deliveryLabel(L: (key: string) => string, mode: string): string {
   const key = `r3.professional.delivery.${mode || "report"}`;
@@ -16,6 +19,20 @@ export function presetLabel(L: (key: string) => string, presetId: string): strin
   const key = `r3.professional.preset.${presetId}`;
   const label = L(key);
   return label === key ? presetId : label;
+}
+
+export function presetOptions(
+  L: (key: string) => string,
+  presets: RuntimeV3CatalogPreset[],
+): { value: string; label: string }[] {
+  return presets.map((preset) => {
+    const key = `r3.professional.preset.${preset.preset_id}`;
+    const localized = L(key);
+    return {
+      value: preset.preset_id,
+      label: localized === key ? preset.title || preset.preset_id : localized,
+    };
+  });
 }
 
 export function sessionTitle(

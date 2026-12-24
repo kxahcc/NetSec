@@ -143,6 +143,8 @@ class RuntimeV3CatalogAdapter(BaseModel):
     capability_packs: tuple[str, ...] = ()
     has_evaluator: bool = False
     target_mode: Literal["fixed", "dynamic", "none"] = "dynamic"
+    target_lifecycle: Literal["persistent", "ephemeral"] = "persistent"
+    environment_id: str = ""
 
 
 class RuntimeV3CatalogResponse(BaseModel):

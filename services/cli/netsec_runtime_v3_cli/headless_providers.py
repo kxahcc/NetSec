@@ -17,6 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 for _runtime_path in (
     PROJECT_ROOT / "packages" / "contracts",
     PROJECT_ROOT / "services" / "control_plane",
+    PROJECT_ROOT / "services" / "execution",
 ):
     if str(_runtime_path) not in sys.path:
         sys.path.insert(0, str(_runtime_path))
@@ -49,8 +50,15 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ExecutionEnvironmentSpec,
     ModelVisibleContext,
     Observation,
+    TargetLifecycleMode,
     TaskSpec,
     VerificationResult,
+)
+from netsec_execution_service import (  # noqa: E402
+    create_browser_driver,
+    create_process_runner,
+    ephemeral_execution_boundary_reason,
+    process_provider_kind,
 )
 
 
@@ -263,8 +271,26 @@ def _openai_compatible_bundle(
     )
     if not environment.workspace:
         environment = environment.model_copy(update={"workspace": str(workspace)})
+    process_runner = create_process_runner(
+        environment,
+        workspace=workspace,
+    )
+    if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+        boundary_reason = ephemeral_execution_boundary_reason(
+            environment,
+            process_runner,
+        )
+        if boundary_reason:
+            raise ValueError(boundary_reason)
+    policy = PolicyEngine(
+        scope=ScopeEnvelope((task.target,) if task.target else ()),
+        workspace=workspace,
+    )
     registry = build_domain_pack_registry(
         workspace=workspace,
+        process_runner=process_runner,
+        process_provider=process_provider_kind(environment),
+        browser_driver=create_browser_driver(environment, policy=policy),
         allowed_pack_ids=(
             tuple(str(item) for item in environment.limits.get("allowed_packs", ()))
             if isinstance(environment.limits.get("allowed_packs"), (list, tuple))
@@ -274,10 +300,7 @@ def _openai_compatible_bundle(
     runtime = ToolRuntime(
         registry=registry,
         environment=environment,
-        policy=PolicyEngine(
-            scope=ScopeEnvelope((task.target,) if task.target else ()),
-            workspace=workspace,
-        ),
+        policy=policy,
         artifacts=ArtifactStore(artifact_directory / spec_safe(task.task_id)),
         approvals=InMemoryApprovalGate(
             auto_approve=bool(config.get("auto_approve", True))
@@ -325,6 +348,13 @@ def build_provider_bundle(
     mcp_tools: tuple[dict[str, Any], ...],
 ) -> ProviderBundle:
     provider_type = str(config.get("type") or "scripted")
+    if (
+        task.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+        and provider_type not in {"openai", "openai_compatible"}
+    ):
+        raise ValueError(
+            "ephemeral targets require the isolated OpenAI-compatible provider bundle"
+        )
     if provider_type == "scripted":
         return _scripted_bundle(
             config,

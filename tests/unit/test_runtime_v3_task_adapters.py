@@ -26,11 +26,13 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     EvaluatorOracleContract,
     EvaluatorResponseContract,
     ModelVisibleContext,
+    ManagedTargetSpec,
     OutcomeContract,
     OutcomeKind,
     RunStatus,
     SubmissionContract,
     TaskAdapterSpec,
+    TargetLifecycleMode,
     TerminationContract,
     TerminationReason,
     VerificationResult,
@@ -190,6 +192,82 @@ def test_adapter_rejects_evaluator_kind_mismatch() -> None:
                 outcome_id="outcome-web",
                 kind=OutcomeKind.WEB,
                 evaluator_required=False,
+            ),
+            evaluator=_evaluator(),
+            termination=TerminationContract(mode="evaluator"),
+        )
+
+
+def test_ephemeral_adapter_requires_platform_target_and_isolated_environment() -> None:
+    managed = ManagedTargetSpec(
+        image="netsec/challenge:test",
+        container_port=8080,
+    )
+    adapter = TaskAdapterSpec(
+        adapter_id="fixture-ephemeral",
+        task_type="ctf",
+        objective="Solve the isolated challenge.",
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+        managed_target=managed,
+        environment_id="runtime-v3-isolated-container",
+        outcome_contract=OutcomeContract(
+            outcome_id="outcome-ephemeral",
+            kind=OutcomeKind.CTF,
+            evaluator_required=True,
+        ),
+        evaluator=_evaluator(),
+        termination=TerminationContract(mode="evaluator"),
+    )
+    compiled = adapter.compile_task(task_id="task-ephemeral")
+
+    assert compiled.target == ""
+    assert compiled.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+    assert compiled.metadata["target_lifecycle"] == "ephemeral"
+    assert compiled.metadata["managed_target"]["container_port"] == 8080
+
+    with pytest.raises(ValueError, match="provisioned by the platform"):
+        TaskAdapterSpec(
+            adapter_id="fixture-ephemeral-fixed",
+            task_type="ctf",
+            objective="Invalid fixed ephemeral target.",
+            target="https://target.test",
+            target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+            managed_target=managed,
+            environment_id="runtime-v3-isolated-container",
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-bad-ephemeral",
+                kind=OutcomeKind.CTF,
+                evaluator_required=True,
+            ),
+            evaluator=_evaluator(),
+            termination=TerminationContract(mode="evaluator"),
+        )
+    with pytest.raises(ValueError, match="managed_target"):
+        TaskAdapterSpec(
+            adapter_id="fixture-ephemeral-missing-provisioner",
+            task_type="ctf",
+            objective="Invalid ephemeral contract.",
+            target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+            environment_id="runtime-v3-isolated-container",
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-bad-ephemeral",
+                kind=OutcomeKind.CTF,
+                evaluator_required=True,
+            ),
+            evaluator=_evaluator(),
+            termination=TerminationContract(mode="evaluator"),
+        )
+    with pytest.raises(ValueError, match="environment_id"):
+        TaskAdapterSpec(
+            adapter_id="fixture-ephemeral-missing-environment",
+            task_type="ctf",
+            objective="Invalid ephemeral contract.",
+            target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+            managed_target=managed,
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-bad-ephemeral",
+                kind=OutcomeKind.CTF,
+                evaluator_required=True,
             ),
             evaluator=_evaluator(),
             termination=TerminationContract(mode="evaluator"),

@@ -61,6 +61,15 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
 
     defaults = _kind_defaults(kind)
     limits = dict(raw.get("limits") or {})
+    container = limits.get("container")
+    if isinstance(container, Mapping):
+        normalized_container = dict(container)
+        image_env = str(normalized_container.get("image_env") or "").strip()
+        if image_env:
+            resolved_image = str(os.environ.get(image_env) or "").strip()
+            if resolved_image:
+                normalized_container["image"] = resolved_image
+        limits["container"] = normalized_container
     for key in ("detect_capabilities", "allow_provider_fallback"):
         if key in raw:
             limits[key] = bool(raw[key])
@@ -173,6 +182,43 @@ def load_runtime_v3_environment_profile(
     if not isinstance(profile, Mapping):
         raise ValueError(f"unknown runtime environment profile: {name}")
     return _environment_from_raw({**dict(profile), "profile": name})
+
+
+def environment_profile_name_for_id(
+    environment_id: str,
+    path: str | Path | None = None,
+) -> str:
+    """Resolve a stable environment_id back to its configured profile name."""
+
+    wanted = str(environment_id or "").strip()
+    if not wanted:
+        raise ValueError("environment profile name is required")
+    config_path = _config_path(path)
+    matches = [
+        str(name)
+        for name, profile in _profile_mappings(config_path).items()
+        if isinstance(profile, Mapping)
+        and _environment_from_raw(
+            {**dict(profile), "profile": str(name)}
+        ).environment_id
+        == wanted
+    ]
+    if not matches:
+        raise ValueError(f"unknown runtime environment profile: {wanted}")
+    if len(matches) > 1:
+        raise ValueError(
+            f"ambiguous runtime environment profile: {wanted} "
+            f"({','.join(sorted(matches))})"
+        )
+    return matches[0]
+
+
+def load_runtime_v3_environment_by_id(
+    environment_id: str,
+    path: str | Path | None = None,
+) -> ExecutionEnvironmentSpec:
+    name = environment_profile_name_for_id(environment_id, path)
+    return load_runtime_v3_environment_profile(name, path)
 
 
 def load_runtime_v3_environment_profiles(

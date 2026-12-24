@@ -10,7 +10,8 @@ from uuid import uuid4
 
 from fastapi import HTTPException, Request
 
-from netsec_runtime_v3_contracts import AdapterTargetMode
+from netsec_runtime_v3_contracts import AdapterTargetMode, TargetLifecycleMode
+from netsec_execution_service import environment_profile_name_for_id
 
 from .control_plane_errors import ControlPlaneContractError
 from .runtime_v3_product_scope import authorize_product_scope
@@ -135,6 +136,7 @@ def install_runtime_v3_product_surface(
     knowledge_catalog_store: Any | None = None,
     owner_resolver: Callable[[Request], tuple[str | None, bool]],
     product_store: Any | None = None,
+    ephemeral_target_manager: Any | None = None,
 ) -> RuntimeV3ProductSurface:
     store_holder: dict[str, Any] = {}
     service_holder: dict[str, Any] = {}
@@ -280,15 +282,6 @@ def install_runtime_v3_product_surface(
             if operation_policy is not None
             else None
         )
-        project, config, resolved_resources = service.prepare_run_resources(
-            project_id,
-            requested_capability_packs=tuple(capability_packs or ()),
-            requested_environment_profile=environment_profile,
-            direct_environment=environment,
-        )
-        environment = None
-        environment_profile = resolved_resources.environment_profile
-        capability_packs = resolved_resources.capability_packs
         adapter_spec = (
             next(
                 (
@@ -301,11 +294,60 @@ def install_runtime_v3_product_surface(
             if adapter_id
             else None
         )
+        if (
+            adapter_spec is not None
+            and adapter_spec.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+            and adapter_spec.environment_id
+        ):
+            required_profile = environment_profile_name_for_id(
+                adapter_spec.environment_id
+            )
+            requested_profile = str(environment_profile or "").strip()
+            if environment is not None:
+                if isinstance(environment, Mapping):
+                    direct_environment_id = str(
+                        environment.get("environment_id") or ""
+                    )
+                else:
+                    direct_environment_id = str(
+                        getattr(environment, "environment_id", "") or ""
+                    )
+                if direct_environment_id != adapter_spec.environment_id:
+                    raise ControlPlaneContractError(
+                        "adapter requires execution environment "
+                        f"{adapter_spec.environment_id!r}"
+                    )
+            elif requested_profile and requested_profile != required_profile:
+                raise ControlPlaneContractError(
+                    f"adapter {adapter_id!r} requires environment profile "
+                    f"{required_profile!r}"
+                )
+            elif not requested_profile:
+                environment_profile = required_profile
+        project, config, resolved_resources = service.prepare_run_resources(
+            project_id,
+            requested_capability_packs=tuple(capability_packs or ()),
+            requested_environment_profile=environment_profile,
+            direct_environment=environment,
+        )
+        environment = None
+        environment_profile = resolved_resources.environment_profile
+        capability_packs = resolved_resources.capability_packs
         requested_target = str(target or "").strip()
         requested_scope_targets = tuple(
             str(item).strip() for item in (scope_targets or ()) if str(item).strip()
         )
-        if adapter_spec is not None and adapter_spec.target_mode is AdapterTargetMode.NONE:
+        if (
+            adapter_spec is not None
+            and adapter_spec.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+        ):
+            if requested_target or requested_scope_targets:
+                raise ControlPlaneContractError(
+                    "ephemeral adapter target is provisioned by the platform and "
+                    "does not accept caller target or scope values"
+                )
+            target, scope_targets = "", ()
+        elif adapter_spec is not None and adapter_spec.target_mode is AdapterTargetMode.NONE:
             if requested_target or requested_scope_targets:
                 raise ControlPlaneContractError(
                     f"workspace-only adapter {adapter_id!r} does not accept a target"
@@ -522,6 +564,7 @@ def install_runtime_v3_product_surface(
         control_authorizer=authorize_access,
         package_authorizer=authorize_project,
         catalog_provider=catalog_for_project,
+        ephemeral_target_manager=ephemeral_target_manager,
     )
     store_holder["store"] = manager.store
 

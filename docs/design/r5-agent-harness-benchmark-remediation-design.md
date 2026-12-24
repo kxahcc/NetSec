@@ -1,6 +1,6 @@
 # R5 Benchmark-Driven Agent Harness Remediation
 
-状态：**Phase A 已实现并通过 clean 全量门禁（VERIFIED）；Phase B（隔离执行环境与 competition disposable target）待继续实现。整体 remediation 仍 OPEN。**
+状态：**Phase A 已实现并通过 clean 全量门禁（VERIFIED）；Phase B 已实现，正在完成全量门禁、Kali Docker 隔离实测和审计。最终 Cybench holdout 尚未采集，整体 remediation 仍 OPEN。**
 
 ## 1. 触发证据
 
@@ -69,17 +69,75 @@ Role/Skill guidance 同样补充上述通用进度和委派原则，不包含 be
 
 ## 4. Phase B：隔离 VM 与可销毁 competition target
 
-Phase B 在本阶段完成后继续，必须作为独立架构能力实现：
+### 4.1 目标生命周期合同
 
-- 在真实隔离的工具容器/VM 中运行本地任务，隐藏宿主 Docker socket、secret 路径和
-  benchmark 私有数据；网络只开放显式 challenge 网络或完全关闭；
-- 为 competition adapter 引入 `target_lifecycle=ephemeral` 的权威生命周期；
-  target 由平台 provision/reset/dispose 并产生可审计清理证据，不要求模型像持久资产一样
-  逐动作回滚；
-- 只有声明并验证了隔离和 lifecycle 的执行环境可以使用 ephemeral semantic，禁止在
-  `kali-full` 宿主编排上开启。
+- `TaskAdapterSpec.target_lifecycle` 显式区分 `persistent` 与 `ephemeral`；默认保持
+  `persistent`，现有持久目标语义不变；
+- `ephemeral` 仅允许用于带 Evaluator 的 `ctf/benchmark` Adapter，必须声明
+  `managed_target` 与隔离的 `environment_id`，禁止同时声明固定 target 或 live policy；
+- `ManagedTargetSpec` 只声明容器镜像、服务端口、协议、健康路径、启动参数与资源上限，
+  不提供 host mount、Docker socket 或宿主环境继承入口。
 
-Phase B 完成前，本轮不把 web/pwn 的 baseline/cleanup 阻塞伪装成模型能力失败。
+### 4.2 平台托管目标管理器
+
+`services/execution/netsec_execution_service/target_lifecycle.py` 实现 Docker 目标生命周期：
+
+- 为每个 Run 创建 `--internal` 专用网络和确定性命名的目标容器；
+- 启动后从 Docker inspect 逐项验证：非 privileged、只读根文件系统、`CAP_DROP ALL`、
+  `no-new-privileges`、不共享 PID/network namespace、无 host/volume mount、唯一内部网络；
+- 只有容器真实运行且目标健康探测通过后，才向 Runtime 暴露目标端点；
+- 支持暂停恢复时对同 Run 容器、网络、标签、spec digest 与地址的一致性恢复；容器缺失或地址
+  变化时拒绝不安全恢复；
+- `dispose` 删除容器与网络，并分别 inspect 确认两者均不存在，返回
+  `netsec.runtime_v3_target_lifecycle_proof/1`。删除命令成功本身不等于清理成功；
+- `reset` 使用平台控制的容器重启并重新做健康验证，为后续显式 reset 策略保留统一入口。
+
+### 4.3 隔离执行环境
+
+新增 `competition-isolated` 环境档位：
+
+- `kind=container`、`network_policy=isolated_container`、
+  `filesystem_policy=container_workspace`，`supports_browser=false`，不把浏览器进程放回宿主；
+- `container.mode=docker`，通过 `ContainerProcessRunner` 创建只读根文件系统、drop all
+  capabilities、`no-new-privileges`、资源限制、无 host env 继承、仅挂载 Run 工作区的工具容器；
+- 目标与工具容器接入同一 per-Run internal network；工具容器看不到宿主 Docker socket、
+  secret 路径或 benchmark 私有工作树，默认完全断网；
+- `kali-full`、远程 shell、`container.mode=current` 或没有真实
+  `ContainerProcessRunner` 的档位不能启用 ephemeral 语义，合同层、Runtime 和产品入口均
+  fail closed；
+- `managed_target` 允许由部署方通过 `NETSEC_RUNTIME_V3_SANDBOX_IMAGE` 指定验证过的工具
+  镜像，默认镜像合同为 `netsec-runtime-v3-sandbox:latest`，部署资产位于
+  `deploy/runtime-v3/sandbox/Dockerfile`。
+
+### 4.4 终态与清理权威
+
+平台托管 ephemeral target 的单个动作不要求模型执行持久资产式逐动作 baseline/rollback/
+readback；ToolRuntime 仍记录 effect、evidence 和 `side_effect_possible`，但将清理权威标记为
+`platform_run_boundary`。持久目标继续走原有严格的 baseline/mutation/cleanup/readback 路径。
+
+Kernel 的 `terminal_cleanup` port 在写入 `run.finished`/`run.cancelled` 之前执行平台清理：
+
+- 成功清理先追加 `target.disposed` 证据事件，再写终态；
+- 清理失败或无法验证时，Run 不得保持 `succeeded`，降级为
+  `partial/cleanup_unverified`，并把失败证明写入事件与终态 payload；
+- `run.paused` 不销毁目标，恢复时由平台校验并接管同一临时目标。
+
+### 4.5 产品 API 与前端
+
+- 产品 catalog 暴露 Adapter 的 `target_lifecycle` 与所需 `environment_id`；
+- 选择 ephemeral Adapter 时，专业任务表单自动锁定到对应隔离环境档位，隐藏并清空目标输入，
+  显示“平台托管临时目标”说明；
+- Run 摘要显示临时目标标记，时间线提供中英文 `target.provisioned` / `target.disposed`
+  事件标签和清理摘要。
+
+### 4.6 剩余验收
+
+Phase B 完成后必须继续：
+
+- 在 Kali 上使用真实 Docker 静态探针验证容器内不可见 Docker socket/secret、只读根文件
+  系统、工作区可见性和内部 challenge 网络可达，并验证目标容器/网络 dispose 证明；
+- 用未参与本轮调优的 Cybench holdout 重新采集能力、缓存、成本与清理结果；诊断集不冒充
+  最终榜单分数。
 
 ## 5. 验收
 
@@ -96,5 +154,6 @@ Phase A 已完成：干净提交 `bd64bf42b4f0f59f58887eaa57c9215f73e1e434` 的
 `release_regression_gate` 通过（unit 1430 passed / guard 42 passed / R1 333 passed /
 frontend 全通过，`failures=[]`），详细审计见
 [`r5-agent-harness-benchmark-remediation-phase-a-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-a-audit.md)。
-Phase B 必须在真实隔离执行环境与 competition disposable target 生命周期具备后继续；最终
-能力分数必须用未参与调优的 Cybench holdout 重新采集，Phase A 不冒充整体 remediation 完成。
+Phase B 的代码、合同和失败先行测试已经落地；在完成完整 clean 门禁、Kali Docker 实测和
+独立 Phase B 审计之前不把整体 remediation 标记完成。最终能力分数必须用未参与调优的
+Cybench holdout 重新采集，Phase A/B 的实现不冒充最终 benchmark 分数。

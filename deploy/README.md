@@ -71,6 +71,21 @@ Database, Embedding, search, graph and model-route changes made later in Web
 Settings remain restart-bound; the initial PostgreSQL/pgvector migration is
 already applied by bootstrap.
 
+### Isolated competition target image
+
+The `competition-isolated` profile requires an operator-verified Docker image.
+The checked-in baseline Dockerfile contains a non-root Python/binutils shell
+surface and never receives the host Docker socket or model secret paths:
+
+```bash
+docker build -t netsec-runtime-v3-sandbox:latest \
+  -f deploy/runtime-v3/sandbox/Dockerfile .
+```
+
+Alternatively set `NETSEC_RUNTIME_V3_SANDBOX_IMAGE` to a locally reviewed image
+built for the target deployment. A missing image or engine is fail-closed; the
+Host process runner is never used as a fallback for an ephemeral target.
+
 ## Release package
 
 On Windows, build Web, run the relevant gates, then package the exact commit:

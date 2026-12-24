@@ -4,6 +4,8 @@ from .models import (
     ActionErrorCode,
     ActionKind,
     AdapterTargetMode,
+    TargetLifecycleMode,
+    ManagedTargetSpec,
     BASE_MODEL_ACTIONS,
     default_allowed_actions,
     ActionRecord,
@@ -120,6 +122,7 @@ from .harness_metrics_contracts import (
 from .base_tools import (
     RESIDENT_BASE_CAPABILITY_IDS,
     environment_support_reason,
+    execution_environment_isolation_reason,
     is_resident_base_capability,
 )
 from .capability_results import (
@@ -253,6 +256,8 @@ __all__ = [
     "TaskSpec",
     "TargetContext",
     "TaskAdapterSpec",
+    "TargetLifecycleMode",
+    "ManagedTargetSpec",
     "SkillManifest",
     "SkillReference",
     "SkillResourceRef",
@@ -267,5 +272,6 @@ __all__ = [
     "platform_only_fields",
     "RESIDENT_BASE_CAPABILITY_IDS",
     "environment_support_reason",
+    "execution_environment_isolation_reason",
     "is_resident_base_capability",
 ]

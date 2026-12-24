@@ -35,6 +35,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ExecutionEnvironmentSpec,
     ModelVisibleContext,
     Observation,
+    TargetLifecycleMode,
     TaskSpec,
     VerificationResult,
 )
@@ -1236,3 +1237,110 @@ def test_tool_runtime_is_the_kernel_execution_path(tmp_path: Path) -> None:
 
     assert result.status.value == "succeeded"
     assert len(result.observations[0].artifact_refs) == 1
+
+
+def test_ephemeral_target_defers_cleanup_to_platform_without_weakening_persistent_targets(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+    environment = ExecutionEnvironmentSpec(
+        environment_id="runtime-v3-isolated-container",
+        kind=ExecutionEnvironmentKind.CONTAINER,
+        network_policy="isolated_container",
+        filesystem_policy="container_workspace",
+        limits={
+            "container": {
+                "mode": "docker",
+                "engine": "docker",
+                "image": "netsec/sandbox:test",
+                "network_mode": "netsec-v3-net-test",
+            }
+        },
+    )
+    registry = CapabilityRegistry(
+        _capabilities(),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: _handler(
+                arguments, calls
+            )
+        },
+    )
+    registry.register_handler(
+        "fixture.write",
+        CapabilityProviderKind.PYTHON_RUNTIME,
+        lambda arguments, task, provider: _handler(
+            arguments, calls, mutate=True, state={"body": _BASELINE_BODY}
+        ),
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=environment,
+        policy=PolicyEngine(
+            scope=ScopeEnvelope(
+                ("http://172.30.0.5:8080", "https://target.test")
+            )
+        ),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    ephemeral = TaskSpec(
+        task_id="task-ephemeral",
+        objective="Solve isolated challenge.",
+        task_type="ctf",
+        target="http://172.30.0.5:8080",
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+    )
+
+    mutation = runtime.execute(
+        run_id="run-ephemeral",
+        step=1,
+        task=ephemeral,
+        capability_id="fixture.write",
+        arguments={"target": "http://172.30.0.5:8080", "mode": "ok"},
+    )
+
+    assert mutation.status == "ok"
+    assert mutation.side_effect_possible is True
+    assert mutation.cleanup_required is False
+    assert "mutation_state" not in mutation.payload
+    assert mutation.payload["target_lifecycle"] == "ephemeral"
+    assert mutation.payload["target_lifecycle_owner"] == "platform"
+    assert mutation.payload["cleanup_authority"] == "platform_run_boundary"
+    assert runtime.pending_mutations() == ()
+
+    persistent = ephemeral.model_copy(
+        update={
+            "target": "https://target.test",
+            "target_lifecycle": TargetLifecycleMode.PERSISTENT,
+        }
+    )
+    baseline_blocked = runtime.execute(
+        run_id="run-persistent",
+        step=1,
+        task=persistent,
+        capability_id="fixture.write",
+        arguments={"target": "https://target.test", "mode": "ok"},
+    )
+    assert baseline_blocked.kind == "baseline_required"
+
+
+def test_ephemeral_target_blocks_non_isolated_environment(tmp_path: Path) -> None:
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls)
+    runtime.environment = ExecutionEnvironmentSpec(
+        environment_id="local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+    )
+    task = _task().model_copy(
+        update={"target_lifecycle": TargetLifecycleMode.EPHEMERAL}
+    )
+    blocked = runtime.execute(
+        run_id="run-untrusted",
+        step=1,
+        task=task,
+        capability_id="fixture.read",
+        arguments={"target": "https://target.test"},
+    )
+    assert blocked.kind == "policy_blocked"
+    assert "container execution environment" in blocked.summary
+    assert calls == []

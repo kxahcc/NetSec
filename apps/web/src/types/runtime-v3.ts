@@ -23,6 +23,7 @@ export interface RuntimeV3RunSummary {
   environment_id?: string;
   environment_kind?: string;
   adapter_id?: string;
+  target_lifecycle?: "persistent" | "ephemeral";
   task_package?: string;
   project_materials?: RuntimeV3ProjectMaterialContextEntry[];
   status: "planned" | "running" | "paused" | "succeeded" | "partial" | "failed" | "cancelled";
@@ -468,6 +469,7 @@ export interface RuntimeV3CatalogEnvironment {
 }
 
 export type RuntimeV3AdapterTargetMode = "fixed" | "dynamic" | "none";
+export type RuntimeV3AdapterTargetLifecycle = "persistent" | "ephemeral";
 
 export interface RuntimeV3CatalogAdapter {
   adapter_id: string;
@@ -478,6 +480,8 @@ export interface RuntimeV3CatalogAdapter {
   capability_packs: string[];
   has_evaluator: boolean;
   target_mode?: RuntimeV3AdapterTargetMode;
+  target_lifecycle?: RuntimeV3AdapterTargetLifecycle;
+  environment_id?: string;
 }
 
 export interface RuntimeV3CatalogResponse {

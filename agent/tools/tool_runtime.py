@@ -24,7 +24,9 @@ from netsec_runtime_v3_contracts import (
     RunEvent,
     RunEventType,
     TaskSpec,
+    TargetLifecycleMode,
     environment_support_reason,
+    execution_environment_isolation_reason,
     is_resident_base_capability,
 )
 
@@ -409,6 +411,18 @@ class ToolRuntime:
                 ActionErrorCode.CAPABILITY_UNAVAILABLE,
                 "capability is not enabled for this task",
             )
+        if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+            isolation_reason = execution_environment_isolation_reason(
+                self.environment
+            )
+            if isolation_reason:
+                return self._policy_error(
+                    run_id,
+                    step,
+                    capability_id,
+                    isolation_reason,
+                    payload={"target_lifecycle": task.target_lifecycle.value},
+                )
         try:
             validate_capability_arguments(capability, arguments)
             target = self._target(arguments, capability, task)
@@ -456,6 +470,12 @@ class ToolRuntime:
                 ActionErrorCode.SCOPE_DENIED,
                 policy.reason,
             )
+        managed_ephemeral_target = bool(
+            task.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+            and capability.scope_type == "network"
+            and policy.normalized_target
+            and policy.normalized_target.rstrip("/") == task.target.rstrip("/")
+        )
         action_hash = hashlib.sha256(
             _canonical(
                 {
@@ -487,15 +507,18 @@ class ToolRuntime:
                 },
             )
         cleanup_required = bool(
-            (
-                effect_class != EffectClass.READ_ONLY
-                and capability.metadata.get("requires_cleanup", True) is not False
+            not managed_ephemeral_target
+            and (
+                (
+                    effect_class != EffectClass.READ_ONLY
+                    and capability.metadata.get("requires_cleanup", True) is not False
+                )
+                or live_decision.force_cleanup
             )
-            or live_decision.force_cleanup
         )
         rollback_for: MutationRecord | None = None
         baseline: Observation | None = None
-        if effect_class != EffectClass.READ_ONLY:
+        if effect_class != EffectClass.READ_ONLY and not managed_ephemeral_target:
             pending = self._pending_mutation(
                 run_id,
                 policy.normalized_target,
@@ -681,7 +704,20 @@ class ToolRuntime:
         observation = observation.model_copy(update={"payload": payload})
 
         if effect_class != EffectClass.READ_ONLY:
-            if rollback_for is not None:
+            if managed_ephemeral_target:
+                observation = observation.model_copy(
+                    update={
+                        "side_effect_possible": True,
+                        "cleanup_required": False,
+                        "payload": {
+                            **observation.payload,
+                            "target_lifecycle": TargetLifecycleMode.EPHEMERAL.value,
+                            "target_lifecycle_owner": "platform",
+                            "cleanup_authority": "platform_run_boundary",
+                        },
+                    }
+                )
+            elif rollback_for is not None:
                 if observation.status == "ok" and observation.error_code is None:
                     mutation_id = rollback_for.mutation_id
                     updated = rollback_for.model_copy(

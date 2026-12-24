@@ -377,6 +377,7 @@ def register_runtime_v3_routes(
     list_filter: Callable[[Request, str, str | None], bool] | None = None,
     control_authorizer: Callable[[Request, str], None] | None = None,
     catalog_provider: Callable[[str, Request], Any] | None = None,
+    ephemeral_target_manager: Any | None = None,
 ) -> Any:
     _ensure_runtime_paths()
     from agent.runtime import RuntimeV3SQLiteStore
@@ -400,6 +401,7 @@ def register_runtime_v3_routes(
         skill_registry=skill_registry,
         memory=memory_port,
         context_builder=context_builder,
+        ephemeral_target_manager=ephemeral_target_manager,
     )
     package_installer = None
     if manager.package_directory is not None:

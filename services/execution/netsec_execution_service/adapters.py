@@ -18,6 +18,7 @@ from netsec_runtime_v3_contracts import (
     CapabilityProviderKind,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
+    execution_environment_isolation_reason,
 )
 
 
@@ -91,6 +92,29 @@ def process_provider_kind(
     if environment.kind == ExecutionEnvironmentKind.CONTAINER:
         return CapabilityProviderKind.CONTAINER_PROCESS
     return CapabilityProviderKind.NATIVE_PROCESS
+
+
+def ephemeral_execution_boundary_reason(
+    environment: ExecutionEnvironmentSpec,
+    process_runner: ProcessRunner | None,
+) -> str:
+    """Verify that an ephemeral target Run has a concrete isolated boundary."""
+
+    reason = execution_environment_isolation_reason(environment)
+    if reason:
+        return reason
+    if not isinstance(process_runner, ContainerProcessRunner):
+        return (
+            "ephemeral target requires a live container process runner; "
+            "host or remote-shell execution is not permitted"
+        )
+    if process_runner.network_mode == "host":
+        return "ephemeral target container cannot use host networking"
+    if process_runner.env_allowlist:
+        return "ephemeral target container must not receive an environment allowlist"
+    if str(process_runner.workspace_mount).rstrip("/") == "":
+        return "ephemeral target container workspace mount is invalid"
+    return ""
 
 
 def create_browser_driver(

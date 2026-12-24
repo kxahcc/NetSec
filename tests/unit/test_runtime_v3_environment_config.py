@@ -12,9 +12,16 @@ sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "execution"))
 
 from netsec_control_plane.runtime_v3_defaults import load_runtime_v3_defaults  # noqa: E402
-from netsec_execution_service import load_execution_environment  # noqa: E402
+from netsec_execution_service import (  # noqa: E402
+    environment_profile_name_for_id,
+    load_execution_environment,
+    load_runtime_v3_environment_profile,
+)
 from netsec_control_plane.server import ServerSettings  # noqa: E402
-from netsec_runtime_v3_contracts import ExecutionEnvironmentKind  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ExecutionEnvironmentKind,
+    execution_environment_isolation_reason,
+)
 
 
 def test_default_environment_is_loaded_from_the_runtime_config() -> None:
@@ -199,3 +206,30 @@ def test_portable_container_profile_uses_the_current_container_boundary(
     assert "forensics-disk" in environment.limits["allowed_packs"]
     assert "recon-intel" in environment.limits["allowed_packs"]
     assert "api-transports" in environment.limits["allowed_packs"]
+
+
+def test_competition_isolated_profile_resolves_operator_image_and_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES",
+        str(ROOT / "configs" / "runtime-v3" / "environment-profiles.yaml"),
+    )
+    monkeypatch.setenv(
+        "NETSEC_RUNTIME_V3_SANDBOX_IMAGE",
+        "registry.internal/netsec/sandbox:verified",
+    )
+
+    environment = load_runtime_v3_environment_profile("competition-isolated")
+
+    assert environment.environment_id == "runtime-v3-isolated-container"
+    assert environment.kind == ExecutionEnvironmentKind.CONTAINER
+    assert environment.network_policy == "isolated_container"
+    assert environment.filesystem_policy == "container_workspace"
+    assert environment.supports_browser is False
+    assert environment.limits["container"]["image"] == "registry.internal/netsec/sandbox:verified"
+    assert execution_environment_isolation_reason(environment) == ""
+    assert (
+        environment_profile_name_for_id("runtime-v3-isolated-container")
+        == "competition-isolated"
+    )

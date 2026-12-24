@@ -87,6 +87,11 @@ from agent.kernel.execution_budget import (
     record_model_context_usage,
     record_budget_model_usage,
 )
+from agent.kernel.lifecycle_state import effective_mutation_state, mutation_state
+from agent.kernel.terminal_lifecycle import (
+    TerminalCleanup,
+    execute_terminal_cleanup,
+)
 
 
 @dataclass(frozen=True)
@@ -205,6 +210,7 @@ class AgentKernel:
         context_builder: RuntimeV3ContextBuilder | None = None,
         lease: RunLease | None = None,
         execution_budget: ExecutionBudgetLedger | None = None,
+        terminal_cleanup: TerminalCleanup | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -219,6 +225,7 @@ class AgentKernel:
         self.context_builder = context_builder or RuntimeV3ContextBuilder()
         self.lease = lease
         self.execution_budget = execution_budget
+        self.terminal_cleanup = terminal_cleanup
         self.max_steps = max(1, int(max_steps))
         self.build_identity = build_identity
         self.model_identity = model_identity
@@ -447,67 +454,13 @@ class AgentKernel:
             lease=self.lease,
         )
 
-    @staticmethod
-    def _mutation_state(observations: Sequence[Observation]) -> dict[str, Any]:
-        pending: dict[str, dict[str, str]] = {}
-        for observation in observations:
-            payload = observation.payload
-            mutation_id = str(payload.get("mutation_id") or "")
-            cleanup_for = str(
-                payload.get("cleanup_for") or payload.get("mutation_id") or ""
-            )
-            cleanup_proof = (
-                str(payload.get("baseline_observation_id") or ""),
-                str(payload.get("rollback_observation_id") or ""),
-                str(payload.get("readback_observation_id") or ""),
-            )
-            if (
-                payload.get("cleanup_verified") is True
-                and cleanup_for
-                and all(cleanup_proof)
-            ):
-                pending.pop(cleanup_for, None)
-                continue
-            if not observation.cleanup_required:
-                continue
-            mutation_id = mutation_id or observation.observation_id
-            pending[mutation_id] = {
-                "observation_id": observation.observation_id,
-                "target": observation.target,
-                "capability_id": observation.source_capability,
-            }
-        return {"pending": pending}
+    _mutation_state = staticmethod(mutation_state)
 
     def _effective_mutation_state(
         self,
         observations: Sequence[Observation],
     ) -> dict[str, Any]:
-        pending = dict(self._mutation_state(observations).get("pending", {}))
-        provider = getattr(self.tools, "pending_mutations", None)
-        if callable(provider):
-            try:
-                shared = tuple(provider())
-            except Exception:  # noqa: BLE001 - tool port may not expose live state
-                shared = ()
-            for mutation in shared:
-                if str(getattr(mutation, "state", "")) != "cleanup_pending":
-                    continue
-                mutation_id = str(getattr(mutation, "mutation_id", "") or "")
-                if not mutation_id:
-                    continue
-                pending.setdefault(
-                    mutation_id,
-                    {
-                        "observation_id": str(
-                            getattr(mutation, "mutation_observation_id", "") or ""
-                        ),
-                        "target": str(getattr(mutation, "target", "") or ""),
-                        "capability_id": str(
-                            getattr(mutation, "capability_id", "") or ""
-                        ),
-                    },
-                )
-        return {"pending": pending}
+        return effective_mutation_state(self.tools, observations)
 
     @staticmethod
     def _tool_action_signature(action: AgentAction) -> str:
@@ -1076,6 +1029,23 @@ class AgentKernel:
         ):
             status = RunStatus.PARTIAL
             reason = TerminationReason.CLEANUP_UNVERIFIED
+        cleanup_outcome = execute_terminal_cleanup(
+            self.terminal_cleanup,
+            task=task,
+            run_id=run_id,
+            status=status,
+            reason=reason,
+        )
+        status, reason = cleanup_outcome.status, cleanup_outcome.reason
+        lifecycle_cleanup = cleanup_outcome.proof
+        if lifecycle_cleanup is not None:
+            self._append_event(
+                run_id,
+                RunEventType.TARGET_DISPOSED,
+                lifecycle_cleanup,
+                actor="platform",
+                idempotency_key=f"target-disposed:{run_id}",
+            )
         evidence_records = (
             self.evidence_ledger.evidence_records()
             if self.evidence_ledger is not None
@@ -1167,6 +1137,7 @@ class AgentKernel:
                 "execution_budget": execution_budget_snapshot(
                     self.execution_budget, task=task, run_id=run_id
                 ),
+                "target_lifecycle_cleanup": lifecycle_cleanup or {},
                 "summary": f"run closed: {status.value}/{reason.value}",
             },
             actor="platform",
@@ -2770,6 +2741,7 @@ class AgentKernel:
         memory: MemoryPort | None = None,
         context_builder: RuntimeV3ContextBuilder | None = None,
         lease: RunLease | None = None,
+        terminal_cleanup: TerminalCleanup | None = None,
     ) -> KernelResult:
         """Cancel a persisted run without rebuilding its TaskSpec or providers."""
 
@@ -2782,6 +2754,7 @@ class AgentKernel:
             memory=memory,
             context_builder=context_builder,
             lease=lease,
+            terminal_cleanup=terminal_cleanup,
         )
         return kernel.cancel(run_id, reason=reason)
 

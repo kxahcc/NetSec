@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "cli"))
+sys.path.insert(0, str(ROOT / "services" / "execution"))
 
 from netsec_runtime_v3_cli.headless import (  # noqa: E402
     HeadlessInfrastructureError,
@@ -21,13 +22,17 @@ from netsec_runtime_v3_cli.headless import (  # noqa: E402
     request_control,
 )
 from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
+from netsec_execution_service import TargetMaterialization  # noqa: E402
 from agent.runtime import RuntimeV3ViewModelProjector  # noqa: E402
 from agent.kernel.errors import ProviderUnavailableError  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     ModelVisibleContext,
+    EvaluatorFeedback,
+    RunEventType,
     RunStatus,
+    TaskSpec,
     VerificationResult,
 )
 
@@ -110,6 +115,148 @@ def test_headless_runner_writes_result_report_and_matching_v3_database(
     )
     assert view.summary.status == RunStatus.SUCCEEDED
     assert view.report.status == "final"
+
+
+def test_headless_ephemeral_target_is_materialized_and_disposed_around_isolated_run(
+    tmp_path: Path,
+) -> None:
+    import yaml
+
+    class LifecycleDouble:
+        def __init__(self) -> None:
+            self.disposed: list[str] = []
+
+        def materialize(self, *, run_id: str, task: TaskSpec, environment):
+            target = "http://172.30.0.8:8080"
+            metadata = {
+                **task.metadata,
+                "scope_targets": [target],
+                "target_lifecycle_handle": {
+                    "schema_version": "netsec.runtime_v3_target_handle/1",
+                    "lifecycle": "ephemeral",
+                    "owner": "platform",
+                    "run_id": run_id,
+                    "target": target,
+                    "container_name": "netsec-v3-target-headless",
+                    "network_name": "netsec-v3-net-headless",
+                },
+            }
+            updated = task.model_copy(
+                update={"target": target, "metadata": metadata}
+            )
+            return TargetMaterialization(
+                task=updated,
+                environment=environment,
+                handle=metadata["target_lifecycle_handle"],
+                provisioned=True,
+            )
+
+        def dispose(self, *, run_id: str, task: TaskSpec | None):
+            del task
+            self.disposed.append(run_id)
+            return {
+                "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "run_id": run_id,
+                "cleanup_verified": True,
+                "container_absent": True,
+                "network_absent": True,
+                "errors": [],
+            }
+
+    class AcceptingEvaluator:
+        def submit(self, task, action, observations):
+            del task, action, observations
+            return EvaluatorFeedback(status="accepted", message="accepted")
+
+    provider_configs: list[dict] = []
+
+    def provider_builder(config, *, task, secrets, mcp_tools):
+        del task, secrets, mcp_tools
+        provider_configs.append(dict(config))
+        return ProviderBundle(
+            model=QueueModel(
+                [
+                    AgentAction(
+                        kind=ActionKind.SUBMIT_SOLUTION,
+                        solution="flag{headless}",
+                    ),
+                    AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+                ]
+            ),
+            tools=NoTools(),
+            verifier=AcceptedVerifier(),
+            evaluator=AcceptingEvaluator(),
+        )
+
+    payload = {
+        "schema_version": "netsec.runtime_v3_headless/1",
+        "run_id": "headless-ephemeral",
+        "task": {
+            "adapter_id": "headless-ephemeral",
+            "task_type": "ctf",
+            "objective": "Solve the isolated challenge.",
+            "target_lifecycle": "ephemeral",
+            "managed_target": {
+                "image": "netsec/example-target:test",
+                "container_port": 8080,
+            },
+            "environment_id": "runtime-v3-isolated-container",
+            "outcome_contract": {
+                "outcome_id": "outcome-headless-ephemeral",
+                "kind": "ctf",
+                "evaluator_required": True,
+            },
+            "evaluator": {
+                "evaluator_id": "headless-evaluator",
+                "submission": {
+                    "url": "https://oracle.test/submit",
+                    "body_template": {"flag": "{{solution}}"},
+                },
+                "response": {},
+                "scope_targets": ["https://oracle.test"],
+            },
+            "termination": {"mode": "evaluator", "partial_allowed": True},
+        },
+        "provider": {
+            "type": "openai_compatible",
+            "environment_profile": "competition-isolated",
+        },
+        "paths": {
+            "database": "state/runtime.sqlite3",
+            "artifacts": "artifacts",
+            "workspace": "workspace",
+        },
+        "limits": {"max_steps": 4, "wall_time_seconds": 30},
+    }
+    path = tmp_path / "ephemeral.yaml"
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    challenge = load_challenge(path)
+    lifecycle = LifecycleDouble()
+
+    result = HeadlessRunner().run(
+        challenge,
+        provider_builder=provider_builder,
+        ephemeral_target_manager=lifecycle,
+    )
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert provider_configs
+    environment = provider_configs[0]["environment"]
+    assert environment["network_policy"] == "isolated_container"
+    assert environment["limits"]["container"]["mode"] == "docker"
+    assert lifecycle.disposed == ["headless-ephemeral"]
+    from agent.runtime import RuntimeV3SQLiteStore
+
+    store = RuntimeV3SQLiteStore(Path(result.database_path))
+    events = store.events("headless-ephemeral")
+    types = [item.event_type for item in events]
+    assert types.index(RunEventType.TARGET_PROVISIONED) < types.index(
+        RunEventType.TARGET_DISPOSED
+    ) < types.index(RunEventType.RUN_FINISHED)
+    assert events[-1].payload["target_lifecycle_cleanup"]["cleanup_verified"] is True
+    store.close()
 
 
 def test_single_cli_command_completes_challenge(tmp_path: Path, capsys) -> None:

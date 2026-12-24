@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "execution"))
+
+from netsec_execution_service.target_lifecycle import (  # noqa: E402
+    DockerCommandResult,
+    DockerEphemeralTargetManager,
+    TargetLifecycleError,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
+    ManagedTargetSpec,
+    OutcomeContract,
+    OutcomeKind,
+    TargetLifecycleMode,
+    TaskSpec,
+)
+
+
+FIXED_NOW = datetime(2026, 12, 24, 15, 0, tzinfo=timezone.utc)
+
+
+class FakeDocker:
+    """Small stateful Docker CLI double that records the exact argv boundary."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+        self.networks: dict[str, dict[str, Any]] = {}
+        self.containers: dict[str, dict[str, Any]] = {}
+        self.insecure_container = False
+
+    def __call__(self, argv: list[str], _timeout: float) -> DockerCommandResult:
+        args = [str(item) for item in argv]
+        self.calls.append(args)
+        engine, resource = args[0], args[1]
+        assert engine == "docker"
+        if resource == "image" and args[2] == "inspect":
+            return DockerCommandResult(0, "sha256:target-image")
+        if resource == "network":
+            return self._network(args)
+        if resource == "run":
+            return self._run(args)
+        if resource == "rm":
+            name = args[-1]
+            self.containers.pop(name, None)
+            return DockerCommandResult(0, name)
+        if resource == "restart":
+            return DockerCommandResult(0, args[-1])
+        if resource == "container" and args[2] == "inspect":
+            name = args[-1]
+            item = self.containers.get(name)
+            return (
+                DockerCommandResult(1, "", "No such container")
+                if item is None
+                else DockerCommandResult(0, json.dumps([item]))
+            )
+        raise AssertionError(f"unexpected docker argv: {args}")
+
+    def _network(self, args: list[str]) -> DockerCommandResult:
+        if args[2] == "inspect":
+            name = args[-1]
+            item = self.networks.get(name)
+            return (
+                DockerCommandResult(1, "", "No such network")
+                if item is None
+                else DockerCommandResult(0, json.dumps([item]))
+            )
+        if args[2] == "create":
+            labels: dict[str, str] = {}
+            name = args[-1]
+            for index, item in enumerate(args):
+                if item == "--label" and index + 1 < len(args):
+                    key, _, value = args[index + 1].partition("=")
+                    labels[key] = value
+            self.networks[name] = {
+                "Name": name,
+                "Id": "network-id",
+                "Internal": "--internal" in args,
+                "Labels": labels,
+            }
+            return DockerCommandResult(0, "network-id")
+        if args[2] == "rm":
+            name = args[-1]
+            self.networks.pop(name, None)
+            return DockerCommandResult(0, name)
+        raise AssertionError(f"unexpected network argv: {args}")
+
+    def _run(self, args: list[str]) -> DockerCommandResult:
+        name = args[args.index("--name") + 1]
+        network = args[args.index("--network") + 1]
+        labels: dict[str, str] = {}
+        for index, item in enumerate(args):
+            if item == "--label" and index + 1 < len(args):
+                key, _, value = args[index + 1].partition("=")
+                labels[key] = value
+        self.containers[name] = {
+            "Id": "container-id",
+            "State": {"Running": True},
+            "Config": {"Labels": labels},
+            "HostConfig": {
+                "ReadonlyRootfs": not self.insecure_container,
+                "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges:true"],
+                "PidMode": "",
+                "NetworkMode": network,
+                "Privileged": False,
+            },
+            "Mounts": [{"Type": "tmpfs", "Destination": "/tmp"}],
+            "NetworkSettings": {
+                "Networks": {network: {"IPAddress": "172.30.0.5"}}
+            },
+        }
+        return DockerCommandResult(0, "container-id")
+
+
+def _task(*, target: str = "") -> TaskSpec:
+    return TaskSpec(
+        task_id="task-ephemeral",
+        objective="Solve the isolated challenge.",
+        task_type="ctf",
+        target=target,
+        adapter_id="ctf-isolated",
+        environment_id="runtime-v3-isolated-container",
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+        outcome_contract=OutcomeContract(
+            outcome_id="outcome-ephemeral",
+            kind=OutcomeKind.CTF,
+            evaluator_required=True,
+        ),
+        metadata={
+            "managed_target": ManagedTargetSpec(
+                image="netsec/example-target:test",
+                container_port=8080,
+                health_path="/ready",
+                environment={"CHALLENGE_MODE": "test"},
+            ).model_dump(mode="json")
+        },
+    )
+
+
+def _environment() -> ExecutionEnvironmentSpec:
+    return ExecutionEnvironmentSpec(
+        environment_id="runtime-v3-isolated-container",
+        kind=ExecutionEnvironmentKind.CONTAINER,
+        network_policy="isolated_container",
+        filesystem_policy="container_workspace",
+        supports_shell=True,
+        supports_binary_execution=True,
+        supports_persistent_workspace=True,
+        limits={
+            "container": {
+                "mode": "docker",
+                "engine": "docker",
+                "image": "netsec/sandbox:test",
+                "network_mode": "none",
+            }
+        },
+    )
+
+
+def _manager(fake: FakeDocker) -> DockerEphemeralTargetManager:
+    return DockerEphemeralTargetManager(
+        command_runner=fake,
+        health_probe=lambda _spec, _target: True,
+        which=lambda _engine: "/usr/bin/docker",
+        clock=lambda: FIXED_NOW,
+        sleeper=lambda _seconds: None,
+    )
+
+
+def test_ephemeral_target_is_provisioned_inside_isolated_network_and_disposed() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    materialized = manager.materialize(
+        run_id="run-ephemeral",
+        task=_task(),
+        environment=_environment(),
+    )
+
+    assert materialized.provisioned is True
+    assert materialized.handle is not None
+    handle = materialized.handle
+    assert handle["lifecycle"] == "ephemeral"
+    assert handle["owner"] == "platform"
+    assert handle["target"] == "http://172.30.0.5:8080"
+    assert materialized.task.target == handle["target"]
+    assert materialized.task.metadata["scope_targets"] == [handle["target"]]
+    assert (
+        materialized.environment.limits["container"]["network_mode"]
+        == handle["network_name"]
+    )
+    assert (
+        materialized.task.metadata["environment"]["limits"]["container"]["network_mode"]
+        == handle["network_name"]
+    )
+
+    run_call = next(call for call in fake.calls if call[1] == "run")
+    assert "--read-only" in run_call
+    assert run_call[run_call.index("--cap-drop") + 1] == "ALL"
+    assert run_call[run_call.index("--security-opt") + 1] == "no-new-privileges"
+    assert run_call[run_call.index("--network") + 1] == handle["network_name"]
+    assert not any("docker.sock" in item for item in run_call)
+    assert "-v" not in run_call and "--volume" not in run_call
+    assert not any(item.startswith("--env-file") for item in run_call)
+    assert "CHALLENGE_MODE=test" in run_call
+
+    proof = manager.dispose(run_id="run-ephemeral", task=materialized.task)
+
+    assert proof is not None
+    assert proof["cleanup_verified"] is True
+    assert proof["container_absent"] is True
+    assert proof["network_absent"] is True
+    assert not fake.containers
+    assert not fake.networks
+
+
+def test_ephemeral_target_recovers_running_container_for_resume() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    first = manager.materialize(
+        run_id="run-resume",
+        task=_task(),
+        environment=_environment(),
+    )
+    recovered = manager.materialize(
+        run_id="run-resume",
+        task=_task(),
+        environment=_environment(),
+    )
+
+    assert first.provisioned is True
+    assert recovered.provisioned is False
+    assert recovered.handle is not None
+    assert recovered.handle["container_name"] == first.handle["container_name"]
+    assert recovered.handle["target"] == first.handle["target"]
+    second = manager.materialize(
+        run_id="run-resume",
+        task=recovered.task,
+        environment=recovered.environment,
+    )
+    assert second.provisioned is False
+    assert second.handle is not None
+    assert second.handle["target"] == first.handle["target"]
+
+
+def test_ephemeral_target_reset_and_cleanup_proof_are_explicit() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    materialized = manager.materialize(
+        run_id="run-reset",
+        task=_task(),
+        environment=_environment(),
+    )
+
+    proof = manager.reset(
+        run_id="run-reset",
+        task=materialized.task,
+        environment=materialized.environment,
+    )
+    assert proof["reset_verified"] is True
+    assert any(call[1] == "restart" for call in fake.calls)
+
+
+def test_ephemeral_target_rejects_unverified_isolation_or_caller_target() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    non_isolated = _environment().model_copy(
+        update={"kind": ExecutionEnvironmentKind.LOCAL_VM}
+    )
+    with pytest.raises(TargetLifecycleError, match="container execution environment"):
+        manager.materialize(
+            run_id="run-bad-env",
+            task=_task(),
+            environment=non_isolated,
+        )
+    with pytest.raises(TargetLifecycleError, match="caller-supplied target"):
+        manager.materialize(
+            run_id="run-bad-target",
+            task=_task(target="http://attacker.invalid"),
+            environment=_environment(),
+        )
+
+
+def test_ephemeral_target_refuses_container_that_violates_isolation() -> None:
+    fake = FakeDocker()
+    fake.insecure_container = True
+    manager = _manager(fake)
+    with pytest.raises(TargetLifecycleError, match="read-only"):
+        manager.materialize(
+            run_id="run-insecure",
+            task=_task(),
+            environment=_environment(),
+        )
+    assert not fake.containers
+    assert not fake.networks

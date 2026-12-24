@@ -21,6 +21,7 @@ def _ensure_runtime_paths() -> None:
     for path in (
         PROJECT_ROOT / "packages" / "contracts",
         PROJECT_ROOT / "services" / "control_plane",
+        PROJECT_ROOT / "services" / "execution",
     ):
         value = str(path)
         if value not in sys.path:
@@ -48,6 +49,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     RunEventType,
     TaskAdapterSpec,
     TaskSpec,
+    TargetLifecycleMode,
     TargetContext,
     TerminationReason,
 )
@@ -63,6 +65,10 @@ from .headless_providers import (  # noqa: E402
     ScriptedModel,
     build_provider_bundle,
     spec_safe as _spec_safe,
+)
+from .headless_target_lifecycle import (  # noqa: E402
+    HeadlessTargetContext,
+    prepare_headless_target,
 )
 
 __all__ = [
@@ -329,6 +335,7 @@ class HeadlessRunner:
         domain_agent_registry: Any | None = None,
         resume: bool = False,
         max_steps_override: int | None = None,
+        ephemeral_target_manager: Any | None = None,
     ) -> HeadlessResult:
         config = challenge.config
         base = challenge.base_dir
@@ -368,23 +375,41 @@ class HeadlessRunner:
             agent_registry.role_catalog()
         )
         try:
+            target_context = prepare_headless_target(
+                task=task,
+                run_id=config.run_id,
+                provider=config.provider,
+                workspace=workspace,
+                manager=ephemeral_target_manager,
+            )
+        except Exception as exc:  # noqa: BLE001 - infrastructure boundary
+            raise HeadlessInfrastructureError(str(exc)) from exc
+        task = target_context.apply(task)
+        provider_config = target_context.provider_config
+
+        try:
             memory_port = SQLiteMemoryPort(database_path.with_name("memory.sqlite3"))
         except (OSError, sqlite3.Error) as exc:
+            target_context.cleanup_unused(config.run_id, task)
             raise HeadlessInfrastructureError(
                 f"memory store initialization failed: {exc}"
             ) from exc
-        bundle = provider_builder(
-            {
-                **config.provider,
-                "_base_dir": str(base),
-                "_workspace_directory": str(workspace),
-                "_artifact_directory": str(artifact_dir),
-                "_memory_port": memory_port,
-            },
-            task=task,
-            secrets=challenge.secret_values,
-            mcp_tools=config.mcp_tools,
-        )
+        try:
+            bundle = provider_builder(
+                {
+                    **provider_config,
+                    "_base_dir": str(base),
+                    "_workspace_directory": str(workspace),
+                    "_artifact_directory": str(artifact_dir),
+                    "_memory_port": memory_port,
+                },
+                task=task,
+                secrets=challenge.secret_values,
+                mcp_tools=config.mcp_tools,
+            )
+        except Exception:
+            target_context.cleanup_unused(config.run_id, task)
+            raise
         runtime_memory = bundle.memory or memory_port
         evaluator = (
             bundle.evaluator
@@ -400,6 +425,7 @@ class HeadlessRunner:
         try:
             store = RuntimeV3SQLiteStore(database_path)
         except (OSError, sqlite3.Error) as exc:
+            target_context.cleanup_unused(config.run_id, task)
             raise HeadlessInfrastructureError(
                 f"event store initialization failed: {exc}"
             ) from exc
@@ -461,6 +487,23 @@ class HeadlessRunner:
                     )
                 clear_control(challenge, "pause")
 
+            materialization = target_context.materialization
+            if materialization is not None and materialization.provisioned:
+                store.create_run(config.run_id, task)
+                if materialization.handle is not None:
+                    store.append_event(
+                        config.run_id,
+                        RunEventType.TARGET_PROVISIONED,
+                        {
+                            "lifecycle": TargetLifecycleMode.EPHEMERAL.value,
+                            "owner": "platform",
+                            "handle": materialization.handle,
+                            "summary": "platform provisioned an isolated disposable target",
+                        },
+                        actor="platform",
+                        idempotency_key=f"target-provisioned:{config.run_id}",
+                    )
+
             def requested_control(_run_id: str, _step: int) -> str | None:
                 if cancel_event is not None and cancel_event.is_set():
                     return "cancel"
@@ -475,21 +518,26 @@ class HeadlessRunner:
                 if max_steps_override < 1 or max_steps_override > 10000:
                     raise ValueError("max_steps must be between 1 and 10000")
                 configured_max_steps = max_steps_override
-            result = AgentKernel(
-                model=model,
-                tools=bundle.tools,
-                capabilities=bundle.capabilities,
-                verifier=bundle.verifier,
-                evaluator=evaluator,
-                delegation_port=bundle.delegation_port,
-                judge=bundle.judge,
-                evidence_ledger=bundle.evidence_ledger or EvidenceLedger(),
-                memory=runtime_memory,
-                event_store=store,
-                max_steps=configured_max_steps,
-                context_builder=context_builder,
-                control_check=requested_control,
-            ).run(task, run_id=config.run_id)
+            try:
+                result = AgentKernel(
+                    model=model,
+                    tools=bundle.tools,
+                    capabilities=bundle.capabilities,
+                    verifier=bundle.verifier,
+                    evaluator=evaluator,
+                    delegation_port=bundle.delegation_port,
+                    judge=bundle.judge,
+                    evidence_ledger=bundle.evidence_ledger or EvidenceLedger(),
+                    memory=runtime_memory,
+                    event_store=store,
+                    max_steps=configured_max_steps,
+                    context_builder=context_builder,
+                    control_check=requested_control,
+                    terminal_cleanup=target_context.terminal_cleanup,
+                ).run(task, run_id=config.run_id)
+            except Exception:
+                target_context.dispose_unfinished(config.run_id, task)
+                raise
             view = RuntimeV3ViewModelProjector().project(config.run_id, store)
             result_path = artifact_dir / "result.json"
             report_path = artifact_dir / "report.md"

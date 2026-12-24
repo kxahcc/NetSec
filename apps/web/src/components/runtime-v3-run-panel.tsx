@@ -573,6 +573,9 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               {runtimeV3StatusLabel(L, summary.status)}
             </Tag>
             <Text type="secondary">{runtimeV3TaskTypeLabel(L, summary.task_type)}</Text>
+            {summary.target_lifecycle === "ephemeral" ? (
+              <Tag color="processing">{L("runtimeV3.run.ephemeralTarget")}</Tag>
+            ) : null}
           </div>
         </div>
         <RuntimeV3RunControls runId={runId} status={summary.status} />

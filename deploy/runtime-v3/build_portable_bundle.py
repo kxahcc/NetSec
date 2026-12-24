@@ -34,6 +34,10 @@ _DIRECTORIES = {
     / "services"
     / "cli"
     / "netsec_runtime_v3_cli",
+    "python/netsec_execution_service": ROOT
+    / "services"
+    / "execution"
+    / "netsec_execution_service",
 }
 
 _FILES = {

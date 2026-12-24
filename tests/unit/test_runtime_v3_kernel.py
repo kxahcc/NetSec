@@ -928,3 +928,69 @@ def test_rejected_finish_is_returned_to_the_model_as_an_observation() -> None:
         for observation in result.observations
     )
 
+
+def test_platform_terminal_cleanup_is_recorded_before_run_finish(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "kernel-lifecycle.sqlite3")
+    calls: list[tuple[str, str, RunStatus]] = []
+
+    def cleaned(task: TaskSpec, run_id: str, status: RunStatus):
+        calls.append((task.task_id, run_id, status))
+        return {
+            "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+            "run_id": run_id,
+            "cleanup_verified": True,
+            "container_absent": True,
+            "network_absent": True,
+        }
+
+    result = AgentKernel(
+        model=QueueModel(
+            [AgentAction(kind=ActionKind.FINISH, finish_reason="clean")]
+        ),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        verifier=ConstantVerifier("accepted"),
+        checkpoint=MemoryCheckpoint(),
+        event_store=store,
+        max_steps=1,
+        terminal_cleanup=cleaned,
+    ).run(_task("general"), run_id="run-cleanup-order")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert calls == [
+        ("task-1", "run-cleanup-order", RunStatus.SUCCEEDED)
+    ]
+    types = [event.event_type for event in store.events("run-cleanup-order")]
+    assert types.index(RunEventType.TARGET_DISPOSED) < types.index(
+        RunEventType.RUN_FINISHED
+    )
+
+    failed_cleanup = AgentKernel(
+        model=QueueModel(
+            [AgentAction(kind=ActionKind.FINISH, finish_reason="clean")]
+        ),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        verifier=ConstantVerifier("accepted"),
+        checkpoint=MemoryCheckpoint(),
+        event_store=store,
+        max_steps=1,
+        terminal_cleanup=lambda task, run_id, status: {
+            "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+            "run_id": run_id,
+            "cleanup_verified": False,
+            "errors": ["container still present"],
+        },
+    ).run(_task("general"), run_id="run-cleanup-failed")
+
+    assert failed_cleanup.status == RunStatus.PARTIAL
+    assert failed_cleanup.reason == TerminationReason.CLEANUP_UNVERIFIED
+    assert any(
+        event.event_type == RunEventType.TARGET_DISPOSED
+        and event.payload.get("cleanup_verified") is False
+        for event in store.events("run-cleanup-failed")
+    )
+    store.close()
+

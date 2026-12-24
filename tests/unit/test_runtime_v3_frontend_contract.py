@@ -542,6 +542,8 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
     agent_launch = _read("features/agent-chat/agent-chat-launch.ts")
     auth_card = _read("features/agent-chat/AgentAuthorizationCard.tsx")
     projects = _read("features/projects/ProjectManagementPage.tsx")
+    target_fields = _read("features/professional/ProfessionalExecutionTargetFields.tsx")
+    environment_sync = _read("features/professional/ProfessionalAdapterEnvironmentSync.tsx")
 
     assert "productApi.createProject(" in projects
     assert "productApi.updateProject(" in projects
@@ -569,9 +571,15 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
     assert "DEFAULT_PRESETS" not in form
     assert "DEFAULT_DELIVERY_MODES" not in form
     assert "targetMode" in form
+    assert "targetLifecycle" in form
+    assert "ephemeralMessage" in form
+    assert 'adapter?.targetLifecycle === "ephemeral"' in form
     assert "workspaceOnlyAdapter" in form
     assert 'adapter?.targetMode === "none"' in form
     assert 'adapter?.targetMode === "fixed"' in form
+    assert 'adapter?.targetLifecycle === "ephemeral"' in target_fields
+    assert "ephemeralMessage" in target_fields
+    assert "environment_id === environmentId" in environment_sync
     for forbidden in ("tool_sequence", "workflow_steps", "command_parser", "argv"):
         assert forbidden not in form.casefold()
 

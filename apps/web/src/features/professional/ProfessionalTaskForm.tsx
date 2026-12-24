@@ -10,9 +10,10 @@ import type {
 } from "../../types/product-v3";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 import { ProfessionalPackageUpload } from "./ProfessionalPackageUpload";
+import { ProfessionalAdapterEnvironmentSync } from "./ProfessionalAdapterEnvironmentSync";
 import { ProfessionalExecutionTargetFields } from "./ProfessionalExecutionTargetFields";
 import { draftFromFormValues } from "./professional-draft";
-import { allowedPackIds, environmentPolicyAllows } from "./professional-support";
+import { allowedPackIds, environmentPolicyAllows, presetOptions as buildPresetOptions } from "./professional-support";
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -77,14 +78,7 @@ export function ProfessionalTaskForm({
   const selectedPacks: string[] = Form.useWatch("capability_packs", form) || [];
   const taskPackageName = Form.useWatch("task_package", form) || "";
 
-  const presetOptions = useMemo(() => catalog.presets.map((preset) => {
-    const key = `r3.professional.preset.${preset.preset_id}`;
-    const localized = L(key);
-    return {
-      value: preset.preset_id,
-      label: localized === key ? preset.title || preset.preset_id : localized,
-    };
-  }), [L, catalog.presets]);
+  const presetOptions = useMemo(() => buildPresetOptions(L, catalog.presets), [L, catalog.presets]);
 
   const selectedPreset = catalog.presets.find((item) => item.preset_id === presetId) || null;
   const targetContexts = catalog.target_contexts
@@ -106,7 +100,9 @@ export function ProfessionalTaskForm({
       label: `${adapter.adapter_id}@${adapter.version}${adapter.has_evaluator ? ` · ${L("r3.professional.adapterEvaluator")}` : ""}`,
       hasEvaluator: adapter.has_evaluator,
       targetMode: adapter.target_mode || "dynamic",
+      targetLifecycle: adapter.target_lifecycle || "persistent",
       target: adapter.target || "",
+      environmentId: adapter.environment_id || "",
     })), [L, catalog.adapters, taskType]);
 
   const selectedAdapter = adapterOptions.find((option) => option.value === adapterId) || null;
@@ -230,7 +226,7 @@ export function ProfessionalTaskForm({
           adapter_id: String(values.adapter_id || ""),
           task_package: String(values.task_package || "").trim(),
           max_steps: Number(values.max_steps || catalog.default_max_steps || 96),
-          target: adapter?.targetMode === "none"
+          target: adapter?.targetLifecycle === "ephemeral" || adapter?.targetMode === "none"
             ? ""
             : adapter?.targetMode === "fixed"
               ? String(adapter.target || "").trim()
@@ -239,6 +235,7 @@ export function ProfessionalTaskForm({
         });
       }}
     >
+      <ProfessionalAdapterEnvironmentSync environmentId={selectedAdapter?.environmentId} environments={catalog.environments} />
       {error ? <Alert type="error" showIcon message={error} className="r3-form-alert" /> : null}
       {noEnvironment ? <Alert type="error" showIcon message={L("r3.professional.noEnvironment")} className="r3-form-alert" /> : null}
       <Row gutter={16}>
@@ -378,6 +375,7 @@ export function ProfessionalTaskForm({
                 maxStepsLimit={catalog.max_steps_limit || 10000}
                 targetLabel={L("r3.professional.fieldTarget")}
                 workspaceOnlyMessage={L("r3.professional.workspaceOnlyAdapter")}
+                ephemeralMessage={L("r3.professional.ephemeralAdapter")}
               />
               <Form.Item name="resource_scope_targets" label={L("r3.professional.fieldResourceScope")}>
                 <TextArea rows={2} placeholder="aws:account:123456789012" />
