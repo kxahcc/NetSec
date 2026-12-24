@@ -741,6 +741,18 @@ class RuntimeV3ContextBuilder:
                     "instead of continuing optional exploration."
                 ),
             )
+        recent_verdicts = [item for item in observations if item.kind == "verdict"]
+        if recent_verdicts and recent_verdicts[-1].status == "error":
+            capability_guidance = (
+                *capability_guidance,
+                (
+                    "The latest claim was rejected by Judge. Revise it to assert "
+                    "only fields directly visible in the cited bounded evidence; "
+                    "remove unobserved or truncated details, cite the specific "
+                    "observation or artifact containing each fact, and record one "
+                    "concise corrective claim instead of repeating rejected wording."
+                ),
+            )
         if (
             remaining_steps is not None
             and remaining_steps <= 5

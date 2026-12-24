@@ -172,6 +172,36 @@ def test_context_discourages_raw_duplicate_reads_after_domain_result() -> None:
     assert "do not re-read the same raw inputs" in guidance
 
 
+def test_context_guides_claim_revision_after_rejected_verdict() -> None:
+    observation = Observation(
+        observation_id="obs-rejected",
+        run_id="run-rejected-guidance",
+        step=0,
+        kind="verdict",
+        status="error",
+        source_capability="judge",
+        trust_level="platform",
+        summary="claim asserted fields not visible in cited bounded evidence",
+        payload={"verdict_status": "rejected"},
+    )
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-rejected-guidance",
+        step=1,
+        task=TaskSpec(
+            task_id="task-rejected-guidance",
+            objective="Recover from a rejected claim.",
+            task_type="binary",
+        ),
+        observations=(observation,),
+        capabilities=(),
+    )
+
+    guidance = "\n".join(context.workboard.capability_guidance)
+    assert "rejected by Judge" in guidance
+    assert "only fields directly visible" in guidance
+    assert "one concise corrective claim" in guidance
+
+
 def test_challenge_context_names_the_goal_and_official_submission_requirement() -> None:
     context = RuntimeV3ContextBuilder().build(
         run_id="run-challenge",
