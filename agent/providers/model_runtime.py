@@ -14,7 +14,8 @@ from netsec_runtime_v3_contracts import (
     ModelVisibleContext,
 )
 
-from agent.kernel.errors import ModelBudgetExhaustedError, ModelProtocolError
+from agent.kernel.errors import ModelProtocolError
+from agent.kernel.execution_budget import bounded_completion_tokens
 from agent.providers.llm.fallback import llm_route_metadata
 from agent.tools.capabilities import resolve_effect_class
 from agent.tools.model_tools import (
@@ -29,6 +30,7 @@ from agent.tools.model_tools import (
 CostEstimator = Callable[[str, str, int, int, int], float]
 RECENT_EVIDENCE_POINTER_LIMIT = 2
 MAX_NATIVE_TOOL_CALLS_PER_TURN = 8
+DEFAULT_AUXILIARY_MAX_OUTPUT_TOKENS = 4096
 _CACHE_USAGE_KEYS = (
     "cached_prompt_tokens",
     "prompt_cache_hit_tokens",
@@ -49,6 +51,106 @@ def _canonical_sha256(value: Any) -> str:
         default=str,
     )
     return hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+
+
+def _maximum_route_cost_estimator(
+    provider: Any,
+    *,
+    provider_identity: str,
+    model_identity: str,
+    cost_estimator: CostEstimator,
+    prompt_tokens: int,
+    cached_prompt_tokens: int,
+) -> Callable[[int], float]:
+    """Estimate at the most expensive configured fallback route.
+
+    The concrete route is known only after the provider call. Planning against
+    the primary route alone would let a transparent fallback exceed the hard
+    execution budget even though the primary call was safely bounded.
+    """
+
+    identities: list[tuple[str, str]] = [(provider_identity, model_identity)]
+    routes = getattr(provider, "routes", None)
+    if isinstance(routes, (list, tuple)):
+        discovered = [
+            (str(getattr(route, "provider_name", "") or provider_identity),
+             str(getattr(route, "model", "") or model_identity))
+            for route in routes
+            if getattr(route, "configured", True)
+        ]
+        if discovered:
+            identities = discovered
+
+    prompt = max(0, int(prompt_tokens))
+    cached = min(max(0, int(cached_prompt_tokens)), prompt)
+
+    def estimate(completion_tokens: int) -> float:
+        highest = 0.0
+        for provider_name, model_name in identities:
+            try:
+                value = float(
+                    cost_estimator(
+                        provider_name,
+                        model_name,
+                        prompt,
+                        completion_tokens,
+                        cached,
+                    )
+                )
+            except Exception:  # noqa: BLE001 - pricing failure cannot invent spend
+                continue
+            if value > highest:
+                highest = value
+        return max(0.0, highest)
+
+    return estimate
+
+
+def plan_chat_invocation(
+    *,
+    provider: Any,
+    provider_identity: str,
+    model_identity: str,
+    messages: Sequence[Mapping[str, Any]],
+    maximum_completion_tokens: int = DEFAULT_AUXILIARY_MAX_OUTPUT_TOKENS,
+    cost_estimator: CostEstimator,
+    remaining_budget: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Plan one bounded JSON/chat completion for an auxiliary model call."""
+
+    from agent.providers.llm.token_count import estimate_token_count
+
+    message_tokens = estimate_token_count(
+        [dict(message) for message in messages],
+        provider=provider_identity,
+        model=model_identity,
+    )
+    prompt_tokens = max(256, int(message_tokens * 1.2) + 1024)
+    route_cost = _maximum_route_cost_estimator(
+        provider,
+        provider_identity=provider_identity,
+        model_identity=model_identity,
+        cost_estimator=cost_estimator,
+        prompt_tokens=prompt_tokens,
+        cached_prompt_tokens=0,
+    )
+    completion_tokens, projected_cost = bounded_completion_tokens(
+        remaining_budget=remaining_budget,
+        prompt_tokens=prompt_tokens,
+        cached_prompt_tokens=0,
+        maximum_completion_tokens=maximum_completion_tokens,
+        estimated_cost=route_cost,
+    )
+    return {
+        "max_tokens": completion_tokens,
+        "projected_usage": {
+            "prompt_tokens": prompt_tokens,
+            "cached_prompt_tokens": 0,
+            "uncached_prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "estimated_cost_usd": projected_cost,
+        },
+    }
 
 
 @dataclass(frozen=True)
@@ -440,66 +542,27 @@ class ProviderNativeModelCall:
         )
         uncached_prompt_tokens = prompt_tokens - cached_prompt_tokens
         maximum_completion = self.max_output_tokens or 16_384
-        completion_limit = maximum_completion
-        remaining = dict(remaining_budget or {})
-        remaining_total = remaining.get("total_tokens")
-        if isinstance(remaining_total, (int, float)):
-            completion_limit = min(
-                completion_limit,
-                max(0, int(remaining_total) - prompt_tokens),
-            )
-        remaining_uncached = remaining.get("uncached_tokens")
-        if isinstance(remaining_uncached, (int, float)):
-            completion_limit = min(
-                completion_limit,
-                max(0, int(remaining_uncached) - uncached_prompt_tokens),
-            )
-
-        def estimated_cost(completion_tokens: int) -> float:
-            try:
-                return max(
-                    0.0,
-                    float(
-                        self.cost_estimator(
-                            self.provider_identity,
-                            self.model_identity,
-                            prompt_tokens,
-                            completion_tokens,
-                            cached_prompt_tokens,
-                        )
-                    ),
-                )
-            except Exception:  # noqa: BLE001 - pricing failure cannot invent spend
-                return 0.0
-
-        remaining_cost = remaining.get("cost_usd")
-        if isinstance(remaining_cost, (int, float)):
-            remaining_cost = max(0.0, float(remaining_cost))
-            if estimated_cost(0) > remaining_cost:
-                raise ModelBudgetExhaustedError(
-                    "remaining cost budget cannot fund the next prompt"
-                )
-            low = 0
-            high = int(completion_limit)
-            while low < high:
-                middle = (low + high + 1) // 2
-                if estimated_cost(middle) <= remaining_cost:
-                    low = middle
-                else:
-                    high = middle - 1
-            completion_limit = low
-        completion_limit = max(0, int(completion_limit))
-        if completion_limit < 32:
-            raise ModelBudgetExhaustedError(
-                "remaining budget cannot fund a bounded model response "
-                f"(completion tokens available: {completion_limit})"
-            )
+        route_cost = _maximum_route_cost_estimator(
+            self.provider,
+            provider_identity=self.provider_identity,
+            model_identity=self.model_identity,
+            cost_estimator=self.cost_estimator,
+            prompt_tokens=prompt_tokens,
+            cached_prompt_tokens=cached_prompt_tokens,
+        )
+        completion_limit, projected_cost = bounded_completion_tokens(
+            remaining_budget=remaining_budget,
+            prompt_tokens=prompt_tokens,
+            cached_prompt_tokens=cached_prompt_tokens,
+            maximum_completion_tokens=maximum_completion,
+            estimated_cost=route_cost,
+        )
         projected_usage = {
             "prompt_tokens": prompt_tokens,
             "cached_prompt_tokens": cached_prompt_tokens,
             "uncached_prompt_tokens": uncached_prompt_tokens,
             "completion_tokens": completion_limit,
-            "estimated_cost_usd": round(estimated_cost(completion_limit), 6),
+            "estimated_cost_usd": projected_cost,
         }
         plan = {
             "max_tokens": completion_limit,

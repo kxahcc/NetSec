@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from threading import RLock
 from typing import Any
@@ -16,7 +16,10 @@ from netsec_runtime_v3_contracts import (
     TerminationReason,
 )
 
+from agent.kernel.errors import ModelBudgetExhaustedError
+
 FINALIZATION_RESERVE_RATIO = 0.05
+BUDGET_PROJECTION_HEADROOM_RATIO = 0.05
 CONVERGENCE_WARNING_RATIO = 0.25
 STEP_FINALIZATION_RESERVE_RATIO = 0.10
 STEP_CONVERGENCE_WARNING_RATIO = 0.35
@@ -573,6 +576,73 @@ def execution_budget_remaining(
     return ledger.remaining(budget_instance_id(ledger, task=task, run_id=run_id))
 
 
+def bounded_completion_tokens(
+    *,
+    remaining_budget: Mapping[str, Any] | None,
+    prompt_tokens: int,
+    cached_prompt_tokens: int,
+    maximum_completion_tokens: int,
+    estimated_cost: Callable[[int], float],
+) -> tuple[int, float]:
+    """Return a conservative completion cap and its unbuffered projected cost.
+
+    Provider-reported usage can differ slightly from the local prompt/cache
+    estimate. Keep a small cost headroom for the next call so that a series of
+    individually projected calls cannot drift past a hard Run budget. The
+    returned projected cost remains the honest unbuffered estimate; the ledger
+    records the provider-reported usage after the call.
+    """
+
+    prompt = max(0, int(prompt_tokens))
+    cached = min(max(0, int(cached_prompt_tokens)), prompt)
+    uncached_prompt = prompt - cached
+    cap = max(0, int(maximum_completion_tokens))
+
+    def safe_estimate(completion_tokens: int) -> float:
+        try:
+            return max(0.0, float(estimated_cost(max(0, int(completion_tokens)))))
+        except Exception:  # noqa: BLE001 - pricing failure cannot invent spend
+            return 0.0
+
+    remaining = dict(remaining_budget or {})
+    remaining_total = remaining.get("total_tokens")
+    if isinstance(remaining_total, (int, float)):
+        cap = min(cap, max(0, int(remaining_total) - prompt))
+    remaining_uncached = remaining.get("uncached_tokens")
+    if isinstance(remaining_uncached, (int, float)):
+        cap = min(cap, max(0, int(remaining_uncached) - uncached_prompt))
+    remaining_cost = remaining.get("cost_usd")
+    if isinstance(remaining_cost, (int, float)):
+        remaining_cost = max(0.0, float(remaining_cost))
+        spendable_cost = remaining_cost * (
+            1.0 - BUDGET_PROJECTION_HEADROOM_RATIO
+        )
+        if safe_estimate(0) > spendable_cost:
+            raise ModelBudgetExhaustedError(
+                "remaining cost budget cannot fund the next prompt after "
+                "projection headroom"
+            )
+        low = 0
+        high = int(cap)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if safe_estimate(middle) <= spendable_cost:
+                low = middle
+            else:
+                high = middle - 1
+        cap = low
+    cap = max(0, int(cap))
+    if cap < 32:
+        raise ModelBudgetExhaustedError(
+            "remaining budget cannot fund a bounded model response "
+            f"(completion tokens available: {cap})"
+        )
+    projected_cost = safe_estimate(cap)
+    if isinstance(remaining_cost, (int, float)):
+        projected_cost = min(projected_cost, max(0.0, float(remaining_cost)))
+    return cap, round(projected_cost, 6)
+
+
 def enforce_execution_budget(
     kernel: Any,
     *,
@@ -640,6 +710,52 @@ def enforce_execution_budget(
         step=step,
         observations=observations,
         latest_evaluator=latest_evaluator,
+    )
+
+
+def plan_auxiliary_model_call(
+    kernel: Any,
+    *,
+    task: TaskSpec,
+    run_id: str,
+    step: int,
+    observations: list[Observation],
+    latest_evaluator: EvaluatorFeedback | None,
+    planner: Callable[[Mapping[str, Any]], Mapping[str, Any] | None],
+) -> Any:
+    """Reserve budget for a Judge/Verifier call before touching a provider."""
+
+    ledger = getattr(kernel, "execution_budget", None)
+    if ledger is None:
+        return None
+    try:
+        planned = planner(
+            execution_budget_remaining(ledger, task=task, run_id=run_id)
+        )
+    except ModelBudgetExhaustedError as exc:
+        return kernel._budget_reserve_terminal(  # noqa: SLF001
+            task=task,
+            run_id=run_id,
+            step=step,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+            summary=str(exc),
+        )
+    projected = (
+        planned.get("projected_usage")
+        if isinstance(planned, Mapping)
+        else None
+    )
+    if not isinstance(projected, Mapping) or not projected:
+        return None
+    return enforce_execution_budget(
+        kernel,
+        task=task,
+        run_id=run_id,
+        step=step,
+        observations=observations,
+        latest_evaluator=latest_evaluator,
+        projection=projected,
     )
 
 
@@ -802,12 +918,15 @@ def record_model_context_usage(
 
 
 __all__ = [
+    "BUDGET_PROJECTION_HEADROOM_RATIO",
     "budget_instance_id",
+    "bounded_completion_tokens",
     "context_budget_guidance",
     "enforce_execution_budget",
     "execution_budget_snapshot",
     "execution_budget_guidance",
     "execution_budget_remaining",
+    "plan_auxiliary_model_call",
     "record_model_context_usage",
     "record_budget_model_usage",
     "ExecutionBudgetLedger",

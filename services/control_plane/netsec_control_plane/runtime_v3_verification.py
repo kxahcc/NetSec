@@ -17,7 +17,15 @@ from netsec_runtime_v3_contracts import (
 )
 
 from .costing import estimate_llm_cost
-from .runtime_v3_model_runtime import CostEstimator, metered_usage, parse_json_object
+from .runtime_v3_model_runtime import (
+    CostEstimator,
+    metered_usage,
+    parse_json_object,
+    plan_chat_invocation,
+)
+
+
+DEFAULT_VERIFICATION_MAX_OUTPUT_TOKENS = 4096
 
 
 def _actual_route_identity(
@@ -33,6 +41,20 @@ def _actual_route_identity(
     )
 
 
+def _planned_request_kwargs(
+    *,
+    temperature: float,
+    planned_max_tokens: int,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "temperature": temperature,
+        "response_format": {"type": "json_object"},
+    }
+    if planned_max_tokens > 0:
+        kwargs["max_tokens"] = planned_max_tokens
+    return kwargs
+
+
 class ModelBackedJudge:
     """Judge one semantic claim against its cited evidence."""
 
@@ -44,20 +66,25 @@ class ModelBackedJudge:
         model_identity: str,
         cost_estimator: CostEstimator = estimate_llm_cost,
         temperature: float = 0.0,
+        max_output_tokens: int | None = None,
     ) -> None:
         self.provider = provider
         self.provider_identity = provider_identity
         self.model_identity = model_identity
         self.cost_estimator = cost_estimator
         self.temperature = float(temperature)
+        self.max_output_tokens = max(
+            256,
+            int(max_output_tokens or DEFAULT_VERIFICATION_MAX_OUTPUT_TOKENS),
+        )
         self.last_usage: dict[str, Any] = {}
+        self._invocation_plan: dict[str, Any] = {}
 
-    def judge(
-        self,
+    @staticmethod
+    def _messages(
         claim: Claim,
         evidence: tuple[Mapping[str, Any], ...],
-    ) -> JudgeDecision:
-        self.last_usage = {}
+    ) -> tuple[list[dict[str, str]], str, str]:
         system = (
             "You are a conservative security-evidence judge. Decide only whether the "
             "supplied evidence supports the exact claim. Reject broader claims, inferred "
@@ -70,14 +97,56 @@ class ModelBackedJudge:
             sort_keys=True,
             default=str,
         )
+        return (
+            [
+                {"role": "system", "content": system},
+                {"role": "user", "content": payload},
+            ],
+            system,
+            payload,
+        )
+
+    def plan_invocation(
+        self,
+        claim: Claim,
+        evidence: tuple[Mapping[str, Any], ...],
+        *,
+        remaining_budget: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Plan one bounded Judge call without invoking the provider."""
+
+        self._invocation_plan = {}
+        messages, _system, _payload = self._messages(claim, evidence)
+        plan = plan_chat_invocation(
+            provider=self.provider,
+            provider_identity=self.provider_identity,
+            model_identity=self.model_identity,
+            messages=messages,
+            maximum_completion_tokens=self.max_output_tokens,
+            cost_estimator=self.cost_estimator,
+            remaining_budget=remaining_budget,
+        )
+        self._invocation_plan = plan
+        return plan
+
+    def judge(
+        self,
+        claim: Claim,
+        evidence: tuple[Mapping[str, Any], ...],
+    ) -> JudgeDecision:
+        self.last_usage = {}
+        messages, system, payload = self._messages(claim, evidence)
+        planned_max_tokens = int(
+            (self._invocation_plan or {}).get("max_tokens") or 0
+        )
+        self._invocation_plan = {}
         try:
             result = self.provider.chat(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": payload},
-                ],
-                temperature=self.temperature,
-                response_format={"type": "json_object"},
+                messages,
+                **_planned_request_kwargs(
+                    temperature=self.temperature,
+                    planned_max_tokens=planned_max_tokens,
+                ),
             )
             actual_provider, actual_model = _actual_route_identity(
                 result,
@@ -127,6 +196,7 @@ class ModelBackedOutcomeVerifier:
         model_identity: str,
         cost_estimator: CostEstimator = estimate_llm_cost,
         temperature: float = 0.0,
+        max_output_tokens: int | None = None,
     ) -> None:
         self.ledger = ledger
         self.provider = provider
@@ -134,18 +204,21 @@ class ModelBackedOutcomeVerifier:
         self.model_identity = model_identity
         self.cost_estimator = cost_estimator
         self.temperature = float(temperature)
+        self.max_output_tokens = max(
+            256,
+            int(max_output_tokens or DEFAULT_VERIFICATION_MAX_OUTPUT_TOKENS),
+        )
         self.last_usage: dict[str, Any] = {}
         self.last_decision: dict[str, Any] = {}
+        self._invocation_plan: dict[str, Any] = {}
 
-    def verify(
+    def _prepare_verification(
         self,
         task: TaskSpec,
         action: AgentAction,
         observations: tuple[Any, ...],
-    ) -> VerificationResult:
+    ) -> tuple[list[dict[str, str]], str, str, tuple[str, ...]] | VerificationResult:
         del observations
-        self.last_usage = {}
-        self.last_decision = {}
         outcome = task.outcome_contract or outcome_contract_for_task(task)
         if outcome.evaluator_required:
             return VerificationResult(
@@ -246,14 +319,66 @@ class ModelBackedOutcomeVerifier:
             sort_keys=True,
             default=str,
         )
+        return (
+            [
+                {"role": "system", "content": system},
+                {"role": "user", "content": payload},
+            ],
+            system,
+            payload,
+            evidence_ids,
+        )
+
+    def plan_verification(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Any, ...],
+        *,
+        remaining_budget: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Plan one bounded Verifier call when local checks permit a call."""
+
+        self._invocation_plan = {}
+        prepared = self._prepare_verification(task, action, observations)
+        if isinstance(prepared, VerificationResult):
+            return {}
+        messages, _system, _payload, _evidence_ids = prepared
+        plan = plan_chat_invocation(
+            provider=self.provider,
+            provider_identity=self.provider_identity,
+            model_identity=self.model_identity,
+            messages=messages,
+            maximum_completion_tokens=self.max_output_tokens,
+            cost_estimator=self.cost_estimator,
+            remaining_budget=remaining_budget,
+        )
+        self._invocation_plan = plan
+        return plan
+
+    def verify(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Any, ...],
+    ) -> VerificationResult:
+        self.last_usage = {}
+        self.last_decision = {}
+        planned_max_tokens = int(
+            (self._invocation_plan or {}).get("max_tokens") or 0
+        )
+        self._invocation_plan = {}
+        prepared = self._prepare_verification(task, action, observations)
+        if isinstance(prepared, VerificationResult):
+            return prepared
+        messages, system, payload, evidence_ids = prepared
         try:
             result = self.provider.chat(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": payload},
-                ],
-                temperature=self.temperature,
-                response_format={"type": "json_object"},
+                messages,
+                **_planned_request_kwargs(
+                    temperature=self.temperature,
+                    planned_max_tokens=planned_max_tokens,
+                ),
             )
             actual_provider, actual_model = _actual_route_identity(
                 result,

@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 import hashlib
-import json
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
-    PLATFORM_ONLY_MODEL_FIELDS,
     ActionErrorCode,
     ActionKind,
     AgentStep,
@@ -60,7 +57,14 @@ from agent.harness.context_compaction import (
     restore_memory_context_compaction_state,
     restore_context_compaction_state,
 )
-from agent.tools.capabilities import capabilities_after_preflight, resolve_effect_class
+from agent.tools.capabilities import capabilities_after_preflight
+from agent.kernel.action_cache import (
+    action_effect_class,
+    cached_tool_result,
+    remember_tool_result,
+    restore_tool_result_cache,
+    reused_observation,
+)
 from agent.kernel.errors import (
     DeadlineExceededError,
     ModelBudgetExhaustedError,
@@ -86,6 +90,7 @@ from agent.kernel.execution_budget import (
     enforce_execution_budget,
     execution_budget_remaining,
     execution_budget_snapshot,
+    plan_auxiliary_model_call,
     record_model_context_usage,
     record_budget_model_usage,
 )
@@ -94,93 +99,17 @@ from agent.kernel.terminal_lifecycle import (
     TerminalCleanup,
     execute_terminal_cleanup,
 )
-
-
-@dataclass(frozen=True)
-class KernelResult:
-    run_id: str
-    status: RunStatus
-    reason: TerminationReason
-    step: int
-    observations: tuple[Observation, ...]
-    answer: str = ""
-    steps: tuple[AgentStep, ...] = ()
-
-
-@dataclass(frozen=True)
-class _CloseSnapshot:
-    source_revision: int
-    source_event_ids: tuple[str, ...]
-    source_sha256: str
-
-
-@dataclass(frozen=True)
-class _RunRestore:
-    observations: tuple[Observation, ...] = ()
-    latest_evaluator: EvaluatorFeedback | None = None
-    pending_action: Mapping[str, Any] | None = None
-    start_step: int = 0
-    terminal: KernelResult | None = None
-
-
-class _NullCheckpoint:
-    def load(self, run_id: str):  # noqa: ANN001
-        return None
-
-    def save(self, run_id: str, payload) -> None:  # noqa: ANN001
-        return None
-
-
-class _CancellationOnlyModel:
-    """Model placeholder for operator cancellation of a persisted run."""
-
-    def decide(self, context, capabilities):  # noqa: ANN001, ANN201
-        del context, capabilities
-        raise RuntimeError("cancellation must not invoke the model")
-
-
-class _CancellationOnlyTools:
-    """Tool placeholder for operator cancellation of a persisted run."""
-
-    def capabilities_for_task(self, task):  # noqa: ANN001, ANN201
-        del task
-        return ()
-
-    def cleanup_runtime(self) -> None:
-        return None
-
-
-def _canonical_json(value: object) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        default=str,
-    )
-
-
-def _action_id(run_id: str, step: int, action: AgentAction) -> str:
-    digest = hashlib.sha256(
-        _canonical_json(
-            {
-                "run_id": run_id,
-                "step": step,
-                "action": action.model_dump(mode="json"),
-            }
-        ).encode("utf-8")
-    ).hexdigest()
-    return f"action-{digest[:24]}"
-
-
-def _event_belongs_to_instance(
-    event: RunEvent,
-    agent_instance_id: str,
-) -> bool:
-    owner = str(event.payload.get("agent_instance_id") or "")
-    if not agent_instance_id:
-        return not owner
-    return not owner or owner == agent_instance_id
+from agent.kernel.kernel_support import (
+    CancellationOnlyModel as _CancellationOnlyModel,
+    CancellationOnlyTools as _CancellationOnlyTools,
+    CloseSnapshot as _CloseSnapshot,
+    KernelResult,
+    NullCheckpoint as _NullCheckpoint,
+    RunRestore as _RunRestore,
+    action_id as _action_id,
+    canonical_json as _canonical_json,
+    event_belongs_to_instance as _event_belongs_to_instance,
+)
 
 
 class AgentKernel:
@@ -464,50 +393,7 @@ class AgentKernel:
     ) -> dict[str, Any]:
         return effective_mutation_state(self.tools, observations)
 
-    @staticmethod
-    def _tool_action_signature(action: AgentAction) -> str:
-        visible_arguments = {
-            str(key): value
-            for key, value in action.arguments.items()
-            if str(key).casefold() not in PLATFORM_ONLY_MODEL_FIELDS
-        }
-        encoded = json.dumps(
-            {
-                "capability_id": action.tool_id,
-                "arguments": visible_arguments,
-            },
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        )
-        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-    @staticmethod
-    def _action_effect_class(
-        action: AgentAction,
-        capabilities: Sequence[CapabilityDescriptor],
-    ) -> EffectClass:
-        capability = next(
-            (item for item in capabilities if item.capability_id == action.tool_id),
-            None,
-        )
-        if capability is None:
-            return EffectClass.EXTERNAL_SIDE_EFFECT
-        return resolve_effect_class(capability, action.arguments)
-
-    def _tool_cache_key(
-        self,
-        run_id: str,
-        action: AgentAction,
-        capabilities: Sequence[CapabilityDescriptor],
-    ) -> tuple[str, EffectClass]:
-        effect = self._action_effect_class(action, capabilities)
-        signature = self._tool_action_signature(action)
-        if effect == EffectClass.READ_ONLY:
-            epoch = self._tool_state_epoch.get(run_id, 0)
-            return f"read:{epoch}:{signature}", effect
-        return f"{effect.value}:{signature}", effect
+    _action_effect_class = staticmethod(action_effect_class)
 
     def _cached_tool_result(
         self,
@@ -515,8 +401,13 @@ class AgentKernel:
         action: AgentAction,
         capabilities: Sequence[CapabilityDescriptor],
     ) -> Observation | None:
-        key, _effect = self._tool_cache_key(run_id, action, capabilities)
-        return self._tool_result_cache.get(run_id, {}).get(key)
+        return cached_tool_result(
+            self._tool_result_cache,
+            run_id,
+            action,
+            capabilities,
+            self._tool_state_epoch,
+        )
 
     def _remember_tool_result(
         self,
@@ -525,31 +416,14 @@ class AgentKernel:
         capabilities: Sequence[CapabilityDescriptor],
         observation: Observation,
     ) -> None:
-        if observation.status == "pending":
-            return
-        if observation.retryable and observation.kind != "baseline_required":
-            return
-        key, effect = self._tool_cache_key(run_id, action, capabilities)
-        cache = self._tool_result_cache.setdefault(run_id, {})
-        cache[key] = observation
-        if effect == EffectClass.READ_ONLY:
-            if observation.status == "ok" and observation.error_code is None:
-                for cached_key, cached in list(cache.items()):
-                    if cached.kind == "baseline_required":
-                        cache.pop(cached_key, None)
-            if observation.payload.get("cleanup_verified") is True:
-                for cached_key in list(cache):
-                    if not cached_key.startswith("read:"):
-                        cache.pop(cached_key, None)
-            return
-        epoch = self._tool_state_epoch.get(run_id, 0) + 1
-        self._tool_state_epoch[run_id] = epoch
-        current_prefix = f"read:{epoch}:"
-        for cached_key in list(cache):
-            if cached_key.startswith("read:") and not cached_key.startswith(
-                current_prefix
-            ):
-                cache.pop(cached_key, None)
+        remember_tool_result(
+            self._tool_result_cache,
+            self._tool_state_epoch,
+            run_id,
+            action,
+            capabilities,
+            observation,
+        )
 
     def _reused_observation(
         self,
@@ -558,26 +432,10 @@ class AgentKernel:
         run_id: str,
         step: int,
     ) -> Observation:
-        output_excerpt = str(original.payload.get("output_excerpt") or "")
-        return original.model_copy(
-            update={
-                "observation_id": f"obs-{run_id}-{step}-reused",
-                "run_id": run_id,
-                "step": step,
-                "summary": (
-                    "Previously obtained result reused without re-execution: "
-                    + original.summary[:3500]
-                ),
-                "artifact_refs": (),
-                "budget_consumed": False,
-                "retryable": False,
-                "side_effect_possible": False,
-                "cleanup_required": False,
-                "payload": {
-                    "output_excerpt": output_excerpt,
-                    "cache_reused": True,
-                },
-            }
+        return reused_observation(
+            original,
+            run_id=run_id,
+            step=step,
         )
 
     def _restore_tool_result_cache(
@@ -586,44 +444,13 @@ class AgentKernel:
         events: Sequence[RunEvent],
         capabilities: Sequence[CapabilityDescriptor],
     ) -> None:
-        self._tool_result_cache[run_id] = {}
-        self._tool_state_epoch[run_id] = 0
-        actions_by_id: dict[str, AgentAction] = {}
-        action_steps: dict[str, int] = {}
-        accepted_by_step: dict[int, AgentAction] = {}
-        for event in events:
-            payload = event.payload
-            if event.event_type == RunEventType.MODEL_DECISION:
-                raw = payload.get("action")
-                if isinstance(raw, Mapping):
-                    try:
-                        action = AgentAction.model_validate(raw)
-                    except ValueError:
-                        continue
-                    action_id = str(payload.get("action_id") or event.action_id)
-                    actions_by_id[action_id] = action
-                    action_steps[action_id] = int(payload.get("step") or 0)
-            elif event.event_type == RunEventType.ACTION_ACCEPTED:
-                action_id = str(payload.get("action_id") or event.action_id)
-                action = actions_by_id.get(action_id)
-                if action is not None and action.kind == ActionKind.TOOL:
-                    accepted_by_step[action_steps.get(action_id, 0)] = action
-            elif event.event_type == RunEventType.OBSERVATION_RECORDED:
-                raw = payload.get("observation")
-                if not isinstance(raw, Mapping):
-                    continue
-                try:
-                    observation = Observation.model_validate(raw)
-                except ValueError:
-                    continue
-                action = accepted_by_step.pop(observation.step, None)
-                if action is not None:
-                    self._remember_tool_result(
-                        run_id,
-                        action,
-                        capabilities,
-                        observation,
-                    )
+        restore_tool_result_cache(
+            self._tool_result_cache,
+            self._tool_state_epoch,
+            run_id,
+            events,
+            capabilities,
+        )
 
     def _reuse_cached_tool_if_available(
         self,
@@ -1618,6 +1445,27 @@ class AgentKernel:
         )
         if budget_outcome is not None:
             return budget_outcome
+        verification_planner = getattr(
+            self.verifier,
+            "plan_verification",
+            None,
+        )
+        if callable(verification_planner):
+            budget_outcome = self._plan_auxiliary_model_call(
+                task=task,
+                run_id=run_id,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+                planner=lambda remaining: verification_planner(
+                    task,
+                    action,
+                    tuple(observations),
+                    remaining_budget=remaining,
+                ),
+            )
+            if budget_outcome is not None:
+                return budget_outcome
         try:
             verification = self.verifier.verify(task, action, tuple(observations))
             record_budget_model_usage(
@@ -1898,6 +1746,26 @@ class AgentKernel:
             latest_evaluator=latest_evaluator,
         )
 
+    def _plan_auxiliary_model_call(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+        planner: Callable[[Mapping[str, Any]], Mapping[str, Any] | None],
+    ) -> KernelResult | None:
+        return plan_auxiliary_model_call(
+            self,
+            task=task,
+            run_id=run_id,
+            step=step,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+            planner=planner,
+        )
+
     def _record_model_observation_action(
         self,
         *,
@@ -1942,6 +1810,22 @@ class AgentKernel:
                 evidence_payload = _judge_evidence_payload(
                     self.evidence_ledger, claim, observations
                 )
+                judge_planner = getattr(self.judge, "plan_invocation", None)
+                if callable(judge_planner):
+                    budget_outcome = self._plan_auxiliary_model_call(
+                        task=task,
+                        run_id=run_id,
+                        step=step,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                        planner=lambda remaining: judge_planner(
+                            claim,
+                            evidence_payload,
+                            remaining_budget=remaining,
+                        ),
+                    )
+                    if budget_outcome is not None:
+                        return budget_outcome
                 decision = self.judge.judge(claim, evidence_payload)
                 record_budget_model_usage(
                     self.execution_budget, task=task, run_id=run_id,

@@ -9,6 +9,7 @@ from agent.kernel.errors import ModelProtocolError
 from agent.providers.model_runtime import (
     CostEstimator,
     metered_usage,
+    plan_chat_invocation,
 )
 
 from .costing import estimate_llm_cost
@@ -76,4 +77,5 @@ __all__ = [
     "OpenAICompatibleModelCall",
     "metered_usage",
     "parse_json_object",
+    "plan_chat_invocation",
 ]

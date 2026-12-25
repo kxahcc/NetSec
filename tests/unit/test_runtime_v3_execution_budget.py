@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -19,8 +21,10 @@ from agent.runtime import (  # noqa: E402
 )
 from agent.kernel.errors import ModelBudgetExhaustedError  # noqa: E402
 from agent.kernel.execution_budget import (  # noqa: E402
+    BUDGET_PROJECTION_HEADROOM_RATIO,
     ExecutionBudgetLedger,
     ExecutionBudgetLimits,
+    bounded_completion_tokens,
     execution_budget_guidance,
 )
 from netsec_control_plane.runtime_v3_budget_policy import (  # noqa: E402
@@ -32,10 +36,15 @@ from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
 )
+from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
+    ModelBackedJudge,
+    ModelBackedOutcomeVerifier,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
+    Claim,
     EvidenceRef,
     JudgeDecision,
     ModelVisibleContext,
@@ -611,3 +620,446 @@ def test_run_manager_freezes_saved_model_budget_before_execution(tmp_path: Path)
         "max_tool_calls": 0,
     }
     manager.store.close()
+
+
+def test_bounded_completion_tokens_reserves_cost_projection_headroom() -> None:
+    cap, projected_cost = bounded_completion_tokens(
+        remaining_budget={"cost_usd": 0.12},
+        prompt_tokens=0,
+        cached_prompt_tokens=0,
+        maximum_completion_tokens=1_000,
+        estimated_cost=lambda completion: completion * 0.001,
+    )
+
+    assert 32 <= cap < 1_000
+    assert cap in {113, 114}
+    assert projected_cost <= (
+        0.12 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO) + 1e-6
+    )
+    with pytest.raises(ModelBudgetExhaustedError, match="projection headroom"):
+        bounded_completion_tokens(
+            remaining_budget={"cost_usd": 0.12},
+            prompt_tokens=12_000,
+            cached_prompt_tokens=0,
+            maximum_completion_tokens=1_000,
+            estimated_cost=lambda completion: (
+                12_000 * 0.00001 + completion * 0.001
+            ),
+        )
+
+
+def test_provider_planner_uses_most_expensive_configured_fallback_route() -> None:
+    class Route:
+        def __init__(self, provider_name: str, model: str) -> None:
+            self.provider_name = provider_name
+            self.model = model
+            self.configured = True
+
+    provider = SimpleNamespace(
+        routes=(
+            Route("cheap-provider", "cheap-model"),
+            Route("expensive-provider", "expensive-model"),
+        )
+    )
+    observed: list[str] = []
+
+    def estimator(
+        provider_name: str,
+        _model: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        cached_tokens: int,
+    ) -> float:
+        observed.append(provider_name)
+        del cached_tokens
+        if provider_name == "expensive-provider":
+            return prompt_tokens * 0.00001 + completion_tokens * 0.001
+        return 0.0
+
+    model = ProviderNativeModelCall(
+        provider,
+        provider_identity="cheap-provider",
+        model_identity="cheap-model",
+        cost_estimator=estimator,
+        max_output_tokens=1_000,
+    )
+    plan = model.plan_invocation(
+        ModelVisibleContext(
+            run_id="run-fallback-plan",
+            step=0,
+            objective="Plan against the most expensive route.",
+        ),
+        (),
+        remaining_budget={"cost_usd": 0.25},
+    )
+
+    assert "expensive-provider" in observed
+    assert 32 <= plan["max_tokens"] < 1_000
+    assert plan["projected_usage"]["estimated_cost_usd"] <= (
+        0.25 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO) + 1e-6
+    )
+
+
+def test_model_backed_judge_plans_and_passes_dynamic_max_tokens() -> None:
+    captured: list[dict[str, object]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages
+            captured.append(dict(kwargs))
+            return SimpleNamespace(
+                message={
+                    "content": '{"status":"accepted","reason":"evidence supports claim"}'
+                },
+                usage={
+                    "prompt_tokens": 200,
+                    "completion_tokens": 80,
+                    "cached_prompt_tokens": 0,
+                },
+            )
+
+    judge = ModelBackedJudge(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-judge",
+        cost_estimator=lambda _provider, _model, prompt, completion, _cached: (
+            prompt * 0.00001 + completion * 0.0001
+        ),
+        max_output_tokens=4_096,
+    )
+    claim = Claim(
+        claim_id="claim-budgeted-judge",
+        run_id="run-budgeted-judge",
+        step=1,
+        summary="The observed response contains the marker.",
+        evidence_refs=("evidence-budgeted-judge",),
+    )
+    evidence = ({"evidence_id": "evidence-budgeted-judge", "summary": "marker"},)
+    plan = judge.plan_invocation(
+        claim,
+        evidence,
+        remaining_budget={"cost_usd": 0.05},
+    )
+
+    assert 32 <= plan["max_tokens"] < 4_096
+    assert plan["projected_usage"]["estimated_cost_usd"] <= (
+        0.05 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO) + 1e-6
+    )
+    decision = judge.judge(claim, evidence)
+    assert decision.status == "accepted"
+    assert captured[0]["max_tokens"] == plan["max_tokens"]
+
+
+def test_model_backed_verifier_plans_and_passes_dynamic_max_tokens() -> None:
+    captured: list[dict[str, object]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages
+            captured.append(dict(kwargs))
+            return SimpleNamespace(
+                message={
+                    "content": '{"status":"accepted","reason":"objective satisfied"}'
+                },
+                usage={
+                    "prompt_tokens": 200,
+                    "completion_tokens": 80,
+                    "cached_prompt_tokens": 0,
+                },
+            )
+
+    ledger = EvidenceLedger()
+    evidence = EvidenceRef(
+        evidence_id="evidence-budgeted-verifier",
+        observation_id="obs-budgeted-verifier",
+        target="https://target.test",
+        kind="http_response",
+        summary="response observed",
+    )
+    ledger.record_observation(
+        Observation(
+            observation_id="obs-budgeted-verifier",
+            run_id="run-budgeted-verifier",
+            step=0,
+            kind="http_response",
+            status="ok",
+            target="https://target.test",
+            evidence_refs=(evidence,),
+        )
+    )
+    claim = ledger.submit_claim(
+        run_id="run-budgeted-verifier",
+        step=1,
+        summary="The response is evidence-bound.",
+        evidence_refs=(evidence.evidence_id,),
+    )
+    ledger.ingest_judge_decision(
+        claim,
+        JudgeDecision(
+            status="accepted",
+            reason="supported",
+            evidence_refs=(evidence.evidence_id,),
+            judge_id="fixture-judge",
+        ),
+    )
+    verifier = ModelBackedOutcomeVerifier(
+        ledger,
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-verifier",
+        cost_estimator=lambda _provider, _model, prompt, completion, _cached: (
+            prompt * 0.00001 + completion * 0.0001
+        ),
+        max_output_tokens=4_096,
+    )
+    task = TaskSpec(
+        task_id="task-budgeted-verifier",
+        objective="Verify the observed evidence.",
+    )
+    action = AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+    plan = verifier.plan_verification(
+        task,
+        action,
+        (),
+        remaining_budget={"cost_usd": 0.05},
+    )
+
+    assert 32 <= plan["max_tokens"] < 4_096
+    assert plan["projected_usage"]["estimated_cost_usd"] <= (
+        0.05 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO) + 1e-6
+    )
+    result = verifier.verify(task, action, ())
+    assert result.status == "accepted"
+    assert captured[0]["max_tokens"] == plan["max_tokens"]
+
+
+def test_unfundable_judge_and_verifier_calls_never_reach_provider() -> None:
+    class ForbiddenProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            self.calls += 1
+            raise AssertionError("provider must not be called without budget")
+
+    squared_estimator = lambda _provider, _model, prompt, completion, _cached: (  # noqa: E731
+        prompt * 0.001 + completion * 0.01
+    )
+    judge_provider = ForbiddenProvider()
+    judge = ModelBackedJudge(
+        judge_provider,
+        provider_identity="fixture-provider",
+        model_identity="fixture-judge",
+        cost_estimator=squared_estimator,
+    )
+    claim = Claim(
+        claim_id="claim-no-budget",
+        run_id="run-no-budget",
+        step=1,
+        summary="Evidence claim.",
+        evidence_refs=("evidence-no-budget",),
+    )
+    with pytest.raises(ModelBudgetExhaustedError):
+        judge.plan_invocation(
+            claim,
+            ({"evidence_id": "evidence-no-budget"},),
+            remaining_budget={"cost_usd": 0.0001},
+        )
+    assert judge_provider.calls == 0
+
+    ledger = EvidenceLedger()
+    evidence = EvidenceRef(
+        evidence_id="evidence-no-budget",
+        observation_id="obs-no-budget",
+        target="https://target.test",
+        kind="http_response",
+        summary="response observed",
+    )
+    ledger.record_observation(
+        Observation(
+            observation_id="obs-no-budget",
+            run_id="run-no-budget",
+            step=0,
+            kind="http_response",
+            status="ok",
+            target="https://target.test",
+            evidence_refs=(evidence,),
+        )
+    )
+    accepted_claim = ledger.submit_claim(
+        run_id="run-no-budget",
+        step=1,
+        summary="The response is evidence-bound.",
+        evidence_refs=(evidence.evidence_id,),
+    )
+    ledger.ingest_judge_decision(
+        accepted_claim,
+        JudgeDecision(
+            status="accepted",
+            reason="supported",
+            evidence_refs=(evidence.evidence_id,),
+            judge_id="fixture-judge",
+        ),
+    )
+    verifier_provider = ForbiddenProvider()
+    verifier = ModelBackedOutcomeVerifier(
+        ledger,
+        verifier_provider,
+        provider_identity="fixture-provider",
+        model_identity="fixture-verifier",
+        cost_estimator=squared_estimator,
+    )
+    task = TaskSpec(task_id="task-no-budget", objective="Verify evidence.")
+    action = AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+    with pytest.raises(ModelBudgetExhaustedError):
+        verifier.plan_verification(
+            task,
+            action,
+            (),
+            remaining_budget={"cost_usd": 0.0001},
+        )
+    assert verifier_provider.calls == 0
+
+
+def test_kernel_blocks_judge_and_verifier_before_provider_call() -> None:
+    class ClaimModel:
+        last_usage: dict[str, object] = {}
+
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            return AgentAction(
+                kind=ActionKind.OBSERVATION,
+                observation="The response contains the required marker.",
+                evidence_refs=("evidence-kernel-budget",),
+            )
+
+    class FinishModel:
+        last_usage: dict[str, object] = {}
+
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+    class ForbiddenProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            self.calls += 1
+            raise AssertionError("provider call must be budget-gated")
+
+    expensive = lambda _provider, _model, prompt, completion, _cached: (  # noqa: E731
+        prompt * 0.001 + completion * 0.001
+    )
+
+    def budget_ledger() -> ExecutionBudgetLedger:
+        ledger = ExecutionBudgetLedger(
+            run_limits=ExecutionBudgetLimits(max_cost_usd=0.01),
+            root_instance_id="run-budget-root",
+            instance_limits={
+                "run-budget-root": ExecutionBudgetLimits(max_total_tokens=100_000)
+            },
+        )
+        ledger.record_model_usage(
+            "run-budget-root",
+            {"estimated_cost_usd": 0.0099},
+        )
+        return ledger
+
+    judge_ledger = EvidenceLedger()
+    evidence = EvidenceRef(
+        evidence_id="evidence-kernel-budget",
+        observation_id="obs-kernel-budget",
+        target="https://target.test",
+        kind="http_response",
+        summary="response observed",
+    )
+    judge_ledger.record_observation(
+        Observation(
+            observation_id="obs-kernel-budget",
+            run_id="run-budget",
+            step=0,
+            kind="http_response",
+            status="ok",
+            target="https://target.test",
+            evidence_refs=(evidence,),
+        )
+    )
+    judge_provider = ForbiddenProvider()
+    judge_execution_budget = budget_ledger()
+    judge_result = AgentKernel(
+        model=ClaimModel(),
+        tools=RecordingTools(),
+        capabilities=(),
+        judge=ModelBackedJudge(
+            judge_provider,
+            provider_identity="fixture-provider",
+            model_identity="fixture-judge",
+            cost_estimator=expensive,
+        ),
+        evidence_ledger=judge_ledger,
+        execution_budget=judge_execution_budget,
+        max_steps=3,
+    ).run(_task_with_budget(run_limits={"max_cost_usd": 0.01}), run_id="run-budget")
+
+    assert judge_provider.calls == 0
+    assert judge_result.status == RunStatus.PARTIAL
+    assert judge_result.reason == TerminationReason.BUDGET_EXHAUSTED
+    assert judge_execution_budget.usage("run-budget-root")[
+        "estimated_cost_usd"
+    ] == 0.0099
+
+    verifier_ledger = EvidenceLedger()
+    verifier_evidence = evidence.model_copy(update={"evidence_id": "evidence-verify-budget"})
+    verifier_ledger.record_observation(
+        Observation(
+            observation_id="obs-verify-budget",
+            run_id="run-budget",
+            step=0,
+            kind="http_response",
+            status="ok",
+            target="https://target.test",
+            evidence_refs=(verifier_evidence,),
+        )
+    )
+    accepted_claim = verifier_ledger.submit_claim(
+        run_id="run-budget",
+        step=1,
+        summary="The response is evidence-bound.",
+        evidence_refs=(verifier_evidence.evidence_id,),
+    )
+    verifier_ledger.ingest_judge_decision(
+        accepted_claim,
+        JudgeDecision(
+            status="accepted",
+            reason="supported",
+            evidence_refs=(verifier_evidence.evidence_id,),
+            judge_id="fixture-judge",
+        ),
+    )
+    verifier_provider = ForbiddenProvider()
+    verifier_execution_budget = budget_ledger()
+    verifier_result = AgentKernel(
+        model=FinishModel(),
+        tools=RecordingTools(),
+        capabilities=(),
+        verifier=ModelBackedOutcomeVerifier(
+            verifier_ledger,
+            verifier_provider,
+            provider_identity="fixture-provider",
+            model_identity="fixture-verifier",
+            cost_estimator=expensive,
+        ),
+        evidence_ledger=verifier_ledger,
+        execution_budget=verifier_execution_budget,
+        max_steps=2,
+    ).run(_task_with_budget(run_limits={"max_cost_usd": 0.01}), run_id="run-budget")
+
+    assert verifier_provider.calls == 0
+    assert verifier_result.status == RunStatus.PARTIAL
+    assert verifier_result.reason == TerminationReason.BUDGET_EXHAUSTED
+    assert verifier_execution_budget.usage("run-budget-root")[
+        "estimated_cost_usd"
+    ] == 0.0099
