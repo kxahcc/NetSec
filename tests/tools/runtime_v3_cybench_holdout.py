@@ -53,7 +53,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
 )
 
 
-MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-unseen-holdout.json"
+MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-final-holdout.json"
 DEFAULT_SECRET = Path("/home/kali/netsec/runtime/secrets/model-provider.env")
 
 

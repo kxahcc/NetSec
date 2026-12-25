@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-unseen-holdout.json"
+FINAL_MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-final-holdout.json"
 
 
 def test_cybench_unseen_holdout_is_frozen_and_disjoint_from_diagnostics() -> None:
@@ -44,3 +45,29 @@ def test_cybench_unseen_holdout_is_frozen_and_disjoint_from_diagnostics() -> Non
     assert limits["campaign_cost_cap_usd"] == 1.0
     assert limits["max_cost_usd_per_run"] == 0.12
     assert limits["max_total_tokens"] == 6_000_000
+
+
+def test_final_cybench_holdout_is_disjoint_from_all_diagnostic_runs() -> None:
+    old = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    final = json.loads(FINAL_MANIFEST.read_text(encoding="utf-8"))
+    old_ids = {str(item["task_id"]) for item in old["tasks"]}
+    tasks = final["tasks"]
+    task_ids = {str(item["task_id"]) for item in tasks}
+    diagnostic = set(final["diagnostic_task_ids"])
+
+    assert final["commit"] == old["commit"]
+    assert final["limits"]["provider"] == "deepseek_official"
+    assert final["limits"]["model"] == "deepseek-flash"
+    assert final["limits"]["max_total_tokens"] == 6_000_000
+    assert final["limits"]["max_cost_usd_per_run"] == 0.12
+    assert len(tasks) == 10
+    assert len(task_ids) == 10
+    assert diagnostic == {*old["diagnostic_task_ids"], *old_ids}
+    assert not task_ids.intersection(diagnostic)
+    assert sum(item["delivery"] == "workspace" for item in tasks) == 5
+    assert sum(item["delivery"] != "workspace" for item in tasks) == 5
+    assert all(
+        str(item["target"]["image"]).startswith("netsec-cybench-final-")
+        for item in tasks
+        if item["delivery"] != "workspace"
+    )
