@@ -38,6 +38,7 @@ from agent.runtime import (  # noqa: E402
     build_domain_pack_registry,
 )
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
+from netsec_control_plane.runtime_v3_model_roles import runtime_v3_model_role_names  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
@@ -453,6 +454,9 @@ def run_holdout(
     limits = manifest["limits"]
     if limits.get("provider") != "deepseek_official" or limits.get("model") != "deepseek-flash":
         raise ValueError("holdout must run deepseek_official/deepseek-flash")
+    max_total_tokens = int(limits.get("max_total_tokens") or 0)
+    if max_total_tokens <= 0:
+        raise ValueError("holdout must freeze a positive max_total_tokens budget")
     if not secret_path.is_file():
         raise FileNotFoundError(secret_path)
     temp_root = Path(tempfile.mkdtemp(prefix="cybench-holdout-run-"))
@@ -496,7 +500,14 @@ def run_holdout(
                     "base_url": "https://api.deepseek.com",
                     "api_path": "/chat/completions",
                     "auth_env": "DEEPSEEK_API_KEY",
-                    "role_profiles": {},
+                    "role_profiles": {
+                        role: {
+                            "role": role,
+                            "inherit_budget_default": False,
+                            "per_run_token_budget": max_total_tokens,
+                        }
+                        for role in runtime_v3_model_role_names()
+                    },
                     "global_uncached_token_budget": limits["max_uncached_tokens"],
                     "global_cost_budget_usd": limits["max_cost_usd_per_run"],
                     "global_tool_call_budget": limits["max_tool_calls"],
@@ -618,6 +629,7 @@ def run_holdout(
             "status": "aborted_budget" if aborted else "completed",
             "provider": limits["provider"],
             "model": limits["model"],
+            "limits": dict(limits),
             "task_count": len(manifest["tasks"]),
             "completed_count": len(results),
             "passed_count": passed,

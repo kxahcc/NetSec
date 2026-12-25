@@ -75,7 +75,6 @@ from netsec_execution_service import (
     load_execution_environment,
     load_runtime_v3_environment_profiles,
     process_provider_kind,
-    resolve_execution_environment,
 )
 from .runtime_v3_target_lifecycle import (
     RuntimeV3TargetLifecycle,
@@ -1139,6 +1138,7 @@ class RuntimeV3RunManager:
         task = task or self._task_for(spec.run_id, request)
         terminal_persisted = False
         terminal_status = RunStatus.FAILED
+        runtime: Any = None
         try:
             environment = self._environment_for_task(task=task, request=request)
             task, _provisioned = self.target_lifecycle.materialize(
@@ -1203,6 +1203,10 @@ class RuntimeV3RunManager:
                     item.event_type in {RunEventType.RUN_FINISHED, RunEventType.RUN_CANCELLED}
                     for item in events
                 ):
+                    if runtime is not None:
+                        cleanup_runtime = getattr(runtime, "cleanup_runtime", None)
+                        if callable(cleanup_runtime):
+                            cleanup_runtime()
                     cleanup_proof = self.target_lifecycle.dispose(
                         run_id=spec.run_id,
                         task=task,
@@ -1240,6 +1244,12 @@ class RuntimeV3RunManager:
             )
             terminal_status = outcome.status
         finally:
+            with self._lock:
+                runtime = self._runtimes.pop(spec.run_id, None)
+            if runtime is not None:
+                cleanup_runtime = getattr(runtime, "cleanup_runtime", None)
+                if callable(cleanup_runtime):
+                    cleanup_runtime()
             if (
                 task.target_lifecycle is TargetLifecycleMode.EPHEMERAL
                 and terminal_status is not RunStatus.PAUSED
@@ -1247,12 +1257,6 @@ class RuntimeV3RunManager:
             ):
                 self.target_lifecycle.dispose(run_id=spec.run_id, task=task)
             self._release_lease(spec.run_id)
-            with self._lock:
-                runtime = self._runtimes.pop(spec.run_id, None)
-            if runtime is not None:
-                cleanup_runtime = getattr(runtime, "cleanup_runtime", None)
-                if callable(cleanup_runtime):
-                    cleanup_runtime()
             with self._lock:
                 self._threads.pop(spec.run_id, None)
                 self._controls.pop(spec.run_id, None)

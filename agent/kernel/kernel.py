@@ -1029,6 +1029,13 @@ class AgentKernel:
         ):
             status = RunStatus.PARTIAL
             reason = TerminationReason.CLEANUP_UNVERIFIED
+        # Task-scoped process/shell/browser sessions can hold an endpoint on a
+        # disposable target network. Close those sessions before the platform
+        # disposes the target container/network, otherwise Docker cannot remove
+        # the network and cleanup proof would falsely remain unverified.
+        cleanup_runtime = getattr(self.tools, "cleanup_runtime", None)
+        if callable(cleanup_runtime):
+            cleanup_runtime()
         cleanup_outcome = execute_terminal_cleanup(
             self.terminal_cleanup,
             task=task,
@@ -1162,9 +1169,6 @@ class AgentKernel:
             reason=reason,
             observations=observations,
         )
-        cleanup_runtime = getattr(self.tools, "cleanup_runtime", None)
-        if callable(cleanup_runtime):
-            cleanup_runtime()
         return KernelResult(
             run_id=run_id,
             status=status,

@@ -62,6 +62,32 @@ def test_observation_normalizes_to_artifact_bound_evidence() -> None:
     assert records[0].target_provenance == ("obs-1",)
 
 
+def test_reused_evidence_keeps_existing_empty_summary_identity() -> None:
+    ledger = EvidenceLedger()
+    original = _observation("obs-empty", "evidence-empty")
+    original = original.model_copy(
+        update={
+            "summary": "",
+            "evidence_refs": tuple(
+                item.model_copy(update={"summary": ""})
+                for item in original.evidence_refs
+            ),
+        }
+    )
+    ledger.record_observation(original)
+    verdict_observation = original.model_copy(
+        update={
+            "observation_id": "obs-verdict",
+            "summary": "Judge accepted the empty-output evidence.",
+        }
+    )
+
+    records = ledger.record_observation(verdict_observation)
+
+    assert records[0].evidence_id == "evidence-empty"
+    assert records[0].summary == ""
+
+
 def test_replay_applies_evidence_bound_artifact_without_rebinding_identity(
     tmp_path: Path,
 ) -> None:

@@ -49,14 +49,29 @@ class EvidenceLedger:
                 artifact = evidence.artifact or (
                     existing.artifact if existing is not None else None
                 )
+                observation_id = evidence.observation_id or (
+                    existing.observation_id
+                    if existing is not None
+                    else observation.observation_id
+                )
+                target = evidence.target or (
+                    existing.target if existing is not None else observation.target
+                )
+                kind = evidence.kind or (
+                    existing.kind if existing is not None else observation.kind
+                )
+                if evidence.summary:
+                    summary = evidence.summary
+                elif existing is not None:
+                    summary = existing.summary
+                else:
+                    summary = observation.summary
                 record = EvidenceRecord(
                     evidence_id=evidence.evidence_id,
-                    observation_id=(
-                        evidence.observation_id or observation.observation_id
-                    ),
-                    target=_redact(evidence.target or observation.target),
-                    kind=evidence.kind or observation.kind,
-                    summary=_redact(evidence.summary or observation.summary),
+                    observation_id=observation_id,
+                    target=_redact(target),
+                    kind=kind,
+                    summary=_redact(summary),
                     artifact=artifact,
                     observed_at=evidence.observed_at or observation.observed_at,
                     target_provenance=(

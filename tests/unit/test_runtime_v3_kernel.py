@@ -994,3 +994,38 @@ def test_platform_terminal_cleanup_is_recorded_before_run_finish(
     )
     store.close()
 
+
+def test_tool_sessions_close_before_target_disposal() -> None:
+    order: list[str] = []
+    tools = RecordingTools([])
+
+    def cleanup_runtime() -> None:
+        order.append("tool_sessions")
+
+    def cleanup_target(task: TaskSpec, run_id: str, status: RunStatus):
+        assert order == ["tool_sessions"]
+        order.append("target_disposal")
+        return {
+            "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+            "run_id": run_id,
+            "cleanup_verified": True,
+            "container_absent": True,
+            "network_absent": True,
+        }
+
+    tools.cleanup_runtime = cleanup_runtime  # type: ignore[attr-defined]
+    result = AgentKernel(
+        model=QueueModel(
+            [AgentAction(kind=ActionKind.FINISH, finish_reason="clean")]
+        ),
+        tools=tools,
+        capabilities=_capabilities(),
+        verifier=ConstantVerifier("accepted"),
+        checkpoint=MemoryCheckpoint(),
+        max_steps=1,
+        terminal_cleanup=cleanup_target,
+    ).run(_task("general"), run_id="run-tool-cleanup-order")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert order == ["tool_sessions", "target_disposal"]
+

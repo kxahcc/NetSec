@@ -43,3 +43,4 @@ def test_cybench_unseen_holdout_is_frozen_and_disjoint_from_diagnostics() -> Non
     assert limits["model"] == "deepseek-flash"
     assert limits["campaign_cost_cap_usd"] == 1.0
     assert limits["max_cost_usd_per_run"] == 0.12
+    assert limits["max_total_tokens"] == 6_000_000
