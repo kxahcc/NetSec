@@ -162,6 +162,11 @@ def test_action_shapes_fail_closed() -> None:
         AgentAction(kind=ActionKind.TOOL)
     with pytest.raises(ValueError, match="submit_solution action requires solution"):
         AgentAction(kind=ActionKind.SUBMIT_SOLUTION)
+    with pytest.raises(ValueError, match="at most 4000 characters"):
+        AgentAction(
+            kind=ActionKind.OBSERVATION,
+            observation="x" * 4_001,
+        )
 
 
 def test_model_context_rejects_internal_control_keys_but_not_prose() -> None:

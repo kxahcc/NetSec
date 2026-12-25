@@ -307,7 +307,7 @@ class Claim(V3Model):
 
 class JudgeDecision(V3Model):
     status: Literal["accepted", "rejected", "inconclusive", "pending"]
-    reason: str = ""
+    reason: str = Field(default="", max_length=4000)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     judge_id: str = ""
     model_identity: str = ""
@@ -329,7 +329,7 @@ class Verdict(V3Model):
     canonical_finding_id: str
     status: Literal["accepted", "rejected", "inconclusive", "pending"]
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
-    reason: str = ""
+    reason: str = Field(default="", max_length=4000)
     verifier_id: str = ""
     created_at: datetime = Field(default_factory=utc_now)
 
@@ -1390,7 +1390,7 @@ class AgentAction(V3Model):
     reason: str = Field(default="", max_length=4000)
     tool_id: str = ""
     arguments: dict[str, Any] = Field(default_factory=dict)
-    observation: str = ""
+    observation: str = Field(default="", max_length=4000)
     reflection: str = Field(default="", max_length=4000)
     role: str = Field(default="", max_length=160)
     objective: str = Field(default="", max_length=8000)

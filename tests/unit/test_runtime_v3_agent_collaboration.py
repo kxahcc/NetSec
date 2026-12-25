@@ -32,6 +32,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     TargetContext,
+    TargetLifecycleMode,
     TaskSpec,
 )
 
@@ -71,6 +72,38 @@ def _parent_and_child() -> tuple[TaskSpec, TaskSpec]:
         budget=DelegationBudget(max_steps=4, remaining_parent_steps=8),
     ).task
     return parent, child
+
+
+def test_child_delegation_inherits_ephemeral_target_lifecycle_authority() -> None:
+    harness = default_runtime_v3_harness_registry()
+    parent = harness.apply_task(
+        TaskSpec(
+            task_id="task-ephemeral-parent",
+            objective="Coordinate an isolated challenge.",
+            task_type="ctf",
+            target="tcp://172.30.0.5:1337",
+            target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+            capability_packs=("pwn-core",),
+        ),
+        agent_role="ctf_solver",
+        preset_id="ctf",
+        target_context=TargetContext.LAB,
+    )
+
+    child = RuntimeV3AgentInstanceResolver(harness).resolve_child(
+        parent_task=parent,
+        request=DelegationRequest(
+            role="binary_and_pwn_analyst",
+            objective="Inspect the challenge binary.",
+        ),
+        run_id="run-ephemeral-delegation",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=4, remaining_parent_steps=8),
+    ).task
+
+    assert child.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+    assert child.target == parent.target
 
 
 def test_parent_and_child_share_http_and_browser_subject_state_within_one_run(

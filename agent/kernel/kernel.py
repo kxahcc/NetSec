@@ -1982,7 +1982,7 @@ class AgentKernel:
                     ),
                     source_capability="judge",
                     trust_level="platform",
-                    summary=decision.reason or claim.summary,
+                    summary=(decision.reason or claim.summary)[:4000],
                     target=records[0].target if records else "",
                     evidence_refs=tuple(
                         EvidenceRef(
@@ -2037,7 +2037,7 @@ class AgentKernel:
             status="ok",
             source_capability="",
             trust_level="model",
-            summary=action.observation,
+            summary=action.observation[:4000],
             payload={"evidence_ref_ids": list(action.evidence_refs)},
         )
         observations.append(observation)

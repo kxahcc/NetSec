@@ -298,6 +298,7 @@ class RuntimeV3AgentInstanceResolver:
             response_language=parent_task.response_language,
             task_type=resolution.task_type,
             target=parent_task.target,
+            target_lifecycle=parent_task.target_lifecycle,
             resource_scope_targets=parent_task.resource_scope_targets,
             capability_ids=parent_task.capability_ids,
             capability_packs=parent_task.capability_packs,
