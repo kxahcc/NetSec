@@ -76,6 +76,7 @@ class OpenAICompatibleProvider:
         temperature: float = 0.2,
         tool_choice: str = "auto",
         response_format: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         self._require_api_key()
         payload: dict[str, Any] = {
@@ -85,8 +86,13 @@ class OpenAICompatibleProvider:
             "messages": messages,
             "temperature": temperature,
         }
-        if self.config.max_output_tokens:
-            payload["max_tokens"] = int(self.config.max_output_tokens)
+        effective_max_tokens = (
+            int(max_tokens)
+            if max_tokens is not None
+            else self.config.max_output_tokens
+        )
+        if effective_max_tokens:
+            payload["max_tokens"] = int(effective_max_tokens)
         _apply_reasoning_controls(payload, self.config)
         if response_format:
             payload["response_format"] = dict(response_format)

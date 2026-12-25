@@ -18,14 +18,20 @@ class OllamaProvider:
         temperature: float = 0.2,
         tool_choice: str = "auto",
         response_format: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         payload: dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
             "temperature": temperature,
         }
-        if self.config.max_output_tokens:
-            payload["options"] = {"num_predict": int(self.config.max_output_tokens)}
+        effective_max_tokens = (
+            int(max_tokens)
+            if max_tokens is not None
+            else self.config.max_output_tokens
+        )
+        if effective_max_tokens:
+            payload["options"] = {"num_predict": int(effective_max_tokens)}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice

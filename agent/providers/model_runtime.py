@@ -14,7 +14,7 @@ from netsec_runtime_v3_contracts import (
     ModelVisibleContext,
 )
 
-from agent.kernel.errors import ModelProtocolError
+from agent.kernel.errors import ModelBudgetExhaustedError, ModelProtocolError
 from agent.providers.llm.fallback import llm_route_metadata
 from agent.tools.capabilities import resolve_effect_class
 from agent.tools.model_tools import (
@@ -384,6 +384,7 @@ class ProviderNativeModelCall:
         model_identity: str,
         cost_estimator: CostEstimator | None = None,
         temperature: float | None = None,
+        max_output_tokens: int | None = None,
     ) -> None:
         self.provider = provider
         self.provider_identity = provider_identity
@@ -392,10 +393,120 @@ class ProviderNativeModelCall:
             lambda _provider, _model, _prompt, _completion, _cached: 0.0
         )
         self.temperature = temperature
+        self.max_output_tokens = max(0, int(max_output_tokens or 0))
         self.last_usage: dict[str, Any] = {}
         self.last_model_invocation = True
         self._pending_actions: dict[str, deque[dict[str, Any]]] = {}
         self._prompt_cache_state: dict[str, _PromptCacheState] = {}
+        self._invocation_plan: dict[str, Any] = {}
+
+    def plan_invocation(
+        self,
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+        *,
+        remaining_budget: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Plan one bounded completion so the provider call stays inside budget."""
+
+        if self._pending_actions.get(context.run_id):
+            return {}
+        from agent.providers.llm.token_count import estimate_token_count
+
+        context_tokens = estimate_token_count(
+            {
+                "context": context.model_dump(mode="json"),
+                "capabilities": [
+                    item.model_dump(mode="json") for item in capabilities
+                ],
+            },
+            provider=self.provider_identity,
+            model=self.model_identity,
+        )
+        prior_prompt = _non_negative_int(
+            (self.last_usage or {}).get("prompt_tokens")
+        )
+        prompt_tokens = max(
+            1024,
+            int(context_tokens * 1.2) + 4096,
+            prior_prompt + 512,
+        )
+        # The previous full prompt becomes a cacheable prefix on the next
+        # request. Keep a small uncached margin in addition to the new state
+        # suffix so budget planning never assumes a perfect cache hit.
+        cached_prompt_tokens = min(
+            max(0, prior_prompt - 512),
+            prompt_tokens,
+        )
+        uncached_prompt_tokens = prompt_tokens - cached_prompt_tokens
+        maximum_completion = self.max_output_tokens or 16_384
+        completion_limit = maximum_completion
+        remaining = dict(remaining_budget or {})
+        remaining_total = remaining.get("total_tokens")
+        if isinstance(remaining_total, (int, float)):
+            completion_limit = min(
+                completion_limit,
+                max(0, int(remaining_total) - prompt_tokens),
+            )
+        remaining_uncached = remaining.get("uncached_tokens")
+        if isinstance(remaining_uncached, (int, float)):
+            completion_limit = min(
+                completion_limit,
+                max(0, int(remaining_uncached) - uncached_prompt_tokens),
+            )
+
+        def estimated_cost(completion_tokens: int) -> float:
+            try:
+                return max(
+                    0.0,
+                    float(
+                        self.cost_estimator(
+                            self.provider_identity,
+                            self.model_identity,
+                            prompt_tokens,
+                            completion_tokens,
+                            cached_prompt_tokens,
+                        )
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - pricing failure cannot invent spend
+                return 0.0
+
+        remaining_cost = remaining.get("cost_usd")
+        if isinstance(remaining_cost, (int, float)):
+            remaining_cost = max(0.0, float(remaining_cost))
+            if estimated_cost(0) > remaining_cost:
+                raise ModelBudgetExhaustedError(
+                    "remaining cost budget cannot fund the next prompt"
+                )
+            low = 0
+            high = int(completion_limit)
+            while low < high:
+                middle = (low + high + 1) // 2
+                if estimated_cost(middle) <= remaining_cost:
+                    low = middle
+                else:
+                    high = middle - 1
+            completion_limit = low
+        completion_limit = max(0, int(completion_limit))
+        if completion_limit < 32:
+            raise ModelBudgetExhaustedError(
+                "remaining budget cannot fund a bounded model response "
+                f"(completion tokens available: {completion_limit})"
+            )
+        projected_usage = {
+            "prompt_tokens": prompt_tokens,
+            "cached_prompt_tokens": cached_prompt_tokens,
+            "uncached_prompt_tokens": uncached_prompt_tokens,
+            "completion_tokens": completion_limit,
+            "estimated_cost_usd": round(estimated_cost(completion_limit), 6),
+        }
+        plan = {
+            "max_tokens": completion_limit,
+            "projected_usage": projected_usage,
+        }
+        self._invocation_plan = plan
+        return plan
 
     def __call__(
         self,
@@ -406,6 +517,7 @@ class ProviderNativeModelCall:
         if pending:
             self.last_usage = {}
             self.last_model_invocation = False
+            self._invocation_plan = {}
             action = pending.popleft()
             if not pending:
                 self._pending_actions.pop(context.run_id, None)
@@ -609,6 +721,11 @@ class ProviderNativeModelCall:
         request_kwargs: dict[str, Any] = {
             "temperature": self.temperature if self.temperature is not None else 0.1
         }
+        planned_max_tokens = _non_negative_int(
+            self._invocation_plan.get("max_tokens")
+        )
+        if planned_max_tokens > 0:
+            request_kwargs["max_tokens"] = planned_max_tokens
         if catalog.tools:
             request_kwargs["tools"] = list(catalog.tools)
             request_kwargs["tool_choice"] = "auto"
@@ -676,6 +793,7 @@ class ProviderNativeModelCall:
         )
         if len(actions) > 1:
             self._pending_actions[context.run_id] = deque(actions[1:])
+        self._invocation_plan = {}
         return actions[0]
 
 

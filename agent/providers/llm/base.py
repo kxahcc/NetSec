@@ -42,6 +42,7 @@ class LLMProvider(Protocol):
         temperature: float = 0.2,
         tool_choice: str = "auto",
         response_format: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         ...
 

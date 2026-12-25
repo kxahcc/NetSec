@@ -14,8 +14,10 @@ from agent.runtime import (  # noqa: E402
     AgentKernel,
     EvidenceLedger,
     InMemoryApprovalGate,
+    ProviderNativeModelCall,
     RuntimeV3SQLiteStore,
 )
+from agent.kernel.errors import ModelBudgetExhaustedError  # noqa: E402
 from agent.kernel.execution_budget import (  # noqa: E402
     ExecutionBudgetLedger,
     ExecutionBudgetLimits,
@@ -36,6 +38,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityDescriptor,
     EvidenceRef,
     JudgeDecision,
+    ModelVisibleContext,
     Observation,
     RunStatus,
     TaskSpec,
@@ -206,6 +209,117 @@ def test_budget_ledger_aggregates_descendants_and_applies_local_limits() -> None
     assert violation.scope == "run"
     assert violation.metric == "tool_calls"
     assert violation.used == 2
+
+
+def test_budget_projection_checks_without_mutating_usage() -> None:
+    ledger = ExecutionBudgetLedger(
+        run_limits=ExecutionBudgetLimits(
+            max_cost_usd=1.0,
+            max_uncached_tokens=1_000,
+        ),
+        root_instance_id="root",
+        instance_limits={
+            "root": ExecutionBudgetLimits(max_total_tokens=2_000),
+        },
+    )
+    ledger.record_model_usage(
+        "root",
+        {
+            "prompt_tokens": 800,
+            "cached_prompt_tokens": 400,
+            "uncached_prompt_tokens": 400,
+            "completion_tokens": 100,
+            "estimated_cost_usd": 0.8,
+        },
+    )
+
+    violation = ledger.check_projection(
+        "root",
+        {
+            "prompt_tokens": 100,
+            "cached_prompt_tokens": 0,
+            "completion_tokens": 100,
+            "estimated_cost_usd": 0.25,
+        },
+    )
+
+    assert violation is not None
+    assert violation.metric == "cost_usd"
+    assert violation.used == 1.05
+    assert ledger.usage("root")["total_tokens"] == 900
+    assert ledger.usage("root")["estimated_cost_usd"] == 0.8
+
+
+def test_provider_planner_caps_completion_to_remaining_cost_budget() -> None:
+    def estimate_cost(
+        _provider: str,
+        _model: str,
+        prompt: int,
+        completion: int,
+        cached: int,
+    ) -> float:
+        return completion * 0.001 + (prompt - cached) * 0.00001 + cached * 0.000001
+
+    model = ProviderNativeModelCall(
+        object(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+        cost_estimator=estimate_cost,
+        max_output_tokens=1_000,
+    )
+    plan = model.plan_invocation(
+        ModelVisibleContext(
+            run_id="run-provider-plan",
+            step=0,
+            objective="Keep the response within the remaining budget.",
+        ),
+        (),
+        remaining_budget={"cost_usd": 0.25},
+    )
+
+    assert 32 <= plan["max_tokens"] < 1_000
+    assert plan["projected_usage"]["completion_tokens"] == plan["max_tokens"]
+    assert plan["projected_usage"]["estimated_cost_usd"] <= 0.25 + 1e-6
+
+
+def test_kernel_stops_before_model_call_when_budget_cannot_fund_invocation() -> None:
+    class BudgetPlannerModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def plan_invocation(self, context, capabilities, *, remaining_budget):
+            del context, capabilities, remaining_budget
+            raise ModelBudgetExhaustedError("remaining budget cannot fund a response")
+
+        def decide(self, context, capabilities):
+            del context, capabilities
+            self.calls += 1
+            raise AssertionError("model must not be invoked after reserve denial")
+
+    model = BudgetPlannerModel()
+    task = _task_with_budget(
+        run_limits={"max_cost_usd": 0.01},
+        agent_limits={"max_total_tokens": 1_000},
+    )
+    ledger = ExecutionBudgetLedger(
+        run_limits=ExecutionBudgetLimits(max_cost_usd=0.01),
+        root_instance_id="run-budget-root",
+        instance_limits={
+            "run-budget-root": ExecutionBudgetLimits(max_total_tokens=1_000),
+        },
+    )
+    result = AgentKernel(
+        model=model,
+        tools=RecordingTools(),
+        capabilities=(),
+        max_steps=2,
+        execution_budget=ledger,
+    ).run(task, run_id="run-budget")
+
+    assert model.calls == 0
+    assert result.status is RunStatus.PARTIAL
+    assert result.reason is TerminationReason.BUDGET_EXHAUSTED
+    assert any(item.payload.get("projected_budget") is True for item in result.observations)
 
 
 def test_budget_ledger_hydrates_durable_event_usage_without_double_counting() -> None:

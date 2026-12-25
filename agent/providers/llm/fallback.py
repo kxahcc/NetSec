@@ -56,6 +56,7 @@ class FallbackLLMProvider:
         temperature: float = 0.2,
         tool_choice: str = "auto",
         response_format: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         failures: list[dict[str, Any]] = []
         last_error: Exception | None = None
@@ -86,6 +87,8 @@ class FallbackLLMProvider:
                 }
                 if response_format is not None:
                     chat_arguments["response_format"] = response_format
+                if max_tokens is not None:
+                    chat_arguments["max_tokens"] = int(max_tokens)
                 result = route.provider.chat(**chat_arguments)
                 if self.health_registry is not None:
                     self.health_registry.record_result(

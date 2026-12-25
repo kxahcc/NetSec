@@ -54,6 +54,7 @@ class RecordedReplayProvider:
         temperature: float = 0.2,
         tool_choice: str = "auto",
         response_format: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         turn = self._next_matching_turn()
         available_tools = _available_tool_names(tools or [])
@@ -81,6 +82,7 @@ class RecordedReplayProvider:
             "fixture_path": str(self.config.path),
             "turn_index": self.turn_index,
             "temperature": temperature,
+            "max_tokens": max_tokens,
             "tool_choice": tool_choice,
             "usage": usage,
             "_netsec_llm_route": {

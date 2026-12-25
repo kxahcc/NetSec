@@ -328,10 +328,132 @@ class ExecutionBudgetLedger:
                     )
         return None
 
+    def check_projection(
+        self,
+        instance_id: str,
+        usage: Mapping[str, Any],
+    ) -> ExecutionBudgetViolation | None:
+        """Check one planned model invocation without mutating usage totals."""
+
+        key = str(instance_id or self.root_instance_id or "")
+        prompt = _non_negative_int(usage.get("prompt_tokens"))
+        completion = _non_negative_int(usage.get("completion_tokens"))
+        cached = min(
+            _non_negative_int(usage.get("cached_prompt_tokens")),
+            prompt,
+        )
+        projected_uncached = max(0, prompt - cached) + completion
+        projected_total = prompt + completion
+        projected_cost = _non_negative_float(usage.get("estimated_cost_usd"))
+        with self._lock:
+            local = self._usage.get(key, _Usage())
+            run = self._run_usage
+            limits = self._limits.get(key, ExecutionBudgetLimits())
+            checks: tuple[tuple[str, str, float, float, str], ...] = (
+                (
+                    "run",
+                    "uncached_tokens",
+                    float(self.run_limits.max_uncached_tokens or 0),
+                    float(run.uncached_tokens + projected_uncached),
+                    "global_run_budget",
+                ),
+                (
+                    "run",
+                    "cost_usd",
+                    float(self.run_limits.max_cost_usd or 0),
+                    float(run.estimated_cost_usd + projected_cost),
+                    "global_run_budget",
+                ),
+                (
+                    "agent",
+                    "total_tokens",
+                    float(limits.max_total_tokens or 0),
+                    float(local.total_tokens + projected_total),
+                    "role_agent_budget",
+                ),
+                (
+                    "agent",
+                    "uncached_tokens",
+                    float(limits.max_uncached_tokens or 0),
+                    float(local.uncached_tokens + projected_uncached),
+                    "role_agent_budget",
+                ),
+                (
+                    "agent",
+                    "cost_usd",
+                    float(limits.max_cost_usd or 0),
+                    float(local.estimated_cost_usd + projected_cost),
+                    "role_agent_budget",
+                ),
+            )
+            for scope, metric, limit, projected, source in checks:
+                if limit > 0 and projected > limit:
+                    return ExecutionBudgetViolation(
+                        scope=scope,
+                        metric=metric,
+                        limit=limit,
+                        used=projected,
+                        source=source,
+                    )
+        return None
+
     def usage(self, instance_id: str) -> dict[str, int | float]:
         key = str(instance_id or self.root_instance_id or "")
         with self._lock:
             return self._usage.get(key, _Usage()).as_dict()
+
+    def remaining(self, instance_id: str) -> dict[str, int | float | None]:
+        """Return the tightest remaining run/agent limits for model planning."""
+
+        key = str(instance_id or self.root_instance_id or "")
+        with self._lock:
+            local = self._usage.get(key, _Usage())
+            run = self._run_usage
+            limits = self._limits.get(key, ExecutionBudgetLimits())
+
+            def minimum_remaining(
+                pairs: tuple[tuple[float, float], ...],
+                *,
+                integer: bool = False,
+            ) -> int | float | None:
+                values = [
+                    max(0.0, limit - used)
+                    for limit, used in pairs
+                    if limit > 0
+                ]
+                if not values:
+                    return None
+                remaining = min(values)
+                return int(remaining) if integer else round(remaining, 9)
+
+            return {
+                "cost_usd": minimum_remaining(
+                    (
+                        (float(self.run_limits.max_cost_usd or 0), run.estimated_cost_usd),
+                        (float(limits.max_cost_usd or 0), local.estimated_cost_usd),
+                    )
+                ),
+                "total_tokens": minimum_remaining(
+                    (
+                        (float(self.run_limits.max_total_tokens or 0), run.total_tokens),
+                        (float(limits.max_total_tokens or 0), local.total_tokens),
+                    ),
+                    integer=True,
+                ),
+                "uncached_tokens": minimum_remaining(
+                    (
+                        (
+                            float(self.run_limits.max_uncached_tokens or 0),
+                            run.uncached_tokens,
+                        ),
+                        (
+                            float(limits.max_uncached_tokens or 0),
+                            local.uncached_tokens,
+                        ),
+                    ),
+                    integer=True,
+                ),
+            }
 
     def snapshot(self, instance_id: str) -> dict[str, Any]:
         key = str(instance_id or self.root_instance_id or "")
@@ -440,6 +562,17 @@ def execution_budget_snapshot(
     return ledger.snapshot(budget_instance_id(ledger, task=task, run_id=run_id))
 
 
+def execution_budget_remaining(
+    ledger: ExecutionBudgetLedger | None,
+    *,
+    task: TaskSpec,
+    run_id: str,
+) -> dict[str, int | float | None]:
+    if ledger is None:
+        return {}
+    return ledger.remaining(budget_instance_id(ledger, task=task, run_id=run_id))
+
+
 def enforce_execution_budget(
     kernel: Any,
     *,
@@ -448,6 +581,7 @@ def enforce_execution_budget(
     step: int,
     observations: list[Observation],
     latest_evaluator: EvaluatorFeedback | None,
+    projection: Mapping[str, Any] | None = None,
 ) -> Any:
     """Return a terminal KernelResult when the next action exceeds budget."""
 
@@ -455,7 +589,11 @@ def enforce_execution_budget(
     if ledger is None:
         return None
     instance_id = budget_instance_id(ledger, task=task, run_id=run_id)
-    violation = ledger.check(instance_id)
+    violation = (
+        ledger.check_projection(instance_id, projection)
+        if projection is not None
+        else ledger.check(instance_id)
+    )
     if violation is None:
         return None
     observation = Observation(
@@ -468,12 +606,21 @@ def enforce_execution_budget(
         source_capability="platform",
         trust_level="platform",
         summary=(
-            f"execution budget exhausted: {violation.scope} "
-            f"{violation.metric} {violation.used:g}/{violation.limit:g}"
+            (
+                "execution budget reserve denied the next model call: "
+                if projection is not None
+                else "execution budget exhausted: "
+            )
+            + f"{violation.scope} {violation.metric} "
+            + ("projected " if projection is not None else "")
+            + f"{violation.used:g}/{violation.limit:g}"
         ),
         payload={
             "violation": violation.as_dict(),
             "execution_budget": ledger.snapshot(instance_id),
+            "projected_usage": (
+                dict(projection) if projection is not None else None
+            ),
         },
     )
     observations.append(observation)
@@ -660,6 +807,7 @@ __all__ = [
     "enforce_execution_budget",
     "execution_budget_snapshot",
     "execution_budget_guidance",
+    "execution_budget_remaining",
     "record_model_context_usage",
     "record_budget_model_usage",
     "ExecutionBudgetLedger",

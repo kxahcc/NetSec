@@ -398,6 +398,38 @@ def test_litellm_provider_sends_role_output_budget(monkeypatch) -> None:
     assert result.usage["total_tokens"] == 5
 
 
+def test_litellm_provider_honors_runtime_max_tokens_override(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def completion(**payload):
+        captured.update(payload)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 1, "total_tokens": 5},
+        }
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(completion=completion))
+    provider = LiteLLMProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="litellm",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-flash",
+            auth_env="",
+            max_output_tokens=384,
+        )
+    )
+
+    provider.chat(
+        [{"role": "user", "content": "ping"}],
+        temperature=0,
+        max_tokens=96,
+    )
+
+    assert captured["max_tokens"] == 96
+
+
 def test_litellm_provider_forwards_reasoning_effort(monkeypatch) -> None:
     captured: dict[str, object] = {}
 

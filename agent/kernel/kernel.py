@@ -63,6 +63,7 @@ from agent.harness.context_compaction import (
 from agent.tools.capabilities import capabilities_after_preflight, resolve_effect_class
 from agent.kernel.errors import (
     DeadlineExceededError,
+    ModelBudgetExhaustedError,
     ModelProtocolError,
     PolicyBlockedError,
     ProviderUnavailableError,
@@ -83,6 +84,7 @@ from agent.kernel.execution_budget import (
     budget_instance_id,
     context_budget_guidance,
     enforce_execution_budget,
+    execution_budget_remaining,
     execution_budget_snapshot,
     record_model_context_usage,
     record_budget_model_usage,
@@ -1270,6 +1272,56 @@ class AgentKernel:
             all_capabilities,
             capability_preflight,
         )
+        planner = getattr(self.model, "plan_invocation", None)
+        if self.execution_budget is not None and callable(planner):
+            try:
+                planned = planner(
+                    context,
+                    capabilities,
+                    remaining_budget=execution_budget_remaining(
+                        self.execution_budget,
+                        task=task,
+                        run_id=run_id,
+                    ),
+                )
+            except ModelBudgetExhaustedError as exc:
+                return (
+                    None,
+                    capabilities,
+                    consecutive_protocol_failures,
+                    consecutive_provider_failures,
+                    self._budget_reserve_terminal(
+                        task=task,
+                        run_id=run_id,
+                        step=step,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                        summary=str(exc),
+                    ),
+                )
+            projected = (
+                planned.get("projected_usage")
+                if isinstance(planned, Mapping)
+                else None
+            )
+            if isinstance(projected, Mapping) and projected:
+                budget_outcome = enforce_execution_budget(
+                    self,
+                    task=task,
+                    run_id=run_id,
+                    step=step,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                    projection=projected,
+                )
+                if budget_outcome is not None:
+                    return (
+                        None,
+                        capabilities,
+                        consecutive_protocol_failures,
+                        consecutive_provider_failures,
+                        budget_outcome,
+                    )
         action: AgentAction | None = None
         for attempt in range(self.provider_retry_limit + 1):
             try:
@@ -1283,6 +1335,21 @@ class AgentKernel:
                         run_id=run_id,
                         prompt_samples=self._last_prompt_tokens,
                     )
+            except ModelBudgetExhaustedError as exc:
+                return (
+                    None,
+                    capabilities,
+                    consecutive_protocol_failures,
+                    consecutive_provider_failures,
+                    self._budget_reserve_terminal(
+                        task=task,
+                        run_id=run_id,
+                        step=step,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                        summary=str(exc),
+                    ),
+                )
             except DeadlineExceededError as exc:
                 observation = Observation(
                     observation_id=f"obs-{run_id}-{step}-deadline",
@@ -1775,6 +1842,58 @@ class AgentKernel:
             step,
             observation,
             next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+
+    def _budget_reserve_terminal(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+        summary: str,
+    ) -> KernelResult:
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-budget-reserve",
+            run_id=run_id,
+            step=step,
+            kind="budget_exhausted",
+            status="blocked",
+            error_code=ActionErrorCode.POLICY_BLOCKED,
+            retryable=False,
+            source_capability="execution_budget",
+            trust_level="platform",
+            summary=(
+                "execution budget reserve denied the next model call: "
+                + str(summary)
+            ),
+            payload={
+                "projected_budget": True,
+                "execution_budget": execution_budget_snapshot(
+                    self.execution_budget,
+                    task=task,
+                    run_id=run_id,
+                ),
+            },
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+        return self._terminal(
+            task=task,
+            run_id=run_id,
+            status=RunStatus.PARTIAL,
+            reason=TerminationReason.BUDGET_EXHAUSTED,
+            step=step,
             observations=observations,
             latest_evaluator=latest_evaluator,
         )

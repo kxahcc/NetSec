@@ -1856,6 +1856,10 @@ class RuntimeV3RunManager:
                 provider_identity=planner_provider_id,
                 model_identity=planner_model_id,
                 temperature=_optional_float(planner_binding, "temperature"),
+                max_output_tokens=_optional_positive_int(
+                    planner_binding,
+                    "max_output_tokens",
+                ),
             ),
             max_attempts=2,
         )
@@ -1977,6 +1981,10 @@ class RuntimeV3RunManager:
                 provider_identity=provider_identity,
                 model_identity=model_identity,
                 temperature=_optional_float(effective, "temperature"),
+                max_output_tokens=_optional_positive_int(
+                    effective,
+                    "max_output_tokens",
+                ),
             ),
             max_attempts=2,
         )

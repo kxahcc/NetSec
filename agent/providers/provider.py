@@ -95,6 +95,32 @@ class ModelProviderAdapter:
                     raise last_error from exc
         raise ProviderUnavailableError(str(last_error or "provider unavailable"))
 
+    def plan_invocation(
+        self,
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+        *,
+        remaining_budget: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        planner = getattr(self.call, "plan_invocation", None)
+        if not callable(planner):
+            return {}
+        budget = dict(remaining_budget or {})
+        if self.max_attempts > 1:
+            for key, value in list(budget.items()):
+                if value is None:
+                    continue
+                if key == "cost_usd":
+                    budget[key] = float(value) / self.max_attempts
+                else:
+                    budget[key] = max(0, int(value) // self.max_attempts)
+        raw = planner(
+            context,
+            capabilities,
+            remaining_budget=budget,
+        )
+        return dict(raw) if isinstance(raw, Mapping) else {}
+
 
 def _merge_usage(first: Mapping[str, Any], second: Mapping[str, Any]) -> dict[str, Any]:
     if not first:

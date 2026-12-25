@@ -115,6 +115,7 @@ class LiteLLMProvider:
         temperature: float = 0.2,
         tool_choice: str = "auto",
         response_format: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
     ) -> LLMResult:
         try:
             import litellm  # type: ignore[import-not-found]
@@ -140,8 +141,13 @@ class LiteLLMProvider:
             # the Agent task ever sees a failure.
             "num_retries": int(os.environ.get("NETSEC_LLM_REQUEST_RETRIES", "1")),
         }
-        if self.config.max_output_tokens:
-            payload["max_tokens"] = int(self.config.max_output_tokens)
+        effective_max_tokens = (
+            int(max_tokens)
+            if max_tokens is not None
+            else self.config.max_output_tokens
+        )
+        if effective_max_tokens:
+            payload["max_tokens"] = int(effective_max_tokens)
         reasoning_effort = normalize_reasoning_effort(self.config.reasoning_effort)
         if reasoning_effort:
             payload["reasoning_effort"] = reasoning_effort

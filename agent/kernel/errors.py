@@ -17,6 +17,10 @@ class DeadlineExceededError(RuntimeV3Error):
     """The configured wall-time or operation deadline was exceeded."""
 
 
+class ModelBudgetExhaustedError(RuntimeV3Error):
+    """The remaining budget cannot fund one bounded model invocation."""
+
+
 class ToolTimeoutError(RuntimeV3Error):
     """A tool exceeded its execution deadline."""
 
