@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
@@ -140,7 +141,10 @@ def test_mcp_tools_list_refresh_atomically_removes_stale_catalog_entries(tmp_pat
     assert "ticket.get" not in store.config_path.read_text(encoding="utf-8")
 
 
-def test_mcp_server_identity_change_revokes_server_approval(tmp_path: Path) -> None:
+def test_mcp_server_identity_change_revokes_server_approval(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     store = LocalMCPConnectorConfigStore(
         config_path=tmp_path / "runtime" / "mcp-connectors.yaml",
         defaults_path=tmp_path / "missing-runtime-defaults.yaml",
@@ -174,3 +178,45 @@ def test_mcp_server_identity_change_revokes_server_approval(tmp_path: Path) -> N
     assert changed.connector.enabled is False
     assert changed.connector.availability == "disabled"
     assert changed.tool_schemas[0].availability == "blocked_by_server"
+
+
+def test_mcp_store_write_invalidates_cache_even_with_identical_file_stat(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = LocalMCPConnectorConfigStore(
+        config_path=tmp_path / "mcp-connectors.yaml",
+        defaults_path=tmp_path / "missing-defaults.yaml",
+    )
+    original_stat = Path.stat
+    fixed = SimpleNamespace(st_mtime_ns=1, st_size=1)
+
+    def stable_stat(path: Path, *args, **kwargs):
+        if path == store.config_path:
+            return fixed
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stable_stat)
+    store.upsert(
+        "cache-test",
+        MCPConnectorUpdate(
+            enabled=True,
+            transport="http",
+            url="http://127.0.0.1:9900/mcp",
+            approval_status="approved",
+        ),
+    )
+    first_read = store.get_document_with_source()
+    assert first_read[0].connectors[0].approval_status == "approved"
+    changed = store.upsert(
+        "cache-test",
+        MCPConnectorUpdate(
+            enabled=True,
+            transport="http",
+            url="http://127.0.0.1:9910/mcp",
+            approval_status="approved",
+        ),
+    )
+    assert changed.connector is not None
+    assert changed.connector.approval_status == "pending"
+    assert store.get_document_with_source()[0].connectors[0].approval_status == "pending"

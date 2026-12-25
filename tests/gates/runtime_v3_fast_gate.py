@@ -206,6 +206,18 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         (
+            "services/control_plane/netsec_control_plane/mcp_config.py",
+            "services/control_plane/netsec_control_plane/mcp_probe.py",
+        ),
+        (
+            "tests/unit/test_mcp_probe.py",
+            "tests/unit/test_mcp_secret_chain.py",
+            "tests/unit/test_runtime_v3_settings_readback.py",
+            "tests/unit/test_runtime_v3_product_api.py",
+        ),
+    ),
+    (
+        (
             "services/control_plane/netsec_control_plane/auth_backend.py",
             "services/control_plane/netsec_control_plane/auth_router.py",
             "services/control_plane/netsec_control_plane/auth_users.py",

@@ -547,6 +547,8 @@ class LocalMCPConnectorConfigStore:
         temp_path = self.config_path.with_suffix(self.config_path.suffix + ".tmp")
         temp_path.write_text(yaml.safe_dump(payload, allow_unicode=True, sort_keys=False), encoding="utf-8")
         temp_path.replace(self.config_path)
+        self._document_cache_key = None
+        self._document_cache = None
 
     def _connector_to_yaml(self, connector: MCPConnectorDocument) -> dict[str, object]:
         payload: dict[str, object] = {
