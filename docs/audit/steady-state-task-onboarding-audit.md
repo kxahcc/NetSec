@@ -1,6 +1,6 @@
 # Steady-State Task Onboarding Audit
 
-状态：**实现与定向验收通过；clean full release gate 结果在本轮门禁完成后写入台账**。
+状态：**VERIFIED（实现、双语真实浏览器、clean full release gate 与 Kali 同步回读全部通过）**。
 
 ## 1. 审计结论
 
@@ -50,6 +50,10 @@
   fail-closed；冻结 evaluator 在 Registry 缺失时仍可恢复；项目策略拒绝时目标不 provision。
 - 前端构建：`npm --prefix apps/web run build` 通过；i18n `4797` locale keys、Runtime V3
   label contract `494` bilingual keys、typecheck、Vite 与 bundle budget 全部通过。
+- 完整 release gate（干净提交 `556ab2b2fc391ed2bb19e016ba7f38d0b64e29ca`）：
+  `dirty=false`、`passed=true`、`failures=[]`；unit `1481 passed / 2 skipped`、guard
+  `42 passed`、Runtime V3 R1 gate `353 passed`、frontend typecheck/build/bundle budget
+  全通过。证据：`output/acceptance/release-gate-steady-state.json`。
 - 真实浏览器（隔离控制面 `127.0.0.1:18091`、隔离项目/数据库/package root）：
   上传含清单 zip 后目录自动刷新，Adapter 自动选中并带入 objective/package/能力包；
   预检返回 `Task manifest / adapter Ready`、`Execution environment Ready`、
@@ -69,9 +73,11 @@
   实现，不属于“任意平台零代码接入”。
 - 规则仍是单一本地部署的 owner/admin 模型；没有为多用户共享引入第二套权限系统。
 
-## 5. 后续门禁
+## 5. 收口门禁与部署证据
 
-完成本轮设计/实现后，以干净提交运行
-`python tests/gates/release_regression_gate.py --output output/acceptance/release-gate-steady-state.json`。
-门禁计数、Kali 同步 revision 与临时产物清理结果在
-`docs/audit/runtime-v3-closure-ledger.md` 对应小节登记；未通过的项不得改写为通过。
+代码/测试基线提交为 `556ab2b2fc391ed2bb19e016ba7f38d0b64e29ca`，完整门禁结果见上节。
+Kali `kali@10.134.86.80:/home/kali/netsec` 工作树干净并同步到该提交，控制面已重启，
+`/health` 返回 `status=ok` 与 `build_revision=556ab2b2f`，OpenAPI 包含
+`/runtime-v3/projects/{project_id}/adapters:preflight`，`/app/` 返回 200，知识同步保持
+3 份仓库源且 0 重复导入。门禁与部署证据在
+`docs/audit/runtime-v3-closure-ledger.md` 对应小节登记。

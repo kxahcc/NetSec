@@ -243,6 +243,45 @@ CBC 保留为 Flash `$0.12` 预算内能力边界；不冒充严格未见集泛�
   使用任务另建平衡清单并重新冻结。G5.4B 外部授权/凭据和 G5.5B 发布冻结保持原状态，
   不被本轮 benchmark 结果替代。
 
+### R5 Steady-State Task Onboarding Closure（2026-12-25）
+
+状态：**VERIFIED**。干净代码/测试提交为
+`556ab2b2fc391ed2bb19e016ba7f38d0b64e29ca`。设计为
+`docs/design/steady-state-task-onboarding-design.md`，逐项证据为
+`docs/audit/steady-state-task-onboarding-audit.md`。
+
+- Adapter 合同分离：`TaskAdapterSpec.binding_mode` 支持可复用 `task_manifest` profile，
+  单题 `TaskManifestSpec` 由归档根 `netsec-task-manifest.json` 提供；清单不能声明
+  evaluator endpoint、凭据、hook 或 workflow。绑定后冻结有效 Adapter、profile、
+  manifest/instance 与 package provenance，objective 可被操作员覆盖，旧 Run 可脱离当前
+  Registry 从 snapshot 恢复 evaluator。
+- 稳态接入：任务包安装校验并归档惰性清单，重复 manifest ID 拒绝、失败回滚、根清单不进入
+  模型工作区；有效任务以 `task-package:<name>` 进入通用目录。操作员未跟踪
+  `runtime/config/adapters.yaml` 覆盖已审核配置，下一次访问原子热加载，坏配置 fail-closed。
+- 项目边界 preflight：验证 Adapter、项目允许的执行环境/能力包、已声明 target 的授权范围、
+  evaluator 模板与凭据占位符，以及 ephemeral managed-target 的真实 provision/cleanup。
+  前置失败不 provision 目标；未要求项返回 `skipped`，不以绿色成功伪装。
+- 产品界面：专业任务高级执行配置包含任务包上传、清单自动带入、通用 Adapter 选择与双语预检
+  面板；Agent Chat 过滤不可用 Adapter 并消费同一标题。新增 494 条 Runtime V3 双语键；
+  原浅色风格不变；sticky 项目条紧贴顶栏消除了滚动透字。高级字段抽到
+  `ProfessionalAdvancedTaskFields.tsx`，主表单 391 行，相关守卫改指实际渲染组件并保留
+  无 workflow 负例，没有放宽门禁。
+- 真实浏览器（隔离控制面与 fixture profile）：中英文均完成目录选择、任务清单自动填充与
+  preflight；`Task manifest/adapter`、`Execution environment`、`Capability packs` 为
+  Ready，未要求的 evaluator/managed target 为中性 Not required；console/page/network
+  失败为 0，preflight POST 200。最终真实视口证据：
+  `output/playwright/steady-state-preflight-cn-final.png`、
+  `output/playwright/steady-state-preflight-en-final.png`。
+- 完整 clean release gate：`dirty=false`、`passed=true`、`failures=[]`；unit `1481 passed,
+  2 skipped`、guard `42 passed`、Runtime V3 R1 `353 passed`、frontend typecheck/build/bundle
+  budget 全通过。证据：`output/acceptance/release-gate-steady-state.json`。
+- Kali 同步：`/home/kali/netsec` 工作树干净且 HEAD=`556ab2b2f`，控制面重启后
+  `/health=status:ok/build_revision:556ab2b2f`，OpenAPI 含 `adapters:preflight`，`/app/`
+  返回 200；知识同步 3 份仓库源、0 新导入、3 已存在。
+- 诚实边界：本轮证明既有 HTTP/TCP evaluator、Docker managed-target 和执行环境合同下的
+  任务接入无需改 Agent 核心，不冒充真实外部模型 live acceptance，也不承诺未知执行协议/
+  能力 provider 零代码接入。G5.4B/G5.5B 状态不变。
+
 ## R4 最终浏览器收口补正（2026-12-22）
 
 在 V4.1–V4.7 标记 VERIFIED 后，又按真实操作员路径对隔离项目实例做了最终浏览器复核。
