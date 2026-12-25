@@ -1413,6 +1413,41 @@ Registry/CA 环境阻塞，不能被表述为可选完整栈已验证通过。
 - 运行后证据采集：`tests/tools/runtime_v3_acceptance_report.py`
 - 完整回归入口：`tests/gates/release_regression_gate.py`
 
+## 外部 CLI 投影、工具配置与 Partial 领域深度补强（0695c3606）
+
+本轮承接上一轮操作员执行环境/外部 CLI 注册表，完成用户确认的 2–7 项，不改变
+Kernel/Harness/Judge/终态归属，也不把 benchmark 或领域流程写进控制面：
+
+- 外部 CLI JSON 输出可按声明路径投影为既有资产、覆盖、信号和关系，进入项目 read-model、
+  Capability Results、Assets / Mapping 与关系投影；原始 stdout/stderr 仍为 artifact/evidence；
+- 外部工具可经一个弹窗启用：先校验并在环境失败时补偿写回项目策略；环境/工具 Store
+  自定义路径读写一致；
+- 工具清单支持 YAML/JSON 文件导入、schema/重复/空清单/OpenAPI 拒绝和创建/覆盖/移除计数；
+- SSH remote profile 增加 ProxyJump、证书文件与 IdentitiesOnly，并贯穿 run、staging、
+  persistent shell 和 interactive process；
+- partial 域补强保持诚实边界：r2 pdc 反编译模式、Pwn 重复可靠性测量、Semgrep JSON 归一化、
+  Suricata/Zeek 检测遥测解析、同一 task 内多身份 HTTP/browser 会话隔离；
+- Tool Inventory 支持按执行环境 preflight，返回结构化依赖状态；Settings 可切换环境并展示
+  缺失、可选和远端未验证依赖；
+- 门禁发现并修复 MCP Connector Store 写入后文件 stat 缓存未失效的真实偶发旧快照缺陷。
+
+审计与设计见 `docs/audit/operator-tool-projection-and-depth-audit.md`、
+`docs/design/operator-tools-projection-and-domain-depth-design.md`。
+
+干净提交 `0695c360668098141958f3d7c97353dda24d8b59` 上
+`release_regression_gate.py --output output/acceptance/operator-tools-projection-release.json`
+通过：unit 1507 passed / 2 skipped、guard 42、R1 gate 353、frontend typecheck/build 全通过，
+`dirty=false`、`failures=[]`。Kali `/home/kali/netsec` 同步到该提交并重启，`/health`
+`build_revision=0695c3606`、`status=ok`；`/tool-inventory?environment_profile=kali-full`
+返回 `r2=available`，真实执行 `binary.disassemble(mode=decompile)` 返回 `r2-pdc` 伪代码。
+隔离浏览器验收覆盖中文/英文、桌面/390px、依赖诊断、外部 CLI 导入/启用和投影结果展示，
+稳定加载 console error=0；截图保留于 `output/playwright/operator-*.png` 与
+`output/playwright/external-cli-*.png`。
+
+本轮明确不宣称外部模型或官方平台的 T5 live acceptance；active taint/fuzz、高保真反编译、
+自动 heap exploitation、active C2/tunnel、跨主机 pivot 继续按能力矩阵归 G5.4B 或
+`post_R5_extension`。`skills/` 与 `knowledge/` 未修改；临时隔离数据、bundle 和旧中间截图已清理。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
