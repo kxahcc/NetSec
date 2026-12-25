@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from fastapi import Query
+
 from .model_pricing import load_model_pricing
 from .model_config import litellm_available
 from .runtime_status import build_runtime_metadata, database_runtime_status
@@ -24,11 +26,12 @@ def register_platform_status_routes(
     capability_preflight_provider: Any = None,
     database_engine: Any = None,
 ) -> None:
-    def _inventory() -> dict[str, Any]:
+    def _inventory(environment_profile: str = "") -> dict[str, Any]:
         return build_platform_tool_inventory(
             catalog_provider=catalog_provider,
             mcp_config_store=active_mcp_connector_store,
             capability_preflight_provider=capability_preflight_provider,
+            environment_profile=environment_profile,
         )
 
     @app.get("/system/status")
@@ -118,9 +121,12 @@ def register_platform_status_routes(
         }
 
     @app.get("/tool-inventory")
-    def tool_inventory(refresh: bool = False) -> dict[str, Any]:
+    def tool_inventory(
+        refresh: bool = False,
+        environment_profile: str = Query(default="", max_length=160),
+    ) -> dict[str, Any]:
         del refresh
-        return _inventory()
+        return _inventory(environment_profile)
 
     @app.get("/model-pricing")
     def model_pricing_catalog() -> dict[str, Any]:

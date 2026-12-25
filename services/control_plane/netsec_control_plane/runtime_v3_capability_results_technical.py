@@ -25,6 +25,48 @@ from .runtime_v3_capability_results_workspace import (
 )
 
 
+_TECHNICAL_PREFIXES = (
+    "crypto_",
+    "number_theory",
+    "binary_",
+    "pwn_",
+    "rop_",
+    "forensics_",
+    "patch_",
+    "repair_",
+    "project_build",
+    "dependency_lock",
+    "mobile_apk",
+    "archive_listing",
+    "supply_chain_",
+    "vuln_",
+    "adversarial_",
+    "process",
+    "shell_result",
+    "python_result",
+    "quickjs_result",
+    "source_file",
+    "workspace",
+    "container_",
+)
+_TECHNICAL_KINDS = frozenset(
+    {
+        "crypto_result",
+        "number_theory_result",
+        "crypto_rsa_analysis",
+        "pwn_elf_core",
+        "pwn_pattern",
+        "rop_gadgets",
+        "forensics_summary",
+        "patch_diff",
+    }
+)
+
+
+def is_technical_result_kind(kind: str) -> bool:
+    return kind.startswith(_TECHNICAL_PREFIXES) or kind in _TECHNICAL_KINDS
+
+
 def _normalize_technical(
     kind: str,
     payload: Mapping[str, Any],
@@ -41,6 +83,8 @@ def _normalize_technical(
     coverage: list[CapabilityCoverage] = []
     signals: list[CapabilitySignal] = []
     if kind == "adversarial_telemetry":
+        connectors = payload.get("connectors")
+        connector_rows = connectors if isinstance(connectors, Mapping) else {}
         providers = payload.get("providers")
         provider_rows = providers if isinstance(providers, Mapping) else {}
         for provider, count in list(provider_rows.items())[:64]:
@@ -53,7 +97,44 @@ def _normalize_technical(
                         attributes={"event_count": count},
                     )
                 )
+        for connector, count in list(connector_rows.items())[:32]:
+            name = _text(connector, 120)
+            if name:
+                assets.append(
+                    _asset(
+                        "telemetry_connector",
+                        name,
+                        attributes={"event_count": count},
+                    )
+                )
+        endpoints = _mapping_list(payload.get("network_endpoints"), limit=128)
+        for endpoint in endpoints:
+            value = _text(endpoint.get("value"), 200)
+            if value:
+                assets.append(
+                    _asset(
+                        "network_endpoint",
+                        value,
+                        attributes={"event_count": endpoint.get("event_count")},
+                    )
+                )
         notable = _mapping_list(payload.get("notable_events"), limit=50)
+        alerts = _mapping_list(payload.get("detection_alerts"), limit=100)
+        signals.append(
+            _signal(
+                "adversarial_detection_alerts",
+                summary=f"{len(alerts)} detection alert/notice row(s)",
+                details={
+                    "alert_count": len(alerts),
+                    "connectors": sorted(connector_rows)[:32],
+                    "signatures": [
+                        _text(item.get("signature"), 240)
+                        for item in alerts[:20]
+                        if _text(item.get("signature"), 240)
+                    ],
+                },
+            )
+        )
         signals.append(
             _signal(
                 "adversarial_notable_events",
@@ -61,6 +142,9 @@ def _normalize_technical(
                 details={
                     "event_count": payload.get("event_count"),
                     "notable_count": len(notable),
+                    "alert_count": len(alerts),
+                    "connector_count": len(connector_rows),
+                    "endpoint_count": len(endpoints),
                     "truncated_input": bool(payload.get("truncated_input")),
                 },
             )
@@ -74,7 +158,10 @@ def _normalize_technical(
                 details={
                     "event_count": payload.get("event_count"),
                     "provider_count": len(provider_rows),
+                    "connector_count": len(connector_rows),
                     "notable_count": len(notable),
+                    "alert_count": len(alerts),
+                    "endpoint_count": len(endpoints),
                     "truncated_input": bool(payload.get("truncated_input")),
                 },
             )
@@ -349,4 +436,4 @@ def _normalize_osv(
     return assets, coverage, signals, relations
 
 
-__all__ = ["_normalize_technical"]
+__all__ = ["_normalize_technical", "is_technical_result_kind"]

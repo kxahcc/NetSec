@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 
@@ -45,6 +47,8 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     ExternalCliArgumentSpec,
+    ExternalCliResultProjection,
+    ExternalCliToolDocument,
     ExternalCliToolSpec,
     TaskSpec,
 )
@@ -304,6 +308,119 @@ def test_external_cli_pack_runs_through_real_local_process_runner(tmp_path: Path
     assert observation.payload["parsed_json"] == {"target": "https://target.example"}
 
 
+def test_external_cli_json_projection_flows_into_normalized_capability_result(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    payload = {
+        "assets": [
+            {
+                "asset_type": "host",
+                "value": "target.example",
+                "attributes": {"role": "web"},
+                "confidence": 0.9,
+            }
+        ],
+        "coverage": [
+            {
+                "surface": "web",
+                "subject": "target.example",
+                "state": "observed",
+                "summary": "HTTP surface observed",
+                "details": {"port": 443},
+            }
+        ],
+        "signals": [
+            {
+                "signal_type": "external_finding_candidate",
+                "summary": "Candidate requires verification",
+                "details": {"severity": "medium"},
+                "confidence": 0.7,
+            }
+        ],
+        "relations": [
+            {
+                "relation_type": "exposes",
+                "source_type": "host",
+                "source_value": "target.example",
+                "target_type": "service",
+                "target_value": "https://target.example",
+            }
+        ],
+    }
+    tool = _tool(
+        command=(sys.executable, "-c", f"print({json.dumps(json.dumps(payload))})")
+    ).model_copy(
+        update={
+            "output_mode": "json",
+            "result_projection": ExternalCliResultProjection(),
+        }
+    )
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_runner=LocalProcessRunner(timeout_seconds=10),
+        process_provider=CapabilityProviderKind.NATIVE_PROCESS,
+        external_tools=(tool,),
+        allowed_pack_ids=(tool.pack_id,),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="runtime-v3-local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+        supports_shell=True,
+        supports_binary_execution=True,
+        limits={"available_providers": ["internal_service", "native_process"]},
+    )
+    task = TaskSpec(
+        task_id="external-projection-task",
+        objective="Run an external tool with a typed JSON result projection.",
+        task_type="recon",
+        capability_packs=(tool.pack_id,),
+    )
+    observation = registry.execute(
+        run_id="run-external-projection",
+        step=1,
+        task=task,
+        environment=environment,
+        capability_id=tool.capability_id,
+        arguments={"target": "https://target.example"},
+    )
+    assert observation.payload["projected_result"]["assets"][0]["asset_type"] == "host"
+    from netsec_control_plane.runtime_v3_capability_results import normalize_observation
+
+    normalized = normalize_observation(observation, project_id="project-a")
+    assert normalized.result_kind == "external_cli_result"
+    assert normalized.assets[0].value == "target.example"
+    assert normalized.coverage[0].state == "observed"
+    assert normalized.relations[0].relation_type == "exposes"
+    assert any(
+        item.signal_type == "external_finding_candidate"
+        for item in normalized.signals
+    )
+
+
+def test_external_cli_projection_and_working_directory_are_validated() -> None:
+    with pytest.raises(ValueError, match="result_projection requires output_mode=json"):
+        ExternalCliToolSpec(
+            capability_id="external.invalid.projection",
+            description="Projection requires JSON output.",
+            command=("tool",),
+            scope_type="none",
+            requires_scope=False,
+            output_mode="text",
+            result_projection=ExternalCliResultProjection(),
+        )
+    with pytest.raises(ValueError, match="working_directory"):
+        ExternalCliToolSpec(
+            capability_id="external.invalid.working-directory",
+            description="Working directory cannot escape the task workspace.",
+            command=("tool",),
+            scope_type="none",
+            requires_scope=False,
+            working_directory="../outside",
+        )
+
+
 def test_remote_ssh_external_tool_is_unverified_not_missing_on_host() -> None:
     tool = _tool(command=("organizer-only-cli",))
     registry = build_domain_pack_registry(
@@ -359,6 +476,9 @@ def test_environment_profile_operator_overlay_merges_reloads_and_restores(
                     "port": 22,
                     "known_hosts_file": "/opt/netsec/known_hosts",
                     "identity_file": "/opt/netsec/id_ed25519",
+                    "certificate_file": "/opt/netsec/id_ed25519-cert.pub",
+                    "proxy_jump": "operator@bastion.example:2222",
+                    "identities_only": True,
                     "remote_workspace": "/home/competitor/netsec",
                 },
             },
@@ -371,6 +491,9 @@ def test_environment_profile_operator_overlay_merges_reloads_and_restores(
     remote = load_runtime_v3_environment_profile("competition-remote-vm")
     assert remote.title == "Organizer Remote VM"
     assert remote.limits["remote_shell"]["host"] == "competition-vm.example"
+    assert remote.limits["remote_shell"]["proxy_jump"] == "operator@bastion.example:2222"
+    assert remote.limits["remote_shell"]["certificate_file"] == "/opt/netsec/id_ed25519-cert.pub"
+    assert remote.limits["remote_shell"]["identities_only"] is True
     update.profile = update.profile.model_copy(update={"title": "Organizer Remote VM v2"})
     store.upsert("competition-remote-vm", update)
     assert load_runtime_v3_environment_profile("competition-remote-vm").title == "Organizer Remote VM v2"
@@ -385,6 +508,32 @@ def test_environment_profile_operator_overlay_merges_reloads_and_restores(
         store.upsert("competition-remote-vm-copy", duplicate)
     store.delete("competition-remote-vm")
     assert "competition-remote-vm" not in dict(load_runtime_v3_environment_profiles())
+
+
+def test_environment_profile_store_readback_honors_its_instance_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES", raising=False)
+    monkeypatch.delenv("NETSEC_RUNTIME_V3_ENVIRONMENT_OPERATOR_PROFILES", raising=False)
+    store = EnvironmentProfileStore(tmp_path / "isolated-profiles.yaml")
+    update = OperatorEnvironmentProfileUpdate(
+        profile=OperatorEnvironmentProfilePayload(
+            title="Isolated VM",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            environment_id="runtime-v3-isolated-store-fixture",
+            allowed_packs=("recon",),
+        ),
+        actor_id="test",
+    )
+    response = store.upsert("isolated-store-profile", update)
+    assert any(
+        item.profile_id == "isolated-store-profile"
+        and item.source == "operator"
+        and item.allowed_packs == ("recon",)
+        for item in response.profiles
+    )
+    assert store.delete("isolated-store-profile").profiles == store.list_profiles()
 
 
 def test_environment_profile_rejects_inline_secret_fields() -> None:
@@ -457,6 +606,90 @@ def test_committed_external_cli_registry_is_valid_and_empty(
     assert load_external_cli_tools() == ()
 
 
+def test_external_cli_import_merges_and_rejects_openapi_catalogs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "external-tools.yaml"
+    monkeypatch.setenv("NETSEC_RUNTIME_V3_EXTERNAL_TOOLS_CONFIG", str(path))
+    store = ExternalCliToolStore()
+    first = _tool()
+    second = _tool().model_copy(update={"capability_id": "external.fixture.second"})
+    document = ExternalCliToolDocument(tools=(first,))
+    response = store.import_tools(
+        yaml.safe_dump(document.model_dump(mode="json"), sort_keys=False),
+        replace=True,
+        actor_id="test",
+    )
+    assert response.imported_count == 1
+    assert response.created_count == 1
+    assert response.replaced_count == 0
+    assert response.removed_count == 0
+    assert [tool.capability_id for tool in load_external_cli_tools()] == [first.capability_id]
+    response = store.import_tools(
+        json.dumps([second.model_dump(mode="json")]),
+        replace=False,
+        actor_id="test",
+    )
+    assert response.imported_count == 1
+    assert response.created_count == 1
+    assert [tool.capability_id for tool in load_external_cli_tools()] == [
+        first.capability_id,
+        second.capability_id,
+    ]
+    replaced = store.import_tools(
+        json.dumps([first.model_copy(update={"title": "Replacement"}).model_dump(mode="json")]),
+        replace=False,
+        actor_id="test",
+    )
+    assert replaced.created_count == 0
+    assert replaced.replaced_count == 1
+    assert next(
+        tool for tool in load_external_cli_tools() if tool.capability_id == first.capability_id
+    ).title == "Replacement"
+    with pytest.raises(ValueError, match="OpenAPI catalogs"):
+        store.import_tools("openapi: 3.1.0\npaths: {}\n")
+    with pytest.raises(ValueError, match="unsupported external CLI import schema"):
+        store.import_tools("schema_version: unsupported/1\ntools: []\n")
+    with pytest.raises(ValueError, match="contains no tools"):
+        store.import_tools("tools: []\n")
+    with pytest.raises(ValueError, match="capability_id values must be unique"):
+        store.import_tools(
+            yaml.safe_dump(
+                {
+                    "schema_version": "netsec.runtime_v3_external_tools/1",
+                    "tools": [
+                        first.model_dump(mode="json"),
+                        first.model_dump(mode="json"),
+                    ],
+                }
+            )
+        )
+
+
+def test_external_cli_store_readback_honors_its_instance_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    isolated = tmp_path / "isolated-operator.yaml"
+    monkeypatch.delenv("NETSEC_RUNTIME_V3_EXTERNAL_TOOLS_CONFIG", raising=False)
+    monkeypatch.setenv(
+        "NETSEC_RUNTIME_V3_OPERATOR_EXTERNAL_TOOLS",
+        str(tmp_path / "unrelated.yaml"),
+    )
+    store = ExternalCliToolStore(isolated)
+    response = store.import_tools(
+        json.dumps([_tool().model_dump(mode="json")]),
+    )
+    assert response.imported_count == 1
+    assert [item.tool.capability_id for item in response.tools] == [
+        "external.fixture.inspect"
+    ]
+    assert [item.capability_id for item in store.enabled_tools()] == [
+        "external.fixture.inspect"
+    ]
+
+
 def test_operator_config_routes_save_settings_and_refresh_tool_inventory(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -470,6 +703,7 @@ def test_operator_config_routes_save_settings_and_refresh_tool_inventory(
     schema = client.get("/openapi.json").json()
     assert "/runtime-v3/operator/environment-profiles" in schema["paths"]
     assert "/runtime-v3/operator/external-tools" in schema["paths"]
+    assert "/runtime-v3/operator/external-tools:import" in schema["paths"]
     initial = client.get("/runtime-v3/operator/environment-profiles")
     assert initial.status_code == 200, initial.text
     profile_payload = {
@@ -529,6 +763,15 @@ def test_operator_config_routes_save_settings_and_refresh_tool_inventory(
     assert external_item["layer"] == "external_cli"
     assert external_item["availability"] == "external_environment"
     assert inventory["metrics"]["external_cli_total"] == 1
+    scoped_inventory = client.get(
+        "/tool-inventory?environment_profile=kali-full"
+    ).json()
+    assert scoped_inventory["environment_profile"] == "kali-full"
+    scoped_web = next(
+        item for item in scoped_inventory["items"] if item["item_id"] == "web.http.request"
+    )
+    assert isinstance(scoped_web["dependencies"], list)
+    assert scoped_web["dependencies"]
     probe = client.post(
         "/runtime-v3/operator/external-tools:probe",
         json={
@@ -543,6 +786,18 @@ def test_operator_config_routes_save_settings_and_refresh_tool_inventory(
     )
     assert deleted.status_code == 200, deleted.text
     assert deleted.json()["tools"] == []
+    imported = client.post(
+        "/runtime-v3/operator/external-tools:import",
+        json={
+            "content": json.dumps([tool.model_dump(mode="json")]),
+            "replace": False,
+            "actor_id": "operator",
+            "reason": "import organizer tools",
+        },
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["imported_count"] == 1
+    assert imported.json()["tools"][0]["tool"]["capability_id"] == tool.capability_id
 
 
 def test_runtime_manager_catalog_includes_operator_external_tools(

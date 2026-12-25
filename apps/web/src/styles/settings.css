@@ -1083,6 +1083,26 @@
   background: rgba(37, 99, 235, 0.045);
 }
 
+.operator-projection-box {
+  display: grid;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem;
+  border: 1px solid rgba(15, 118, 110, 0.2);
+  border-radius: 14px;
+  background: rgba(15, 118, 110, 0.04);
+}
+
+.operator-projection-box .ant-tabs-nav {
+  margin-bottom: 0.55rem;
+}
+
+.operator-import-content {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
 @media (max-width: 760px) {
   .operator-tool-sources {
     padding: 0.75rem;

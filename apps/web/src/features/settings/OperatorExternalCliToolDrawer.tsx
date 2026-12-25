@@ -19,165 +19,21 @@ import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
 import type {
-  ExternalCliArgument,
-  ExternalCliArgumentMode,
-  ExternalCliArgumentType,
   ExternalCliTool,
   OperatorEnvironmentProfile,
   OperatorExternalCliToolProbeResponse,
 } from "../../types";
-
-
-const ARG_TYPES: ExternalCliArgumentType[] = ["string", "integer", "number", "boolean", "array", "object"];
-const ARG_MODES: ExternalCliArgumentMode[] = ["value", "repeat", "switch", "json"];
-const SCOPE_TYPES = ["network", "workspace", "resource", "none"] as const;
-const EFFECT_TYPES = ["read_only", "mutating", "external_side_effect"] as const;
-const RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
-
-
-type ArgumentFormValue = {
-  name: string;
-  flag: string;
-  type: ExternalCliArgumentType;
-  mode: ExternalCliArgumentMode;
-  required: boolean;
-  description: string;
-  enum_text: string;
-  items_type: ExternalCliArgumentType;
-  minimum: number | null;
-  maximum: number | null;
-};
-
-type ToolFormValues = {
-  capability_id: string;
-  pack_id: string;
-  title: string;
-  description: string;
-  command_text: string;
-  domains: string[];
-  effect_class: ExternalCliTool["effect_class"];
-  scope_type: ExternalCliTool["scope_type"];
-  target_argument: string;
-  risk: ExternalCliTool["risk"];
-  timeout_seconds: number;
-  output_mode: ExternalCliTool["output_mode"];
-  enabled: boolean;
-  arguments: ArgumentFormValue[];
-};
-
-
-function parseEnumValue(value: string, type: ExternalCliArgumentType): string | number | boolean {
-  const trimmed = value.trim();
-  if (type === "integer") return Number.parseInt(trimmed, 10);
-  if (type === "number") return Number(trimmed);
-  if (type === "boolean") return trimmed.toLowerCase() === "true";
-  return trimmed;
-}
-
-
-function argumentToForm(argument: ExternalCliArgument): ArgumentFormValue {
-  return {
-    name: argument.name,
-    flag: argument.flag,
-    type: argument.type,
-    mode: argument.mode,
-    required: argument.required,
-    description: argument.description || "",
-    enum_text: (argument.enum || []).map(String).join(", "),
-    items_type: argument.items_type || "string",
-    minimum: argument.minimum ?? null,
-    maximum: argument.maximum ?? null,
-  };
-}
-
-
-function toolToForm(tool: ExternalCliTool): ToolFormValues {
-  return {
-    capability_id: tool.capability_id,
-    pack_id: tool.pack_id,
-    title: tool.title,
-    description: tool.description,
-    command_text: tool.command.join("\n"),
-    domains: tool.domains || ["external"],
-    effect_class: tool.effect_class,
-    scope_type: tool.scope_type,
-    target_argument: tool.target_argument,
-    risk: tool.risk,
-    timeout_seconds: tool.timeout_seconds,
-    output_mode: tool.output_mode,
-    enabled: tool.enabled,
-    arguments: (tool.arguments || []).map(argumentToForm),
-  };
-}
-
-
-function blankToolForm(): ToolFormValues {
-  return {
-    capability_id: "external.",
-    pack_id: "external-cli",
-    title: "",
-    description: "",
-    command_text: "",
-    domains: ["external"],
-    effect_class: "read_only",
-    scope_type: "network",
-    target_argument: "target",
-    risk: "medium",
-    timeout_seconds: 120,
-    output_mode: "text",
-    enabled: true,
-    arguments: [{
-      name: "target",
-      flag: "--target",
-      type: "string",
-      mode: "value",
-      required: true,
-      description: "Authorized target value.",
-      enum_text: "",
-      items_type: "string",
-      minimum: null,
-      maximum: null,
-    }],
-  };
-}
-
-
-function formToTool(values: ToolFormValues): ExternalCliTool {
-  const command = values.command_text.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
-  const argumentsList: ExternalCliArgument[] = (values.arguments || []).map((item) => ({
-    name: (item.name || "").trim(),
-    flag: (item.flag || "").trim(),
-    type: item.type || "string",
-    mode: item.mode || "value",
-    required: Boolean(item.required),
-    description: item.description || "",
-    enum: (item.enum_text || "")
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-      .map((entry) => parseEnumValue(entry, item.type || "string")),
-    items_type: item.items_type || "string",
-    minimum: item.minimum ?? null,
-    maximum: item.maximum ?? null,
-  }));
-  return {
-    capability_id: values.capability_id.trim(),
-    pack_id: values.pack_id.trim(),
-    title: values.title || "",
-    description: values.description.trim(),
-    command,
-    arguments: argumentsList,
-    domains: values.domains || ["external"],
-    effect_class: values.effect_class,
-    scope_type: values.scope_type,
-    requires_scope: values.scope_type !== "none",
-    target_argument: values.scope_type === "none" ? "" : values.target_argument.trim(),
-    risk: values.risk,
-    timeout_seconds: Number(values.timeout_seconds || 120),
-    output_mode: values.output_mode,
-    enabled: Boolean(values.enabled),
-  };
-}
+import { OperatorExternalCliProjectionFields } from "./OperatorExternalCliProjectionFields";
+import {
+  ARG_MODES,
+  ARG_TYPES,
+  EFFECT_TYPES,
+  RISK_LEVELS,
+  SCOPE_TYPES,
+  blankToolForm,
+  formToTool,
+  toolToForm,
+} from "./external-cli-form";
 
 
 export function OperatorExternalCliToolDrawer({
@@ -197,7 +53,7 @@ export function OperatorExternalCliToolDrawer({
 }) {
   const { L } = useI18n();
   const { message } = AntApp.useApp();
-  const [form] = Form.useForm<ToolFormValues>();
+  const [form] = Form.useForm();
   const [probeEnvironment, setProbeEnvironment] = useState("");
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<OperatorExternalCliToolProbeResponse | null>(null);
@@ -293,6 +149,9 @@ export function OperatorExternalCliToolDrawer({
           <Col xs={24} md={8}><Form.Item name="output_mode" label={L("operatorTools.cli.form.outputMode")}><Select options={[{ value: "text", label: L("operatorTools.cli.output.text") }, { value: "json", label: L("operatorTools.cli.output.json") }]} /></Form.Item></Col>
           <Col xs={24} md={8}><Form.Item name="timeout_seconds" label={L("operatorTools.cli.form.timeout")} extra={L("operatorTools.cli.form.timeoutHint")}><InputNumber min={1} max={86400} style={{ width: "100%" }} /></Form.Item></Col>
         </Row>
+        <Form.Item name="working_directory" label={L("operatorTools.cli.form.workingDirectory")} extra={L("operatorTools.cli.form.workingDirectoryHint")}>
+          <Input placeholder="inputs/source" />
+        </Form.Item>
         <Form.Item name="enabled" label={L("operatorTools.cli.form.enabled")} valuePropName="checked"><Switch /></Form.Item>
         <Form.Item label={L("operatorTools.cli.form.arguments")} extra={L("operatorTools.cli.form.argumentsHint")}>
           <Form.List name="arguments">
@@ -323,6 +182,7 @@ export function OperatorExternalCliToolDrawer({
             )}
           </Form.List>
         </Form.Item>
+        <OperatorExternalCliProjectionFields />
         <div className="operator-probe-box">
           <strong>{L("operatorTools.cli.probe.title")}</strong>
           <Space wrap>

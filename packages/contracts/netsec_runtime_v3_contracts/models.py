@@ -466,12 +466,27 @@ class CapabilitySearchResult(V3Model):
     score: int = 0
 
 
+class CapabilityDependencyStatus(V3Model):
+    provider: CapabilityProviderKind
+    kind: Literal[
+        "binary",
+        "python_module",
+        "remote_provider",
+        "handler",
+    ]
+    name: str
+    status: Literal["available", "unavailable", "unverified"]
+    optional: bool = False
+    detail: str = ""
+
+
 class CapabilityPreflightItem(V3Model):
     capability_id: str
     status: Literal["available", "unavailable", "unverified"] = "unavailable"
     selected_provider: CapabilityProviderKind | None = None
     reason: str = ""
     binary: str = ""
+    dependencies: tuple[CapabilityDependencyStatus, ...] = Field(default_factory=tuple)
 
 
 class SkillResourceRef(V3Model):

@@ -16,6 +16,8 @@ from netsec_runtime_v3_contracts import (
 )
 from netsec_execution_service import (
     DockerEphemeralTargetManager,
+    load_execution_environment,
+    load_runtime_v3_environment_profile,
     load_runtime_v3_environment_by_id,
     resolve_execution_environment,
 )
@@ -58,6 +60,16 @@ def resolve_task_environment(
     return environment.model_copy(
         update={"workspace": str(workspace_directory.resolve())}
     )
+
+
+def resolve_inventory_environment(
+    default_environment: ExecutionEnvironmentSpec | None,
+    requested_profile: str = "",
+) -> ExecutionEnvironmentSpec:
+    profile_name = str(requested_profile or "").strip()
+    if profile_name:
+        return load_runtime_v3_environment_profile(profile_name)
+    return default_environment or load_execution_environment()
 
 
 class RuntimeV3TargetLifecycle:

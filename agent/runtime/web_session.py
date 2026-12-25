@@ -1,10 +1,35 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
 from agent.runtime.session_scope import session_scope_id
+
+
+_SESSION_IDENTITY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+
+
+def normalize_session_identity(value: Any) -> str:
+    identity = str(value or "").strip()
+    if not identity:
+        return "default"
+    if identity.casefold() == "default":
+        return "default"
+    if not _SESSION_IDENTITY_RE.fullmatch(identity):
+        raise ValueError(
+            "session_identity must be 1-64 portable identifier characters"
+        )
+    return identity
+
+
+def session_namespace(task: Any, identity: Any = "") -> str:
+    """Return an isolated subject namespace within one shared task scope."""
+
+    normalized = normalize_session_identity(identity)
+    base = session_scope_id(task)
+    return base if normalized == "default" else f"{base}:{normalized}"
 
 
 _LOGIN_FIELD_DISCOVERY_JS = r"""
@@ -83,14 +108,17 @@ def _browser_json_result(result: Mapping[str, Any]) -> tuple[dict[str, Any], str
 def build_browser_session_login_handler(
     browser_driver: Any,
     *,
-    cookie_sync: Callable[[Any, str, Mapping[str, str]], None] | None = None,
+    cookie_sync: Callable[[Any, str, Mapping[str, str], str], None] | None = None,
 ) -> Callable[[Mapping[str, Any], Any, Any], Mapping[str, Any]] | None:
     if browser_driver is None:
         return None
 
     def session_login(arguments, task, provider):
         del provider
-        session_key = session_scope_id(task)
+        session_identity = normalize_session_identity(
+            arguments.get("session_identity")
+        )
+        session_key = session_namespace(task, session_identity)
         login_url = str(arguments["url"])
         username = str(arguments["username"])
         password = str(arguments["password"])
@@ -203,7 +231,7 @@ def build_browser_session_login_handler(
                 cookie_names = sorted(exported_cookies)
                 if cookie_sync is not None:
                     try:
-                        cookie_sync(task, href, exported_cookies)
+                        cookie_sync(task, href, exported_cookies, session_identity)
                     except Exception:  # noqa: BLE001 - browser evidence remains valid
                         pass
         summary = (
@@ -221,6 +249,7 @@ def build_browser_session_login_handler(
                 "title": title,
                 "login_form_present": login_still_present,
                 "cookie_names": cookie_names,
+                "session_identity": session_identity,
                 "body_text": body_text[:4000],
                 "html_excerpt": html_excerpt[:2500],
             },

@@ -24,6 +24,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "agent/tools/",
             "agent/verification/",
             "services/control_plane/netsec_control_plane/runtime_v3_execution.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_target_lifecycle.py",
             "services/control_plane/netsec_control_plane/runtime_v3_app_integration.py",
             "services/control_plane/netsec_control_plane/runtime_v3_packages.py",
             "services/control_plane/netsec_control_plane/runtime_v3_task_admission.py",

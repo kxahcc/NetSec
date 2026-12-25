@@ -75,6 +75,9 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
             "port",
             "known_hosts_file",
             "identity_file",
+            "certificate_file",
+            "proxy_jump",
+            "identities_only",
             "remote_workspace",
             "timeout_seconds",
         }
@@ -87,12 +90,27 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
         host = str(remote_shell.get("host") or "").strip()
         user = str(remote_shell.get("user") or "").strip()
         known_hosts = str(remote_shell.get("known_hosts_file") or "").strip()
+        identity_file = str(remote_shell.get("identity_file") or "").strip()
+        certificate_file = str(remote_shell.get("certificate_file") or "").strip()
+        proxy_jump = str(remote_shell.get("proxy_jump") or "").strip()
         if not host or any(char in host for char in " \t\r\n\x00"):
             raise ValueError("remote_shell.host is required")
         if any(char in user for char in " \t\r\n\x00"):
             raise ValueError("remote_shell.user must not contain whitespace")
         if not known_hosts or any(char in known_hosts for char in "\r\n\x00"):
             raise ValueError("remote_shell.known_hosts_file is required")
+        if any(char in identity_file for char in "\r\n\x00"):
+            raise ValueError("remote_shell.identity_file must not contain control characters")
+        if any(char in certificate_file for char in "\r\n\x00"):
+            raise ValueError("remote_shell.certificate_file must not contain control characters")
+        if proxy_jump and (
+            proxy_jump.startswith("-")
+            or any(char in proxy_jump for char in " \t\r\n\x00")
+        ):
+            raise ValueError("remote_shell.proxy_jump must be a host chain without whitespace")
+        identities_only = remote_shell.get("identities_only", False)
+        if not isinstance(identities_only, bool):
+            raise ValueError("remote_shell.identities_only must be boolean")
         port = int(remote_shell.get("port") or 22)
         if port < 1 or port > 65535:
             raise ValueError("remote_shell.port must be between 1 and 65535")

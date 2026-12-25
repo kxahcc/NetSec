@@ -15,7 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from netsec_execution_service import (
     ENVIRONMENT_PROFILES_SCHEMA_VERSION,
-    load_runtime_v3_environment_profile,
     load_runtime_v3_environment_profiles,
     runtime_v3_environment_operator_profiles_path,
     validate_runtime_v3_environment_profile,
@@ -176,9 +175,22 @@ class EnvironmentProfileStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path is not None else runtime_v3_environment_operator_profiles_path()
 
-    def list_profiles(self) -> tuple[OperatorEnvironmentProfileView, ...]:
+    def _effective_profiles(self) -> tuple[dict[str, Any], Mapping[str, Any]]:
         operator_profiles = _operator_document(self.path).get("profiles") or {}
-        effective = dict(load_runtime_v3_environment_profiles())
+        effective: dict[str, Any] = dict(load_runtime_v3_environment_profiles())
+        for profile_id, raw in operator_profiles.items():
+            if not isinstance(raw, Mapping):
+                raise ValueError(
+                    f"operator environment profile {profile_id!r} must be an object"
+                )
+            effective[str(profile_id)] = validate_runtime_v3_environment_profile(
+                raw,
+                profile_name=str(profile_id),
+            )
+        return effective, operator_profiles
+
+    def list_profiles(self) -> tuple[OperatorEnvironmentProfileView, ...]:
+        effective, operator_profiles = self._effective_profiles()
         return tuple(
             _profile_view(
                 profile_id,
@@ -204,13 +216,14 @@ class EnvironmentProfileStore:
         raw = update.profile.model_dump(mode="json")
         raw["allowed_packs"] = list(update.profile.allowed_packs)
         raw["available_providers"] = list(update.profile.available_providers)
-        existing = dict(load_runtime_v3_environment_profiles()).get(normalized_id)
+        effective, _operator_profiles = self._effective_profiles()
+        existing = effective.get(normalized_id)
         if not raw.get("environment_id") and existing is not None:
             raw["environment_id"] = existing.environment_id
         if not raw.get("environment_id"):
             raw["environment_id"] = f"runtime-v3-{normalized_id}"
         candidate = validate_runtime_v3_environment_profile(raw, profile_name=normalized_id)
-        for other_id, other in load_runtime_v3_environment_profiles():
+        for other_id, other in effective.items():
             if other_id == normalized_id:
                 continue
             if other.environment_id == candidate.environment_id:
@@ -230,7 +243,7 @@ class EnvironmentProfileStore:
             }
         )
         _atomic_write_yaml(self.path, document)
-        load_runtime_v3_environment_profile(normalized_id)
+        validate_runtime_v3_environment_profile(raw, profile_name=normalized_id)
         return self.response()
 
     def delete(self, profile_id: str) -> OperatorEnvironmentProfilesResponse:

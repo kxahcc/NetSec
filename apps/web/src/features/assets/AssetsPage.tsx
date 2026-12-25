@@ -152,27 +152,40 @@ export function AssetsPage({
     () => new Set((activePerspective?.dimensions || []).flatMap((item) => item.result_kinds)),
     [activePerspective?.dimensions],
   );
+  const allPerspectiveResultKinds = useMemo(
+    () => new Set((overview?.perspectives || []).flatMap((perspective) =>
+      (perspective.dimensions || []).flatMap((item) => item.result_kinds))),
+    [overview?.perspectives],
+  );
   const perspectiveSurfaces = useMemo(
     () => new Set((activePerspective?.dimensions || []).flatMap((item) => item.coverage_surfaces)),
     [activePerspective?.dimensions],
   );
+  const allPerspectiveSurfaces = useMemo(
+    () => new Set((overview?.perspectives || []).flatMap((perspective) =>
+      (perspective.dimensions || []).flatMap((item) => item.coverage_surfaces))),
+    [overview?.perspectives],
+  );
   const perspectiveAssets = useMemo(
     () => (perspectiveResultKinds.size
-      ? assets.filter((item) => item.result_kinds.some((kind) => perspectiveResultKinds.has(kind)))
+      ? assets.filter((item) => item.result_kinds.some((kind) =>
+          perspectiveResultKinds.has(kind) || !allPerspectiveResultKinds.has(kind)))
       : assets),
-    [assets, perspectiveResultKinds],
+    [allPerspectiveResultKinds, assets, perspectiveResultKinds],
   );
   const perspectiveCoverage = useMemo(
     () => (perspectiveSurfaces.size
-      ? coverage.filter((item) => perspectiveSurfaces.has(item.surface))
+      ? coverage.filter((item) =>
+          perspectiveSurfaces.has(item.surface) || !allPerspectiveSurfaces.has(item.surface))
       : coverage),
-    [coverage, perspectiveSurfaces],
+    [allPerspectiveSurfaces, coverage, perspectiveSurfaces],
   );
   const perspectiveRelations = useMemo(
     () => (perspectiveResultKinds.size
-      ? relations.filter((item) => item.result_kinds.some((kind) => perspectiveResultKinds.has(kind)))
+      ? relations.filter((item) => item.result_kinds.some((kind) =>
+          perspectiveResultKinds.has(kind) || !allPerspectiveResultKinds.has(kind)))
       : relations),
-    [perspectiveResultKinds, relations],
+    [allPerspectiveResultKinds, perspectiveResultKinds, relations],
   );
   const assetTypes = useMemo(() => [...new Set(perspectiveAssets.map((item) => item.asset_type))].sort(), [perspectiveAssets]);
   const assetRuns = useMemo(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from typing import Any
 
@@ -13,6 +14,7 @@ def build_platform_tool_inventory(
     catalog_provider: Any,
     mcp_config_store: Any | None = None,
     capability_preflight_provider: Callable[[], Any] | None = None,
+    environment_profile: str = "",
 ) -> dict[str, Any]:
     """Return a read-only inventory of installed V3 capabilities and MCP tools."""
 
@@ -20,7 +22,19 @@ def build_platform_tool_inventory(
     preflight_by_id: dict[str, Any] = {}
     if callable(capability_preflight_provider):
         try:
-            for item in capability_preflight_provider() or ():
+            supports_profile = False
+            try:
+                supports_profile = len(
+                    inspect.signature(capability_preflight_provider).parameters
+                ) > 0
+            except (TypeError, ValueError):
+                supports_profile = False
+            preflight_items = (
+                capability_preflight_provider(environment_profile)
+                if environment_profile and supports_profile
+                else capability_preflight_provider()
+            )
+            for item in preflight_items or ():
                 capability_id = str(getattr(item, "capability_id", "") or "")
                 if capability_id:
                     preflight_by_id[capability_id] = item
@@ -65,6 +79,10 @@ def build_platform_tool_inventory(
             )
             unavailable = preflight_status == "unavailable"
             availability_reason = str(getattr(preflight, "reason", "") or "")
+            dependency_rows = [
+                dependency.model_dump(mode="json")
+                for dependency in getattr(preflight, "dependencies", ()) or ()
+            ]
             binary = str(getattr(preflight, "binary", "") or "").strip()
             if not binary and isinstance(metadata, dict):
                 binary = str(metadata.get("binary") or "").strip()
@@ -107,6 +125,7 @@ def build_platform_tool_inventory(
                         if unavailable
                         else None
                     ),
+                    "dependencies": dependency_rows,
                     "external_mcp_server_id": None,
                     "credential_mode": "",
                     "missing_credentials": [],
@@ -202,6 +221,7 @@ def build_platform_tool_inventory(
                 "risk_level": str(getattr(connector, "risk_level", "") or ""),
                 "notes": str(getattr(connector, "notes", "") or ""),
                 "repair_hint": None,
+                "dependencies": [],
                 "external_mcp_server_id": server_id,
                 "credential_mode": "",
                 "missing_credentials": [],
@@ -252,6 +272,7 @@ def build_platform_tool_inventory(
                 "risk_level": "",
                 "notes": str(getattr(schema, "description", "") or ""),
                 "repair_hint": None,
+                "dependencies": [],
                 "external_mcp_server_id": server_id,
                 "credential_mode": "",
                 "missing_credentials": [],
@@ -270,6 +291,7 @@ def build_platform_tool_inventory(
         "mcp_catalog_path": "runtime/config/mcp-connectors.yaml",
         "mcp_runtime_store_path": "runtime/config/mcp-connectors.yaml",
         "discovery_strategy": "runtime_v3_capability_catalog",
+        "environment_profile": environment_profile or "default",
         "items": items,
         "warnings": [],
         "metrics": {

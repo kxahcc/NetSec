@@ -1,4 +1,4 @@
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { DeleteOutlined, EditOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, UploadOutlined } from "@ant-design/icons";
 import {
   Alert,
   App as AntApp,
@@ -22,25 +22,23 @@ import type {
   OperatorEnvironmentProfilesResponse,
   OperatorExternalCliToolsResponse,
 } from "../../types";
+import { OperatorExternalCliActivationModal } from "./OperatorExternalCliActivationModal";
+import { OperatorExternalCliImportModal } from "./OperatorExternalCliImportModal";
 import { OperatorExternalCliToolDrawer } from "./OperatorExternalCliToolDrawer";
-
-
 const { Text } = Typography;
-
-
 function effectColor(effect: string): string {
   if (effect === "read_only") return "green";
   if (effect === "external_side_effect") return "orange";
   return "red";
 }
-
-
 export function OperatorExternalCliToolsPanel() {
   const { L } = useI18n();
   const { message } = AntApp.useApp();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ExternalCliTool | null>(null);
+  const [activationPack, setActivationPack] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
   const toolsQuery = useQuery({
     queryKey: netsecQueryKeys.global.operatorExternalCliTools,
     queryFn: () => api.operatorExternalCliTools() as Promise<OperatorExternalCliToolsResponse>,
@@ -49,13 +47,14 @@ export function OperatorExternalCliToolsPanel() {
     queryKey: netsecQueryKeys.global.operatorEnvironmentProfiles,
     queryFn: () => api.operatorEnvironmentProfiles() as Promise<OperatorEnvironmentProfilesResponse>,
   });
+  const profiles = profilesQuery.data?.profiles || [];
   const refreshDependants = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.operatorExternalCliTools }),
       queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.operatorEnvironmentProfiles }),
       queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.toolInventory }),
       queryClient.invalidateQueries({ queryKey: ["runtime-v3-catalog"] }),
-      queryClient.invalidateQueries({ queryKey: ["product-v3", "resource-catalog"] }),
+      queryClient.invalidateQueries({ queryKey: ["product-v3"] }),
     ]);
   };
   const save = useMutation({
@@ -65,8 +64,8 @@ export function OperatorExternalCliToolsPanel() {
         actor_id: "operator",
         reason: editing ? "operator updated external CLI tool" : "operator added external CLI tool",
       }) as Promise<OperatorExternalCliToolsResponse>,
-    onSuccess: async () => {
-      message.success(L("operatorTools.common.saved"));
+    onSuccess: async (_response, tool) => {
+      message.success(L("operatorTools.cli.form.savedNext", { pack: tool.pack_id }));
       setOpen(false);
       await refreshDependants();
     },
@@ -93,7 +92,7 @@ export function OperatorExternalCliToolsPanel() {
     {
       title: L("operatorTools.cli.columns.tool"),
       key: "tool",
-      width: 200,
+      width: 170,
       render: (_, row) => (
         <Space orientation="vertical" size={0}>
           <Text strong>{row.tool.title || row.tool.capability_id}</Text>
@@ -105,7 +104,7 @@ export function OperatorExternalCliToolsPanel() {
     {
       title: L("operatorTools.cli.columns.packCommand"),
       key: "pack",
-      width: 130,
+      width: 120,
       render: (_, row) => (
         <Space orientation="vertical" size={1}>
           <Tag color="blue">{row.tool.pack_id}</Tag>
@@ -116,7 +115,7 @@ export function OperatorExternalCliToolsPanel() {
     {
       title: L("operatorTools.cli.columns.policy"),
       key: "policy",
-      width: 160,
+      width: 130,
       render: (_, row) => (
         <Space wrap size={[4, 4]}>
           <Tag color={effectColor(row.tool.effect_class)}>{L(`operatorTools.cli.effect.${row.tool.effect_class}`)}</Tag>
@@ -130,7 +129,7 @@ export function OperatorExternalCliToolsPanel() {
     {
       title: L("operatorTools.cli.columns.state"),
       key: "state",
-      width: 110,
+      width: 100,
       render: (_, row) => (
         <Space orientation="vertical" size={1}>
           <Tag color={row.tool.enabled ? "success" : "default"}>
@@ -138,6 +137,11 @@ export function OperatorExternalCliToolsPanel() {
           </Tag>
           <Tag color={row.source === "operator" ? "processing" : "default"}>
             {L(`operatorTools.cli.source.${row.source === "operator" ? "operator" : "committed"}`)}
+          </Tag>
+          <Tag color={profiles.some((profile) => profile.allowed_packs.includes(row.tool.pack_id)) ? "blue" : "warning"}>
+            {L("operatorTools.cli.environmentCoverage", {
+              count: profiles.filter((profile) => profile.allowed_packs.includes(row.tool.pack_id)).length,
+            })}
           </Tag>
         </Space>
       ),
@@ -149,6 +153,12 @@ export function OperatorExternalCliToolsPanel() {
       fixed: "right",
       render: (_, row) => (
         <Space size={4}>
+          <Button
+            aria-label={L("operatorTools.cli.activation.action")}
+            icon={<LinkOutlined />}
+            size="small"
+            onClick={() => setActivationPack(row.tool.pack_id)}
+          />
           <Button aria-label={L("operatorTools.common.edit")} icon={<EditOutlined />} size="small" onClick={() => openEdit(row.tool)} />
           {row.source === "operator" ? (
             <Popconfirm title={L("operatorTools.common.deleteConfirm")} onConfirm={() => remove.mutate(row.tool.capability_id)}>
@@ -171,6 +181,9 @@ export function OperatorExternalCliToolsPanel() {
           <Button icon={<ReloadOutlined />} loading={toolsQuery.isFetching} onClick={() => void toolsQuery.refetch()}>
             {L("operatorTools.common.refresh")}
           </Button>
+          <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
+            {L("operatorTools.cli.importAction")}
+          </Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             {L("operatorTools.cli.add")}
           </Button>
@@ -187,16 +200,28 @@ export function OperatorExternalCliToolsPanel() {
         size="middle"
         pagination={false}
         tableLayout="fixed"
-        scroll={{ x: 680 }}
+        scroll={{ x: 600 }}
         locale={{ emptyText: L("operatorTools.cli.empty") }}
       />
       <OperatorExternalCliToolDrawer
         open={open}
         editing={editing}
-        profiles={profilesQuery.data?.profiles || []}
+        profiles={profiles}
         saving={save.isPending}
         onClose={() => setOpen(false)}
         onSave={(tool) => save.mutate(tool)}
+      />
+      <OperatorExternalCliActivationModal
+        open={Boolean(activationPack)}
+        packId={activationPack}
+        profiles={profiles}
+        onClose={() => setActivationPack("")}
+        onActivated={refreshDependants}
+      />
+      <OperatorExternalCliImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={refreshDependants}
       />
     </section>
   );

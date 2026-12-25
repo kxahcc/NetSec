@@ -82,6 +82,57 @@ export interface ExternalCliArgument {
   maximum: number | null;
 }
 
+export interface ExternalCliAssetProjection {
+  items_path: string;
+  asset_type: string;
+  asset_type_path: string;
+  value_path: string;
+  attributes_path: string;
+  confidence_path: string;
+}
+
+export interface ExternalCliCoverageProjection {
+  items_path: string;
+  surface: string;
+  surface_path: string;
+  subject_path: string;
+  state: string;
+  state_path: string;
+  summary_path: string;
+  details_path: string;
+}
+
+export interface ExternalCliSignalProjection {
+  items_path: string;
+  signal_type: string;
+  signal_type_path: string;
+  summary_path: string;
+  details_path: string;
+  confidence_path: string;
+}
+
+export interface ExternalCliRelationProjection {
+  items_path: string;
+  relation_type: string;
+  relation_type_path: string;
+  source_type: string;
+  source_type_path: string;
+  source_value_path: string;
+  target_type: string;
+  target_type_path: string;
+  target_value_path: string;
+  attributes_path: string;
+  confidence_path: string;
+}
+
+export interface ExternalCliResultProjection {
+  root_path: string;
+  assets: ExternalCliAssetProjection;
+  coverage: ExternalCliCoverageProjection;
+  signals: ExternalCliSignalProjection;
+  relations: ExternalCliRelationProjection;
+}
+
 export interface ExternalCliTool {
   capability_id: string;
   pack_id: string;
@@ -97,6 +148,8 @@ export interface ExternalCliTool {
   risk: "low" | "medium" | "high" | "critical";
   timeout_seconds: number;
   output_mode: "text" | "json";
+  result_projection: ExternalCliResultProjection | null;
+  working_directory: string;
   enabled: boolean;
 }
 
@@ -110,6 +163,10 @@ export interface OperatorExternalCliToolsResponse {
   config_path: string;
   committed_path: string;
   tools: OperatorExternalCliToolView[];
+  imported_count?: number;
+  created_count?: number;
+  replaced_count?: number;
+  removed_count?: number;
 }
 
 export interface OperatorExternalCliToolProbeResponse {

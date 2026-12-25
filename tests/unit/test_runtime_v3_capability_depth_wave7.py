@@ -776,3 +776,59 @@ def test_xml_structure_depth_limit_fails_closed() -> None:
     )
 
     assert result.error_code == ActionErrorCode.INVALID_ARGUMENT
+
+
+def test_semgrep_json_scan_results_project_to_capability_assets(
+    tmp_path: Path,
+) -> None:
+    payload = {
+        "version": "1.95.0",
+        "results": [
+            {
+                "check_id": "python.lang.security.audit.eval",
+                "path": "src/app.py",
+                "start": {"line": 17, "col": 5},
+                "end": {"line": 17, "col": 29},
+                "extra": {
+                    "message": "User input reaches eval at https://alice:secret@example.test/a?token=hidden",
+                    "severity": "ERROR",
+                    "fingerprint": "semgrep-fixture-001",
+                },
+            }
+        ],
+        "errors": [{"message": "one local rule was skipped"}],
+        "paths": {"scanned": ["src/app.py"]},
+    }
+    (tmp_path / "semgrep.json").write_text(
+        json.dumps(payload),
+        encoding="utf-8",
+    )
+    registry = build_domain_pack_registry(workspace=tmp_path)
+    result = _execute(
+        registry,
+        run_id="wave7-semgrep",
+        capability_id="vuln.sarif.inspect",
+        arguments={"path": "semgrep.json", "format": "auto"},
+        pack="vuln-reports",
+        task_type="vulnerability_discovery",
+    )
+
+    assert result.status == "ok"
+    assert result.payload["analysis_format"] == "semgrep"
+    assert result.payload["projected_results"] == 1
+    assert result.payload["rules"][0]["id"] == "python.lang.security.audit.eval"
+    assert result.payload["scan_errors"] == ["one local rule was skipped"]
+    assert result.payload["truncated"] is True
+    assert "secret" not in json.dumps(result.payload, ensure_ascii=False)
+
+    from netsec_control_plane.runtime_v3_capability_results import (
+        normalize_observation,
+    )
+
+    normalized = normalize_observation(
+        result.model_copy(update={"kind": "vuln_sarif_report"}),
+        project_id="project-semgrep",
+    )
+    assert normalized.assets
+    assert any("python.lang.security.audit.eval" in item.value for item in normalized.assets)
+    assert normalized.coverage[0].surface == "vulnerability"

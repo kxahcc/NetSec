@@ -138,6 +138,10 @@ def test_assets_analytics_and_reports_use_runtime_v3_projections() -> None:
     assert "r4.assets.filterCoverageState" in assets
     assert "r4.assets.filterPerspective" in assets
     assert "activePerspective" in assets
+    assert "allPerspectiveResultKinds" in assets
+    assert "allPerspectiveSurfaces" in assets
+    assert "!allPerspectiveResultKinds.has(kind)" in assets
+    assert "!allPerspectiveSurfaces.has(item.surface)" in assets
     assert "result_kinds" in assets
     assert 'perspective_id === "attack_surface"' not in assets
     assert "coveragePaging.pagination" in assets
@@ -204,7 +208,7 @@ def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     i18n_source = _read("i18n.tsx")
     assert "api.runtimeV3ModelRoles()" in controller
     assert "api.mcpConnectors()" in controller
-    assert "api.toolInventory(" in controller or "api.toolInventory()" in _read("features/settings/tool-runtime-settings.tsx")
+    assert "api.toolInventory(" in controller or "api.toolInventory(" in _read("features/settings/tool-runtime-settings.tsx")
 
     tools = _read("features/settings/tool-runtime-settings.tsx")
     assert '"agent_builtin"' in tools
@@ -225,6 +229,20 @@ def test_settings_use_v3_roles_and_real_tool_layers() -> None:
         assert forbidden not in operator_env.casefold()
         assert forbidden not in operator_cli.casefold()
         assert forbidden not in operator_drawer.casefold()
+    operator_import = _read("features/settings/OperatorExternalCliImportModal.tsx")
+    operator_activation = _read("features/settings/OperatorExternalCliActivationModal.tsx")
+    operator_projection = _read("features/settings/OperatorExternalCliProjectionFields.tsx")
+    assert "OperatorExternalCliImportModal" in operator_cli
+    assert "OperatorExternalCliActivationModal" in operator_cli
+    assert "api.importOperatorExternalCliTools(" in operator_import
+    assert "beforeUpload=" in operator_import
+    assert "importSuccessDetail" in operator_import
+    assert "productApi.updateResourcePolicy(" in operator_activation
+    assert "withAllowedPack(" in operator_activation
+    assert "options.policy" in operator_activation
+    assert "rollback project resource policy" in operator_activation
+    assert "result_projection" in operator_projection
+    assert "working_directory" in operator_drawer
     for retired in ('"kali_binary"', '"local_integration"', '"platform_service"'):
         assert retired not in tools
 
@@ -296,9 +314,14 @@ def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
         "features/professional/ProfessionalTaskForm.tsx": 400,
         "features/professional/ProfessionalAdvancedTaskFields.tsx": 160,
         "features/settings/OperatorEnvironmentProfilesPanel.tsx": 400,
+        "features/settings/OperatorEnvironmentRemoteSshFields.tsx": 80,
+        "features/settings/OperatorExternalCliActivationModal.tsx": 180,
+        "features/settings/OperatorExternalCliImportModal.tsx": 130,
+        "features/settings/OperatorExternalCliProjectionFields.tsx": 180,
         "features/settings/OperatorExternalCliToolDrawer.tsx": 380,
         "features/settings/OperatorExternalCliToolsPanel.tsx": 230,
         "features/settings/OperatorToolSourcesPanel.tsx": 60,
+        "features/settings/external-cli-form.ts": 280,
         "features/professional/ProfessionalPackageUpload.tsx": 110,
         "features/professional/ProfessionalSessionList.tsx": 120,
         "features/professional/ProfessionalTaskTracking.tsx": 150,
@@ -948,6 +971,9 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
     assert "toolRuntimeLabel(item, L)" in tool_settings
     assert "runtimeV3ProviderLabel(L, item.runtime_provider)" in tool_settings
     assert "toolRepairHint(item, locale, L)" in tool_settings
+    assert "dependencyHint(item, L)" in tool_settings
+    assert "environment_profile" in tool_settings
+    assert "settings.tools.environmentSelect" in tool_settings
     assert ".tool-inventory-table .ant-table-cell .ant-tag" in settings_styles
     assert "white-space: normal" in settings_styles
     assert ".tool-inventory-table .ant-table-cell .ant-space-item" in settings_styles
@@ -983,6 +1009,8 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
         "settings.tools.hint.capabilityMissing",
         "settings.tools.hint.environmentUnsupported",
         "settings.tools.hint.unavailable",
+        "settings.tools.hint.optionalBinaryMissing",
+        "settings.tools.hint.dependencyUnverified",
         "settings.tools.runtime.reviewedAdapter",
     ):
         assert i18n.count(f'"{key}"') == 2, key

@@ -74,7 +74,11 @@ from agent.tools.workspace_git import (
     build_workspace_git_handlers,
     workspace_git_capabilities,
 )
-from agent.runtime.web_session import build_browser_session_login_handler
+from agent.runtime.web_session import (
+    build_browser_session_login_handler,
+    normalize_session_identity,
+    session_namespace,
+)
 
 
 PROCESS_READ_ONLY_BINARIES = (
@@ -198,7 +202,10 @@ def _browser_handler(driver=None):
             str(arguments.get("operation") or "navigate"),
             {
                 **dict(arguments),
-                "_task_id": session_scope_id(task),
+                "_task_id": session_namespace(
+                    task,
+                    arguments.get("session_identity"),
+                ),
             },
         )
         return {
@@ -476,8 +483,8 @@ def build_domain_pack_registry(
         default_port = 443 if scheme == "https" else 80
         return f"{scheme}://{(parsed.hostname or '').casefold()}:{parsed.port or default_port}"
 
-    def http_session_key(task: TaskSpec) -> str:
-        return f"{session_scope_id(task)}:default"
+    def http_session_key(task: TaskSpec, identity: Any = "") -> str:
+        return f"{session_namespace(task, identity)}:http"
 
     def http_session_handler(
         arguments: Mapping[str, Any],
@@ -485,7 +492,10 @@ def build_domain_pack_registry(
         provider: CapabilityProviderKind,
     ) -> Mapping[str, Any]:
         del provider
-        key = http_session_key(task)
+        session_identity = normalize_session_identity(
+            arguments.get("session_identity")
+        )
+        key = http_session_key(task, session_identity)
         with http_sessions_lock:
             stored = http_sessions.get(key)
             if stored is None:
@@ -554,6 +564,7 @@ def build_domain_pack_registry(
                 "url": response.url,
                 "origin": origin,
                 "cookie_names": sorted(cookies),
+                "session_identity": session_identity,
             },
         }
 
@@ -567,7 +578,7 @@ def build_domain_pack_registry(
             for key, value in arguments.items()
             if str(key) not in {"session", "session_id", "cleanup_for"}
         }
-        key = http_session_key(task)
+        key = http_session_key(task, arguments.get("session_identity"))
         with http_sessions_lock:
             http_sessions.setdefault(key, {})
         result = dict(http_session_handler(forwarded, task, provider))
@@ -635,10 +646,14 @@ def build_domain_pack_registry(
         task: TaskSpec,
         url: str,
         cookies: Mapping[str, str],
+        identity: str = "",
     ) -> None:
         origin = http_origin(url)
         with http_sessions_lock:
-            stored = http_sessions.setdefault(http_session_key(task), {})
+            stored = http_sessions.setdefault(
+                http_session_key(task, identity),
+                {},
+            )
             stored[origin] = dict(cookies)
 
     session_login = build_browser_session_login_handler(
@@ -790,6 +805,7 @@ def build_domain_pack_registry(
                 "headers": {"type": "object", "required": False},
                 "body": {"type": "string", "required": False},
                 "timeout": {"type": "number", "required": False},
+                "session_identity": {"type": "string", "required": False},
             },
         ),
         _descriptor(
@@ -809,6 +825,7 @@ def build_domain_pack_registry(
                 "headers": {"type": "object", "required": False},
                 "body": {"type": "string", "required": False},
                 "timeout": {"type": "number", "required": False},
+                "session_identity": {"type": "string", "required": False},
             },
         ),
     )
@@ -1040,13 +1057,28 @@ def build_domain_pack_registry(
                     _descriptor(
                         "binary.disassemble",
                         ("binary", "reverse"),
-                        "Disassemble a workspace binary with objdump using a fixed read-only command.",
+                        "Disassemble a workspace binary with objdump, or request mode=decompile to obtain bounded function pseudocode through r2 pdc while preserving read-only artifact capture.",
                         scope_type="workspace",
-                        metadata={"binary": "objdump"},
+                        metadata={
+                            "binary": "objdump",
+                            "optional_binaries": ("r2",),
+                        },
                         input_schema={
                             "path": {"type": "string", "required": True},
                             "start_address": {"type": "string", "required": False},
                             "stop_address": {"type": "string", "required": False},
+                            "mode": {
+                                "type": "string",
+                                "required": False,
+                                "enum": ["disassembly", "decompile"],
+                            },
+                            "function": {"type": "string", "required": False},
+                            "limit": {
+                                "type": "integer",
+                                "required": False,
+                                "minimum": 1,
+                                "maximum": 3,
+                            },
                         },
                     ),
                     _descriptor(

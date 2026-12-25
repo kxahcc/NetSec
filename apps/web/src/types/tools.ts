@@ -131,6 +131,14 @@ export interface PlatformToolInventoryItem {
   external_mcp_server_id?: string | null;
   credential_mode?: string;
   missing_credentials?: string[];
+  dependencies?: Array<{
+    provider: string;
+    kind: "binary" | "python_module" | "remote_provider" | "handler";
+    name: string;
+    status: "available" | "unavailable" | "unverified";
+    optional: boolean;
+    detail: string;
+  }>;
 }
 
 export interface PlatformToolInventoryResponse {
@@ -139,6 +147,7 @@ export interface PlatformToolInventoryResponse {
   mcp_catalog_path: string;
   mcp_runtime_store_path: string;
   discovery_strategy: string;
+  environment_profile?: string;
   items: PlatformToolInventoryItem[];
   warnings: string[];
   metrics: Record<string, string | number | boolean>;

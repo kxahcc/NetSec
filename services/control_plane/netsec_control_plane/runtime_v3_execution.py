@@ -76,10 +76,7 @@ from netsec_execution_service import (
     load_runtime_v3_environment_profiles,
     process_provider_kind,
 )
-from .runtime_v3_target_lifecycle import (
-    RuntimeV3TargetLifecycle,
-    resolve_task_environment,
-)
+from .runtime_v3_target_lifecycle import RuntimeV3TargetLifecycle, resolve_inventory_environment, resolve_task_environment
 from .runtime_v3_run_validation import (
     merged_task_metadata as _merged_task_metadata,
     policy_resolution_metadata as _policy_resolution_metadata,
@@ -318,10 +315,10 @@ class RuntimeV3RunManager:
     ) -> None:
         self._extra_pack_factory = factory
 
-    def capability_preflight(self) -> tuple[CapabilityPreflightItem, ...]:
+    def capability_preflight(self, environment_profile: str = "") -> tuple[CapabilityPreflightItem, ...]:
         """Resolve dependency availability for the installed catalog inventory."""
 
-        environment = self.default_environment or load_execution_environment()
+        environment = resolve_inventory_environment(self.default_environment, environment_profile)
         workspace = (self.workspace_directory / "_catalog").resolve()
         process_runner = create_process_runner(environment, workspace=workspace)
         browser_driver = create_browser_driver(environment)
@@ -338,6 +335,7 @@ class RuntimeV3RunManager:
             process_runner=process_runner,
             process_provider=process_provider_kind(environment),
             browser_driver=browser_driver,
+            external_tools=tuple(provider(None)) if (provider := getattr(self, "_external_tool_provider", None)) else (),
             extra_packs=extra_packs,
             skill_search_handler=(
                 skill_adapter.agent_handler()

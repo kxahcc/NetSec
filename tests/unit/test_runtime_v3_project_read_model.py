@@ -313,6 +313,130 @@ def test_project_read_model_rebuilds_assets_coverage_findings_and_dossier(tmp_pa
     assert any(item.unclassified for item in results)
 
 
+def test_external_cli_projection_reaches_project_assets_coverage_and_relations(
+    tmp_path: Path,
+) -> None:
+    product_store, runtime_store, config = _project(tmp_path)
+    session = product_store.create_work_session(
+        WorkSessionCreateRequest(
+            project_id="eng-read",
+            kind=WorkSessionKind.AGENT_CHAT,
+            title="External CLI projection",
+            objective="Project an operator CLI result into project records.",
+        )
+    )
+    task = TaskSpec(
+        task_id="task-external-projection",
+        objective="Run the external CLI and project structured output.",
+        metadata={
+            "project_id": "eng-read",
+            "work_session_id": session.work_session_id,
+            "work_session_version": 1,
+            "source_kind": "agent_chat",
+            "config_snapshot_id": config.config_snapshot_id,
+            "scope_snapshot_id": config.scope_snapshot.snapshot_id,
+        },
+    )
+    runtime_store.create_run("run-external-projection", task)
+    observation = _observation(
+        "external_cli_result",
+        {
+            "exit_code": 0,
+            "output_mode": "json",
+            "projected_result": {
+                "assets": [
+                    {
+                        "asset_type": "host",
+                        "value": "target.example",
+                        "attributes": {"role": "web"},
+                        "confidence": 0.93,
+                    },
+                    {
+                        "asset_type": "service",
+                        "value": "target.example:443",
+                        "attributes": {"port": 443, "protocol": "https"},
+                    },
+                ],
+                "coverage": [
+                    {
+                        "surface": "web",
+                        "subject": "target.example",
+                        "state": "observed",
+                        "summary": "HTTPS service observed",
+                        "details": {"port": 443},
+                    }
+                ],
+                "signals": [
+                    {
+                        "signal_type": "external_finding_candidate",
+                        "summary": "Candidate finding from operator CLI",
+                        "details": {"rule": "fixture"},
+                        "confidence": 0.8,
+                    }
+                ],
+                "relations": [
+                    {
+                        "relation_type": "exposes",
+                        "source_type": "host",
+                        "source_value": "target.example",
+                        "target_type": "service",
+                        "target_value": "target.example:443",
+                        "attributes": {"port": 443},
+                    }
+                ],
+                "errors": [],
+                "truncated": False,
+            },
+        },
+        capability_id="external.fixture.inspect",
+        target="https://target.example",
+        evidence_ids=("ev-external",),
+    )
+    _append_observation(runtime_store, "run-external-projection", observation, 1)
+    _append_evidence(runtime_store, "run-external-projection", observation, "ev-external")
+
+    model = build_project_read_model(
+        "eng-read",
+        config,
+        runtime_store=runtime_store,
+        product_store=product_store,
+    )
+    assets = {(item.asset_type, item.value): item for item in model.assets}
+    assert ("host", "target.example") in assets
+    assert assets[("host", "target.example")].capabilities == (
+        "external.fixture.inspect",
+    )
+    assert assets[("host", "target.example")].result_kinds == (
+        "external_cli_result",
+    )
+    assert any(
+        item.surface == "web"
+        and item.subject == "target.example"
+        and item.state == "observed"
+        for item in model.coverage
+    )
+    capability_results = build_project_capability_results(
+        "eng-read",
+        runtime_store=runtime_store,
+        product_store=product_store,
+    )
+    assert any(
+        signal.signal_type == "external_finding_candidate"
+        for result in capability_results
+        for signal in result.signals
+    )
+
+    from netsec_control_plane.runtime_v3_project_relations import (
+        build_project_relation_projection,
+    )
+
+    relations = build_project_relation_projection("eng-read", capability_results)
+    assert relations.total == 1
+    assert relations.relations[0].relation_type == "exposes"
+    assert relations.relations[0].source_value == "target.example"
+    assert relations.relations[0].target_value == "target.example:443"
+
+
 def test_project_delivery_outcome_consumes_official_evaluator_feedback(tmp_path: Path) -> None:
     product_store, runtime_store, config = _project(tmp_path)
     session = product_store.create_work_session(

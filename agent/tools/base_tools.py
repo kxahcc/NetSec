@@ -28,6 +28,7 @@ def browser_base_capabilities() -> tuple[CapabilityDescriptor, ...]:
                 "username_selector": {"type": "string", "required": False},
                 "password_selector": {"type": "string", "required": False},
                 "submit_selector": {"type": "string", "required": False},
+                "session_identity": {"type": "string", "required": False},
             },
             scope_type="network",
             effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
@@ -47,6 +48,7 @@ def browser_base_capabilities() -> tuple[CapabilityDescriptor, ...]:
                 "operation": {"type": "string", "required": False},
                 "url": {"type": "string", "required": False},
                 "selector": {"type": "string", "required": False},
+                "session_identity": {"type": "string", "required": False},
             },
             scope_type="network",
             provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
@@ -63,7 +65,10 @@ def browser_base_capabilities() -> tuple[CapabilityDescriptor, ...]:
                 "JavaScript may cause target side effects, so approval and "
                 "cleanup proof are required."
             ),
-            input_schema={"expression": {"type": "string", "required": True}},
+            input_schema={
+                "expression": {"type": "string", "required": True},
+                "session_identity": {"type": "string", "required": False},
+            },
             scope_type="network",
             effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
             risk="high",
@@ -85,6 +90,7 @@ def browser_base_capabilities() -> tuple[CapabilityDescriptor, ...]:
                 "value": {"type": "string", "required": False},
                 "expression": {"type": "string", "required": False},
                 "key": {"type": "string", "required": False},
+                "session_identity": {"type": "string", "required": False},
             },
             scope_type="network",
             effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,

@@ -114,7 +114,7 @@ export function runtimeV3AssetTypeLabel(L: Localizer, assetType: string): string
   if (!normalized) return L("runtimeV3.run.notAvailable");
   const key = `r4.asset.type.${normalized}`;
   const label = L(key);
-  return label === key ? L("runtimeV3.assetType.unknown") : label;
+  return label === key ? normalized.replace(/[_-]+/g, " ") : label;
 }
 
 export function runtimeV3CapabilityLabel(L: Localizer, capabilityId: string): string {
@@ -122,7 +122,8 @@ export function runtimeV3CapabilityLabel(L: Localizer, capabilityId: string): st
   if (!normalized) return L("runtimeV3.run.notAvailable");
   const key = `runtimeV3.capability.${normalized}`;
   const label = L(key);
-  return label === key ? L("runtimeV3.capability.unknown") : label;
+  if (label !== key) return label;
+  return normalized;
 }
 
 export function runtimeV3ProviderLabel(L: Localizer, providerId: string): string {
@@ -167,7 +168,7 @@ export function runtimeV3StructuredFieldLabel(L: Localizer, field: string): stri
   if (!normalized) return L("runtimeV3.field.unknown");
   const key = `runtimeV3.field.${normalized}`;
   const label = L(key);
-  return label === key ? L("runtimeV3.field.unknown") : label;
+  return label === key ? normalized.replace(/[_.-]+/g, " ") : label;
 }
 
 export function runtimeV3CoverageSurfaceLabel(
@@ -178,7 +179,7 @@ export function runtimeV3CoverageSurfaceLabel(
   if (!normalized) return L("v43.reports.surface.unknown");
   const key = `v43.reports.surface.${normalized}`;
   const label = L(key);
-  return label === key ? L("v43.reports.surface.unknown") : label;
+  return label === key ? normalized.replace(/_+/g, " ") : label;
 }
 
 export function runtimeV3ObservationKindLabel(L: Localizer, kind: string): string {

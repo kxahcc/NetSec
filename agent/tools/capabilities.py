@@ -10,6 +10,7 @@ from typing import Any
 from netsec_runtime_v3_contracts import (
     ActionErrorCode,
     AgentAction,
+    CapabilityDependencyStatus,
     CapabilityDescriptor,
     CapabilityProviderKind,
     CapabilityPreflightItem,
@@ -311,14 +312,72 @@ def capabilities_after_preflight(
     )
 
 
-def _provider_dependency_status(
+def _provider_dependency_details(
     capability: CapabilityDescriptor,
     provider: CapabilityProviderKind,
     *,
     environment: ExecutionEnvironmentSpec | None = None,
-) -> tuple[bool, str, str]:
+) -> tuple[
+    bool,
+    str,
+    str,
+    tuple[CapabilityDependencyStatus, ...],
+]:
     binary = str(capability.metadata.get("binary") or "").strip()
     provider_binaries = capability.metadata.get("provider_binaries")
+    optional_binaries = capability.metadata.get("optional_binaries") or ()
+    if isinstance(optional_binaries, str):
+        optional_binaries = (optional_binaries,)
+    optional_names = (
+        tuple(
+            str(item).strip()
+            for item in optional_binaries
+            if str(item).strip()
+        )
+        if isinstance(optional_binaries, (list, tuple, set, frozenset))
+        else ()
+    )
+    dependencies: list[CapabilityDependencyStatus] = []
+
+    def optional_dependency_checks() -> None:
+        for name in optional_names:
+            if provider is CapabilityProviderKind.NATIVE_PROCESS and isinstance(
+                environment.limits.get("remote_shell")
+                if environment is not None
+                else None,
+                Mapping,
+            ):
+                dependencies.append(
+                    CapabilityDependencyStatus(
+                        provider=provider,
+                        kind="binary",
+                        name=name,
+                        status="unverified",
+                        optional=True,
+                        detail="optional binary availability is owned by the remote provider",
+                    )
+                )
+            elif provider in {
+                CapabilityProviderKind.NATIVE_PROCESS,
+                CapabilityProviderKind.PYTHON_RUNTIME,
+                CapabilityProviderKind.QUICKJS_RUNTIME,
+            }:
+                found = shutil.which(name) is not None
+                dependencies.append(
+                    CapabilityDependencyStatus(
+                        provider=provider,
+                        kind="binary",
+                        name=name,
+                        status="available" if found else "unavailable",
+                        optional=True,
+                        detail=(
+                            "optional binary is installed"
+                            if found
+                            else "optional binary is not installed"
+                        ),
+                    )
+                )
+
     remote_shell = (
         environment.limits.get("remote_shell")
         if environment is not None
@@ -329,10 +388,22 @@ def _provider_dependency_status(
         and isinstance(remote_shell, Mapping)
         and (binary or provider_binaries)
     ):
+        if binary:
+            dependencies.append(
+                CapabilityDependencyStatus(
+                    provider=provider,
+                    kind="binary",
+                    name=binary,
+                    status="unverified",
+                    detail="binary availability is verified by the remote SSH provider",
+                )
+            )
+        optional_dependency_checks()
         return (
             True,
             "binary availability is verified by the remote SSH provider",
             binary,
+            tuple(dependencies),
         )
     if (
         not binary
@@ -351,19 +422,36 @@ def _provider_dependency_status(
         )
         available = tuple(item for item in expected if shutil.which(item))
         missing = tuple(item for item in expected if item not in available)
+        dependencies.extend(
+            CapabilityDependencyStatus(
+                provider=provider,
+                kind="binary",
+                name=item,
+                status="available" if item in available else "unavailable",
+                detail=(
+                    "binary is installed"
+                    if item in available
+                    else "binary is not installed"
+                ),
+            )
+            for item in expected
+        )
+        optional_dependency_checks()
         if expected and not available:
             return (
                 False,
                 "required provider binaries are not installed: " + ", ".join(expected),
                 "",
+                tuple(dependencies),
             )
         if missing:
             return (
                 True,
                 "some provider binaries are not installed: " + ", ".join(missing),
                 ",".join(available),
+                tuple(dependencies),
             )
-        return True, "", ",".join(available)
+        return True, "", ",".join(available), tuple(dependencies)
     if provider is CapabilityProviderKind.PYTHON_RUNTIME:
         raw_modules = capability.metadata.get("python_modules") or ()
         if isinstance(raw_modules, str):
@@ -377,31 +465,74 @@ def _provider_dependency_status(
             if isinstance(raw_modules, (list, tuple, set, frozenset))
             else ()
         )
+        missing_modules: list[str] = []
         for module in modules:
             try:
                 installed = importlib.util.find_spec(module) is not None
             except (ImportError, ModuleNotFoundError, ValueError):
                 installed = False
-            if not installed:
-                return (
-                    False,
-                    f"required Python module is not installed: {module}",
-                    binary,
+            dependencies.append(
+                CapabilityDependencyStatus(
+                    provider=provider,
+                    kind="python_module",
+                    name=module,
+                    status="available" if installed else "unavailable",
+                    detail=(
+                        "Python module is installed"
+                        if installed
+                        else f"required Python module is not installed: {module}"
+                    ),
                 )
+            )
+            if not installed:
+                missing_modules.append(module)
+        optional_dependency_checks()
+        if missing_modules:
+            return (
+                False,
+                f"required Python module is not installed: {missing_modules[0]}",
+                binary,
+                tuple(dependencies),
+            )
     if not binary or binary in {
         "internal",
         "netsec-control-plane",
         "netsec-web-traffic",
     }:
-        return True, "", binary
+        optional_dependency_checks()
+        return True, "", binary, tuple(dependencies)
     if provider in {
         CapabilityProviderKind.NATIVE_PROCESS,
         CapabilityProviderKind.PYTHON_RUNTIME,
         CapabilityProviderKind.QUICKJS_RUNTIME,
     }:
+        optional_dependency_checks()
         if shutil.which(binary) is None:
-            return False, f"required binary is not installed: {binary}", binary
-        return True, "", binary
+            dependencies.append(
+                CapabilityDependencyStatus(
+                    provider=provider,
+                    kind="binary",
+                    name=binary,
+                    status="unavailable",
+                    detail=f"required binary is not installed: {binary}",
+                )
+            )
+            return (
+                False,
+                f"required binary is not installed: {binary}",
+                binary,
+                tuple(dependencies),
+            )
+        dependencies.append(
+            CapabilityDependencyStatus(
+                provider=provider,
+                kind="binary",
+                name=binary,
+                status="available",
+                detail="required binary is installed",
+            )
+        )
+        return True, "", binary, tuple(dependencies)
     provider_label = {
         CapabilityProviderKind.CONTAINER_PROCESS: "container provider",
         CapabilityProviderKind.PLATFORM_API: "platform provider",
@@ -412,7 +543,22 @@ def _provider_dependency_status(
         True,
         f"binary availability is verified by the {provider_label}",
         binary,
+        tuple(dependencies),
     )
+
+
+def _provider_dependency_status(
+    capability: CapabilityDescriptor,
+    provider: CapabilityProviderKind,
+    *,
+    environment: ExecutionEnvironmentSpec | None = None,
+) -> tuple[bool, str, str]:
+    available, reason, binary, _dependencies = _provider_dependency_details(
+        capability,
+        provider,
+        environment=environment,
+    )
+    return available, reason, binary
 
 
 class CapabilityRegistry:
@@ -474,17 +620,41 @@ class CapabilityRegistry:
                         capability_id=capability.capability_id,
                         status="unavailable",
                         reason="no environment provider has a registered handler",
+                        dependencies=tuple(
+                            CapabilityDependencyStatus(
+                                provider=provider,
+                                kind="handler",
+                                name=provider.value,
+                                status="unavailable",
+                                detail="no registered capability handler for this provider",
+                            )
+                            for provider in capability.provider_chain
+                        ),
                     )
                 )
                 continue
             selected: tuple[CapabilityProviderKind, str, str] | None = None
             unavailable_reason = "all provider dependencies are unavailable"
+            dependencies: list[CapabilityDependencyStatus] = []
             for provider, _handler in candidates:
-                available, reason, binary = _provider_dependency_status(
-                    capability,
-                    provider,
-                    environment=environment,
+                available, reason, binary, provider_dependencies = (
+                    _provider_dependency_details(
+                        capability,
+                        provider,
+                        environment=environment,
+                    )
                 )
+                dependencies.extend(provider_dependencies)
+                if not provider_dependencies:
+                    dependencies.append(
+                        CapabilityDependencyStatus(
+                            provider=provider,
+                            kind="handler",
+                            name=provider.value,
+                            status="available",
+                            detail="registered capability handler is available",
+                        )
+                    )
                 if not available:
                     unavailable_reason = reason
                     continue
@@ -498,6 +668,7 @@ class CapabilityRegistry:
                         selected_provider=candidates[0][0],
                         reason=unavailable_reason,
                         binary=str(capability.metadata.get("binary") or "").strip(),
+                        dependencies=tuple(dependencies),
                     )
                 )
                 continue
@@ -509,6 +680,7 @@ class CapabilityRegistry:
                     selected_provider=provider,
                     reason=reason,
                     binary=binary,
+                    dependencies=tuple(dependencies),
                 )
             )
         return tuple(items)

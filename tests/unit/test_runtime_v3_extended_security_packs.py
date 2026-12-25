@@ -445,6 +445,55 @@ def test_pwn_cloud_discovery_and_timeline_providers_are_executable(tmp_path: Pat
     assert any(row["path"] == "source.py" for row in timeline.payload["events"])
 
 
+def test_pwn_process_run_measures_exploit_reliability_with_bounded_trials(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    class ReliabilityRunner(RecordingRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.attempt = 0
+
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del env, input_text
+            self.attempt += 1
+            self.calls.append((list(argv), cwd))
+            success = self.attempt in {1, 3}
+            return ProcessResult(
+                exit_code=0 if success else 139,
+                stdout="PWN_OK" if success else "segmentation fault",
+                stderr="",
+            )
+
+    runner = ReliabilityRunner()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_runner=runner,
+    )
+    observation = _execute(
+        registry,
+        capability_id="pwn.process.run",
+        arguments={
+            "argv": ["./exploit"],
+            "repeat": 4,
+            "success_marker": "PWN_OK",
+        },
+        pack="binary-pwn",
+        task_type="pwn",
+    )
+
+    assert observation.status == "error"
+    assert observation.payload["repeat"] == 4
+    assert observation.payload["success_count"] == 2
+    assert observation.payload["success_rate"] == 0.5
+    assert observation.payload["success_marker_used"] is True
+    assert len(observation.payload["attempts"]) == 4
+    assert len(runner.calls) == 4
+    assert "2/4" in observation.summary
+
+
 def test_extended_pack_descriptors_are_not_model_workflow_dsl() -> None:
     registry = build_domain_pack_registry(workspace=ROOT / "runtime" / "tmp")
     forbidden = {

@@ -1239,3 +1239,127 @@ def test_quickjs_runtime_provider_executes_through_the_domain_pack(
     assert capability.requires_scope is False
     assert capability.effect_class is EffectClass.EXTERNAL_SIDE_EFFECT
     assert capability.metadata["raw_execution"] is True
+
+
+def test_web_and_browser_sessions_isolate_subject_identities_in_one_task(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    requests: list[dict[str, str]] = []
+    browser_namespaces: list[str] = []
+
+    def transport(method, url, headers=None, body=None, timeout=30):
+        del method, body, timeout
+        request_headers = {str(k): str(v) for k, v in dict(headers or {}).items()}
+        requests.append(request_headers)
+        response_headers: dict[str, str] = {}
+        if url.endswith("/login"):
+            identity = request_headers.get("X-Identity", "anonymous")
+            response_headers["Set-Cookie"] = f"sid={identity}; Path=/"
+        return {
+            "status": 200,
+            "headers": response_headers,
+            "body": b"ok",
+            "url": url,
+            "body_truncated": False,
+        }
+
+    class BrowserRecorder:
+        def execute(self, operation, arguments):
+            browser_namespaces.append(str(arguments.get("_task_id") or ""))
+            return {"status": "ok", "summary": operation, "target": arguments.get("url", "")}
+
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        http_transport=transport,
+        browser_driver=BrowserRecorder(),
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="identity-local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_shell=True,
+            supports_browser=True,
+        ),
+        policy=PolicyEngine(
+            scope=ScopeEnvelope(("https://target.test",)),
+            workspace=workspace,
+        ),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-multi-identity",
+        objective="Exercise multiple authorized web identities in one task.",
+        task_type="pentesting",
+        target="https://target.test",
+        capability_packs=("web-api",),
+    )
+    for step, identity in enumerate(("alice", "bob")):
+        runtime.execute(
+            run_id="run-multi-identity",
+            step=step,
+            task=task,
+            capability_id="web.http.request",
+            arguments={
+                "url": "https://target.test/login",
+                "headers": {"X-Identity": identity},
+                "session_identity": identity,
+            },
+        )
+    alice = runtime.execute(
+        run_id="run-multi-identity",
+        step=2,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": "https://target.test/whoami", "session_identity": "alice"},
+    )
+    bob = runtime.execute(
+        run_id="run-multi-identity",
+        step=3,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": "https://target.test/whoami", "session_identity": "bob"},
+    )
+    default = runtime.execute(
+        run_id="run-multi-identity",
+        step=4,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": "https://target.test/whoami"},
+    )
+    for step, identity in enumerate(("alice", "bob", ""), start=5):
+        runtime.execute(
+            run_id="run-multi-identity",
+            step=step,
+            task=task,
+            capability_id="web.browser.inspect",
+            arguments={
+                "operation": "navigate",
+                "url": "https://target.test/",
+                **({"session_identity": identity} if identity else {}),
+            },
+        )
+
+    assert alice.payload["session_identity"] == "alice"
+    assert bob.payload["session_identity"] == "bob"
+    assert default.payload["session_identity"] == "default"
+    assert requests[2].get("Cookie") == "sid=alice"
+    assert requests[3].get("Cookie") == "sid=bob"
+    assert "Cookie" not in requests[4]
+    assert len(set(browser_namespaces)) == 3
+    assert browser_namespaces[0].endswith(":alice")
+    assert browser_namespaces[1].endswith(":bob")
+    invalid = runtime.execute(
+        run_id="run-multi-identity",
+        step=8,
+        task=task,
+        capability_id="web.http.request",
+        arguments={
+            "url": "https://target.test/whoami",
+            "session_identity": "../escape",
+        },
+    )
+    assert invalid.status == "error"

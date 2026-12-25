@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Empty, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Empty, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -10,7 +10,11 @@ import {
   runtimeV3ProviderLabel,
 } from "../../components/runtime-v3-format";
 import { netsecQueryKeys } from "../../product/query-keys";
-import type { PlatformToolInventoryItem, PlatformToolInventoryResponse } from "../../types";
+import type {
+  OperatorEnvironmentProfilesResponse,
+  PlatformToolInventoryItem,
+  PlatformToolInventoryResponse,
+} from "../../types";
 import { OperatorToolSourcesPanel } from "./OperatorToolSourcesPanel";
 import type { SettingsPageProps } from "./settings-types";
 
@@ -21,15 +25,24 @@ export function ToolRuntimeSettings({
   locale,
 }: Pick<SettingsPageProps, "L" | "locale">) {
   const queryClient = useQueryClient();
+  const [selectedEnvironment, setSelectedEnvironment] = useState("");
+  const inventoryKey = useMemo(
+    () => [...netsecQueryKeys.global.toolInventory, selectedEnvironment || "default"] as const,
+    [selectedEnvironment],
+  );
+  const environmentQuery = useQuery({
+    queryKey: netsecQueryKeys.global.operatorEnvironmentProfiles,
+    queryFn: () => api.operatorEnvironmentProfiles() as Promise<OperatorEnvironmentProfilesResponse>,
+  });
   const inventoryQuery = useQuery({
-    queryKey: netsecQueryKeys.global.toolInventory,
-    queryFn: () => api.toolInventory() as Promise<PlatformToolInventoryResponse>,
+    queryKey: inventoryKey,
+    queryFn: () => api.toolInventory(false, selectedEnvironment) as Promise<PlatformToolInventoryResponse>,
     refetchOnWindowFocus: true,
     staleTime: 10_000,
   });
   const refreshInventory = useMutation({
-    mutationFn: () => api.toolInventory(true) as Promise<PlatformToolInventoryResponse>,
-    onSuccess: (payload) => queryClient.setQueryData(netsecQueryKeys.global.toolInventory, payload),
+    mutationFn: () => api.toolInventory(true, selectedEnvironment) as Promise<PlatformToolInventoryResponse>,
+    onSuccess: (payload) => queryClient.setQueryData(inventoryKey, payload),
   });
   const inventory = inventoryQuery.data;
   const items = inventory?.items || [];
@@ -49,26 +62,27 @@ export function ToolRuntimeSettings({
       title: L("settings.tools.columns.capability"),
       dataIndex: "title",
       key: "title",
-      width: 214,
+      width: 156,
       render: (_, item) => (
         <Space orientation="vertical" size={0}>
           <Text strong ellipsis={{ tooltip: toolDisplayTitle(item, locale, L) }}>
             {toolDisplayTitle(item, locale, L)}
           </Text>
           <Text type="secondary" code ellipsis={{ tooltip: item.item_id }}>{item.item_id}</Text>
+          <Text type="secondary" ellipsis={{ tooltip: item.source }}>{item.source}</Text>
         </Space>
       ),
     },
     {
       title: L("settings.tools.columns.status"),
       key: "status",
-      width: 156,
+      width: 90,
       render: (_, item) => <ToolStatusTag item={item} L={L} />,
     },
     {
       title: L("settings.tools.columns.runtime"),
       key: "runtime",
-      width: 132,
+      width: 118,
       render: (_, item) => (
         <Space orientation="vertical" size={0}>
           <Text>{toolRuntimeLabel(item, L)}</Text>
@@ -83,7 +97,7 @@ export function ToolRuntimeSettings({
     {
       title: L("settings.tools.columns.scope"),
       key: "scope",
-      width: 160,
+      width: 100,
       render: (_, item) => (
         <Space wrap size={[4, 4]}>
           <Tag>{toolCategoryLabel(item.category, locale, L)}</Tag>
@@ -94,7 +108,7 @@ export function ToolRuntimeSettings({
     {
       title: L("settings.tools.columns.details"),
       key: "details",
-      width: 212,
+      width: 136,
       render: (_, item) => {
         const details = toolDisplayDetails(item, locale, L);
         return (
@@ -118,7 +132,7 @@ export function ToolRuntimeSettings({
       size="middle"
       tableLayout="fixed"
       pagination={{ pageSize: 10, showSizeChanger: false, showLessItems: true }}
-      scroll={{ x: 874 }}
+      scroll={{ x: 600 }}
       className="tool-inventory-table"
     />
   ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("settings.tools.empty")} />;
@@ -132,6 +146,21 @@ export function ToolRuntimeSettings({
           <p className="muted">{L("settings.tools.description")}</p>
         </div>
         <Space wrap>
+          <Select
+            aria-label={L("settings.tools.environmentSelect")}
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            value={selectedEnvironment || undefined}
+            placeholder={L("settings.tools.environmentDefault")}
+            style={{ width: 240 }}
+            loading={environmentQuery.isLoading}
+            options={(environmentQuery.data?.profiles || []).map((profile) => ({
+              value: profile.profile_id,
+              label: profile.title ? `${profile.title} (${profile.profile_id})` : profile.profile_id,
+            }))}
+            onChange={(value) => setSelectedEnvironment(value || "")}
+          />
           <Button
             icon={<ReloadOutlined />}
             loading={inventoryQuery.isFetching || refreshInventory.isPending}
@@ -152,6 +181,11 @@ export function ToolRuntimeSettings({
           {metric(metrics, "external_cli_configured")}/{metric(metrics, "external_cli_total")} {L("operatorTools.tabs.cli")}
         </span>
       </div>
+      <Text type="secondary">
+        {L("settings.tools.environmentScope", {
+          environment: inventory?.environment_profile || L("settings.tools.environmentDefault"),
+        })}
+      </Text>
 
       {inventoryQuery.isError ? (
         <Alert
@@ -249,6 +283,8 @@ function toolRepairHint(
   locale: SettingsPageProps["locale"],
   L: SettingsPageProps["L"],
 ): string {
+  const dependencyHints = dependencyHint(item, L);
+  if (dependencyHints) return dependencyHints;
   if (item.layer === "external_cli") return "";
   const hint = String(item.repair_hint || "").trim();
   if (!hint) return "";
@@ -279,14 +315,47 @@ function toolRepairHint(
   return locale === "en-US" ? hint : L("settings.tools.hint.unavailable");
 }
 
+function dependencyHint(
+  item: PlatformToolInventoryItem,
+  L: SettingsPageProps["L"],
+): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: string) => {
+    if (!seen.has(value)) {
+      seen.add(value);
+      parts.push(value);
+    }
+  };
+  for (const dependency of item.dependencies || []) {
+    if (dependency.status === "available" || dependency.kind === "handler") continue;
+    if (dependency.optional && dependency.status === "unavailable") {
+      add(L("settings.tools.hint.optionalBinaryMissing", { binary: dependency.name }));
+      continue;
+    }
+    if (dependency.status === "unverified") {
+      add(L("settings.tools.hint.dependencyUnverified", { dependency: dependency.name }));
+      continue;
+    }
+    if (dependency.kind === "python_module") {
+      add(L("settings.tools.hint.pythonModuleMissing", { module: dependency.name }));
+    } else if (dependency.kind === "binary") {
+      add(L("settings.tools.hint.binaryMissing", { binary: dependency.name }));
+    } else {
+      add(dependency.detail || dependency.name);
+    }
+  }
+  return parts.slice(0, 3).join(" · ");
+}
+
 function toolDisplayDetails(
   item: PlatformToolInventoryItem,
   locale: SettingsPageProps["locale"],
   L: SettingsPageProps["L"],
 ): string {
-  if (item.layer === "external_cli") return item.notes || L("operatorTools.cli.description");
   const hint = toolRepairHint(item, locale, L);
   if (hint) return hint;
+  if (item.layer === "external_cli") return item.notes || L("operatorTools.cli.description");
   if (locale === "en-US" && item.notes) return item.notes;
   if (item.layer === "external_mcp") return L("settings.tools.details.externalMcp");
   if (item.layer === "native_adapter") return L("settings.tools.details.nativeAdapter");

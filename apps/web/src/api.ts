@@ -370,7 +370,13 @@ function validateControlPlaneHealth(payload: unknown): unknown {
 export const api = {
   health: () => requestJson("/health").then(validateControlPlaneHealth),
   systemStatus: () => requestJson("/system/status"),
-  toolInventory: (refresh = false) => requestJson(`/tool-inventory${refresh ? "?refresh=true" : ""}`),
+  toolInventory: (refresh = false, environmentProfile = "") => {
+    const params = new URLSearchParams();
+    if (refresh) params.set("refresh", "true");
+    if (environmentProfile) params.set("environment_profile", environmentProfile);
+    const query = params.toString();
+    return requestJson(`/tool-inventory${query ? `?${query}` : ""}`);
+  },
   runtimeConfig: () => requestJson("/runtime-config"),
   runtimePolicy: () => requestJson("/runtime-v3/runtime-policy"),
   updateRuntimePolicy: (body: unknown) =>
@@ -505,6 +511,11 @@ export const api = {
   upsertOperatorExternalCliTool: (capabilityId: string, body: unknown) =>
     requestJson(`/runtime-v3/operator/external-tools/${encodeURIComponent(capabilityId)}`, {
       method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  importOperatorExternalCliTools: (body: unknown) =>
+    requestJson("/runtime-v3/operator/external-tools:import", {
+      method: "POST",
       body: JSON.stringify(body),
     }),
   deleteOperatorExternalCliTool: (capabilityId: string) =>

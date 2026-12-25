@@ -299,3 +299,71 @@ def test_advanced_tool_schemas_do_not_expose_internal_session_ids() -> None:
     assert "operation" in keys
 
 
+def test_suricata_eve_and_zeek_detection_logs_project_network_alerts() -> None:
+    registry = build_domain_pack_registry(workspace=ROOT / "runtime" / "tmp")
+    rows = [
+        {
+            "event_type": "alert",
+            "flow_id": 1001,
+            "src_ip": "10.10.0.10",
+            "dest_ip": "10.10.0.20",
+            "proto": "TCP",
+            "src_port": 41000,
+            "dest_port": 443,
+            "alert": {
+                "signature": "Potential C2 beacon interval pattern",
+                "category": "Misc activity",
+                "severity": 2,
+            },
+        },
+        {
+            "_path": "notice",
+            "id.orig_h": "10.10.0.10",
+            "id.orig_p": 53535,
+            "id.resp_h": "10.10.0.53",
+            "id.resp_p": 53,
+            "proto": "udp",
+            "msg": "DNS tunneling-like query length observed",
+        },
+        {"provider": "lab.sensor", "action": "baseline", "outcome": "success"},
+    ]
+    observation = _execute(
+        registry,
+        task_id="task-detection-connectors",
+        capability_id="adversarial.telemetry.jsonl",
+        arguments={"data": "\n".join(json.dumps(row) for row in rows)},
+        pack="adversarial-telemetry",
+        task_type="adversarial",
+    )
+
+    assert observation.status == "ok"
+    assert observation.payload["connectors"] == {
+        "suricata_eve": 1,
+        "zeek": 1,
+        "lab.sensor": 1,
+    }
+    assert len(observation.payload["detection_alerts"]) == 2
+    assert observation.payload["detection_alerts"][0]["signature"] == (
+        "Potential C2 beacon interval pattern"
+    )
+    assert {row["value"] for row in observation.payload["network_endpoints"]} == {
+        "10.10.0.10",
+        "10.10.0.20",
+        "10.10.0.53",
+    }
+
+    from netsec_control_plane.runtime_v3_capability_results import (
+        normalize_observation,
+    )
+
+    normalized = normalize_observation(observation, project_id="project-adv")
+    assert {item.asset_type for item in normalized.assets} >= {
+        "telemetry_connector",
+        "network_endpoint",
+    }
+    assert any(
+        signal.signal_type == "adversarial_detection_alerts"
+        for signal in normalized.signals
+    )
+
+

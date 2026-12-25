@@ -279,6 +279,62 @@ def test_ssh_workspace_staging_isolates_run_and_verifies_archive(tmp_path: Path)
     assert "rm -f --" in remote_command
 
 
+def test_ssh_advanced_connection_options_apply_to_run_and_staging(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "advanced-run"
+    workspace.mkdir()
+    (workspace / "input.txt").write_text("advanced\n", encoding="utf-8")
+
+    class Recorder:
+        def __init__(self) -> None:
+            self.commands: list[list[str]] = []
+
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del cwd, env, input_text
+            self.commands.append([str(item) for item in argv])
+            return providers_module.ProcessResult(
+                exit_code=0,
+                stdout="",
+                stderr="",
+            )
+
+    recorder = Recorder()
+    runner = SshProcessRunner(
+        host="target.test",
+        user="competitor",
+        known_hosts_file="/opt/netsec/known_hosts",
+        identity_file="/opt/netsec/id_ed25519",
+        certificate_file="/opt/netsec/id_ed25519-cert.pub",
+        proxy_jump="operator@bastion.test:2222",
+        identities_only=True,
+        workspace=workspace,
+        remote_workspace="/competition/workspace",
+        runner=recorder,
+    )
+    runner.run(["true"])
+    runner.stage_workspace()
+
+    ssh_args = recorder.commands[0]
+    assert "-J" in ssh_args
+    assert ssh_args[ssh_args.index("-J") + 1] == "operator@bastion.test:2222"
+    assert "CertificateFile=/opt/netsec/id_ed25519-cert.pub" in ssh_args
+    assert "IdentitiesOnly=yes" in ssh_args
+    scp_args = next(command for command in recorder.commands if command[0] == "scp")
+    assert "-P" in scp_args
+    assert scp_args[scp_args.index("-P") + 1] == "22"
+    assert scp_args[scp_args.index("-J") + 1] == "operator@bastion.test:2222"
+    assert "CertificateFile=/opt/netsec/id_ed25519-cert.pub" in scp_args
+    assert "IdentitiesOnly=yes" in scp_args
+
+    with pytest.raises(ValueError, match="proxy_jump"):
+        SshProcessRunner(
+            host="target.test",
+            known_hosts_file="/opt/netsec/known_hosts",
+            proxy_jump="bastion user@jump",
+        )
+
+
 def test_persistent_process_keeps_state_between_commands() -> None:
     script = (
         "import sys\n"

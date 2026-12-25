@@ -35,6 +35,7 @@ import type {
   OperatorEnvironmentProfile,
   OperatorEnvironmentProfilesResponse,
 } from "../../types";
+import { OperatorEnvironmentRemoteSshFields } from "./OperatorEnvironmentRemoteSshFields";
 
 
 const { Text } = Typography;
@@ -78,6 +79,9 @@ type EnvironmentFormValues = {
   remote_port: number;
   remote_known_hosts: string;
   remote_identity: string;
+  remote_certificate: string;
+  remote_proxy_jump: string;
+  remote_identities_only: boolean;
   remote_workspace: string;
 };
 
@@ -124,6 +128,9 @@ export function OperatorEnvironmentProfilesPanel() {
           port: Number(values.remote_port || 22),
           known_hosts_file: values.remote_known_hosts.trim(),
           identity_file: values.remote_identity.trim(),
+          certificate_file: values.remote_certificate.trim(),
+          proxy_jump: values.remote_proxy_jump.trim(),
+          identities_only: Boolean(values.remote_identities_only),
           remote_workspace: values.remote_workspace.trim() || "/workspace",
         };
       }
@@ -191,6 +198,9 @@ export function OperatorEnvironmentProfilesPanel() {
       remote_host: "",
       remote_known_hosts: "",
       remote_identity: "",
+      remote_certificate: "",
+      remote_proxy_jump: "",
+      remote_identities_only: false,
     });
     setOpen(true);
   };
@@ -220,6 +230,9 @@ export function OperatorEnvironmentProfilesPanel() {
       remote_port: Number(remote.port || 22),
       remote_known_hosts: String(remote.known_hosts_file || ""),
       remote_identity: String(remote.identity_file || ""),
+      remote_certificate: String(remote.certificate_file || ""),
+      remote_proxy_jump: String(remote.proxy_jump || ""),
+      remote_identities_only: Boolean(remote.identities_only),
       remote_workspace: String(remote.remote_workspace || "/workspace"),
     });
     setOpen(true);
@@ -229,7 +242,7 @@ export function OperatorEnvironmentProfilesPanel() {
     {
       title: L("operatorTools.env.columns.profile"),
       key: "profile",
-      width: 190,
+      width: 170,
       render: (_, record) => (
         <Space orientation="vertical" size={0}>
           <Text strong>{record.title || record.profile_id}</Text>
@@ -241,7 +254,7 @@ export function OperatorEnvironmentProfilesPanel() {
     {
       title: L("operatorTools.env.columns.execution"),
       key: "execution",
-      width: 160,
+      width: 140,
       render: (_, record) => {
         const remote = remoteShell(record);
         return (
@@ -261,7 +274,7 @@ export function OperatorEnvironmentProfilesPanel() {
     {
       title: L("operatorTools.env.columns.packs"),
       key: "packs",
-      width: 100,
+      width: 90,
       render: (_, record) => record.allowed_packs.length
         ? <Tag>{record.allowed_packs.length}</Tag>
         : <Text type="secondary">All</Text>,
@@ -270,7 +283,7 @@ export function OperatorEnvironmentProfilesPanel() {
       title: L("operatorTools.env.columns.source"),
       dataIndex: "source",
       key: "source",
-      width: 100,
+      width: 90,
       render: (value: string) => <Tag color={value === "operator" ? "processing" : "default"}>{L(`operatorTools.env.source.${value === "operator" ? "operator" : "committed"}`)}</Tag>,
     },
     {
@@ -314,7 +327,7 @@ export function OperatorEnvironmentProfilesPanel() {
         size="middle"
         pagination={false}
         tableLayout="fixed"
-        scroll={{ x: 638 }}
+        scroll={{ x: 578 }}
         locale={{ emptyText: L("operatorTools.env.empty") }}
       />
       <Drawer
@@ -365,18 +378,7 @@ export function OperatorEnvironmentProfilesPanel() {
             <Switch />
           </Form.Item>
           {remoteEnabled ? (
-            <>
-              <Row gutter={16}>
-                <Col xs={24} md={14}><Form.Item name="remote_host" label={L("operatorTools.env.form.remoteHost")} rules={[{ required: true, message: L("operatorTools.env.form.remoteRequired") }]}><Input placeholder="10.0.0.10" /></Form.Item></Col>
-                <Col xs={12} md={5}><Form.Item name="remote_port" label={L("operatorTools.env.form.remotePort")}><InputNumber min={1} max={65535} style={{ width: "100%" }} /></Form.Item></Col>
-                <Col xs={12} md={5}><Form.Item name="remote_user" label={L("operatorTools.env.form.remoteUser")}><Input placeholder="kali" /></Form.Item></Col>
-              </Row>
-              <Row gutter={16}>
-                <Col xs={24} md={12}><Form.Item name="remote_known_hosts" label={L("operatorTools.env.form.remoteKnownHosts")} rules={[{ required: true, message: L("operatorTools.env.form.remoteRequired") }]}><Input placeholder="/home/kali/.ssh/known_hosts" /></Form.Item></Col>
-                <Col xs={24} md={12}><Form.Item name="remote_identity" label={L("operatorTools.env.form.remoteIdentity")}><Input placeholder="/home/kali/.ssh/id_ed25519" /></Form.Item></Col>
-              </Row>
-              <Form.Item name="remote_workspace" label={L("operatorTools.env.form.remoteWorkspace")} extra={L("operatorTools.env.form.remoteWorkspaceHint")}><Input placeholder="/home/competitor/netsec" /></Form.Item>
-            </>
+            <OperatorEnvironmentRemoteSshFields />
           ) : null}
         </Form>
       </Drawer>

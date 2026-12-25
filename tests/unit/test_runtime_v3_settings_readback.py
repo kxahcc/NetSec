@@ -15,6 +15,7 @@ from netsec_control_plane.runtime_v3_tool_inventory import (  # noqa: E402
 from netsec_control_plane.model_config import litellm_available  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     RESIDENT_BASE_CAPABILITY_IDS,
+    CapabilityDependencyStatus,
     CapabilityProviderKind,
 )
 from tests.unit.runtime_v3_control_plane_support import runtime_v3_client  # noqa: E402
@@ -351,6 +352,15 @@ def test_tool_inventory_reflects_capability_dependency_preflight() -> None:
             reason="",
             selected_provider=CapabilityProviderKind.NATIVE_PROCESS,
             binary="nmap",
+            dependencies=(
+                CapabilityDependencyStatus(
+                    provider=CapabilityProviderKind.NATIVE_PROCESS,
+                    kind="binary",
+                    name="nmap",
+                    status="available",
+                    detail="required binary is installed",
+                ),
+            ),
         ),
         SimpleNamespace(
             capability_id="fixture.unverified",
@@ -358,6 +368,15 @@ def test_tool_inventory_reflects_capability_dependency_preflight() -> None:
             reason="binary availability is verified by the container provider",
             selected_provider=CapabilityProviderKind.CONTAINER_PROCESS,
             binary="tool",
+            dependencies=(
+                CapabilityDependencyStatus(
+                    provider=CapabilityProviderKind.CONTAINER_PROCESS,
+                    kind="binary",
+                    name="tool",
+                    status="unverified",
+                    detail="verified inside the container",
+                ),
+            ),
         ),
         SimpleNamespace(
             capability_id="fixture.unavailable",
@@ -365,6 +384,15 @@ def test_tool_inventory_reflects_capability_dependency_preflight() -> None:
             reason="required Python module is not installed: z3",
             selected_provider=CapabilityProviderKind.PYTHON_RUNTIME,
             binary="",
+            dependencies=(
+                CapabilityDependencyStatus(
+                    provider=CapabilityProviderKind.PYTHON_RUNTIME,
+                    kind="python_module",
+                    name="z3",
+                    status="unavailable",
+                    detail="required Python module is not installed: z3",
+                ),
+            ),
         ),
     )
     inventory = build_platform_tool_inventory(
@@ -380,14 +408,71 @@ def test_tool_inventory_reflects_capability_dependency_preflight() -> None:
     assert "z3" in items["fixture.unavailable"]["repair_hint"]
     assert items["fixture.available"]["binary"] == "nmap"
     assert items["fixture.available"]["runtime_provider"] == "native_process"
+    assert items["fixture.available"]["dependencies"][0]["name"] == "nmap"
+    assert items["fixture.available"]["dependencies"][0]["status"] == "available"
     assert items["fixture.unverified"]["binary"] == "tool"
     assert items["fixture.unverified"]["runtime_provider"] == "container_process"
+    assert items["fixture.unverified"]["dependencies"][0]["status"] == "unverified"
     assert items["fixture.unavailable"]["binary"] == ""
     assert items["fixture.unavailable"]["runtime_provider"] == "python_runtime"
+    assert items["fixture.unavailable"]["dependencies"][0]["name"] == "z3"
+    assert items["fixture.unavailable"]["dependencies"][0]["status"] == "unavailable"
     metrics = inventory["metrics"]
     assert metrics["adapter_total"] == 3
     assert metrics["adapter_callable"] == 2
     assert metrics["missing_count"] == 1
+
+
+def test_tool_inventory_environment_profile_reaches_preflight_provider() -> None:
+    catalog = SimpleNamespace(
+        capability_packs=(
+            SimpleNamespace(
+                pack_id="environment-fixture",
+                capabilities=(
+                    SimpleNamespace(
+                        capability_id="fixture.environment",
+                        domains=("fixture",),
+                        description="environment fixture",
+                        risk="low",
+                        metadata={"binary": "tool"},
+                        provider_chain=(CapabilityProviderKind.NATIVE_PROCESS,),
+                    ),
+                ),
+            ),
+        )
+    )
+    calls: list[str] = []
+
+    def provider(environment_profile: str):
+        calls.append(environment_profile)
+        return (
+            SimpleNamespace(
+                capability_id="fixture.environment",
+                status="unverified",
+                reason="binary availability is verified by the remote SSH provider",
+                selected_provider=CapabilityProviderKind.NATIVE_PROCESS,
+                binary="tool",
+                dependencies=(
+                    CapabilityDependencyStatus(
+                        provider=CapabilityProviderKind.NATIVE_PROCESS,
+                        kind="binary",
+                        name="tool",
+                        status="unverified",
+                        detail="owned by the remote VM",
+                    ),
+                ),
+            ),
+        )
+
+    inventory = build_platform_tool_inventory(
+        catalog_provider=lambda: catalog,
+        capability_preflight_provider=provider,
+        environment_profile="remote-vm",
+    )
+
+    assert calls == ["remote-vm"]
+    assert inventory["environment_profile"] == "remote-vm"
+    assert inventory["items"][0]["dependencies"][0]["detail"] == "owned by the remote VM"
 
 
 def test_settings_locale_sources_have_no_retired_v2_action_copy() -> None:

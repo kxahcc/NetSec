@@ -12,6 +12,7 @@ export type DomainResultGroup =
   | "supply_chain"
   | "exploitation_e2e"
   | "competition"
+  | "external_tools"
   | "unknown";
 
 export const DOMAIN_RESULT_GROUPS: readonly DomainResultGroup[] = [
@@ -25,6 +26,7 @@ export const DOMAIN_RESULT_GROUPS: readonly DomainResultGroup[] = [
   "supply_chain",
   "exploitation_e2e",
   "competition",
+  "external_tools",
 ];
 
 export const DOMAIN_RESULT_FILTER_GROUPS: readonly DomainResultGroup[] = [
@@ -46,6 +48,7 @@ export const DOMAIN_RESULT_GROUP_META: Record<
   supply_chain: { labelKey: "g54c.result.group.supplyChain", color: "green" },
   exploitation_e2e: { labelKey: "g54c.result.group.exploitationE2e", color: "red" },
   competition: { labelKey: "g54c.result.group.competition", color: "orange" },
+  external_tools: { labelKey: "g54c.result.group.externalTools", color: "cyan" },
   unknown: { labelKey: "g54c.result.group.unknown", color: "default" },
 };
 
@@ -110,6 +113,7 @@ const EXACT_GROUPS: Record<string, DomainResultGroup> = {
   evaluator: "competition",
   evaluator_submission: "competition",
   adversarial_telemetry: "forensics_adversarial",
+  external_cli_result: "external_tools",
 };
 
 const PREFIX_GROUPS: ReadonlyArray<[string, DomainResultGroup]> = [
@@ -245,6 +249,10 @@ const GROUP_FIELD_PRIORITIES: Record<DomainResultGroup, readonly string[]> = {
   competition: [
     "kind", "status", "official", "verified", "answer_present", "submission_id",
     "score", "pattern_sha256", "value_sha256", "value_length",
+  ],
+  external_tools: [
+    "exit_code", "output_mode", "projected", "asset_count", "coverage_count",
+    "signal_count", "relation_count", "parse_error",
   ],
   unknown: [],
 };

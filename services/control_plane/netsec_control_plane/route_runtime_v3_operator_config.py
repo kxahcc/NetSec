@@ -17,6 +17,7 @@ from .runtime_v3_external_tools import (
     ExternalCliToolStore,
     OperatorExternalCliToolProbeRequest,
     OperatorExternalCliToolProbeResponse,
+    OperatorExternalCliImportRequest,
     OperatorExternalCliToolUpdate,
     OperatorExternalCliToolsResponse,
     probe_external_cli_tool,
@@ -129,6 +130,23 @@ def register_runtime_v3_operator_config_routes(
         snapshot_config_before_change()
         try:
             return external_tool_store.delete(capability_id)
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+
+    @app.post(
+        "/runtime-v3/operator/external-tools:import",
+        response_model=OperatorExternalCliToolsResponse,
+    )
+    def import_operator_external_cli_tools(
+        request: OperatorExternalCliImportRequest,
+    ) -> OperatorExternalCliToolsResponse:
+        snapshot_config_before_change()
+        try:
+            return external_tool_store.import_tools(
+                request.content,
+                replace=request.replace,
+                actor_id=request.actor_id,
+            )
         except ValueError as exc:
             raise ControlPlaneContractError(str(exc)) from exc
 

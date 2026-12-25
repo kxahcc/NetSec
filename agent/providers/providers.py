@@ -264,6 +264,9 @@ class SshProcessRunner:
         port: int = 22,
         known_hosts_file: str,
         identity_file: str = "",
+        certificate_file: str = "",
+        proxy_jump: str = "",
+        identities_only: bool = False,
         workspace: str | Path | None = None,
         remote_workspace: str = "/workspace",
         timeout_seconds: float = 120,
@@ -274,11 +277,26 @@ class SshProcessRunner:
             raise ValueError("SSH host is required")
         if not known_hosts_file.strip():
             raise ValueError("SSH known_hosts_file is required")
+        def path_value(value: str, label: str) -> str:
+            text = str(value or "").strip()
+            if any(char in text for char in "\x00\r\n"):
+                raise ValueError(f"SSH {label} must not contain control characters")
+            return text
+
         self.host = host.strip()
         self.user = user.strip()
         self.port = int(port)
-        self.known_hosts_file = known_hosts_file.strip()
-        self.identity_file = identity_file.strip()
+        self.known_hosts_file = path_value(known_hosts_file, "known_hosts_file")
+        self.identity_file = path_value(identity_file, "identity_file")
+        self.certificate_file = path_value(certificate_file, "certificate_file")
+        proxy = str(proxy_jump or "").strip()
+        if proxy and (
+            proxy.startswith("-")
+            or any(char in proxy for char in " \t\r\n\x00")
+        ):
+            raise ValueError("SSH proxy_jump must be a host chain without whitespace")
+        self.proxy_jump = proxy
+        self.identities_only = bool(identities_only)
         self.workspace = Path(workspace).resolve() if workspace else None
         remote_root = "/" + str(remote_workspace).strip().strip("/")
         if remote_root == "/":
@@ -295,6 +313,27 @@ class SshProcessRunner:
         self.runner = runner or LocalProcessRunner(
             timeout_seconds=timeout_seconds
         )
+
+    def _connection_args(self, *, scp: bool = False) -> list[str]:
+        args = [
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts_file}",
+            "-P" if scp else "-p",
+            str(self.port),
+        ]
+        if self.proxy_jump:
+            args.extend(("-J", self.proxy_jump))
+        if self.identities_only:
+            args.extend(("-o", "IdentitiesOnly=yes"))
+        if self.certificate_file:
+            args.extend(("-o", f"CertificateFile={self.certificate_file}"))
+        if self.identity_file:
+            args.extend(("-i", self.identity_file))
+        return args
 
     def _remote_cwd(self, cwd: str | None) -> str | None:
         if cwd is None or not str(cwd).strip():
@@ -328,19 +367,7 @@ class SshProcessRunner:
         remote_cwd = self._remote_cwd(cwd)
         if remote_cwd:
             remote = f"cd -- {shlex.quote(remote_cwd)} && {remote}"
-        command = [
-            "ssh",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            f"UserKnownHostsFile={self.known_hosts_file}",
-            "-p",
-            str(self.port),
-        ]
-        if self.identity_file:
-            command.extend(("-i", self.identity_file))
+        command = ["ssh", *self._connection_args()]
         command.extend(("--", f"{self.user}@{self.host}" if self.user else self.host, remote))
         return self.runner.run(
             command,
@@ -389,20 +416,7 @@ class SshProcessRunner:
                 f"/tmp/netsec-workspace-{expected_sha[:24]}-{uuid.uuid4().hex[:12]}.tar.gz"
             )
             target = f"{self.user}@{self.host}" if self.user else self.host
-            scp_command = [
-                "scp",
-                "-q",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                f"UserKnownHostsFile={self.known_hosts_file}",
-                "-P",
-                str(self.port),
-            ]
-            if self.identity_file:
-                scp_command.extend(("-i", self.identity_file))
+            scp_command = ["scp", "-q", *self._connection_args(scp=True)]
             scp_command.extend((str(archive_path), f"{target}:{remote_archive}"))
             copied = self.runner.run(scp_command)
             if int(copied.exit_code) != 0:
@@ -412,19 +426,7 @@ class SshProcessRunner:
                     [
                         "ssh",
                         "-T",
-                        "-o",
-                        "BatchMode=yes",
-                        "-o",
-                        "StrictHostKeyChecking=yes",
-                        "-o",
-                        f"UserKnownHostsFile={self.known_hosts_file}",
-                        "-p",
-                        str(self.port),
-                        *(
-                            ("-i", self.identity_file)
-                            if self.identity_file
-                            else ()
-                        ),
+                        *self._connection_args(),
                         "--",
                         target,
                         cleanup_command,
@@ -447,17 +449,8 @@ class SshProcessRunner:
             ssh_command = [
                 "ssh",
                 "-T",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                f"UserKnownHostsFile={self.known_hosts_file}",
-                "-p",
-                str(self.port),
+                *self._connection_args(),
             ]
-            if self.identity_file:
-                ssh_command.extend(("-i", self.identity_file))
             ssh_command.extend(("--", target, remote_command))
             extracted = self.runner.run(ssh_command)
             if int(extracted.exit_code) != 0:
@@ -478,17 +471,8 @@ class SshProcessRunner:
         command = [
             "ssh",
             "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            f"UserKnownHostsFile={self.known_hosts_file}",
-            "-p",
-            str(self.port),
+            *self._connection_args(),
         ]
-        if self.identity_file:
-            command.extend(("-i", self.identity_file))
         remote_cwd = self._remote_cwd(cwd)
         remote = (
             f"cd -- {shlex.quote(remote_cwd)} && exec /bin/sh"
@@ -525,17 +509,8 @@ class SshProcessRunner:
         command = [
             "ssh",
             "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            f"UserKnownHostsFile={self.known_hosts_file}",
-            "-p",
-            str(self.port),
+            *self._connection_args(),
         ]
-        if self.identity_file:
-            command.extend(("-i", self.identity_file))
         command.extend(
             (
                 "--",

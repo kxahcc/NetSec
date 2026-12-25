@@ -47,6 +47,10 @@ class OperatorExternalCliToolsResponse(BaseModel):
     config_path: str
     committed_path: str
     tools: tuple[OperatorExternalCliToolView, ...] = ()
+    imported_count: int = Field(default=0, ge=0)
+    created_count: int = Field(default=0, ge=0)
+    replaced_count: int = Field(default=0, ge=0)
+    removed_count: int = Field(default=0, ge=0)
 
 
 class OperatorExternalCliToolUpdate(BaseModel):
@@ -73,6 +77,15 @@ class OperatorExternalCliToolProbeResponse(BaseModel):
     available: bool
     detail: str = ""
     exit_code: int | None = None
+
+
+class OperatorExternalCliImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=1_000_000)
+    replace: bool = False
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="operator imported external CLI tools", max_length=800)
 
 
 def external_tools_paths() -> tuple[Path, Path | None, Path]:
@@ -121,8 +134,16 @@ def _atomic_write_document(path: Path, document: ExternalCliToolDocument) -> Non
             os.unlink(temporary)
 
 
-def _effective_tool_records() -> tuple[tuple[ExternalCliToolSpec, str], ...]:
-    committed_path, _configured_path, operator_path = external_tools_paths()
+def _effective_tool_records(
+    *,
+    operator_path_override: str | Path | None = None,
+) -> tuple[tuple[ExternalCliToolSpec, str], ...]:
+    committed_path, _configured_path, configured_operator_path = external_tools_paths()
+    operator_path = (
+        Path(operator_path_override)
+        if operator_path_override is not None
+        else configured_operator_path
+    )
     merged: dict[str, tuple[ExternalCliToolSpec, str]] = {}
     if committed_path.exists():
         committed = _read_document(committed_path, required=True)
@@ -133,6 +154,56 @@ def _effective_tool_records() -> tuple[tuple[ExternalCliToolSpec, str], ...]:
         for tool in operator.tools:
             merged[tool.capability_id] = (tool, "operator")
     return tuple(merged[key] for key in sorted(merged))
+
+
+def parse_external_cli_import(content: str) -> tuple[ExternalCliToolSpec, ...]:
+    """Parse a YAML/JSON declaration bundle without executing imported content."""
+
+    text = str(content or "").strip()
+    if not text:
+        raise ValueError("external CLI import content is required")
+    try:
+        payload = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"external CLI import is not valid YAML/JSON: {exc}") from exc
+    if isinstance(payload, Mapping) and any(
+        str(key).casefold() in {"openapi", "swagger"} for key in payload
+    ):
+        raise ValueError(
+            "OpenAPI catalogs describe HTTP APIs, not CLI executables; "
+            "register them through MCP/HTTP adapters or translate them into external CLI tools"
+        )
+    declared_schema = (
+        str(payload.get("schema_version") or "").strip()
+        if isinstance(payload, Mapping)
+        else ""
+    )
+    if declared_schema and declared_schema != EXTERNAL_CLI_TOOLS_SCHEMA_VERSION:
+        raise ValueError(
+            f"unsupported external CLI import schema: {declared_schema}"
+        )
+    if declared_schema == EXTERNAL_CLI_TOOLS_SCHEMA_VERSION:
+        tools = ExternalCliToolDocument.model_validate(dict(payload)).tools
+        if not tools:
+            raise ValueError("external CLI import contains no tools")
+        return tools
+    if isinstance(payload, Mapping) and isinstance(payload.get("tools"), list):
+        rows = payload["tools"]
+    elif isinstance(payload, list):
+        rows = payload
+    elif isinstance(payload, Mapping) and payload.get("capability_id"):
+        rows = [payload]
+    else:
+        raise ValueError(
+            "external CLI import must be a tool object, a tools list, or a versioned external-tool document"
+        )
+    tools = tuple(ExternalCliToolSpec.model_validate(row) for row in rows)
+    if not tools:
+        raise ValueError("external CLI import contains no tools")
+    ids = [tool.capability_id for tool in tools]
+    if len(ids) != len(set(ids)):
+        raise ValueError("imported external CLI capability_id values must be unique")
+    return tools
 
 
 def load_external_cli_tools() -> tuple[ExternalCliToolSpec, ...]:
@@ -149,16 +220,19 @@ class ExternalCliToolStore:
     def _operator_document(self) -> ExternalCliToolDocument:
         return _read_document(self.path, required=False)
 
+    def _records(self) -> tuple[tuple[ExternalCliToolSpec, str], ...]:
+        return _effective_tool_records(operator_path_override=self.path)
+
     def list_tools(self) -> tuple[OperatorExternalCliToolView, ...]:
         return tuple(
             OperatorExternalCliToolView(tool=tool, source=source)
-            for tool, source in _effective_tool_records()
+            for tool, source in self._records()
         )
 
     def enabled_tools(self) -> tuple[ExternalCliToolSpec, ...]:
         return tuple(
             tool
-            for tool, _source in _effective_tool_records()
+            for tool, _source in self._records()
             if tool.enabled
         )
 
@@ -203,6 +277,43 @@ class ExternalCliToolStore:
             )
             _atomic_write_document(self.path, updated)
         return self.response()
+
+    def import_tools(
+        self,
+        content: str,
+        *,
+        replace: bool = False,
+        actor_id: str = "operator",
+    ) -> OperatorExternalCliToolsResponse:
+        imported = parse_external_cli_import(content)
+        document = self._operator_document()
+        existing_ids = {tool.capability_id for tool in document.tools}
+        if replace:
+            tools = imported
+            removed_count = len(existing_ids - {tool.capability_id for tool in imported})
+        else:
+            merged = {tool.capability_id: tool for tool in document.tools}
+            merged.update({tool.capability_id: tool for tool in imported})
+            tools = tuple(sorted(merged.values(), key=lambda item: item.capability_id))
+            removed_count = 0
+        created_count = sum(tool.capability_id not in existing_ids for tool in imported)
+        replaced_count = len(imported) - created_count
+        updated = ExternalCliToolDocument(
+            schema_version=EXTERNAL_CLI_TOOLS_SCHEMA_VERSION,
+            description=document.description,
+            tools=tools,
+            updated_at=datetime.now(timezone.utc),
+            updated_by=actor_id,
+        )
+        _atomic_write_document(self.path, updated)
+        return self.response().model_copy(
+            update={
+                "imported_count": len(imported),
+                "created_count": created_count,
+                "replaced_count": replaced_count,
+                "removed_count": removed_count,
+            }
+        )
 
 
 def attach_external_tool_provider(
@@ -296,11 +407,13 @@ __all__ = [
     "ExternalCliToolStore",
     "OperatorExternalCliToolProbeRequest",
     "OperatorExternalCliToolProbeResponse",
+    "OperatorExternalCliImportRequest",
     "OperatorExternalCliToolUpdate",
     "OperatorExternalCliToolView",
     "OperatorExternalCliToolsResponse",
     "attach_external_tool_provider",
     "external_tools_paths",
     "load_external_cli_tools",
+    "parse_external_cli_import",
     "probe_external_cli_tool",
 ]

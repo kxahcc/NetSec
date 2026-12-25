@@ -644,12 +644,59 @@ def build_extended_security_packs(
         if not argv:
             raise ValueError("argv is required")
         cwd = _workspace_path(workspace, arguments.get("cwd") or ".")
-        result = process_runner.run(argv, cwd=str(cwd))
-        return _process_result(
-            result,
-            kind=str(arguments.get("kind") or "process"),
-            argv=argv,
-        )
+        repeat = max(1, min(int(arguments.get("repeat") or 1), 20))
+        marker = str(arguments.get("success_marker") or "")[:200]
+        if repeat == 1 and not marker:
+            result = process_runner.run(argv, cwd=str(cwd))
+            return _process_result(
+                result,
+                kind=str(arguments.get("kind") or "process"),
+                argv=argv,
+            )
+        attempts: list[dict[str, Any]] = []
+        stdout_parts: list[str] = []
+        stderr_parts: list[str] = []
+        success_count = 0
+        last_exit_code = 1
+        for attempt_index in range(repeat):
+            result = process_runner.run(argv, cwd=str(cwd))
+            exit_code = int(getattr(result, "exit_code", 1))
+            stdout = str(getattr(result, "stdout", "") or "")
+            stderr = str(getattr(result, "stderr", "") or "")
+            last_exit_code = exit_code
+            success = exit_code == 0 and (not marker or marker in stdout)
+            success_count += int(success)
+            stdout_parts.append(f"[attempt {attempt_index + 1}]\n{stdout}")
+            stderr_parts.append(f"[attempt {attempt_index + 1}]\n{stderr}")
+            attempts.append(
+                {
+                    "attempt": attempt_index + 1,
+                    "exit_code": exit_code,
+                    "success": success,
+                    "stdout_excerpt": stdout[:1000],
+                    "stderr_excerpt": stderr[:500],
+                }
+            )
+        success_rate = round(success_count / repeat, 4)
+        return {
+            "kind": str(arguments.get("kind") or "process"),
+            "status": "ok" if success_count == repeat else "error",
+            "summary": (
+                f"execution reliability measured: {success_count}/{repeat} attempts "
+                f"succeeded ({success_rate:.2%})"
+            ),
+            "payload": {
+                "exit_code": last_exit_code,
+                "stdout": "\n".join(stdout_parts),
+                "stderr": "\n".join(stderr_parts),
+                "argv": argv,
+                "repeat": repeat,
+                "success_count": success_count,
+                "success_rate": success_rate,
+                "success_marker_used": bool(marker),
+                "attempts": attempts,
+            },
+        }
 
     def repair_test(
         arguments: Mapping[str, Any],
@@ -1223,7 +1270,7 @@ def build_extended_security_packs(
             CapabilityPackDefinition(
                 pack_id="binary-pwn",
                 domains=("binary", "pwn", "reverse"),
-                description="Cyclic patterns, ROP discovery and process execution baseline.",
+                description="Cyclic patterns, ROP discovery, bounded process execution and repeatable exploit-reliability measurement.",
                 capabilities=(
                     _descriptor(
                         "pwn.pattern.generate",
@@ -1247,7 +1294,7 @@ def build_extended_security_packs(
                     _descriptor(
                         "pwn.process.run",
                         ("pwn", "binary"),
-                        "Run a workspace binary or debugger command.",
+                        "Run a workspace binary or debugger command, optionally repeating bounded trials with a success marker to measure exploit reliability.",
                         scope_type="none",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
@@ -1255,6 +1302,13 @@ def build_extended_security_packs(
                         input_schema={
                             "argv": {"type": "array", "required": True},
                             "cwd": {"type": "string", "required": False},
+                            "repeat": {
+                                "type": "integer",
+                                "required": False,
+                                "minimum": 1,
+                                "maximum": 20,
+                            },
+                            "success_marker": {"type": "string", "required": False},
                         },
                     ),
                 ),

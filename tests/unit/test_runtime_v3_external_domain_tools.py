@@ -104,3 +104,52 @@ def test_external_domain_handler_failure_stays_an_observation_error(
 
     assert result["status"] == "error"
     assert result["payload"]["exit_code"] == 2
+
+
+def test_binary_disassemble_mode_uses_bounded_r2_decompiler(tmp_path: Path) -> None:
+    binary = tmp_path / "sample.bin"
+    binary.write_bytes(b"\x7fELF")
+
+    class DecompileRunner:
+        def __init__(self) -> None:
+            self.calls: list[list[str]] = []
+
+        def run(self, argv, **_kwargs):
+            self.calls.append([str(item) for item in argv])
+            if "aflj" in argv:
+                stdout = json.dumps(
+                    [
+                        {"name": "sym.main", "addr": 0x401000, "size": 120},
+                        {"name": "sym.helper", "addr": 0x401100, "size": 40},
+                    ]
+                )
+            else:
+                stdout = (
+                    "__NETSEC_DECOMPILE_0__\n"
+                    "int main(void) { return 0; }\n"
+                )
+            return SimpleNamespace(exit_code=0, stdout=stdout, stderr="")
+
+    runner = DecompileRunner()
+    handlers = build_external_domain_handlers(runner, workspace=tmp_path)
+    result = handlers["binary.disassemble"](
+        {
+            "path": "sample.bin",
+            "mode": "decompile",
+            "function": "main",
+        },
+        None,
+        CapabilityProviderKind.NATIVE_PROCESS,
+    )
+
+    assert result["status"] == "ok"
+    assert result["payload"]["backend"] == "r2-pdc"
+    assert result["payload"]["functions"][0]["name"] == "sym.main"
+    assert result["payload"]["functions"][0]["representation"] == "pdc"
+    assert "return 0" in result["payload"]["functions"][0]["pseudocode"]
+    assert len(runner.calls) == 2
+    assert runner.calls[0][0] == "r2"
+    assert "aflj" in runner.calls[0]
+    assert runner.calls[1][runner.calls[1].index("s 4198400") - 1] == "-c"
+    assert "pdc" in runner.calls[1]
+    assert runner.calls[0][-1] == "sample.bin"

@@ -29,12 +29,14 @@ from netsec_web_intel_service import (
 from .runtime_v3_capability_results_crypto import _normalize_crypto
 from .runtime_v3_capability_results_ctf import _normalize_ctf
 from .runtime_v3_capability_results_cloud_supply import _normalize_cloud_supply
+from .runtime_v3_capability_results_external import normalize_external_cli_result
 from .runtime_v3_capability_results_protocols import _normalize_protocol
-from .runtime_v3_capability_results_security import (
-    _normalize_host_cloud,
-    _normalize_technical,
-)
+from .runtime_v3_capability_results_security import _normalize_host_cloud
 from .runtime_v3_capability_results_source import _normalize_source
+from .runtime_v3_capability_results_technical import (
+    _normalize_technical,
+    is_technical_result_kind,
+)
 _RECON_KINDS = frozenset(
     {
         "dns_records",
@@ -107,35 +109,7 @@ _CRYPTO_KINDS = frozenset(
 )
 _CTF_KINDS = frozenset({"flag_candidates", "evaluator", "evaluator_submission"})
 _SOURCE_KINDS = frozenset({"source_graph", "source_index", "source_search"})
-_TECHNICAL_PREFIXES = (
-    "crypto_",
-    "number_theory",
-    "binary_",
-    "pwn_",
-    "rop_",
-    "forensics_",
-    "patch_",
-    "repair_",
-    "project_build",
-    "dependency_lock",
-    "mobile_apk",
-    "archive_listing",
-    "supply_chain_",
-    "vuln_",
-    "adversarial_", "process", "shell_result", "python_result", "quickjs_result", "source_file", "workspace", "container_",
-)
-_TECHNICAL_KINDS = frozenset(
-    {
-        "crypto_result",
-        "number_theory_result",
-        "crypto_rsa_analysis",
-        "pwn_elf_core",
-        "pwn_pattern",
-        "rop_gadgets",
-        "forensics_summary",
-        "patch_diff",
-    }
-)
+_EXTERNAL_CLI_KINDS = frozenset({"external_cli_result"})
 def dispatch_capability_result(
     kind: str,
     payload: Mapping[str, Any],
@@ -212,7 +186,13 @@ def dispatch_capability_result(
     elif kind in _CRYPTO_KINDS:
         assets, coverage, signals = _normalize_crypto(kind, payload, observation)
         handled = True
-    elif kind.startswith(_TECHNICAL_PREFIXES) or kind in _TECHNICAL_KINDS:
+    elif kind in _EXTERNAL_CLI_KINDS:
+        assets, coverage, signals, relations = normalize_external_cli_result(
+            payload,
+            observation,
+        )
+        handled = True
+    elif is_technical_result_kind(kind):
         assets, coverage, signals, relations = _normalize_technical(kind, payload, observation)
         handled = True
     return assets, coverage, signals, relations, delivery, handled

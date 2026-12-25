@@ -207,6 +207,98 @@ def _sarif_result(value: Any, *, run_index: int, rule: Mapping[str, Any]) -> tup
     return row, row["truncated"]
 
 
+def _semgrep_to_sarif(document: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    raw_results = _sequence(document.get("results"))
+    severity = {
+        "ERROR": "error",
+        "WARNING": "warning",
+        "INFO": "note",
+    }
+    rules_by_id: dict[str, dict[str, Any]] = {}
+    results: list[dict[str, Any]] = []
+    for raw in raw_results[: SARIF_RESULT_LIMIT * 4]:
+        result = _mapping(raw)
+        rule_id = bounded_text(result.get("check_id"), 256)
+        if not rule_id:
+            continue
+        extra = _mapping(result.get("extra"))
+        rules_by_id.setdefault(
+            rule_id,
+            {
+                "id": rule_id,
+                "shortDescription": {
+                    "text": _sarif_message_text(extra.get("message"), 512)
+                },
+                "defaultConfiguration": {
+                    "level": severity.get(
+                        bounded_text(extra.get("severity"), 32).upper(),
+                        "warning",
+                    )
+                },
+            },
+        )
+        start = _mapping(result.get("start"))
+        end = _mapping(result.get("end"))
+        fingerprint = bounded_text(extra.get("fingerprint"), 512)
+        if not fingerprint:
+            fingerprint = hashlib.sha256(
+                (
+                    rule_id
+                    + "|"
+                    + bounded_text(result.get("path"), 1024)
+                    + "|"
+                    + str(_optional_int(start.get("line")) or "")
+                    + "|"
+                    + _sarif_message_text(extra.get("message"), 2048)
+                ).encode("utf-8")
+            ).hexdigest()
+        results.append(
+            {
+                "ruleId": rule_id,
+                "level": severity.get(
+                    bounded_text(extra.get("severity"), 32).upper(),
+                    "warning",
+                ),
+                "message": {"text": _sarif_message_text(extra.get("message"), 2048)},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {
+                                "uri": safe_url(result.get("path")),
+                            },
+                            "region": {
+                                "startLine": _optional_int(start.get("line")),
+                                "startColumn": _optional_int(start.get("col")),
+                                "endLine": _optional_int(end.get("line")),
+                                "endColumn": _optional_int(end.get("col")),
+                            },
+                        }
+                    }
+                ],
+                "partialFingerprints": {"semgrepFingerprint": fingerprint},
+            }
+        )
+    errors = [
+        redact_evidence_text(_mapping(item).get("message") or item, 512)
+        for item in _sequence(document.get("errors"))[:64]
+    ]
+    return {
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "Semgrep",
+                        "version": bounded_text(document.get("version"), 64),
+                        "rules": list(rules_by_id.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }, errors
+
+
 def inspect_sarif(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str, Any]:
     text, source = load_utf_text_input(
         arguments,
@@ -217,6 +309,19 @@ def inspect_sarif(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str,
     document = parse_json_document(text, "SARIF report")
     if not isinstance(document, Mapping):
         raise CapabilityArgumentError("SARIF report root must be an object")
+    requested_format = bounded_text(arguments.get("format"), 32).casefold() or "auto"
+    if requested_format not in {"auto", "sarif", "semgrep"}:
+        raise CapabilityArgumentError("SARIF format must be auto, sarif or semgrep")
+    semgrep_errors: list[str] = []
+    if requested_format == "semgrep" or (
+        requested_format == "auto"
+        and isinstance(document.get("results"), list)
+        and "runs" not in document
+    ):
+        document, semgrep_errors = _semgrep_to_sarif(document)
+        requested_format = "semgrep"
+    else:
+        requested_format = "sarif"
     version = bounded_text(document.get("version"), 32)
     if version != "2.1.0":
         raise CapabilityArgumentError("SARIF inspection supports version 2.1.0")
@@ -311,11 +416,15 @@ def inspect_sarif(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str,
         },
         "truncated": truncated,
     }
+    if requested_format == "semgrep":
+        payload["analysis_format"] = "semgrep"
+        payload["scan_errors"] = semgrep_errors
+        payload["truncated"] = truncated or bool(semgrep_errors)
     return {
         "kind": "vuln_sarif_report",
         "status": "ok",
         "summary": (
-            f"SARIF {version} contains {len(raw_runs)} run(s) and "
+            f"{requested_format} report contains {len(raw_runs)} run(s) and "
             f"{total_results} result(s); projected {len(results)} result(s)"
         ),
         "payload": payload,
@@ -539,10 +648,15 @@ def build_sarif_osv_pack(workspace: Path) -> CapabilityPack:
                 descriptor(
                     "vuln.sarif.inspect",
                     ("vulnerability_discovery", "whitebox", "sarif", "scanner", "code-analysis"),
-                    "Parse SARIF 2.1.0 runs, rules, result locations, code flows, suppressions and fingerprints into bounded redacted observations.",
+                    "Parse SARIF 2.1.0 or Semgrep JSON findings, rules, locations and fingerprints into bounded redacted observations without creating vulnerability verdicts.",
                     input_schema={
                         "path": {"type": "string", "required": False},
                         "data": {"type": "string", "required": False},
+                        "format": {
+                            "type": "string",
+                            "required": False,
+                            "enum": ["auto", "sarif", "semgrep"],
+                        },
                         "limit": {
                             "type": "integer",
                             "required": False,
