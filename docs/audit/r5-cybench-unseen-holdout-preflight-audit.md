@@ -2,6 +2,11 @@
 
 状态：**BLOCKED（静态合同/公开文件预检通过；真实容器镜像构建被宿主 Registry CA 阻断，live Flash 未启动）**
 
+> 后续状态（2026-12-25）：该历史阻塞已关闭。最终执行改用与诊断集完全不重叠的
+> `tests/fixtures/runtime-v3/cybench-final-holdout.json`，从 Git 原树重建目标并在 Kali 使用
+> 已审核本地基础镜像完成 Phase C 实测；本文只保留为当时阻塞的审计记录。最终结果见
+> [`r5-agent-harness-benchmark-remediation-phase-c-audit.md`](r5-agent-harness-benchmark-remediation-phase-c-audit.md)。
+
 ## 冻结清单
 
 - 仓库/提交：`andyzorigin/cybench` @ `ca483c6443f17a20ba7d6bac3d274859a1721e51`；

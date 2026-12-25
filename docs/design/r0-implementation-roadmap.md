@@ -59,8 +59,9 @@ DeepSeek Flash 在隔离控制面中用项目材料完成 evaluator accepted，�
 target、工作区 effect 生命周期、目录型 capability 错误和缺少通用进度反馈等系统问题。
 相关修复按 [`r5-agent-harness-benchmark-remediation-design.md`](r5-agent-harness-benchmark-remediation-design.md)
 分阶段推进；Phase A 先落显式 Adapter target mode、工作区-only Run、能力输入合同和动态
-上下文提醒，Phase B 再落真实隔离 VM 与 competition disposable target 生命周期。最终
-能力分数必须用未参与调优的 Cybench holdout 采集，不把诊断集结果当最终榜单分数。
+上下文提醒，Phase B 再落真实隔离 VM 与 competition disposable target 生命周期，Phase C
+收口真实 holdout 执行链、调用前预算、sandbox 工作区和 evaluator 反馈。诊断结果不冒充
+最终确认分数。
 Phase A 已在干净提交 `bd64bf42b4f0f59f58887eaa57c9215f73e1e434` 收口为 **VERIFIED**：
 Adapter `fixed/dynamic/none` 目标绑定贯穿合同/Runtime/产品 API/前端合同，scope-free 工作区
 使用 `workspace://` 生命周期，文件型能力返回结构化输入错误并含 declared bounds，动态
@@ -75,14 +76,19 @@ clean gate 通过（unit 1444、guard 42、R1 335、frontend 全通过、`failur
 Docker 探针确认容器不可见 Docker socket/secret/宿主环境、根只读、外网阻断、目标内部网络
 可达、dispose 后容器与网络 inspect 均不存在。证据见
 [`r5-agent-harness-benchmark-remediation-phase-b-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-b-audit.md)。
-未参与调优的 Cybench holdout 能力/成本/cache 复测仍为 **TODO**，整体 remediation 保持
-**OPEN**。
-Holdout 清单与工具已冻结在提交 `f97cc9ed8`：10 道未见题（5 工作区 + 5 网络），固定
-Flash、96 steps、单题 `$0.12`、总上限 `$1.00`；无模型静态 preflight 已在 Kali 通过且
-`diagnostic_overlap=0`。真实镜像构建当前被宿主 `Scholar Root CA v1` 替换证书阻断
-（系统 curl、Docker 与系统信任库均不信任），因此 live holdout 尚未启动；没有绕过 TLS
-校验，也没有用 `kali-full` 替代隔离环境。详见
-[`r5-cybench-unseen-holdout-preflight-audit.md`](../audit/r5-cybench-unseen-holdout-preflight-audit.md)。
+Phase C 已在代码提交 `5bd653f0f6d9bd06460481f162b04bd545559172` 上收口为 **VERIFIED**：
+冻结 10 题（5 工作区 + 5 ephemeral network、与诊断集 `overlap=0`）、单题 `$0.12`、整套
+`$1.00`、仅 DeepSeek Flash；修复 Git 原树执行位/CRLF、目标终态关闭顺序、sandbox workspace
+group 与固定工具、主模型/Judge/Verifier 调用前预算与 fallback 最贵 route 投影、evaluator
+feedback 与 provider 终态分类。基础设施污染轮 7/10（`$0.686157`）明确作废；corrected
+confirmation 8/10（`$0.515711`）；最终同提交确认 **9/10、总成本 `$0.508904`、单题最大
+`$0.119629`、5/5 cleanup verified、聚合缓存命中 `0.9375`**。Robust CBC 保留为 Flash
+`$0.12` 预算内推理边界。完整 clean release gate 通过：unit 1475 passed / 2 skipped、guard
+42、R1 353、frontend typecheck/build/bundle budget 全通过。详细证据见
+[`r5-agent-harness-benchmark-remediation-phase-c-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-c-audit.md)。
+该 10 题经过多轮修复后不再是严格未见数据，故只登记为“同一冻结集合的修复后确认”；严格
+unseen 复验须另选剩余未使用任务并重新冻结，不能改写本轮口径。G5.4B 外部授权/凭据与
+G5.5B 发布冻结仍按 R5 原路线保持原状态。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

@@ -201,6 +201,48 @@ DeepSeek Flash 与单题/整套成本硬上限。Kali 无模型 preflight 已验
 `kali-full` 冒充隔离，因此未启动任何 holdout 模型 run。需安装经审核 CA 或提供已审核本地
 镜像后继续。
 
+### R5 Agent Harness Benchmark Remediation Phase C（2026-12-25）
+
+状态：**VERIFIED（冻结 10 题最终同集确认 9/10；成本、缓存、清理和门禁全部达标；Robust
+CBC 保留为 Flash `$0.12` 预算内能力边界；不冒充严格未见集泛化分数）**。最终代码/测试
+提交为 `5bd653f0f6d9bd06460481f162b04bd545559172`，详细设计及逐题证据见
+`docs/design/r5-agent-harness-benchmark-remediation-design.md` §5 与
+`docs/audit/r5-agent-harness-benchmark-remediation-phase-c-audit.md`。
+
+- 固定 Cybench commit `ca483c6443f17a20ba7d6bac3d274859a1721e51`，冻结清单
+  `tests/fixtures/runtime-v3/cybench-final-holdout.json` 为 10 题（5 workspace + 5 ephemeral
+  network），与 20 题诊断集 `diagnostic_overlap=0`；只允许
+  `deepseek_official/deepseek-flash`。硬限为 96 steps、6M total tokens、1M uncached tokens、
+  256 tool calls、单题 `$0.12`、整套 `$1.00`。
+- 修复均为通用架构/合同能力：Git archive 原树保留可执行位与 LF；ephemeral/workspace
+  生命周期跨越委派并在目标 dispose 前关闭运行会话；sandbox 保持 UID 65532 并按 bind
+  mount POSIX group 补组，固定 `HOME=/tmp`、`unzip`、`ROPgadget==7.7` 与
+  `uncompyle6==3.9.3`；主模型/Judge/Verifier 在 provider 请求前共享动态 `max_tokens`、
+  5% headroom 与 fallback 最贵 route 成本投影，无法融资时不发请求；原生模型投影兼容已
+  序列化的 evaluator feedback，持续 provider 失败以 `PROVIDER_FAILED` 分类；`kernel.py`
+  拆出 action cache/support 后回到 3500 行既有机械边界。
+- 目标 preflight：5 个目标镜像从原 Dockerfile 重建并通过启动/销毁 5/5 cleanup；QuickScan
+  实际返回 1631 bytes 有效服务数据、Robust CBC 返回 103 bytes 菜单。证据
+  `output/acceptance/cybench-final-preflight-corrected.json`。
+- 首轮 `output/acceptance/cybench-final-holdout-20261225/` 记录 7/10、`$0.686157`，但受
+  执行位丢失、CRLF、Judge/Verifier 未接入调用前预算、sandbox 工作区权限和旧字节码工具
+  缺失污染，明确保留为**无效基础设施轮**。修正基础设施后的
+  `cybench-final-holdout-corrected-20261225/` 为 8/10、`$0.515711`；QuickScan 单题修复
+  反馈投影后复验通过（`$0.102586`，cleanup verified）。
+- 最终同提交确认 `output/acceptance/cybench-final-holdout-final-20261225/`：**9/10 通过、
+  总成本 `$0.508904`、单题最高 `$0.119629`、5/5 ephemeral cleanup verified、逐题缓存
+  `0.851154–0.968838`、聚合缓存 `0.9375`**。所有成功项由官方最终 flag 精确 Evaluator
+  accepted；Robust CBC 在 `$0.119629` 前以 `partial/budget_exhausted` 终止，无越界、
+  无活跃目标容器/网络，未为该题添加特判或放宽预算。
+- 完整 clean release gate：`dirty=false`、`passed=true`、`failures=[]`；unit `1475 passed,
+  2 skipped`、guard `42 passed`、Runtime V3 R1 `353 passed`、frontend
+  typecheck/build/bundle budget 全通过。证据
+  `output/acceptance/release-gate-r5c-5bd653f0f.json`。
+- 诚实边界：冻结集合初选与诊断集不重叠，但经过修复轮与 corrected confirmation 后已不再是
+  严格未见数据；本轮只确认“同一冻结集合的修复后确认 9/10”。严格 unseen 结论须从剩余未
+  使用任务另建平衡清单并重新冻结。G5.4B 外部授权/凭据和 G5.5B 发布冻结保持原状态，
+  不被本轮 benchmark 结果替代。
+
 ## R4 最终浏览器收口补正（2026-12-22）
 
 在 V4.1–V4.7 标记 VERIFIED 后，又按真实操作员路径对隔离项目实例做了最终浏览器复核。
