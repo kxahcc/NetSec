@@ -1,15 +1,15 @@
-import { Alert, Button, Col, Collapse, Form, Input, Row, Select, Space, Tag, Typography } from "antd";
-import { useEffect, useMemo } from "react";
+import { Alert, Button, Col, Form, Input, Row, Select, Typography } from "antd";
+import { useEffect, useMemo, useRef } from "react";
 
 import { useI18n } from "../../i18n";
-import { runtimeV3EnvironmentKindLabel, runtimeV3EnvironmentProfileLabel, runtimeV3PackLabel, runtimeV3RoleDescription, runtimeV3RoleLabel, runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
+import { runtimeV3PackLabel, runtimeV3RoleDescription, runtimeV3RoleLabel, runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
 import type { ProfessionalDraft } from "../../product/handoff";
 import type {
   ProductResourceOptions,
   WorkSessionRecord,
 } from "../../types/product-v3";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
-import { ProfessionalPackageUpload } from "./ProfessionalPackageUpload";
+import { ProfessionalAdvancedTaskFields } from "./ProfessionalAdvancedTaskFields";
 import { ProfessionalAdapterEnvironmentSync } from "./ProfessionalAdapterEnvironmentSync";
 import { ProfessionalExecutionTargetFields } from "./ProfessionalExecutionTargetFields";
 import { draftFromFormValues } from "./professional-draft";
@@ -67,7 +67,10 @@ export function ProfessionalTaskForm({
 }) {
   const { L } = useI18n();
   const [form] = Form.useForm();
+  const lastAppliedAdapterRef = useRef("");
+  const hydratedKeyRef = useRef("");
   const taskType = Form.useWatch("task_type", form) || catalog.default_task_type;
+  const previousTaskTypeRef = useRef(taskType);
   const presetId = Form.useWatch("preset_id", form) || catalog.default_preset_id;
   const deliveryMode = Form.useWatch("verification_mode", form) || catalog.default_delivery_mode;
   const adapterId = Form.useWatch("adapter_id", form) || "";
@@ -76,7 +79,6 @@ export function ProfessionalTaskForm({
   const continuity = Form.useWatch("continuity_mode", form) || catalog.default_continuity_mode;
   const environmentProfile = Form.useWatch("environment_profile", form) || "";
   const selectedPacks: string[] = Form.useWatch("capability_packs", form) || [];
-  const taskPackageName = Form.useWatch("task_package", form) || "";
 
   const presetOptions = useMemo(() => buildPresetOptions(L, catalog.presets), [L, catalog.presets]);
 
@@ -94,16 +96,23 @@ export function ProfessionalTaskForm({
     })), [L, catalog.roles, taskType]);
 
   const adapterOptions = useMemo(() => catalog.adapters
-    .filter((adapter) => adapter.task_type === taskType)
+    .filter((adapter) => adapter.available !== false)
     .map((adapter) => ({
       value: adapter.adapter_id,
-      label: `${adapter.adapter_id}@${adapter.version}${adapter.has_evaluator ? ` · ${L("r3.professional.adapterEvaluator")}` : ""}`,
+      label: adapter.title
+        ? `${adapter.title} · ${adapter.adapter_id}`
+        : `${adapter.adapter_id}@${adapter.version}${adapter.has_evaluator ? ` · ${L("r3.professional.adapterEvaluator")}` : ""}`,
+      taskType: adapter.task_type || catalog.default_task_type,
+      objective: adapter.objective || "",
       hasEvaluator: adapter.has_evaluator,
       targetMode: adapter.target_mode || "dynamic",
       targetLifecycle: adapter.target_lifecycle || "persistent",
       target: adapter.target || "",
       environmentId: adapter.environment_id || "",
-    })), [L, catalog.adapters, taskType]);
+      capabilityPacks: adapter.capability_packs || [],
+      taskPackage: adapter.task_package || "",
+      profileId: adapter.profile_id || "",
+    })), [L, catalog.adapters, catalog.default_task_type]);
 
   const selectedAdapter = adapterOptions.find((option) => option.value === adapterId) || null;
   const evaluatorAvailable = adapterOptions.some((option) => option.hasEvaluator);
@@ -116,8 +125,13 @@ export function ProfessionalTaskForm({
   const packOptions = useMemo(() => catalog.capability_packs
     .filter((pack) => allowedPacks.has(pack.pack_id))
     .map((pack) => ({ value: pack.pack_id, label: `${runtimeV3PackLabel(L, pack.pack_id)} · ${pack.pack_id}` })), [L, allowedPacks, catalog.capability_packs]);
+  const hydrationKey = initialSession?.work_session_id
+    ? `session:${initialSession.work_session_id}:${initialSession.current_version || 0}`
+    : `draft:${projectId}`;
 
   useEffect(() => {
+    if (hydratedKeyRef.current === hydrationKey) return;
+    hydratedKeyRef.current = hydrationKey;
     const contract = initialSession?.delivery_contract || null;
     const metadata = initialSession?.metadata || {};
     const initialTaskType = contract?.task_type || catalog.default_task_type;
@@ -156,13 +170,68 @@ export function ProfessionalTaskForm({
       target: String(metadata.target || initialDraft?.target || ""),
       resource_scope_targets: lines((metadata.resource_scope_targets as string[] | undefined) || initialDraft?.resource_scope_targets).join("\n"),
     });
-  }, [catalog, form, initialDraft?.objective, initialSession?.current_version, initialSession?.work_session_id, resourceOptions]);
+    lastAppliedAdapterRef.current = String(contract?.adapter_id || initialDraft?.adapter_id || "");
+  }, [catalog, form, hydrationKey, initialDraft, initialSession, resourceOptions]);
 
   useEffect(() => {
     if (roleProfileId && !roleOptions.some((option) => option.value === roleProfileId)) {
       form.setFieldValue("role_profile_id", undefined);
     }
   }, [form, roleOptions, roleProfileId]);
+
+  useEffect(() => {
+    if (
+      previousTaskTypeRef.current !== taskType
+      && selectedAdapter
+      && selectedAdapter.taskType !== taskType
+    ) {
+      form.setFieldValue("adapter_id", undefined);
+    }
+    previousTaskTypeRef.current = taskType;
+  }, [form, selectedAdapter, taskType]);
+
+  useEffect(() => {
+    const previousAdapterId = lastAppliedAdapterRef.current;
+    if (!adapterId) {
+      if (previousAdapterId) {
+        lastAppliedAdapterRef.current = "";
+        if (deliveryMode === "evaluator") {
+          form.setFieldValue("verification_mode", catalog.default_delivery_mode);
+        }
+      }
+      return;
+    }
+    if (!selectedAdapter || adapterId === previousAdapterId) return;
+    lastAppliedAdapterRef.current = adapterId;
+    const targetEnvironment = selectedAdapter.environmentId
+      ? catalog.environments.find((item) => (
+        item.environment_id === selectedAdapter.environmentId
+        && environmentPolicyAllows(resourceOptions, item.profile_id)
+      ))?.profile_id
+      : "";
+    const nextEnvironment = targetEnvironment || environmentProfile;
+    const effectiveAllowedPacks = allowedPackIds(catalog, resourceOptions, nextEnvironment);
+    const requestedPacks = selectedAdapter.capabilityPacks.length
+      ? selectedAdapter.capabilityPacks
+      : selectedPacks;
+    form.setFieldsValue({
+      task_type: selectedAdapter.taskType,
+      objective: selectedAdapter.objective || form.getFieldValue("objective") || "",
+      task_package: selectedAdapter.taskPackage || form.getFieldValue("task_package") || "",
+      capability_packs: requestedPacks.filter((pack) => effectiveAllowedPacks.has(pack)),
+      ...(nextEnvironment ? { environment_profile: nextEnvironment } : {}),
+      ...(selectedAdapter.targetLifecycle === "ephemeral" || selectedAdapter.targetMode === "none"
+        ? { target: "" }
+        : selectedAdapter.targetMode === "fixed"
+          ? { target: selectedAdapter.target }
+          : {}),
+      verification_mode: selectedAdapter.hasEvaluator
+        ? "evaluator"
+        : deliveryMode === "evaluator"
+          ? catalog.default_delivery_mode
+          : deliveryMode,
+    });
+  }, [adapterId, catalog, deliveryMode, environmentProfile, form, resourceOptions, selectedAdapter, selectedPacks]);
 
   useEffect(() => {
     if (adapterId && !adapterOptions.some((option) => option.value === adapterId)) {
@@ -301,91 +370,15 @@ export function ProfessionalTaskForm({
           className="r3-form-alert"
         />
       ) : null}
-      <Collapse
-        ghost
-        items={[{
-          key: "advanced",
-          forceRender: true,
-          label: (
-            <span>
-              <strong>{L("r3.professional.advancedTitle")}</strong>
-              <Text type="secondary"> · {L("r3.professional.advancedHint")}</Text>
-            </span>
-          ),
-          children: (
-            <>
-              <Row gutter={16}>
-                <Col xs={24} lg={12}>
-                  <Form.Item name="environment_profile" label={L("r3.professional.fieldEnvironment")} rules={[{ required: true }]}>
-                    <Select
-                      options={environmentOptions.map((item) => ({
-                        value: item.profile_id,
-                        label: `${runtimeV3EnvironmentProfileLabel(L, item.profile_id)} · ${runtimeV3EnvironmentKindLabel(L, item.kind)}`,
-                      }))}
-                    />
-                  </Form.Item>
-                </Col>
-                <Col xs={24} lg={12}>
-                  <Form.Item name="capability_packs" label={L("r3.professional.fieldPacks")}>
-                    <Select mode="multiple" allowClear maxTagCount="responsive" options={packOptions} />
-                  </Form.Item>
-                </Col>
-              </Row>
-              <Row gutter={16}>
-                <Col xs={24} lg={12}>
-                  <Form.Item name="adapter_id" label={L("r3.professional.fieldAdapter")}>
-                    <Select
-                      allowClear
-                      options={adapterOptions.map(({ value, label }) => ({ value, label }))}
-                      placeholder={L("r3.professional.fieldAdapter")}
-                      onChange={(value) => {
-                        const nextAdapter = adapterOptions.find((option) => option.value === value);
-                        if (nextAdapter?.targetMode === "none") {
-                          form.setFieldValue("target", "");
-                        }
-                        if (!value) {
-                          if (deliveryMode === "evaluator") form.setFieldValue("verification_mode", catalog.default_delivery_mode);
-                          return;
-                        }
-                        if (nextAdapter?.hasEvaluator) {
-                          form.setFieldValue("verification_mode", "evaluator");
-                        } else if (deliveryMode === "evaluator") {
-                          form.setFieldValue("verification_mode", catalog.default_delivery_mode);
-                        }
-                      }}
-                    />
-                  </Form.Item>
-                </Col>
-                <Col xs={24} lg={12}>
-                  <Form.Item name="task_package" label={L("r3.professional.fieldPackage")}>
-                    <Input placeholder={L("r3.professional.fieldPackage")} />
-                  </Form.Item>
-                </Col>
-              </Row>
-              {catalog.task_package_enabled ? (
-                <ProfessionalPackageUpload
-                  projectId={projectId}
-                  packageName={taskPackageName}
-                  onInstalled={(packageName) => form.setFieldValue("task_package", packageName)}
-                />
-              ) : null}
-              <ProfessionalExecutionTargetFields
-                adapter={selectedAdapter}
-                maxStepsLabel={L("r3.professional.fieldMaxSteps")}
-                maxStepsLimit={catalog.max_steps_limit || 10000}
-                targetLabel={L("r3.professional.fieldTarget")}
-                workspaceOnlyMessage={L("r3.professional.workspaceOnlyAdapter")}
-                ephemeralMessage={L("r3.professional.ephemeralAdapter")}
-              />
-              <Form.Item name="resource_scope_targets" label={L("r3.professional.fieldResourceScope")}>
-                <TextArea rows={2} placeholder="aws:account:123456789012" />
-              </Form.Item>
-              <Space size={6} wrap>
-                {selectedPacks.slice(0, 6).map((pack) => <Tag key={pack}>{runtimeV3PackLabel(L, pack)}</Tag>)}
-              </Space>
-            </>
-          ),
-        }]}
+      <ProfessionalAdvancedTaskFields
+        projectId={projectId}
+        catalog={catalog}
+        adapterId={adapterId}
+        adapterOptions={adapterOptions}
+        selectedAdapter={selectedAdapter}
+        environmentOptions={environmentOptions}
+        packOptions={packOptions}
+        selectedPacks={selectedPacks}
       />
       <div className="r3-form-actions">
         <Button type="primary" htmlType="submit" loading={submitting} disabled={noEnvironment || evaluatorBlocked} size="large">

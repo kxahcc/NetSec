@@ -234,6 +234,29 @@ class AdapterEvaluator:
                 raise ValueError("evaluator oracle URL is outside evaluator scope")
         self.http = HttpAdapter(transport=transport)
 
+    def preflight(self) -> dict[str, object]:
+        """Validate operator placeholders without sending a submission."""
+
+        errors: list[str] = []
+        fields = {
+            "submission.headers": self.contract.submission.headers,
+            "submission.body_template": self.contract.submission.body_template,
+            "submission.raw_body": self.contract.submission.raw_body,
+        }
+        if self.contract.oracle is not None:
+            fields.update(
+                {
+                    "oracle.headers": self.contract.oracle.headers,
+                    "oracle.body_template": self.contract.oracle.body_template,
+                }
+            )
+        for label, value in fields.items():
+            try:
+                _resolve_env_templates(value)
+            except ValueError as exc:
+                errors.append(f"{label}: {exc}")
+        return {"passed": not errors, "errors": errors}
+
     def submit(
         self,
         task: TaskSpec,
@@ -244,6 +267,9 @@ class AdapterEvaluator:
         replacements = {
             "solution": action.solution,
             "task_id": task.task_id,
+            "task_instance_id": str(
+                task.metadata.get("task_instance_id") or task.task_id
+            ),
             "adapter_id": task.adapter_id,
         }
         try:
@@ -352,7 +378,13 @@ class AdapterEvaluator:
         contract = self.contract
         oracle = contract.oracle
         assert oracle is not None
-        replacements = {"task_id": task.task_id, "adapter_id": task.adapter_id}
+        replacements = {
+            "task_id": task.task_id,
+            "task_instance_id": str(
+                task.metadata.get("task_instance_id") or task.task_id
+            ),
+            "adapter_id": task.adapter_id,
+        }
         try:
             oracle_headers = _resolve_env_templates(oracle.headers)
             oracle_body_template = _resolve_env_templates(oracle.body_template)
@@ -521,8 +553,16 @@ class DeclarativeTaskAdapter:
         self.spec = spec
         self.transport = transport
 
-    def compile_task(self, *, task_id: str) -> TaskSpec:
-        return self.spec.compile_task(task_id=task_id)
+    def compile_task(
+        self,
+        *,
+        task_id: str,
+        objective_override: str = "",
+    ) -> TaskSpec:
+        return self.spec.compile_task(
+            task_id=task_id,
+            objective_override=objective_override,
+        )
 
     def evaluator_port(self) -> AdapterEvaluator | None:
         if self.spec.evaluator is None:
@@ -539,16 +579,26 @@ class AdapterRegistry:
         spec: TaskAdapterSpec,
         *,
         transport: EvaluatorTransport | None = None,
+        replace: bool = False,
     ) -> None:
-        if spec.adapter_id in self._adapters:
+        if spec.adapter_id in self._adapters and not replace:
             raise ValueError(f"duplicate runtime v3 adapter: {spec.adapter_id}")
         self._adapters[spec.adapter_id] = DeclarativeTaskAdapter(
             spec,
             transport=transport,
         )
 
-    def compile(self, adapter_id: str, *, task_id: str) -> TaskSpec:
-        return self._adapters[adapter_id].compile_task(task_id=task_id)
+    def compile(
+        self,
+        adapter_id: str,
+        *,
+        task_id: str,
+        objective_override: str = "",
+    ) -> TaskSpec:
+        return self._adapters[adapter_id].compile_task(
+            task_id=task_id,
+            objective_override=objective_override,
+        )
 
     def spec(self, adapter_id: str) -> TaskAdapterSpec:
         return self._adapters[adapter_id].spec
@@ -559,5 +609,25 @@ class AdapterRegistry:
             for adapter_id in sorted(self._adapters)
         )
 
+    def has(self, adapter_id: str) -> bool:
+        return adapter_id in self._adapters
+
     def evaluator(self, adapter_id: str) -> AdapterEvaluator | None:
         return self._adapters[adapter_id].evaluator_port()
+
+    def evaluator_for_task(self, task: TaskSpec) -> AdapterEvaluator | None:
+        """Prefer the current adapter only when it matches the frozen snapshot."""
+
+        raw = task.metadata.get("adapter_snapshot")
+        if isinstance(raw, Mapping):
+            try:
+                frozen = TaskAdapterSpec.model_validate(raw)
+            except ValueError:
+                frozen = None
+            if frozen is not None:
+                current = self._adapters.get(task.adapter_id)
+                if current is not None and current.spec == frozen:
+                    return current.evaluator_port()
+                return DeclarativeTaskAdapter(frozen).evaluator_port()
+        current = self._adapters.get(task.adapter_id)
+        return current.evaluator_port() if current is not None else None

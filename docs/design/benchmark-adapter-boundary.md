@@ -10,14 +10,17 @@ workflow engine or model-facing command DSL.
 | --- | --- | --- |
 | Agent Kernel / Harness | Model decisions, tool use, observations, context, delegation and truthful termination | Benchmark names, fixed challenge URLs, oracle payload schemas, target-specific branches |
 | Tool Runtime and capability packs | HTTP, browser, shell, Python, reverse engineering, forensics and other reusable security capabilities | One competition's submit protocol |
-| Declarative Adapter | Task type, objective/metadata, allowed capability packs, environment constraints, submission/oracle contract and evaluator endpoints | Vulnerability reasoning, tool sequences, finding identity or hidden judge logic |
+| Declarative Adapter Profile | Reusable task family, allowed capability packs, environment/lifecycle constraints, submission/oracle contract and evaluator endpoints | Per-instance objective/target, vulnerability reasoning, tool sequences, finding identity or hidden judge logic |
+| Inert Task Manifest | Per-instance objective, optional target/managed target and requested capability packs | Evaluator endpoints, credentials, executable hooks, workflow steps or hidden judge logic |
 | Evaluator port | External `accepted / pending / rejected / unknown / unreachable` response | Model-authored success or report authorship |
 | Product Project / WorkSession | Authorization, RoE, quotas, frozen delivery contract and durable provenance | A second execution truth |
 
-Adding a benchmark, CTF or lab submission flow must be a data/adapter change in
-`configs/runtime-v3/adapters.yaml` and its evaluator adapter. It must not modify
-Agent Kernel, Harness context rules, Judge authority, project storage or
-frontend domain workflows.
+Adding a benchmark, CTF or lab submission flow must be a declarative profile
+change in the reviewed config or untracked operator overlay, plus an inert task
+package manifest when the flow has per-instance data. It must not modify Agent
+Kernel, Harness context rules, Judge authority, project storage or frontend
+domain workflows. The profile owns the evaluator contract and credential
+placeholders; the manifest cannot declare evaluator endpoints, hooks or workflow.
 
 ## Run contract
 
@@ -34,6 +37,11 @@ Target scope and evaluator-control scope are separate authorities:
   endpoint scope;
 - official evaluator acceptance is the only external success authority when
   `evaluator_required=true`.
+
+Installed manifests are catalogued as `task-package:<package_name>` and resolve
+through the normal professional-task Composer. Admission freezes the effective
+adapter snapshot, profile id, manifest/instance id and package provenance into
+the Run so later config edits cannot change an already-started evaluation.
 
 ## Submission and feedback
 

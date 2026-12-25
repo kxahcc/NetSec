@@ -21,6 +21,22 @@ Adding a target, benchmark or capability pack should happen through these data
 contracts and capability code, never through Kernel, Judge, settlement or model
 command parsing changes.
 
+### Adapter profiles and task manifests
+
+- `binding_mode: self_contained` keeps the legacy single-file adapter shape: one
+  objective, target policy, optional managed target and evaluator contract.
+- `binding_mode: task_manifest` declares a reusable family profile. It owns the
+  evaluator endpoint, target lifecycle, environment and allowed capability
+  surface, while each task package supplies an inert
+  `netsec-task-manifest.json` with objective, target overrides and optional
+  `managed_target`.
+- Operators may place additions or replacements in untracked
+  `runtime/config/adapters.yaml`; the control plane merges that file over the
+  committed catalog and reloads changed files on the next catalog/run access.
+- Task packages are installed through the normal bounded upload route. A valid
+  manifest is catalogued as `task-package:<package_name>` and can be preflighted
+  before launch. Package code is never executed or interpreted as workflow.
+
 The committed Knowledge default is local **BM25** with SQLite/SQL graph expansion.
 Embedding, reranker, OpenSearch and model-backed query/graph planners are optional
 Hybrid-mode lanes and are disabled by default to avoid local vector-model cost.

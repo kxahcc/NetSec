@@ -89,6 +89,14 @@ confirmation 8/10（`$0.515711`）；最终同提交确认 **9/10、总成本 `$
 该 10 题经过多轮修复后不再是严格未见数据，故只登记为“同一冻结集合的修复后确认”；严格
 unseen 复验须另选剩余未使用任务并重新冻结，不能改写本轮口径。G5.4B 外部授权/凭据与
 G5.5B 发布冻结仍按 R5 原路线保持原状态。
+
+稳态接入补口已并入 R5 扩展边界（不改变 G5.4B/G5.5B 状态）：Adapter profile 与惰性
+`netsec-task-manifest.json` 拆分、任务包目录接入、操作员 overlay 热加载、项目边界
+preflight、冻结 evaluator 恢复和专业任务双语 UI 由
+[`steady-state-task-onboarding-design.md`](steady-state-task-onboarding-design.md) 约束，
+关闭项见 [`steady-state-task-onboarding-audit.md`](../audit/steady-state-task-onboarding-audit.md)。
+它保证在既有 Runtime V3 执行/evaluator 合同内新增任务不需要改 Agent 核心；新的执行协议或
+能力 provider 仍按版本化合同实现，不冒充零代码接入。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

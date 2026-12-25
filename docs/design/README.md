@@ -5,6 +5,9 @@ This directory contains maintained design documents that support the root
 
 - `runtime-v3-architecture.md`: Runtime V3 implementation invariants.
 - `benchmark-adapter-boundary.md`: declarative benchmark and evaluator boundary.
+- `steady-state-task-onboarding-design.md`: reusable adapter profiles, inert
+  task manifests, operator overlay reload, project-bound preflight, frozen
+  evaluator recovery and the bilingual professional-task onboarding flow.
 - `product-blueprint.md`: overall product entity, page, navigation, resource
   layering and capability-result collection blueprint. It is the maintained
   product/UI baseline under the root plan; module-level detailed designs follow

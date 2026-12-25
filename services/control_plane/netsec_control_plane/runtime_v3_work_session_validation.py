@@ -62,6 +62,11 @@ def validate_work_session_delivery_contract(
             raise ValueError(
                 f"adapter is not registered in the runtime catalog: {contract.adapter_id}"
             )
+        if not bool(getattr(adapter, "available", True)):
+            detail = str(getattr(adapter, "error", "") or "adapter is unavailable")
+            raise ValueError(
+                f"adapter {contract.adapter_id} is unavailable: {detail}"
+            )
         if contract.task_type and str(getattr(adapter, "task_type", "")) != contract.task_type:
             raise ValueError("adapter task type does not match the delivery contract")
     if contract.task_type in {"ctf", "benchmark"} and adapter is None:

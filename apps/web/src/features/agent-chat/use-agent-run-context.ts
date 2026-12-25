@@ -27,7 +27,10 @@ export function useAgentRunContext({
     enabled: Boolean(projectId) && targetContext === "competition",
     staleTime: 60_000,
   });
-  const adapters = catalogQuery.data?.adapters || [];
+  const adapters = useMemo(
+    () => (catalogQuery.data?.adapters || []).filter((item) => item.available !== false),
+    [catalogQuery.data?.adapters],
+  );
   const selectedAdapter = useMemo(
     () => adapters.find((item) => item.adapter_id === adapterId) || null,
     [adapterId, adapters],

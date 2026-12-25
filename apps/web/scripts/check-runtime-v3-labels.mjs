@@ -66,11 +66,15 @@ if (/>\s*Observation\s*</.test(evidenceDrawer)) {
   failures.push("evidence-drawer.tsx: untranslated Observation label remains");
 }
 const professionalForm = source("src/features/professional/ProfessionalTaskForm.tsx");
-if (!professionalForm.includes("runtimeV3EnvironmentKindLabel(L, item.kind)")) {
-  failures.push("ProfessionalTaskForm.tsx: environment kind must use the shared label formatter");
+const professionalFields = source("src/features/professional/ProfessionalAdvancedTaskFields.tsx");
+if (!professionalForm.includes("ProfessionalAdvancedTaskFields")) {
+  failures.push("ProfessionalTaskForm.tsx: advanced execution fields component must stay connected");
 }
-if (!professionalForm.includes("runtimeV3EnvironmentProfileLabel(L, item.profile_id)")) {
-  failures.push("ProfessionalTaskForm.tsx: environment profile must use the shared label formatter");
+if (!professionalFields.includes("runtimeV3EnvironmentKindLabel(L, item.kind)")) {
+  failures.push("ProfessionalAdvancedTaskFields.tsx: environment kind must use the shared label formatter");
+}
+if (!professionalFields.includes("runtimeV3EnvironmentProfileLabel(L, item.profile_id)")) {
+  failures.push("ProfessionalAdvancedTaskFields.tsx: environment profile must use the shared label formatter");
 }
 const proofChain = source("src/components/proof-chain-viewer.tsx");
 if (!proofChain.includes("runtimeV3ObservationKindLabel(L") || !proofChain.includes("runtimeV3VerdictStatusLabel(L") || !proofChain.includes("runtimeV3MediaTypeLabel(L")) {

@@ -1,3 +1,8 @@
 schema_version: netsec.runtime_v3_adapters/1
-description: Declarative Runtime V3 task adapters. Add challenge targets and official evaluators here without changing Agent core code.
+description: >-
+  Reviewed Runtime V3 adapter profiles and self-contained task adapters.
+  Set binding_mode=task_manifest for reusable benchmark/competition profiles;
+  per-task objectives and target overrides belong in installed
+  netsec-task-manifest.json data. Operators can add runtime/config/adapters.yaml
+  without editing this tracked file or restarting the control plane.
 adapters: []

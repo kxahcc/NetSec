@@ -72,7 +72,7 @@ export function AgentRunContextControls({
               placeholder={L("r3.agent.competitionAdapterPlaceholder")}
               options={adapters.map((adapter) => ({
                 value: adapter.adapter_id,
-                label: `${adapter.adapter_id}@${adapter.version} · ${runtimeV3TaskTypeLabel(L, adapter.task_type)}`,
+                label: `${adapter.title || `${adapter.adapter_id}@${adapter.version}`} · ${runtimeV3TaskTypeLabel(L, adapter.task_type)}`,
               }))}
               onChange={onAdapterChange}
             />

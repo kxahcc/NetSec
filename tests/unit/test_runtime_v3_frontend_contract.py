@@ -278,6 +278,7 @@ def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
         "features/agent-chat/AgentChatThread.tsx": 140,
         "features/professional/ProfessionalModePage.tsx": 420,
         "features/professional/ProfessionalTaskForm.tsx": 400,
+        "features/professional/ProfessionalAdvancedTaskFields.tsx": 160,
         "features/professional/ProfessionalPackageUpload.tsx": 110,
         "features/professional/ProfessionalSessionList.tsx": 120,
         "features/professional/ProfessionalTaskTracking.tsx": 150,
@@ -538,6 +539,7 @@ def test_project_tasks_are_project_scoped_backend_paginated_and_not_global_searc
 def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> None:
     page = _read("features/professional/ProfessionalModePage.tsx")
     form = _read("features/professional/ProfessionalTaskForm.tsx")
+    advanced_fields = _read("features/professional/ProfessionalAdvancedTaskFields.tsx")
     agent_chat = _read("features/agent-chat/AgentChatPage.tsx")
     agent_launch = _read("features/agent-chat/agent-chat-launch.ts")
     auth_card = _read("features/agent-chat/AgentAuthorizationCard.tsx")
@@ -572,9 +574,10 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
     assert "DEFAULT_DELIVERY_MODES" not in form
     assert "targetMode" in form
     assert "targetLifecycle" in form
-    assert "ephemeralMessage" in form
+    assert "ProfessionalAdvancedTaskFields" in form
+    assert "ephemeralMessage" in advanced_fields
     assert 'adapter?.targetLifecycle === "ephemeral"' in form
-    assert "workspaceOnlyAdapter" in form
+    assert "workspaceOnlyAdapter" in advanced_fields
     assert 'adapter?.targetMode === "none"' in form
     assert 'adapter?.targetMode === "fixed"' in form
     assert 'adapter?.targetLifecycle === "ephemeral"' in target_fields
@@ -582,6 +585,7 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
     assert "environment_id === environmentId" in environment_sync
     for forbidden in ("tool_sequence", "workflow_steps", "command_parser", "argv"):
         assert forbidden not in form.casefold()
+        assert forbidden not in advanced_fields.casefold()
 
 
 def test_v4_1_quick_start_and_capacity_are_shared_across_product_entries() -> None:
@@ -659,6 +663,7 @@ def test_r4_visible_configuration_copy_uses_shared_bilingual_labels() -> None:
     assets_page = _read("features/assets/AssetsPage.tsx")
     provenance = _read("components/product-run-provenance.tsx")
     professional = _read("features/professional/ProfessionalTaskForm.tsx")
+    advanced_fields = _read("features/professional/ProfessionalAdvancedTaskFields.tsx")
     professional_tracking = _read("features/professional/ProfessionalTaskTracking.tsx")
     settings_support = _read("features/settings/settings-support.ts")
     model_route_fields = _read("features/settings/model-route-fields.tsx")
@@ -688,8 +693,9 @@ def test_r4_visible_configuration_copy_uses_shared_bilingual_labels() -> None:
     assert "runtimeV3CoverageSurfaceLabel(L" in report_reader
     assert "runtimeV3CoverageSurfaceLabel(L" in coverage_matrix
     assert "runtimeV3CoverageSurfaceLabel(L" in assets_page
-    assert "runtimeV3EnvironmentKindLabel(L, item.kind)" in professional
-    assert "runtimeV3EnvironmentProfileLabel(L, item.profile_id)" in professional
+    assert "ProfessionalAdvancedTaskFields" in professional
+    assert "runtimeV3EnvironmentKindLabel(L, item.kind)" in advanced_fields
+    assert "runtimeV3EnvironmentProfileLabel(L, item.profile_id)" in advanced_fields
     assert "runtimeV3PackLabel(L, pack)" in professional_tracking
     assert "runtimeV3TerminalReasonLabel(L" in professional_tracking
     assert "summary.preset_id" in provenance

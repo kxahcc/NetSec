@@ -23,7 +23,7 @@
 
 .r3-project-context-bar {
   position: sticky;
-  top: calc(var(--topbar-height) + 8px);
+  top: var(--topbar-height);
   z-index: 12;
   display: flex;
   align-items: center;

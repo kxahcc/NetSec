@@ -31,6 +31,8 @@ from agent.runtime import (  # noqa: E402
 )
 from .runtime_v3_api_models import (  # noqa: E402
     RuntimeV3ApprovalDecision,
+    RuntimeV3AdapterPreflightRequest,
+    RuntimeV3AdapterPreflightResponse,
     RuntimeV3CatalogResponse,
     RuntimeV3PackageInstallResponse,
     RuntimeV3RunControlRequest,
@@ -47,7 +49,8 @@ def create_runtime_v3_router(
     resume_controller: Callable[[str], Any] | None = None,
     cancel_controller: Callable[..., Any] | None = None,
     artifact_reader: Callable[[str, str], tuple[bytes, str]] | None = None,
-    package_installer: Callable[[str, str, bytes], Mapping[str, object]] | None = None,
+    package_installer: Callable[[str, str, str, bytes], Mapping[str, object]] | None = None,
+    preflight_controller: Callable[[str, str], Mapping[str, Any]] | None = None,
     read_authorizer: Callable[[Request, str], None] | None = None,
     list_authorizer: Callable[[Request, str], bool] | None = None,
     list_filter: Callable[[Request, str, str | None], bool] | None = None,
@@ -148,12 +151,33 @@ def create_runtime_v3_router(
         try:
             return await asyncio.to_thread(
                 package_installer,
+                project_id,
                 package_name,
                 filename,
                 content,
             )
         except FileExistsError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    @router.post(
+        "/projects/{project_id}/adapters:preflight",
+        response_model=RuntimeV3AdapterPreflightResponse,
+    )
+    def preflight_runtime_v3_adapter(
+        project_id: str,
+        request: RuntimeV3AdapterPreflightRequest,
+        http_request: Request,
+    ) -> Any:
+        authorize(package_authorizer, http_request, project_id)
+        if preflight_controller is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Runtime V3 adapter preflight is unavailable",
+            )
+        try:
+            return preflight_controller(project_id, request.adapter_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
 
@@ -381,7 +405,7 @@ def register_runtime_v3_routes(
 ) -> Any:
     _ensure_runtime_paths()
     from agent.runtime import RuntimeV3SQLiteStore
-    from .runtime_v3_adapters import load_adapter_registry
+    from .runtime_v3_adapters import load_runtime_adapter_registry
     from netsec_execution_service import load_execution_environment
     from .runtime_v3_execution import RuntimeV3RunManager
     from .runtime_v3_packages import install_task_package
@@ -397,7 +421,7 @@ def register_runtime_v3_routes(
         secret_provider=lambda: model_config_store.secret_environment(),
         default_environment=load_execution_environment(),
         mcp_config_store=mcp_config_store,
-        adapter_registry=adapter_registry or load_adapter_registry(),
+        adapter_registry=adapter_registry or load_runtime_adapter_registry(),
         skill_registry=skill_registry,
         memory=memory_port,
         context_builder=context_builder,
@@ -408,6 +432,7 @@ def register_runtime_v3_routes(
         package_root = manager.package_directory
 
         def install_package(
+            project_id: str,
             package_name: str,
             filename: str,
             content: bytes,
@@ -417,6 +442,8 @@ def register_runtime_v3_routes(
                 package_name=package_name,
                 filename=filename,
                 content=content,
+                project_id=project_id,
+                manifest_validator=manager.validate_task_manifest,
             )
 
         package_installer = install_package
@@ -429,6 +456,7 @@ def register_runtime_v3_routes(
         cancel_controller=manager.cancel,
         artifact_reader=manager.artifact_content,
         package_installer=package_installer,
+        preflight_controller=manager.preflight_adapter,
         read_authorizer=read_authorizer,
         list_authorizer=list_authorizer,
         list_filter=list_filter,

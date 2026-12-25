@@ -1,12 +1,14 @@
 import { CloudUploadOutlined } from "@ant-design/icons";
-import { Alert, Button } from "antd";
-import { useMutation } from "@tanstack/react-query";
+import { Alert, Button, Typography } from "antd";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
 import type { RuntimeV3PackageInstallResponse } from "../../types/runtime-v3";
+
+const { Text } = Typography;
 
 export function ProfessionalPackageUpload({
   projectId,
@@ -15,9 +17,10 @@ export function ProfessionalPackageUpload({
 }: {
   projectId: string;
   packageName: string;
-  onInstalled: (packageName: string) => void;
+  onInstalled: (packageName: string, adapterId?: string) => void | Promise<void>;
 }) {
   const { L } = useI18n();
+  const queryClient = useQueryClient();
   const [packageFile, setPackageFile] = useState<File | null>(null);
   const upload = useMutation({
     mutationFn: async () => {
@@ -32,8 +35,11 @@ export function ProfessionalPackageUpload({
         body,
       ) as Promise<RuntimeV3PackageInstallResponse>;
     },
-    onSuccess: (installed) => {
-      onInstalled(installed.package_name);
+    onSuccess: async (installed) => {
+      await queryClient.refetchQueries({
+        queryKey: ["runtime-v3-catalog", projectId],
+      });
+      await onInstalled(installed.package_name, installed.adapter_id || "");
       setPackageFile(null);
     },
   });
@@ -59,6 +65,7 @@ export function ProfessionalPackageUpload({
           {L("runtimeV3.composer.uploadPackage")}
         </Button>
       </div>
+      <Text type="secondary">{L("runtimeV3.composer.taskManifestHint")}</Text>
       {upload.isError ? (
         <Alert
           type="error"
@@ -77,6 +84,17 @@ export function ProfessionalPackageUpload({
             files: upload.data.file_count,
             hash: upload.data.sha256.slice(0, 16),
           })}
+          className="r3-form-alert"
+        />
+      ) : null}
+      {upload.data?.task_manifest_id ? (
+        <Alert
+          type="success"
+          showIcon
+          message={L("runtimeV3.composer.taskManifestInstalled", {
+            name: upload.data.task_manifest_id,
+          })}
+          description={L("runtimeV3.composer.taskManifestReadyHint")}
           className="r3-form-alert"
         />
       ) : null}

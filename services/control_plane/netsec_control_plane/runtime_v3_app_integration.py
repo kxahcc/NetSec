@@ -11,7 +11,10 @@ from uuid import uuid4
 from fastapi import HTTPException, Request
 
 from netsec_runtime_v3_contracts import AdapterTargetMode, TargetLifecycleMode
-from netsec_execution_service import environment_profile_name_for_id
+from netsec_execution_service import (
+    environment_profile_name_for_id,
+    load_runtime_v3_environment_profile,
+)
 
 from .control_plane_errors import ControlPlaneContractError
 from .runtime_v3_product_scope import authorize_product_scope
@@ -264,6 +267,7 @@ def install_runtime_v3_product_surface(
         max_steps: int = 96,
     ) -> dict[str, Any]:
         from .runtime_v3_execution import RuntimeV3RunRequest
+        from .runtime_v3_task_admission import adapter_spec_for_id
         from agent.runtime import SustainedOperationPolicy
 
         service = service_holder.get("service")
@@ -282,18 +286,18 @@ def install_runtime_v3_product_surface(
             if operation_policy is not None
             else None
         )
-        adapter_spec = (
-            next(
-                (
-                    spec
-                    for spec in manager.adapter_registry.specs()
-                    if spec.adapter_id == adapter_id
-                ),
-                None,
-            )
-            if adapter_id
-            else None
-        )
+        adapter_spec = None
+        adapter_record = None
+        if adapter_id:
+            try:
+                adapter_spec, adapter_record = adapter_spec_for_id(
+                    manager,
+                    adapter_id,
+                )
+            except ValueError as exc:
+                raise ControlPlaneContractError(str(exc)) from exc
+        if adapter_record is not None and adapter_record.manifest is not None:
+            objective = objective or adapter_record.manifest.objective
         if (
             adapter_spec is not None
             and adapter_spec.target_lifecycle is TargetLifecycleMode.EPHEMERAL
@@ -326,7 +330,10 @@ def install_runtime_v3_product_surface(
                 environment_profile = required_profile
         project, config, resolved_resources = service.prepare_run_resources(
             project_id,
-            requested_capability_packs=tuple(capability_packs or ()),
+            requested_capability_packs=tuple(
+                capability_packs
+                or (adapter_spec.capability_packs if adapter_spec is not None else ())
+            ),
             requested_environment_profile=environment_profile,
             direct_environment=environment,
         )
@@ -405,6 +412,8 @@ def install_runtime_v3_product_surface(
             or (delivery_contract or {}).get("task_package")
             or ""
         )
+        if adapter_record is not None:
+            task_package = adapter_record.package_name
         run_request = RuntimeV3RunRequest(
             project_id=project_id,
             objective=objective,
@@ -538,7 +547,7 @@ def install_runtime_v3_product_surface(
         authorize_project(http_request, project_id)
         project = product_store.get_project(project_id)
         scope = project.scope_snapshot
-        catalog = manager.catalog().model_copy(
+        catalog = manager.catalog(project_id=project_id).model_copy(
             update={
                 "default_target_context": scope.default_target_context,
                 "default_continuity_mode": scope.default_continuity_mode,
@@ -621,6 +630,74 @@ def install_runtime_v3_product_surface(
     )
     service_holder["service"] = product_service
     manager.attach_admission_service(product_service.admission_service)
+
+    def resolve_project_adapter_admission(
+        project_id: str,
+        adapter_spec: Any,
+    ) -> Mapping[str, Any]:
+        required_profile = ""
+        if adapter_spec.environment_id:
+            try:
+                required_profile = environment_profile_name_for_id(
+                    adapter_spec.environment_id
+                )
+            except ValueError as exc:
+                return {
+                    "environment": None,
+                    "environment_error": str(exc),
+                    "capability_pack_error": "",
+                    "target_scope_error": "",
+                }
+        try:
+            project, _config, base_resources = (
+                product_service.prepare_run_resources(
+                    project_id,
+                    requested_environment_profile=required_profile,
+                )
+            )
+        except ValueError as exc:
+            return {
+                "environment": None,
+                "environment_error": str(exc),
+                "capability_pack_error": "",
+                "target_scope_error": "",
+            }
+        environment = load_runtime_v3_environment_profile(
+            base_resources.environment_profile
+        )
+        capability_pack_error = ""
+        if adapter_spec.capability_packs:
+            try:
+                product_service.prepare_run_resources(
+                    project_id,
+                    requested_capability_packs=tuple(
+                        adapter_spec.capability_packs
+                    ),
+                    requested_environment_profile=(
+                        base_resources.environment_profile
+                    ),
+                )
+            except ValueError as exc:
+                capability_pack_error = str(exc)
+        target_scope_error = ""
+        if adapter_spec.target:
+            try:
+                authorize_product_scope(
+                    scope_snapshot=project.scope_snapshot,
+                    requested_targets=(adapter_spec.target,),
+                )
+            except ValueError as exc:
+                target_scope_error = str(exc)
+        return {
+            "environment": environment,
+            "environment_profile": base_resources.environment_profile,
+            "capability_pack_error": capability_pack_error,
+            "target_scope_error": target_scope_error,
+        }
+
+    from .runtime_v3_task_admission import attach_project_admission_resolver
+
+    attach_project_admission_resolver(manager, resolve_project_adapter_admission)
     product_service.attach_start_run(start_runtime_v3_run)
     assessment_service = RuntimeV3AssessmentService(
         product_service=product_service,

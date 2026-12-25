@@ -119,6 +119,15 @@ from .runtime_v3_model_bindings import (
     status_value as _status_value,
 )
 from .runtime_v3_skill_registry import RuntimeV3SkillRegistryAdapter
+from .runtime_v3_task_admission import (
+    adapter_catalog_rows as _adapter_catalog_rows,
+    adapter_spec_for_id as _adapter_spec_for_id,
+    compile_adapter_task as _compile_adapter_task,
+    preflight_adapter as _preflight_adapter,
+    stored_adapter_evaluator as _stored_adapter_evaluator,
+    validate_task_manifest as _validate_task_manifest,
+)
+from .runtime_v3_task_manifests import TASK_MANIFEST_FILENAME
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
 from .runtime_v3_budget_policy import (
     budget_limits_for_role,
@@ -351,7 +360,11 @@ class RuntimeV3RunManager:
                 browser_driver.close_all()
         return preflight
 
-    def catalog(self) -> RuntimeV3CatalogResponse:
+    def catalog(
+        self,
+        *,
+        project_id: str = "",
+    ) -> RuntimeV3CatalogResponse:
         environment = self.default_environment or load_execution_environment()
         extra_packs = (
             tuple(self._extra_pack_factory(None))
@@ -478,19 +491,8 @@ class RuntimeV3RunManager:
                 default_profile = name
                 break
         adapters = tuple(
-            RuntimeV3CatalogAdapter(
-                adapter_id=spec.adapter_id,
-                version=spec.version,
-                task_type=spec.task_type,
-                objective=spec.objective,
-                target=spec.target,
-                capability_packs=spec.capability_packs,
-                has_evaluator=spec.evaluator is not None,
-                target_mode=spec.target_mode.value,
-                target_lifecycle=spec.target_lifecycle.value,
-                environment_id=spec.environment_id,
-            )
-            for spec in self.adapter_registry.specs()
+            RuntimeV3CatalogAdapter(**row)
+            for row in _adapter_catalog_rows(self, project_id=project_id)
         )
         task_types = tuple(
             str(item)
@@ -523,6 +525,16 @@ class RuntimeV3RunManager:
             default_max_steps=96,
             max_steps_limit=10000,
             task_package_enabled=self.package_directory is not None,
+        )
+
+    def validate_task_manifest(self, manifest: Any) -> Any:
+        return _validate_task_manifest(self, manifest)
+
+    def preflight_adapter(self, project_id: str, adapter_id: str) -> dict[str, Any]:
+        return _preflight_adapter(
+            self,
+            project_id=project_id,
+            adapter_id=adapter_id,
         )
 
     def _effective_context_builder(self):
@@ -1284,16 +1296,13 @@ class RuntimeV3RunManager:
             self._preflight_stored_task(stored_task, request)
             return stored_task
         if request.adapter_id:
-            try:
-                adapter_spec = self.adapter_registry.spec(request.adapter_id)
-                task = self.adapter_registry.compile(
-                    request.adapter_id,
-                    task_id=f"task-{run_id}",
-                )
-            except KeyError as exc:
-                raise ValueError(
-                    f"adapter is not registered: {request.adapter_id}"
-                ) from exc
+            adapter_spec, _record = _adapter_spec_for_id(self, request.adapter_id)
+            task = _compile_adapter_task(
+                self,
+                adapter_id=request.adapter_id,
+                task_id=f"task-{run_id}",
+                objective=request.objective,
+            )
             if task.task_type != request.task_type:
                 raise ValueError("request task type does not match adapter")
             if adapter_spec.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
@@ -1549,7 +1558,8 @@ class RuntimeV3RunManager:
                         request.resource_scope_targets
                     ),
                     "max_steps": request.max_steps,
-                    "task_package": request.task_package,
+                    "task_package": request.task_package
+                    or str(task.metadata.get("task_package") or ""),
                     "model_bindings": model_bindings,
                     "max_context_tokens": effective_context_window,
                     "context_window_tokens": effective_context_window,
@@ -1569,27 +1579,10 @@ class RuntimeV3RunManager:
         request: RuntimeV3RunRequest,
     ) -> None:
         if task.adapter_id:
-            try:
-                compiled = self.adapter_registry.compile(
-                    task.adapter_id,
-                    task_id=task.task_id,
-                )
-            except KeyError as exc:
-                raise ValueError(
-                    f"adapter is not registered: {task.adapter_id}"
-                ) from exc
-            if compiled.task_type != task.task_type:
-                raise ValueError("stored task type does not match adapter")
-            if (
-                compiled.target
-                and task.target
-                and compiled.target.rstrip("/") != task.target.rstrip("/")
-            ):
-                raise ValueError("stored target does not match adapter")
             _authorize_adapter_scope(
                 task,
                 request.scope_targets,
-                evaluator=self.adapter_registry.spec(task.adapter_id).evaluator,
+                evaluator=_stored_adapter_evaluator(self, task),
             )
         elif task.task_type in {"ctf", "benchmark"}:
             raise ValueError(
@@ -1931,7 +1924,7 @@ class RuntimeV3RunManager:
             evidence_ledger=ledger,
             approval_gate=approval_gate,
             evaluator=(
-                self.adapter_registry.evaluator(task.adapter_id)
+                self.adapter_registry.evaluator_for_task(task)
                 if task.adapter_id
                 else None
             ),
@@ -2060,6 +2053,8 @@ class RuntimeV3RunManager:
                         "task package exceeds the local staging safety limit"
                     )
         for item in source.iterdir():
+            if item.name == TASK_MANIFEST_FILENAME:
+                continue
             destination = workspace / item.name
             if item.is_dir():
                 shutil.copytree(item, destination, dirs_exist_ok=True)

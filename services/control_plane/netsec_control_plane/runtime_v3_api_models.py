@@ -145,6 +145,14 @@ class RuntimeV3CatalogAdapter(BaseModel):
     target_mode: Literal["fixed", "dynamic", "none"] = "dynamic"
     target_lifecycle: Literal["persistent", "ephemeral"] = "persistent"
     environment_id: str = ""
+    source: Literal["config", "task_package"] = "config"
+    binding_mode: Literal["self_contained", "task_manifest"] = "self_contained"
+    profile_id: str = ""
+    manifest_id: str = ""
+    title: str = ""
+    task_package: str = ""
+    available: bool = True
+    error: str = ""
 
 
 class RuntimeV3CatalogResponse(BaseModel):
@@ -193,3 +201,33 @@ class RuntimeV3PackageInstallResponse(BaseModel):
     archive_bytes: int
     file_count: int
     extracted_bytes: int
+    task_manifest_id: str = ""
+    adapter_id: str = ""
+
+
+class RuntimeV3AdapterPreflightRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    adapter_id: str = Field(min_length=1, max_length=160)
+
+
+class RuntimeV3PreflightCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    status: Literal["passed", "failed", "skipped"]
+    message: str = ""
+
+
+class RuntimeV3AdapterPreflightResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["netsec.runtime_v3_adapter_preflight/1"] = (
+        "netsec.runtime_v3_adapter_preflight/1"
+    )
+    adapter_id: str
+    task_type: str = ""
+    task_package: str = ""
+    manifest_id: str = ""
+    passed: bool
+    checks: tuple[RuntimeV3PreflightCheck, ...] = ()

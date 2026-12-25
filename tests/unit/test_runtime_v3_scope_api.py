@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import zipfile
 from io import BytesIO
@@ -239,6 +240,7 @@ def test_runtime_v3_openapi_exposes_catalog_and_server_owned_profile(
     schema = client.get("/openapi.json").json()
     assert "/runtime-v3/projects/{project_id}/catalog" in schema["paths"]
     assert "/runtime-v3/projects/{project_id}/packages:upload" in schema["paths"]
+    assert "/runtime-v3/projects/{project_id}/adapters:preflight" in schema["paths"]
     assert "/runtime-v3/engagements/{engagement_id}/runs" not in schema["paths"]
     request_schema = schema["components"]["schemas"][
         "WorkSessionRunCreateRequest"
@@ -275,6 +277,8 @@ def test_runtime_v3_openapi_exposes_catalog_and_server_owned_profile(
         "archive_bytes",
         "file_count",
         "extracted_bytes",
+        "task_manifest_id",
+        "adapter_id",
     } <= set(installed_schema["properties"])
 
 
@@ -311,6 +315,199 @@ def test_runtime_v3_task_package_upload_installs_once_under_controlled_root(
         files={"file": ("fixture-task.zip", payload, "application/zip")},
     )
     assert duplicate.status_code == 409
+
+
+def test_installed_task_manifest_is_catalogued_preflighted_and_launchable(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    class LifecycleDouble:
+        def __init__(self) -> None:
+            self.disposed: list[str] = []
+
+        def materialize(self, *, run_id: str, task, environment):
+            target = "http://172.30.0.9:8080"
+            metadata = {
+                **task.metadata,
+                "target_lifecycle_handle": {
+                    "schema_version": "netsec.runtime_v3_target_handle/1",
+                    "lifecycle": "ephemeral",
+                    "owner": "platform",
+                    "run_id": run_id,
+                    "target": target,
+                    "container_name": "fixture-task-target",
+                    "network_name": "fixture-task-network",
+                },
+            }
+            updated = task.model_copy(update={"target": target, "metadata": metadata})
+            return TargetMaterialization(
+                task=updated,
+                environment=environment,
+                handle=metadata["target_lifecycle_handle"],
+                provisioned=True,
+            )
+
+        def dispose(self, *, run_id: str, task):
+            del task
+            self.disposed.append(run_id)
+            return {
+                "cleanup_verified": True,
+                "container_absent": True,
+                "network_absent": True,
+                "errors": [],
+            }
+
+    adapter_config = tmp_path / "task-family-adapters.yaml"
+    adapter_config.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "netsec.runtime_v3_adapters/1",
+                "adapters": [
+                    {
+                        "adapter_id": "fixture-task-family",
+                        "binding_mode": "task_manifest",
+                        "task_type": "benchmark",
+                        "target_lifecycle": "ephemeral",
+                        "environment_id": "runtime-v3-isolated-container",
+                        "capability_packs": ["ctf", "exec-whitebox"],
+                        "outcome_contract": {
+                            "outcome_id": "fixture-task-family-outcome",
+                            "kind": "benchmark",
+                            "evaluator_required": True,
+                        },
+                        "evaluator": {
+                            "evaluator_id": "fixture-task-family-oracle",
+                            "submission": {
+                                "url": "https://oracle.test/submit",
+                                "body_template": {
+                                    "task_instance_id": "{{task_instance_id}}",
+                                    "flag": "{{solution}}",
+                                },
+                            },
+                            "response": {},
+                            "scope_targets": ["https://oracle.test"],
+                        },
+                        "termination": {"mode": "evaluator", "partial_allowed": True},
+                    }
+                ],
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_RUNTIME_V3_ADAPTER_CONFIG", str(adapter_config))
+    lifecycle = LifecycleDouble()
+    client = _client(
+        tmp_path,
+        monkeypatch,
+        ephemeral_target_manager=lifecycle,
+    )
+    manifest = {
+        "schema_version": "netsec.runtime_v3_task_manifest/1",
+        "manifest_id": "fixture-case",
+        "title": "Fixture benchmark case",
+        "adapter_id": "fixture-task-family",
+        "objective": "Recover the official fixture proof.",
+        "managed_target": {
+            "image": "netsec/challenge:fixture",
+            "container_port": 8080,
+        },
+    }
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("readme.txt", "fixture material")
+        archive.writestr("netsec-task-manifest.json", json.dumps(manifest))
+
+    uploaded = client.post(
+        "/runtime-v3/projects/eng-v3-scope/packages:upload",
+        data={"package_name": "fixture-case-package"},
+        files={"file": ("fixture-case.zip", buffer.getvalue(), "application/zip")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    effective_adapter_id = uploaded.json()["adapter_id"]
+    assert effective_adapter_id == "task-package:fixture-case-package"
+
+    catalog = client.get("/runtime-v3/projects/eng-v3-scope/catalog").json()
+    adapter = next(
+        item for item in catalog["adapters"] if item["adapter_id"] == effective_adapter_id
+    )
+    assert adapter["source"] == "task_package"
+    assert adapter["available"] is True
+    assert adapter["manifest_id"] == "fixture-case"
+    assert adapter["objective"] == "Recover the official fixture proof."
+
+    preflight = client.post(
+        "/runtime-v3/projects/eng-v3-scope/adapters:preflight",
+        json={"adapter_id": effective_adapter_id},
+    )
+    assert preflight.status_code == 200, preflight.text
+    assert preflight.json()["passed"] is True
+    assert len(lifecycle.disposed) == 1
+
+    session = client.post(
+        "/runtime-v3/projects/eng-v3-scope/work-sessions",
+        json={
+            "kind": "professional_task",
+            "title": "Imported benchmark task",
+            "objective": "Recover the official fixture proof.",
+            "delivery_contract": {
+                "task_type": "benchmark",
+                "verification_mode": "evaluator",
+                "evaluator_required": True,
+                "adapter_id": effective_adapter_id,
+                "preset_id": "benchmark",
+                "target_context": "competition",
+                "continuity_mode": "single_run",
+                "capability_packs": ["ctf", "exec-whitebox"],
+                "task_package": "fixture-case-package",
+            },
+        },
+    )
+    assert session.status_code == 201, session.text
+    session_id = session.json()["session"]["work_session_id"]
+    launched = client.post(
+        f"/runtime-v3/work-sessions/{session_id}/runs",
+        json={
+            "project_id": "eng-v3-scope",
+            "objective": "Recover the official fixture proof.",
+            "task_type": "benchmark",
+            "adapter_id": effective_adapter_id,
+            "target_context": "competition",
+            "max_steps": 2,
+        },
+    )
+    assert launched.status_code == 202, launched.text
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    frozen = store.task(launched.json()["run_id"])
+    store.close()
+    assert frozen.adapter_id == effective_adapter_id
+    assert frozen.metadata["task_instance_id"] == "fixture-case"
+    assert frozen.metadata["task_package"] == "fixture-case-package"
+    assert frozen.metadata["adapter_profile_id"] == "fixture-task-family"
+    assert frozen.metadata["adapter_snapshot"]["binding_mode"] == "self_contained"
+
+    project = client.get("/runtime-v3/projects/eng-v3-scope").json()
+    policy = project["config_snapshot"]["resource_policy"]
+    policy["capability_packs"] = {"mode": "allowlist", "ids": ["web-api"]}
+    updated = client.put(
+        "/runtime-v3/projects/eng-v3-scope/resource-policy",
+        json={"policy": policy, "reason": "preflight policy denial fixture"},
+    )
+    assert updated.status_code == 200, updated.text
+    disposed = len(lifecycle.disposed)
+    blocked = client.post(
+        "/runtime-v3/projects/eng-v3-scope/adapters:preflight",
+        json={"adapter_id": effective_adapter_id},
+    )
+    assert blocked.status_code == 200, blocked.text
+    blocked_checks = {
+        item["name"]: item for item in blocked.json()["checks"]
+    }
+    assert blocked.json()["passed"] is False
+    assert blocked_checks["capability_packs"]["status"] == "failed"
+    assert blocked_checks["managed_target"]["status"] == "failed"
+    assert blocked_checks["cleanup"]["status"] == "skipped"
+    assert len(lifecycle.disposed) == disposed
 
 
 def test_runtime_v3_task_package_upload_rejects_escape_and_non_owner(

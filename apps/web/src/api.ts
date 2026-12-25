@@ -653,6 +653,14 @@ export const api = {
       `/runtime-v3/projects/${encodeURIComponent(projectId)}/packages:upload`,
       body,
     ),
+  preflightRuntimeV3Adapter: (projectId: string, adapterId: string) =>
+    requestJson(
+      `/runtime-v3/projects/${encodeURIComponent(projectId)}/adapters:preflight`,
+      {
+        method: "POST",
+        body: JSON.stringify({ adapter_id: adapterId }),
+      },
+    ),
   downloadRuntimeV3Artifact: (runId: string, artifactId: string) =>
     downloadFile(
       `/runtime-v3/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactId)}`,

@@ -1050,12 +1050,52 @@ class ManagedTargetSpec(V3Model):
         return tuple(normalized)
 
 
+class TaskManifestSpec(V3Model):
+    """Inert task-instance data bound to a reusable adapter profile.
+
+    A task manifest may select an objective, target override, managed target
+    image and capability packs. It never declares evaluator endpoints,
+    credentials, executable hooks or workflow steps; those remain in the
+    operator-reviewed adapter configuration.
+    """
+
+    schema_version: Literal["netsec.runtime_v3_task_manifest/1"] = (
+        "netsec.runtime_v3_task_manifest/1"
+    )
+    manifest_id: str = Field(
+        min_length=1,
+        max_length=160,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$",
+    )
+    title: str = Field(default="", max_length=300)
+    adapter_id: str = Field(min_length=1, max_length=160)
+    objective: str = Field(min_length=1, max_length=10000)
+    target: str = Field(default="", max_length=4000)
+    managed_target: ManagedTargetSpec | None = None
+    capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("capability_packs")
+    @classmethod
+    def normalize_capability_packs(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        normalized = tuple(dict.fromkeys(item.strip() for item in value if item.strip()))
+        if len(normalized) != len(value):
+            raise ValueError("task manifest capability packs must be unique and non-empty")
+        return normalized
+
+    @model_validator(mode="after")
+    def reject_manifest_workflow_controls(self) -> TaskManifestSpec:
+        _reject_workflow_metadata(self.metadata)
+        return self
+
+
 class TaskAdapterSpec(V3Model):
     schema_version: Literal["netsec.runtime_v3_task_adapter/1"] = (
         "netsec.runtime_v3_task_adapter/1"
     )
     adapter_id: str = Field(min_length=1, max_length=160)
     version: str = "1"
+    binding_mode: Literal["self_contained", "task_manifest"] = "self_contained"
     task_type: Literal[
         "web",
         "api",
@@ -1080,7 +1120,7 @@ class TaskAdapterSpec(V3Model):
         "repair",
         "general",
     ]
-    objective: str = Field(min_length=1, max_length=10000)
+    objective: str = Field(default="", max_length=10000)
     operator_context: str = Field(default="", max_length=10000)
     target: str = ""
     target_mode: AdapterTargetMode = AdapterTargetMode.DYNAMIC
@@ -1115,6 +1155,11 @@ class TaskAdapterSpec(V3Model):
     @model_validator(mode="after")
     def validate_target_mode(self) -> TaskAdapterSpec:
         has_target = bool(self.target.strip())
+        if (
+            self.binding_mode == "self_contained"
+            and not self.objective.strip()
+        ):
+            raise ValueError("self-contained adapter requires an objective")
         if self.target_mode is AdapterTargetMode.FIXED and not has_target:
             raise ValueError("fixed adapter target mode requires a declared target")
         if self.target_mode is AdapterTargetMode.DYNAMIC and has_target:
@@ -1132,7 +1177,10 @@ class TaskAdapterSpec(V3Model):
                 raise ValueError(
                     "ephemeral target lifecycle is reserved for evaluated ctf/benchmark adapters"
                 )
-            if self.managed_target is None:
+            if (
+                self.binding_mode == "self_contained"
+                and self.managed_target is None
+            ):
                 raise ValueError(
                     "ephemeral target lifecycle requires a managed_target provisioner contract"
                 )
@@ -1168,10 +1216,67 @@ class TaskAdapterSpec(V3Model):
             raise ValueError("adapter outcome evaluator requirement is inconsistent")
         if requires_evaluator and self.termination.mode != "evaluator":
             raise ValueError("evaluator adapter requires evaluator termination")
+        if (
+            self.binding_mode == "task_manifest"
+            and not self.task_type
+        ):
+            raise ValueError("task-manifest adapter requires a task type")
         return self
 
-    def compile_task(self, *, task_id: str) -> TaskSpec:
-        objective = self.objective.strip()
+    def bind_task_manifest(self, manifest: TaskManifestSpec) -> "TaskAdapterSpec":
+        """Return the immutable effective adapter for one task manifest."""
+
+        if manifest.adapter_id != self.adapter_id:
+            raise ValueError(
+                f"task manifest references adapter {manifest.adapter_id!r}, "
+                f"expected {self.adapter_id!r}"
+            )
+        if self.binding_mode != "task_manifest":
+            raise ValueError("adapter profile does not accept task manifests")
+        target_mode = self.target_mode
+        target = self.target
+        manifest_target = manifest.target.strip()
+        if manifest_target:
+            if self.target_mode is AdapterTargetMode.NONE:
+                raise ValueError("workspace-only adapter cannot bind a manifest target")
+            if (
+                self.target_mode is AdapterTargetMode.FIXED
+                and target.strip().rstrip("/") != manifest_target.rstrip("/")
+            ):
+                raise ValueError("task manifest target does not match adapter target")
+            target = manifest_target
+            target_mode = AdapterTargetMode.FIXED
+        packs = tuple(
+            dict.fromkeys((*self.capability_packs, *manifest.capability_packs))
+        )
+        effective = self.model_copy(
+            update={
+                "binding_mode": "self_contained",
+                "objective": manifest.objective,
+                "target": target,
+                "target_mode": target_mode,
+                "managed_target": manifest.managed_target or self.managed_target,
+                "capability_packs": packs,
+                "metadata": {**self.metadata, **manifest.metadata},
+            }
+        )
+        return TaskAdapterSpec.model_validate(effective.model_dump(mode="json"))
+
+    def compile_task(
+        self,
+        *,
+        task_id: str,
+        objective_override: str = "",
+    ) -> TaskSpec:
+        if self.binding_mode == "task_manifest":
+            raise ValueError(
+                "task-manifest adapter profile must be bound to a task manifest before compilation"
+            )
+        objective = objective_override.strip() or self.objective.strip()
+        if not objective:
+            raise ValueError(
+                "task objective is required; bind a task manifest or provide an objective"
+            )
         if self.operator_context.strip():
             objective += (
                 "\n\nOperator-provided task context:\n" + self.operator_context.strip()

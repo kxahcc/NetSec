@@ -482,6 +482,14 @@ export interface RuntimeV3CatalogAdapter {
   target_mode?: RuntimeV3AdapterTargetMode;
   target_lifecycle?: RuntimeV3AdapterTargetLifecycle;
   environment_id?: string;
+  source?: "config" | "task_package";
+  binding_mode?: "self_contained" | "task_manifest";
+  profile_id?: string;
+  manifest_id?: string;
+  title?: string;
+  task_package?: string;
+  available?: boolean;
+  error?: string;
 }
 
 export interface RuntimeV3CatalogResponse {
@@ -515,6 +523,24 @@ export interface RuntimeV3PackageInstallResponse {
   archive_bytes: number;
   file_count: number;
   extracted_bytes: number;
+  task_manifest_id?: string;
+  adapter_id?: string;
+}
+
+export interface RuntimeV3PreflightCheck {
+  name: string;
+  status: "passed" | "failed" | "skipped";
+  message: string;
+}
+
+export interface RuntimeV3AdapterPreflightResponse {
+  schema_version: "netsec.runtime_v3_adapter_preflight/1";
+  adapter_id: string;
+  task_type: string;
+  task_package: string;
+  manifest_id: string;
+  passed: boolean;
+  checks: RuntimeV3PreflightCheck[];
 }
 
 export interface RuntimeV3ModelRoleDefinition {
