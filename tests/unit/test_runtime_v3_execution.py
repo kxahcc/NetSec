@@ -83,6 +83,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     EvaluatorFeedback,
     EvaluatorResponseContract,
     ModelVisibleContext,
+    ModelVisibleEvaluatorFeedback,
     Observation,
     OutcomeContract,
     OutcomeKind,
@@ -838,6 +839,46 @@ def test_native_tool_calls_map_to_canonical_actions() -> None:
     assert finish == {"kind": "finish", "finish_reason": "done"}
     assert reflect == {"kind": "reflect", "reflection": "continue"}
     assert submit == {"kind": "submit_solution", "solution": "flag{ok}"}
+
+
+def test_native_model_projects_serialized_evaluator_feedback_after_rejection() -> None:
+    captured: list[list[dict[str, object]]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del kwargs
+            captured.append(messages)
+            return _native_tool_result(
+                "submit_solution",
+                {"solution": "flag{corrected}"},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    context = ModelVisibleContext(
+        run_id="run-evaluator-retry",
+        step=2,
+        objective="Submit the corrected evaluator proof.",
+        task_type="benchmark",
+        latest_evaluator_feedback=ModelVisibleEvaluatorFeedback(
+            status="rejected",
+            message="flag rejected",
+        ),
+    )
+
+    action = call(context, ())
+
+    assert action == {
+        "kind": "submit_solution",
+        "solution": "flag{corrected}",
+    }
+    state_text = str(captured[0][-1]["content"])
+    state = json.loads(state_text.split("Current state: ", 1)[1])
+    assert state["evaluator_feedback"]["status"] == "rejected"
+    assert state["evaluator_feedback"]["message"] == "flag rejected"
 
 
 def test_parallel_native_capability_calls_are_drained_before_next_model_call() -> None:

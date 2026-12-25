@@ -1324,6 +1324,7 @@ class AgentKernel:
                 observation,
                 next_step=step + 1,
                 observations=observations,
+                latest_evaluator=latest_evaluator,
             )
             self._record_step(
                 run_id=run_id,
@@ -1352,9 +1353,15 @@ class AgentKernel:
                         task=task,
                         run_id=run_id,
                         status=RunStatus.FAILED,
-                        reason=TerminationReason.MODEL_PROTOCOL_FAILED,
+                        reason=(
+                            TerminationReason.MODEL_PROTOCOL_FAILED
+                            if observation.error_code
+                            == ActionErrorCode.INVALID_ARGUMENT
+                            else TerminationReason.PROVIDER_FAILED
+                        ),
                         step=step,
                         observations=observations,
+                        latest_evaluator=latest_evaluator,
                     ),
                 )
             if (

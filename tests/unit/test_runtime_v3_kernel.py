@@ -17,6 +17,7 @@ from agent.runtime import (  # noqa: E402
 from agent.kernel.errors import (  # noqa: E402
     DeadlineExceededError,
     ModelProtocolError,
+    ProviderUnavailableError,
 )
 from agent.kernel.execution_budget import (  # noqa: E402
     ExecutionBudgetLedger,
@@ -604,6 +605,30 @@ def test_protocol_failure_has_a_dedicated_terminal_reason() -> None:
 
     assert result.status == RunStatus.FAILED
     assert result.reason == TerminationReason.MODEL_PROTOCOL_FAILED
+
+
+def test_persistent_provider_failures_have_a_dedicated_terminal_reason() -> None:
+    class OfflineModel:
+        last_usage = {}
+
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            raise ProviderUnavailableError("provider offline")
+
+    result = AgentKernel(
+        model=OfflineModel(),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        max_protocol_failures=2,
+        max_steps=4,
+        provider_retry_limit=0,
+    ).run(_task("general"), run_id="run-provider-failure")
+
+    assert result.status == RunStatus.FAILED
+    assert result.reason == TerminationReason.PROVIDER_FAILED
+    assert all(
+        item.kind == "provider_error" for item in result.observations
+    )
 
 
 def test_kernel_resumes_a_recoverable_terminal_checkpoint(tmp_path: Path) -> None:
