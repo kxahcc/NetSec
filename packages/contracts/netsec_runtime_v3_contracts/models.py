@@ -364,6 +364,8 @@ class Finding(V3Model):
 
 class ExecutionEnvironmentSpec(V3Model):
     environment_id: str = Field(min_length=1, max_length=160)
+    title: str = Field(default="", max_length=240)
+    description: str = Field(default="", max_length=2000)
     kind: ExecutionEnvironmentKind = ExecutionEnvironmentKind.LOCAL_VM
     workspace: str = ""
     network_policy: str = ""

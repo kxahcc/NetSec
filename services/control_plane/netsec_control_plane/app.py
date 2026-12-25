@@ -35,6 +35,8 @@ from .mcp_config import LocalMCPConnectorConfigStore
 from .mcp_probe import DefaultMCPConnectorProber, MCPConnectorProber
 from .model_config import LocalModelConfigStore
 from .runtime_config_view import runtime_config_snapshot as _runtime_config_snapshot
+from .runtime_v3_environment_profile_store import EnvironmentProfileStore
+from .runtime_v3_external_tools import ExternalCliToolStore, attach_external_tool_provider
 from .runtime_v3_app_integration import install_runtime_v3_product_surface
 from .runtime_v3_product_store import RuntimeV3ProductStore
 from .route_health import register_health_routes
@@ -43,6 +45,7 @@ from .route_mcp_connectors import register_mcp_connectors_routes
 from .route_model_provider import register_model_provider_routes
 from .route_platform_status import register_platform_status_routes
 from .route_runtime_config import register_runtime_config_routes
+from .route_runtime_v3_operator_config import register_runtime_v3_operator_config_routes
 from .route_secrets import register_secrets_routes
 from .route_skills import register_skills_routes
 from .secret_store import SecretStore
@@ -103,6 +106,8 @@ def create_app(
     model_config_store: LocalModelConfigStore | None = None,
     mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
     mcp_connector_prober: MCPConnectorProber | None = None,
+    environment_profile_store: EnvironmentProfileStore | None = None,
+    external_tool_store: ExternalCliToolStore | None = None,
     secret_store: SecretStore | None = None,
     skill_registry: SkillRegistry | None = None,
     knowledge_registry: KnowledgeRegistry | None = None,
@@ -179,6 +184,10 @@ def create_app(
         )
     )
     active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
+    active_environment_profile_store = (
+        environment_profile_store or EnvironmentProfileStore()
+    )
+    active_external_tool_store = external_tool_store or ExternalCliToolStore()
     active_skill_registry = skill_registry or SkillRegistry()
     knowledge = build_knowledge_services(
         active_settings=active_settings,
@@ -335,6 +344,8 @@ def create_app(
             active_system_config_store.config_path,
             active_model_config_store.config_path,
             active_mcp_connector_store.config_path,
+            active_environment_profile_store.path,
+            active_external_tool_store.path,
         ):
             path = Path(candidate)
             if path.is_file():
@@ -351,6 +362,10 @@ def create_app(
         product_store=product_store,
         ephemeral_target_manager=ephemeral_target_manager,
     )
+    attach_external_tool_provider(
+        runtime_surface.manager,
+        lambda _task=None: active_external_tool_store.enabled_tools(),
+    )
 
     register_health_routes(app, active_settings=active_settings)
     register_platform_status_routes(
@@ -364,6 +379,13 @@ def create_app(
         catalog_provider=runtime_surface.manager.catalog,
         capability_preflight_provider=runtime_surface.manager.capability_preflight,
         database_engine=getattr(knowledge.sql_store, "engine", None),
+    )
+    register_runtime_v3_operator_config_routes(
+        app,
+        environment_profile_store=active_environment_profile_store,
+        external_tool_store=active_external_tool_store,
+        snapshot_config_before_change=snapshot_config_before_change,
+        catalog_provider=lambda: runtime_surface.manager.catalog(),
     )
     register_runtime_config_routes(
         app,
@@ -423,6 +445,8 @@ def create_app(
     app.state.system_config_store = active_system_config_store
     app.state.model_config_store = active_model_config_store
     app.state.mcp_connector_store = active_mcp_connector_store
+    app.state.environment_profile_store = active_environment_profile_store
+    app.state.external_tool_store = active_external_tool_store
     app.state.skill_registry = active_skill_registry
     app.state.knowledge_registry = knowledge.registry
     app.state.knowledge_catalog_store = knowledge.catalog_store

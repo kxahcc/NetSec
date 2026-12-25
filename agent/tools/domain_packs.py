@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from pathlib import Path
 from threading import RLock
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from netsec_runtime_v3_contracts import (
@@ -14,6 +14,7 @@ from netsec_runtime_v3_contracts import (
     CapabilityPackDefinition,
     CapabilityProviderKind,
     EffectClass,
+    ExternalCliToolSpec,
     RESIDENT_BASE_CAPABILITY_IDS,
     TaskSpec,
 )
@@ -57,6 +58,7 @@ from agent.tools.domain_primitives import (
     forensics_inspect,
 )
 from agent.tools.external_domain_tools import build_external_domain_handlers
+from agent.tools.external_cli_pack import build_external_cli_packs
 from agent.tools.extended_security_packs import build_extended_security_packs
 from agent.kernel.errors import ToolTimeoutError
 from agent.providers.providers import (
@@ -425,6 +427,7 @@ def build_domain_pack_registry(
     process_runner=None,
     process_provider: CapabilityProviderKind | None = None,
     extra_packs: tuple[CapabilityPack, ...] = (),
+    external_tools: Sequence[ExternalCliToolSpec] = (),
     allowed_pack_ids: tuple[str, ...] | None = None,
     skill_search_handler=None,
     dns_resolver=None,
@@ -1343,6 +1346,13 @@ def build_domain_pack_registry(
             build_sarif_osv_pack(workspace),
             build_forensics_export_pack(workspace),
             build_junit_evidence_pack(workspace),
+        )
+    )
+    packs.extend(
+        build_external_cli_packs(
+            external_tools,
+            runner=active_process_runner,
+            workspace=workspace,
         )
     )
     packs.extend(extra_packs)

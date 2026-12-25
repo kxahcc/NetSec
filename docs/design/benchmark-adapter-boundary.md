@@ -10,6 +10,8 @@ workflow engine or model-facing command DSL.
 | --- | --- | --- |
 | Agent Kernel / Harness | Model decisions, tool use, observations, context, delegation and truthful termination | Benchmark names, fixed challenge URLs, oracle payload schemas, target-specific branches |
 | Tool Runtime and capability packs | HTTP, browser, shell, Python, reverse engineering, forensics and other reusable security capabilities | One competition's submit protocol |
+| Operator Environment Profile | Reviewed local/container/SSH VM execution boundary, allowed packs, provider surface and credential file references | Target authorization, evaluator success or model strategy |
+| External CLI Tool Registry | Operator-reviewed executable capability, typed argv mapping, effect/scope/risk and output capture | Shell command templates, model workflow, Kernel/Judge logic or inline secrets |
 | Declarative Adapter Profile | Reusable task family, allowed capability packs, environment/lifecycle constraints, submission/oracle contract and evaluator endpoints | Per-instance objective/target, vulnerability reasoning, tool sequences, finding identity or hidden judge logic |
 | Inert Task Manifest | Per-instance objective, optional target/managed target and requested capability packs | Evaluator endpoints, credentials, executable hooks, workflow steps or hidden judge logic |
 | Evaluator port | External `accepted / pending / rejected / unknown / unreachable` response | Model-authored success or report authorship |

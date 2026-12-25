@@ -41,10 +41,22 @@ def build_platform_tool_inventory(
                 continue
             seen_capabilities.add(capability_id)
             domains = tuple(getattr(capability, "domains", ()) or ())
+            metadata = getattr(capability, "metadata", {}) or {}
+            external_cli = (
+                bool(getattr(capability, "external_cli", False))
+                or (
+                    isinstance(metadata, dict)
+                    and metadata.get("external_cli") is True
+                )
+            )
             layer = (
-                "agent_builtin"
-                if is_resident_base_capability(capability_id)
-                else "native_adapter"
+                "external_cli"
+                if external_cli
+                else (
+                    "agent_builtin"
+                    if is_resident_base_capability(capability_id)
+                    else "native_adapter"
+                )
             )
             description = str(getattr(capability, "description", "") or "")
             preflight = preflight_by_id.get(capability_id) if pack_id != "mcp" else None
@@ -53,7 +65,6 @@ def build_platform_tool_inventory(
             )
             unavailable = preflight_status == "unavailable"
             availability_reason = str(getattr(preflight, "reason", "") or "")
-            metadata = getattr(capability, "metadata", {}) or {}
             binary = str(getattr(preflight, "binary", "") or "").strip()
             if not binary and isinstance(metadata, dict):
                 binary = str(metadata.get("binary") or "").strip()
@@ -73,17 +84,29 @@ def build_platform_tool_inventory(
                     "category": domains[0] if domains else "capability",
                     "binary": binary,
                     "runtime_provider": runtime_provider,
-                    "availability": "missing" if unavailable else "available",
+                    "availability": (
+                        "external_environment"
+                        if external_cli
+                        else "missing"
+                        if unavailable
+                        else "available"
+                    ),
                     "enabled": True,
                     "registered": True,
-                    "callable": not unavailable,
-                    "visible_to_llm": not unavailable,
+                    "callable": True if external_cli else not unavailable,
+                    "visible_to_llm": True if external_cli else not unavailable,
                     "resolved_path": None,
                     "tool_ids": [capability_id],
                     "phases": [],
                     "risk_level": str(getattr(capability, "risk", "") or ""),
                     "notes": description,
-                    "repair_hint": availability_reason if unavailable else None,
+                    "repair_hint": (
+                        None
+                        if external_cli
+                        else availability_reason
+                        if unavailable
+                        else None
+                    ),
                     "external_mcp_server_id": None,
                     "credential_mode": "",
                     "missing_credentials": [],
@@ -237,6 +260,7 @@ def build_platform_tool_inventory(
 
     builtins = [item for item in items if item["layer"] == "agent_builtin"]
     adapters = [item for item in items if item["layer"] == "native_adapter"]
+    external_cli_items = [item for item in items if item["layer"] == "external_cli"]
     builtin_callable = sum(1 for item in builtins if item["callable"])
     adapter_callable = sum(1 for item in adapters if item["callable"])
     missing_count = len(builtins) + len(adapters) - builtin_callable - adapter_callable
@@ -256,6 +280,10 @@ def build_platform_tool_inventory(
             "external_mcp_total": external_total,
             "external_mcp_callable": external_callable,
             "external_mcp_server_count": external_servers,
+            "external_cli_total": len(external_cli_items),
+            "external_cli_configured": sum(
+                1 for item in external_cli_items if item["callable"]
+            ),
             "missing_count": missing_count,
         },
     }

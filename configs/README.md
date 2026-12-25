@@ -13,6 +13,7 @@ and secrets under `runtime/secrets`, both ignored by Git.
 | `control-plane.yaml` | `netsec.runtime_v3_control_plane_defaults/1` | Product control-plane, Knowledge retrieval policy defaults and committed external MCP connector catalog |
 | `defaults.yaml` | `netsec.runtime_v3_defaults/1` | Default execution environment profile, SQLite/workspace/artifact/memory paths, context budgets and default capability packs |
 | `environment-profiles.yaml` | `netsec.runtime_v3_environment_profiles/1` | Local Full Kali, Container Portable, Platform Sandbox / Remote MCP capability profiles |
+| `external-tools.yaml` | `netsec.runtime_v3_external_tools/1` | Reviewed declarative external CLI capability definitions; operator additions are merged from runtime config |
 | `presets.yaml` | `netsec.runtime_v3_presets/1` | Starting organizational postures (`main`, `general`, `assessment`, `ctf`, `benchmark`) with tool, context, memory and delegation policy |
 | `domain-agents.yaml` | `netsec.runtime_v3_domain_agents/3` | Canonical Domain Roles, Skills and capability mappings |
 | `adapters.yaml` | `netsec.runtime_v3_adapters/1` | Declarative benchmark/competition adapters and official Evaluator bindings |
@@ -73,6 +74,8 @@ Do not place test manifests, coverage baselines or fixture data in `configs/`.
 | `runtime/config/system.json` | Database, embedding, vector index, reranker, search index, graph and object storage |
 | `runtime/config/model-provider.json` | Default model route and Role model routes |
 | `runtime/config/mcp-connectors.yaml` | External MCP servers, approval state and discovered catalogs |
+| `runtime/config/environment-profiles.yaml` | Operator execution-environment overlay (including reviewed SSH VM profiles), merged over the committed profiles |
+| `runtime/config/external-tools.yaml` | Operator external CLI tool registry, merged over the committed empty registry by capability ID |
 | `runtime/secrets/system.env` | Database/RAG/backend credentials |
 | `runtime/secrets/model-provider.env` | Model provider credentials |
 | `runtime/secrets/mcp-connectors.env` | Optional MCP connector credentials |

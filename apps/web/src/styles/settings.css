@@ -980,3 +980,121 @@
 .credential-provider-row:first-of-type {
   border-top: none;
 }
+
+/* Operator-owned execution environments and external CLI tool declarations. */
+.operator-tool-sources {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid rgba(217, 224, 232, 0.9);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: var(--shadow);
+}
+
+.operator-tool-sources-head h3,
+.operator-tool-source-head h4 {
+  margin: 0;
+  color: var(--ink);
+}
+
+.operator-tool-sources-head p,
+.operator-tool-source-head p {
+  margin: 0.3rem 0 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.operator-tool-source-panel {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.operator-tool-sources .ant-tabs,
+.operator-tool-sources .ant-tabs-content-holder,
+.operator-tool-sources .ant-tabs-content,
+.operator-tool-sources .ant-tabs-tabpane,
+.operator-tool-source-panel .ant-table-wrapper,
+.operator-tool-source-panel .ant-table-container,
+.operator-tool-source-panel .ant-spin-nested-loading,
+.operator-tool-source-panel .ant-spin-container {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.operator-tool-source-panel .ant-table-content {
+  overscroll-behavior-inline: contain;
+}
+
+.operator-tool-source-panel .ant-table-cell {
+  overflow-wrap: anywhere;
+}
+
+.operator-tool-source-panel .ant-table-cell > .ant-space-vertical,
+.operator-tool-source-panel .ant-table-cell .ant-space,
+.operator-tool-source-panel .ant-table-cell .ant-space-item,
+.operator-tool-source-panel .ant-table-cell .ant-typography {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.operator-tool-source-panel .ant-table-cell > .ant-space-vertical {
+  width: 100%;
+}
+
+.operator-tool-source-panel .ant-table-cell .ant-typography-ellipsis {
+  display: block;
+  max-width: 100%;
+}
+
+.operator-tool-source-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.operator-tool-source-head > div:first-child {
+  min-width: 0;
+  max-width: 760px;
+}
+
+.operator-argument-row {
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.operator-argument-row .ant-form-item {
+  margin-bottom: 0.55rem;
+}
+
+.operator-probe-box {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.85rem;
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  border-radius: 14px;
+  background: rgba(37, 99, 235, 0.045);
+}
+
+@media (max-width: 760px) {
+  .operator-tool-sources {
+    padding: 0.75rem;
+  }
+
+  .operator-tool-source-head {
+    flex-direction: column;
+  }
+
+  .operator-tool-source-panel .ant-table-cell-fix-right,
+  .operator-tool-source-panel .ant-table-cell-fix-end {
+    position: static !important;
+    box-shadow: none !important;
+  }
+}

@@ -163,8 +163,10 @@ function SettingsPageContent(props: SettingsPageProps) {
   const adapterCallable = numericMetric(toolMetrics, "adapter_callable");
   const externalMcpTotal = numericMetric(toolMetrics, "external_mcp_total");
   const externalMcpCallable = numericMetric(toolMetrics, "external_mcp_callable");
-  const totalCapabilities = builtinTotal + adapterTotal + externalMcpTotal;
-  const callableCapabilities = builtinCallable + adapterCallable + externalMcpCallable;
+  const externalCliTotal = numericMetric(toolMetrics, "external_cli_total");
+  const externalCliConfigured = numericMetric(toolMetrics, "external_cli_configured");
+  const totalCapabilities = builtinTotal + adapterTotal + externalMcpTotal + externalCliTotal;
+  const callableCapabilities = builtinCallable + adapterCallable + externalMcpCallable + externalCliConfigured;
   const toolMetricsAvailable = totalCapabilities > 0;
   const toolStatus = toolMetricsAvailable
     ? `${callableCapabilities}/${totalCapabilities}`

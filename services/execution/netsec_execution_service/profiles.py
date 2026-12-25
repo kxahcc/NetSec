@@ -18,6 +18,8 @@ from netsec_runtime_v3_contracts import (
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3" / "defaults.yaml"
 DEFAULT_PROFILES = ROOT / "configs" / "runtime-v3" / "environment-profiles.yaml"
+OPERATOR_PROFILES = ROOT / "runtime" / "config" / "environment-profiles.yaml"
+ENVIRONMENT_PROFILES_SCHEMA_VERSION = "netsec.runtime_v3_environment_profiles/1"
 
 
 def _config_path(path: str | Path | None = None) -> Path:
@@ -61,6 +63,45 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
 
     defaults = _kind_defaults(kind)
     limits = dict(raw.get("limits") or {})
+    remote_shell = limits.get("remote_shell")
+    if remote_shell is not None:
+        if kind is not ExecutionEnvironmentKind.HYBRID:
+            raise ValueError("remote_shell requires environment kind=hybrid")
+        if not isinstance(remote_shell, Mapping):
+            raise ValueError("remote_shell environment limit must be an object")
+        allowed_keys = {
+            "host",
+            "user",
+            "port",
+            "known_hosts_file",
+            "identity_file",
+            "remote_workspace",
+            "timeout_seconds",
+        }
+        unknown = sorted(str(key) for key in remote_shell if key not in allowed_keys)
+        if unknown:
+            raise ValueError(
+                "remote_shell accepts declared connection paths only; unexpected: "
+                + ",".join(unknown)
+            )
+        host = str(remote_shell.get("host") or "").strip()
+        user = str(remote_shell.get("user") or "").strip()
+        known_hosts = str(remote_shell.get("known_hosts_file") or "").strip()
+        if not host or any(char in host for char in " \t\r\n\x00"):
+            raise ValueError("remote_shell.host is required")
+        if any(char in user for char in " \t\r\n\x00"):
+            raise ValueError("remote_shell.user must not contain whitespace")
+        if not known_hosts or any(char in known_hosts for char in "\r\n\x00"):
+            raise ValueError("remote_shell.known_hosts_file is required")
+        port = int(remote_shell.get("port") or 22)
+        if port < 1 or port > 65535:
+            raise ValueError("remote_shell.port must be between 1 and 65535")
+        remote_workspace = str(remote_shell.get("remote_workspace") or "/workspace").strip()
+        if not remote_workspace.startswith("/") or remote_workspace.rstrip("/") == "":
+            raise ValueError("remote_shell.remote_workspace must be a non-root absolute path")
+        timeout = float(remote_shell.get("timeout_seconds") or 120)
+        if timeout <= 0:
+            raise ValueError("remote_shell.timeout_seconds must be positive")
     container = limits.get("container")
     if isinstance(container, Mapping):
         normalized_container = dict(container)
@@ -92,6 +133,8 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
             raw.get("environment_id")
             or f"runtime-v3-{kind_value.replace('_', '-')}"
         ),
+        title=str(raw.get("title") or "").strip(),
+        description=str(raw.get("description") or "").strip(),
         kind=kind,
         workspace=str(raw.get("workspace") or ""),
         network_policy=str(raw.get("network_policy") or ""),
@@ -122,22 +165,58 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
     )
 
 
-def _profile_path(config_path: Path) -> Path:
-    return Path(
-        os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES")
-        or config_path.parent / DEFAULT_PROFILES.name
-    )
+def runtime_v3_environment_operator_profiles_path() -> Path:
+    explicit = os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES", "").strip()
+    if explicit:
+        return Path(explicit)
+    overlay = os.environ.get(
+        "NETSEC_RUNTIME_V3_ENVIRONMENT_OPERATOR_PROFILES",
+        "",
+    ).strip()
+    return Path(overlay or OPERATOR_PROFILES)
+
+
+def _profile_paths(config_path: Path) -> tuple[Path, ...]:
+    explicit = os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES", "").strip()
+    if explicit:
+        return (Path(explicit),)
+    base = config_path.parent / DEFAULT_PROFILES.name
+    overlay = runtime_v3_environment_operator_profiles_path()
+    if overlay.resolve() == base.resolve():
+        return (base,)
+    return (base, overlay)
+
+
+def _read_profile_file(path: Path, *, required: bool) -> Mapping[str, Any]:
+    if not path.exists():
+        if required:
+            raise ValueError(f"environment profile config is missing: {path}")
+        return {}
+    payload = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
+    if not isinstance(payload, Mapping):
+        raise ValueError("environment profile config must be an object")
+    schema = str(payload.get("schema_version") or "").strip()
+    if schema != ENVIRONMENT_PROFILES_SCHEMA_VERSION:
+        raise ValueError(
+            f"unsupported environment profile schema: {schema or 'missing'}"
+        )
+    profiles = payload.get("profiles")
+    if not isinstance(profiles, Mapping):
+        raise ValueError("environment profile config requires a profiles mapping")
+    return profiles
 
 
 def _profile_mappings(config_path: Path) -> Mapping[str, Any]:
-    profiles_path = _profile_path(config_path)
-    payload = (
-        yaml.safe_load(profiles_path.read_text(encoding="utf-8-sig")) or {}
-        if profiles_path.exists()
-        else {}
-    )
-    profiles = payload.get("profiles") if isinstance(payload, Mapping) else None
-    return profiles if isinstance(profiles, Mapping) else {}
+    paths = _profile_paths(config_path)
+    merged: dict[str, Any] = {}
+    for index, profiles_path in enumerate(paths):
+        merged.update(
+            _read_profile_file(
+                profiles_path,
+                required=index == 0 or len(paths) == 1,
+            )
+        )
+    return merged
 
 
 def default_execution_environment() -> ExecutionEnvironmentSpec:
@@ -182,6 +261,20 @@ def load_runtime_v3_environment_profile(
     if not isinstance(profile, Mapping):
         raise ValueError(f"unknown runtime environment profile: {name}")
     return _environment_from_raw({**dict(profile), "profile": name})
+
+
+def validate_runtime_v3_environment_profile(
+    raw: Mapping[str, Any],
+    *,
+    profile_name: str = "",
+) -> ExecutionEnvironmentSpec:
+    """Validate one operator profile without writing or starting a process."""
+
+    if not isinstance(raw, Mapping):
+        raise ValueError("environment profile must be an object")
+    return _environment_from_raw(
+        {**dict(raw), "profile": str(profile_name or "").strip()}
+    )
 
 
 def environment_profile_name_for_id(

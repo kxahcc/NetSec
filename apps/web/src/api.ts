@@ -491,6 +491,31 @@ export const api = {
       method: "DELETE",
     });
   },
+  operatorEnvironmentProfiles: () => requestJson("/runtime-v3/operator/environment-profiles"),
+  upsertOperatorEnvironmentProfile: (profileId: string, body: unknown) =>
+    requestJson(`/runtime-v3/operator/environment-profiles/${encodeURIComponent(profileId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteOperatorEnvironmentProfile: (profileId: string) =>
+    requestJson(`/runtime-v3/operator/environment-profiles/${encodeURIComponent(profileId)}`, {
+      method: "DELETE",
+    }),
+  operatorExternalCliTools: () => requestJson("/runtime-v3/operator/external-tools"),
+  upsertOperatorExternalCliTool: (capabilityId: string, body: unknown) =>
+    requestJson(`/runtime-v3/operator/external-tools/${encodeURIComponent(capabilityId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteOperatorExternalCliTool: (capabilityId: string) =>
+    requestJson(`/runtime-v3/operator/external-tools/${encodeURIComponent(capabilityId)}`, {
+      method: "DELETE",
+    }),
+  probeOperatorExternalCliTool: (body: unknown) =>
+    requestJson("/runtime-v3/operator/external-tools:probe", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   upsertSecret: (name: string, value: string) =>
     requestJson(`/secrets/${encodeURIComponent(name)}`, {
       method: "PUT",

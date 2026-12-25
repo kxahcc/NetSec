@@ -1,0 +1,148 @@
+"""Operator configuration routes for execution environments and external CLI tools."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from fastapi import Query
+
+from .control_plane_errors import ControlPlaneContractError
+from .runtime_v3_environment_profile_store import (
+    EnvironmentProfileStore,
+    OperatorEnvironmentProfileUpdate,
+    OperatorEnvironmentProfilesResponse,
+)
+from .runtime_v3_external_tools import (
+    ExternalCliToolStore,
+    OperatorExternalCliToolProbeRequest,
+    OperatorExternalCliToolProbeResponse,
+    OperatorExternalCliToolUpdate,
+    OperatorExternalCliToolsResponse,
+    probe_external_cli_tool,
+)
+
+
+def _pack_ids(catalog_provider: Callable[[], Any] | None) -> tuple[str, ...]:
+    if not callable(catalog_provider):
+        return ()
+    catalog = catalog_provider()
+    packs = getattr(catalog, "capability_packs", ()) or ()
+    return tuple(
+        sorted(
+            {
+                str(getattr(item, "pack_id", "") or "")
+                for item in packs
+                if str(getattr(item, "pack_id", "") or "")
+            }
+        )
+    )
+
+
+def register_runtime_v3_operator_config_routes(
+    app: Any,
+    *,
+    environment_profile_store: EnvironmentProfileStore,
+    external_tool_store: ExternalCliToolStore,
+    snapshot_config_before_change: Callable[[], None],
+    catalog_provider: Callable[[], Any] | None = None,
+) -> None:
+    def environment_response(store: EnvironmentProfileStore) -> OperatorEnvironmentProfilesResponse:
+        return store.response(capability_pack_ids=_pack_ids(catalog_provider))
+
+    @app.get(
+        "/runtime-v3/operator/environment-profiles",
+        response_model=OperatorEnvironmentProfilesResponse,
+    )
+    def list_operator_environment_profiles() -> OperatorEnvironmentProfilesResponse:
+        try:
+            return environment_response(environment_profile_store)
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+
+    @app.put(
+        "/runtime-v3/operator/environment-profiles/{profile_id}",
+        response_model=OperatorEnvironmentProfilesResponse,
+    )
+    def upsert_operator_environment_profile(
+        profile_id: str,
+        update: OperatorEnvironmentProfileUpdate,
+    ) -> OperatorEnvironmentProfilesResponse:
+        snapshot_config_before_change()
+        try:
+            environment_profile_store.upsert(profile_id, update)
+            return environment_response(environment_profile_store)
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+
+    @app.delete(
+        "/runtime-v3/operator/environment-profiles/{profile_id}",
+        response_model=OperatorEnvironmentProfilesResponse,
+    )
+    def delete_operator_environment_profile(
+        profile_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        reason: str = Query(default="operator removed environment profile override", max_length=800),
+    ) -> OperatorEnvironmentProfilesResponse:
+        del actor_id, reason
+        snapshot_config_before_change()
+        try:
+            environment_profile_store.delete(profile_id)
+            return environment_response(environment_profile_store)
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+
+    @app.get(
+        "/runtime-v3/operator/external-tools",
+        response_model=OperatorExternalCliToolsResponse,
+    )
+    def list_operator_external_cli_tools() -> OperatorExternalCliToolsResponse:
+        try:
+            return external_tool_store.response()
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+
+    @app.put(
+        "/runtime-v3/operator/external-tools/{capability_id}",
+        response_model=OperatorExternalCliToolsResponse,
+    )
+    def upsert_operator_external_cli_tool(
+        capability_id: str,
+        update: OperatorExternalCliToolUpdate,
+    ) -> OperatorExternalCliToolsResponse:
+        snapshot_config_before_change()
+        try:
+            return external_tool_store.upsert(capability_id, update)
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+
+    @app.delete(
+        "/runtime-v3/operator/external-tools/{capability_id}",
+        response_model=OperatorExternalCliToolsResponse,
+    )
+    def delete_operator_external_cli_tool(
+        capability_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        reason: str = Query(default="operator removed external CLI tool", max_length=800),
+    ) -> OperatorExternalCliToolsResponse:
+        del actor_id, reason
+        snapshot_config_before_change()
+        try:
+            return external_tool_store.delete(capability_id)
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+
+    @app.post(
+        "/runtime-v3/operator/external-tools:probe",
+        response_model=OperatorExternalCliToolProbeResponse,
+    )
+    def probe_operator_external_cli_tool(
+        request: OperatorExternalCliToolProbeRequest,
+    ) -> OperatorExternalCliToolProbeResponse:
+        try:
+            return probe_external_cli_tool(request.tool, request.environment_profile)
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+
+
+__all__ = ["register_runtime_v3_operator_config_routes"]

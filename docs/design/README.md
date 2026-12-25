@@ -8,6 +8,9 @@ This directory contains maintained design documents that support the root
 - `steady-state-task-onboarding-design.md`: reusable adapter profiles, inert
   task manifests, operator overlay reload, project-bound preflight, frozen
   evaluator recovery and the bilingual professional-task onboarding flow.
+- `operator-environment-and-external-tool-registry-design.md`: operator
+  execution-environment overlay, SSH competition VMs, declarative external CLI
+  capability packs, tool inventory projection and environment-specific probes.
 - `product-blueprint.md`: overall product entity, page, navigation, resource
   layering and capability-result collection blueprint. It is the maintained
   product/UI baseline under the root plan; module-level detailed designs follow

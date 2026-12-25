@@ -375,6 +375,7 @@ class RuntimeV3RunManager:
             workspace=(self.workspace_directory / "_catalog").resolve(),
             mcp_tools=self._mcp_tools(),
             extra_packs=extra_packs,
+            external_tools=tuple(provider(None)) if (provider := getattr(self, "_external_tool_provider", None)) else (),
         )
         allowed = set(registry.installed_pack_ids)
         pack_rows = []
@@ -403,6 +404,9 @@ class RuntimeV3RunManager:
                             ),
                             model_hidden=bool(
                                 (item.get("metadata") or {}).get("model_hidden")
+                            ),
+                            external_cli=bool(
+                                (item.get("metadata") or {}).get("external_cli") is True
                             ),
                         )
                         for item in raw_pack.get("capabilities") or ()
@@ -1822,6 +1826,7 @@ class RuntimeV3RunManager:
             ),
             allowed_pack_ids=effective_allowed_packs,
             extra_packs=extra_packs,
+            external_tools=tuple(provider(task)) if (provider := getattr(self, "_external_tool_provider", None)) else (),
             skill_search_handler=(
                 task_skill_adapter.agent_handler()
                 if task_skill_adapter is not None

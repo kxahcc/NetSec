@@ -11,6 +11,7 @@ import { V43_REPORTS_EN, V43_REPORTS_ZH } from "./locales/v43Reports";
 import { V44_RESOURCES_EN, V44_RESOURCES_ZH } from "./locales/v44Resources";
 import { G54P_EXPERIENCE_EN, G54P_EXPERIENCE_ZH } from "./locales/g54pExperience";
 import { G54C_RESULTS_EN, G54C_RESULTS_ZH } from "./locales/g54cResults";
+import { OPERATOR_TOOLS_EN, OPERATOR_TOOLS_ZH } from "./locales/operatorTools";
 // Stage prefixes are pipeline proper nouns: declared once, never localized
 // (see product/stage-labels.ts and scripts/check-stage-labels.mjs).
 
@@ -34,6 +35,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...V44_RESOURCES_ZH,
     ...G54P_EXPERIENCE_ZH,
     ...G54C_RESULTS_ZH,
+    ...OPERATOR_TOOLS_ZH,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "新建授权项目",
     "scope.projectCount": "项目数",
@@ -968,7 +970,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "settings.tools.title": "工具",
     "settings.tools.eyebrow": "工具",
     "settings.tools.inventoryTitle": "工具与能力",
-    "settings.tools.description": "按运行层展示三类能力：Agent 内置能力、受审核的原生适配器，以及外部 MCP 服务提供的工具。",
+    "settings.tools.description": "按运行层展示四类能力：Agent 内置能力、受审核的原生适配器、外部 MCP 服务工具，以及操作员声明的外部 CLI 工具。",
     "settings.tools.refresh": "重新探测",
     "settings.tools.builtins": "内置能力",
     "settings.tools.adapters": "原生适配器",
@@ -2293,6 +2295,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...V44_RESOURCES_EN,
     ...G54P_EXPERIENCE_EN,
     ...G54C_RESULTS_EN,
+    ...OPERATOR_TOOLS_EN,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "Create authorized project",
     "scope.projectCount": "Projects",
@@ -3227,7 +3230,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "settings.tools.title": "Tools",
     "settings.tools.eyebrow": "Tools",
     "settings.tools.inventoryTitle": "Tools and capabilities",
-    "settings.tools.description": "Three runtime layers: Agent built-ins, reviewed native adapters, and tools provided by external MCP servers.",
+    "settings.tools.description": "Four runtime layers: Agent built-ins, reviewed native adapters, external MCP tools, and operator-declared CLI tools.",
     "settings.tools.refresh": "Probe again",
     "settings.tools.builtins": "Built-in capabilities",
     "settings.tools.adapters": "Native adapters",

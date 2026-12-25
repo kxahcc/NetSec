@@ -80,6 +80,7 @@ class RuntimeV3CatalogCapability(BaseModel):
     risk: str = ""
     provider_chain: tuple[str, ...] = ()
     model_hidden: bool = False
+    external_cli: bool = False
 
 
 class RuntimeV3CatalogPack(BaseModel):

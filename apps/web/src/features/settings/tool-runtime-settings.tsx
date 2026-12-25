@@ -11,6 +11,7 @@ import {
 } from "../../components/runtime-v3-format";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type { PlatformToolInventoryItem, PlatformToolInventoryResponse } from "../../types";
+import { OperatorToolSourcesPanel } from "./OperatorToolSourcesPanel";
 import type { SettingsPageProps } from "./settings-types";
 
 const { Paragraph, Text } = Typography;
@@ -38,6 +39,7 @@ export function ToolRuntimeSettings({
       builtins: items.filter((item) => item.layer === "agent_builtin"),
       adapters: items.filter((item) => item.layer === "native_adapter"),
       externalMcp: items.filter((item) => item.layer === "external_mcp"),
+      externalCli: items.filter((item) => item.layer === "external_cli"),
     }),
     [items],
   );
@@ -122,7 +124,8 @@ export function ToolRuntimeSettings({
   ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("settings.tools.empty")} />;
 
   return (
-    <section id="settings-tools" className="settings-domain-section tool-runtime-card">
+    <>
+      <section id="settings-tools" className="settings-domain-section tool-runtime-card">
       <div className="settings-section-head">
         <div>
           <h3>{L("settings.tools.inventoryTitle")}</h3>
@@ -145,6 +148,9 @@ export function ToolRuntimeSettings({
         <span>
           {metric(metrics, "external_mcp_callable")}/{metric(metrics, "external_mcp_total")} {L("settings.tools.externalMcp")}
         </span>
+        <span>
+          {metric(metrics, "external_cli_configured")}/{metric(metrics, "external_cli_total")} {L("operatorTools.tabs.cli")}
+        </span>
       </div>
 
       {inventoryQuery.isError ? (
@@ -164,6 +170,11 @@ export function ToolRuntimeSettings({
         items={[
           { key: "adapters", label: `${L("settings.tools.adapters")} (${groups.adapters.length})`, children: table(groups.adapters) },
           { key: "builtins", label: `${L("settings.tools.builtins")} (${groups.builtins.length})`, children: table(groups.builtins) },
+          {
+            key: "externalCli",
+            label: `${L("operatorTools.tabs.cli")} (${groups.externalCli.length})`,
+            children: table(groups.externalCli),
+          },
           {
             key: "externalMcp",
             label: `${L("settings.tools.externalMcp")} (${metric(metrics, "external_mcp_server_count")} / ${metric(metrics, "external_mcp_total")})`,
@@ -190,7 +201,9 @@ export function ToolRuntimeSettings({
           <Text type="secondary">MCP: <Text code>{inventory.mcp_runtime_store_path}</Text></Text>
         </Space>
       ) : null}
-    </section>
+      </section>
+      <OperatorToolSourcesPanel />
+    </>
   );
 }
 
@@ -199,6 +212,7 @@ function toolDisplayTitle(
   _locale: SettingsPageProps["locale"],
   L: SettingsPageProps["L"],
 ): string {
+  if (item.layer === "external_cli") return item.title || item.item_id;
   if (item.layer !== "external_mcp") {
     const label = runtimeV3CapabilityLabel(L, item.item_id);
     if (label !== L("runtimeV3.capability.unknown")) return label;
@@ -222,6 +236,7 @@ function toolRuntimeLabel(
   item: PlatformToolInventoryItem,
   L: SettingsPageProps["L"],
 ): string {
+  if (item.layer === "external_cli") return L("operatorTools.cli.environmentRuntime");
   if (item.binary) return item.binary;
   if (item.runtime_provider) return runtimeV3ProviderLabel(L, item.runtime_provider);
   if (item.layer === "external_mcp") return L("settings.tools.externalMcp");
@@ -234,6 +249,7 @@ function toolRepairHint(
   locale: SettingsPageProps["locale"],
   L: SettingsPageProps["L"],
 ): string {
+  if (item.layer === "external_cli") return "";
   const hint = String(item.repair_hint || "").trim();
   if (!hint) return "";
   const pythonPrefix = "required Python module is not installed:";
@@ -268,6 +284,7 @@ function toolDisplayDetails(
   locale: SettingsPageProps["locale"],
   L: SettingsPageProps["L"],
 ): string {
+  if (item.layer === "external_cli") return item.notes || L("operatorTools.cli.description");
   const hint = toolRepairHint(item, locale, L);
   if (hint) return hint;
   if (locale === "en-US" && item.notes) return item.notes;
@@ -284,6 +301,13 @@ function toolDisplayDetails(
 }
 
 function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: SettingsPageProps["L"] }) {
+  if (item.layer === "external_cli") {
+    return (
+      <Tag color={item.callable ? "blue" : "default"}>
+        {item.callable ? L("operatorTools.cli.configuredTag") : L("operatorTools.cli.disabled")}
+      </Tag>
+    );
+  }
   if (item.layer === "external_mcp" && item.item_id.startsWith("mcp.server.")) {
     if (item.availability === "available") return <Tag color="success">{L("settings.tools.status.serverReady")}</Tag>;
     if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.pendingApproval")}</Tag>;

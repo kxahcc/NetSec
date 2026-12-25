@@ -106,7 +106,8 @@ export interface MCPConnectorProbeResponse {
 export type PlatformToolLayer =
   | "agent_builtin"
   | "native_adapter"
-  | "external_mcp";
+  | "external_mcp"
+  | "external_cli";
 
 export interface PlatformToolInventoryItem {
   item_id: string;

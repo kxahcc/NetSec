@@ -314,9 +314,26 @@ def capabilities_after_preflight(
 def _provider_dependency_status(
     capability: CapabilityDescriptor,
     provider: CapabilityProviderKind,
+    *,
+    environment: ExecutionEnvironmentSpec | None = None,
 ) -> tuple[bool, str, str]:
     binary = str(capability.metadata.get("binary") or "").strip()
     provider_binaries = capability.metadata.get("provider_binaries")
+    remote_shell = (
+        environment.limits.get("remote_shell")
+        if environment is not None
+        else None
+    )
+    if (
+        provider is CapabilityProviderKind.NATIVE_PROCESS
+        and isinstance(remote_shell, Mapping)
+        and (binary or provider_binaries)
+    ):
+        return (
+            True,
+            "binary availability is verified by the remote SSH provider",
+            binary,
+        )
     if (
         not binary
         and isinstance(provider_binaries, Mapping)
@@ -466,6 +483,7 @@ class CapabilityRegistry:
                 available, reason, binary = _provider_dependency_status(
                     capability,
                     provider,
+                    environment=environment,
                 )
                 if not available:
                     unavailable_reason = reason
@@ -607,7 +625,11 @@ class CapabilityRegistry:
         return tuple(
             (provider, handler)
             for provider, handler in self._provider_candidates(capability, environment)
-            if _provider_dependency_status(capability, provider)[0]
+            if _provider_dependency_status(
+                capability,
+                provider,
+                environment=environment,
+            )[0]
         )
 
     def execute(

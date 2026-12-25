@@ -9,6 +9,7 @@ from .adapters import (
 from .profiles import (
     DEFAULT_CONFIG,
     DEFAULT_PROFILES,
+    ENVIRONMENT_PROFILES_SCHEMA_VERSION,
     default_execution_environment,
     environment_profile_name_for_id,
     load_execution_environment,
@@ -16,6 +17,8 @@ from .profiles import (
     load_runtime_v3_environment_by_id,
     load_runtime_v3_environment_profiles,
     resolve_execution_environment,
+    runtime_v3_environment_operator_profiles_path,
+    validate_runtime_v3_environment_profile,
 )
 from .target_lifecycle import (
     DockerCommandResult,
@@ -27,6 +30,7 @@ from .target_lifecycle import (
 __all__ = [
     "DEFAULT_CONFIG",
     "DEFAULT_PROFILES",
+    "ENVIRONMENT_PROFILES_SCHEMA_VERSION",
     "create_browser_driver",
     "create_process_runner",
     "ephemeral_execution_boundary_reason",
@@ -38,6 +42,8 @@ __all__ = [
     "load_runtime_v3_environment_profiles",
     "process_provider_kind",
     "resolve_execution_environment",
+    "runtime_v3_environment_operator_profiles_path",
+    "validate_runtime_v3_environment_profile",
     "DockerCommandResult",
     "DockerEphemeralTargetManager",
     "TargetLifecycleError",

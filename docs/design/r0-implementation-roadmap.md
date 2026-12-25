@@ -97,6 +97,15 @@ preflight、冻结 evaluator 恢复和专业任务双语 UI 由
 关闭项见 [`steady-state-task-onboarding-audit.md`](../audit/steady-state-task-onboarding-audit.md)。
 它保证在既有 Runtime V3 执行/evaluator 合同内新增任务不需要改 Agent 核心；新的执行协议或
 能力 provider 仍按版本化合同实现，不冒充零代码接入。
+
+外部平台运行条件也纳入 R5 稳态配置边界（不改变 G5.4B/G5.5B 状态）：操作员可通过
+untracked `runtime/config/environment-profiles.yaml` 配置竞赛方 SSH VM，通过
+`runtime/config/external-tools.yaml` 声明外部 CLI capability pack；MCP 工具继续走
+MCP connector 的 `tools/list` 探测与服务器级批准。设计见
+[`operator-environment-and-external-tool-registry-design.md`](operator-environment-and-external-tool-registry-design.md)，
+验收见 [`operator-environment-tool-registry-audit.md`](../audit/operator-environment-tool-registry-audit.md)。
+这些入口把外部 VM、可执行文件和凭据从代码依赖变成可审计配置，不把任意未知专有平台
+或执行协议宣称为零代码支持。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

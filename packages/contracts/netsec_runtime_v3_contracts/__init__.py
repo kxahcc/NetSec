@@ -87,6 +87,15 @@ from .models import (
     VerdictView,
 )
 from .model_surface import PLATFORM_ONLY_MODEL_FIELDS, platform_only_fields
+from .external_tools import (
+    DEFAULT_EXTERNAL_CLI_PACK_ID,
+    EXTERNAL_CLI_TOOLS_SCHEMA_VERSION,
+    ExternalCliArgumentMode,
+    ExternalCliArgumentSpec,
+    ExternalCliArgumentType,
+    ExternalCliToolDocument,
+    ExternalCliToolSpec,
+)
 from .memory_contracts import (
     MemoryAuditAction,
     MemoryLayer,
@@ -277,4 +286,11 @@ __all__ = [
     "environment_support_reason",
     "execution_environment_isolation_reason",
     "is_resident_base_capability",
+    "DEFAULT_EXTERNAL_CLI_PACK_ID",
+    "EXTERNAL_CLI_TOOLS_SCHEMA_VERSION",
+    "ExternalCliArgumentMode",
+    "ExternalCliArgumentSpec",
+    "ExternalCliArgumentType",
+    "ExternalCliToolDocument",
+    "ExternalCliToolSpec",
 ]

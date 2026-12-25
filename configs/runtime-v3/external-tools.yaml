@@ -1,0 +1,5 @@
+schema_version: netsec.runtime_v3_external_tools/1
+description: >-
+  Reviewed external CLI tool declarations. Operator-specific tools are stored
+  in untracked runtime/config/external-tools.yaml and merged by capability_id.
+tools: []

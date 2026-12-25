@@ -235,18 +235,21 @@ export function ControlPlaneSettings({
                 ok: Boolean(
                   (systemStatus?.tools?.builtin_callable ?? 0) +
                     (systemStatus?.tools?.adapter_callable ?? 0) +
-                    (systemStatus?.tools?.external_mcp_callable ?? 0) >
+                    (systemStatus?.tools?.external_mcp_callable ?? 0) +
+                    (systemStatus?.tools?.external_cli_configured ?? 0) >
                     0,
                 ),
                 detail: L("settings.tools.controlPlaneSummary", {
                   callable:
                     (systemStatus?.tools?.builtin_callable ?? 0) +
                     (systemStatus?.tools?.adapter_callable ?? 0) +
-                    (systemStatus?.tools?.external_mcp_callable ?? 0),
+                    (systemStatus?.tools?.external_mcp_callable ?? 0) +
+                    (systemStatus?.tools?.external_cli_configured ?? 0),
                   total:
                     (systemStatus?.tools?.builtin_total ?? 0) +
                     (systemStatus?.tools?.adapter_total ?? 0) +
-                    (systemStatus?.tools?.external_mcp_total ?? 0),
+                    (systemStatus?.tools?.external_mcp_total ?? 0) +
+                    (systemStatus?.tools?.external_cli_total ?? 0),
                   adapters: systemStatus?.tools?.adapter_callable ?? 0,
                 }),
               },

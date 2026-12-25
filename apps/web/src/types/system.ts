@@ -66,6 +66,8 @@ export interface SystemStatus {
     external_mcp_total: number;
     external_mcp_callable: number;
     external_mcp_server_count: number;
+    external_cli_total: number;
+    external_cli_configured: number;
     missing_count: number;
   };
   skills: { installed: number };

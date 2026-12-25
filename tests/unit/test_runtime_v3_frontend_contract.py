@@ -66,6 +66,7 @@ def test_frontend_contract_barrel_exports_only_v3_types() -> None:
         "types/knowledge-skills",
         "types/product-v3",
         "types/runtime-v3",
+        "types/operator-tools",
     }
     for retired in (
         "types/framework.ts",
@@ -209,6 +210,21 @@ def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     assert '"agent_builtin"' in tools
     assert '"native_adapter"' in tools
     assert '"external_mcp"' in tools
+    assert '"external_cli"' in tools
+    assert "OperatorToolSourcesPanel" in tools
+    operator_env = _read("features/settings/OperatorEnvironmentProfilesPanel.tsx")
+    operator_cli = _read("features/settings/OperatorExternalCliToolsPanel.tsx")
+    operator_drawer = _read("features/settings/OperatorExternalCliToolDrawer.tsx")
+    assert "api.operatorEnvironmentProfiles()" in operator_env
+    assert "api.upsertOperatorEnvironmentProfile(" in operator_env
+    assert "remote_shell" in operator_env
+    assert "api.operatorExternalCliTools()" in operator_cli
+    assert "api.upsertOperatorExternalCliTool(" in operator_cli
+    assert "api.probeOperatorExternalCliTool(" in operator_drawer
+    for forbidden in ("benchmark_name", "cybench", "dvwa", "workflow_steps", "tool_sequence"):
+        assert forbidden not in operator_env.casefold()
+        assert forbidden not in operator_cli.casefold()
+        assert forbidden not in operator_drawer.casefold()
     for retired in ('"kali_binary"', '"local_integration"', '"platform_service"'):
         assert retired not in tools
 
@@ -279,6 +295,10 @@ def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
         "features/professional/ProfessionalModePage.tsx": 420,
         "features/professional/ProfessionalTaskForm.tsx": 400,
         "features/professional/ProfessionalAdvancedTaskFields.tsx": 160,
+        "features/settings/OperatorEnvironmentProfilesPanel.tsx": 400,
+        "features/settings/OperatorExternalCliToolDrawer.tsx": 380,
+        "features/settings/OperatorExternalCliToolsPanel.tsx": 230,
+        "features/settings/OperatorToolSourcesPanel.tsx": 60,
         "features/professional/ProfessionalPackageUpload.tsx": 110,
         "features/professional/ProfessionalSessionList.tsx": 120,
         "features/professional/ProfessionalTaskTracking.tsx": 150,
