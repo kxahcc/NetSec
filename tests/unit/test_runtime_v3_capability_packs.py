@@ -350,6 +350,41 @@ def test_dynamic_pack_activation_is_restorable_from_observations() -> None:
     assert resumed.active_pack_ids == ("fixture-pack",)
 
 
+def test_capability_search_declares_and_reports_supported_operations() -> None:
+    registry = CapabilityPackRegistry(
+        (CapabilityPack(_pack_definition(), {}),),
+    )
+    task = TaskSpec(
+        task_id="task-catalog-operations",
+        objective="Search the capability catalog.",
+        task_type="general",
+    )
+    descriptor = next(
+        item
+        for item in registry.capabilities_for_task(task)
+        if item.capability_id == "capability.search"
+    )
+    observation = registry.execute(
+        run_id="run-catalog-operations",
+        step=0,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        capability_id="capability.search",
+        arguments={"operation": "list"},
+    )
+
+    assert descriptor.input_schema["operation"]["enum"] == [
+        "search",
+        "activate",
+        "deactivate",
+    ]
+    assert observation.status == "error"
+    assert "search, activate, deactivate" in observation.summary
+
+
 def test_environment_allow_list_separates_catalog_from_active_packs() -> None:
     fixture = _pack_definition()
     blocked = CapabilityPackDefinition(

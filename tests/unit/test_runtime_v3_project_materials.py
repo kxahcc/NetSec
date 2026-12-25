@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import io
+import os
 import sqlite3
+import stat
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -33,11 +36,17 @@ from netsec_control_plane.runtime_v3_project_materials import (  # noqa: E402
 )
 
 
-def _zip_bytes(entries: list[tuple[str, bytes]]) -> bytes:
+def _zip_bytes(entries: list[tuple[Any, ...]]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        for name, payload in entries:
-            archive.writestr(name, payload)
+        for entry in entries:
+            name = str(entry[0])
+            payload = bytes(entry[1])
+            mode = int(entry[2]) if len(entry) > 2 else 0o644
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = mode << 16
+            archive.writestr(info, payload)
     return buffer.getvalue()
 
 
@@ -134,6 +143,34 @@ def test_project_material_upload_rejects_archive_path_escape(tmp_path: Path) -> 
             content=_zip_bytes([("../escape.txt", b"x")]),
         )
     assert service.list_materials("proj-material") == ()
+
+
+def test_project_material_archive_preserves_safe_executable_bit(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    service = _service(tmp_path, store)
+    service.install_upload(
+        "proj-material",
+        filename="challenge.zip",
+        content=_zip_bytes(
+            [
+                ("bin/challenge", b"#!/bin/sh\nexit 0\n", 0o775),
+                ("README.txt", b"fixture\n", 0o666),
+            ]
+        ),
+    )
+
+    manifest = service.build_manifest("proj-material")
+    workspace = tmp_path / "executable-workspace"
+    seed_project_materials(service.root, workspace, manifest)
+    archive_entry = manifest["materials"][0]
+    root = workspace / archive_entry["workspace_path"]
+    executable = root / "bin" / "challenge"
+    document = root / "README.txt"
+
+    assert executable.read_bytes() == b"#!/bin/sh\nexit 0\n"
+    if os.name != "nt":
+        assert stat.S_IMODE(executable.stat().st_mode) == 0o755
+        assert stat.S_IMODE(document.stat().st_mode) == 0o644
 
 
 def test_project_material_archive_hides_from_default_list(tmp_path: Path) -> None:

@@ -452,6 +452,7 @@ class ProviderNativeModelCall:
             "objective": context.objective,
             "response_language": context.response_language,
             "target": context.target,
+            "target_lifecycle": context.target_lifecycle,
             "task_type": context.task_type,
             "outcome_kind": context.outcome_kind,
             "success_conditions": context.success_conditions,
@@ -493,6 +494,37 @@ class ProviderNativeModelCall:
             ensure_ascii=False,
             sort_keys=True,
         )
+        if context.target_lifecycle == "ephemeral":
+            lifecycle_instruction = (
+                "Side-effect lifecycle: this Run uses a platform-managed ephemeral "
+                "target and an isolated execution workspace. Workspace edits, raw "
+                "commands and target mutations inside the authorized disposable "
+                "boundary are normal challenge work; the platform owns terminal "
+                "cleanup and disposal proof. Do not spend turns manufacturing "
+                "per-action baseline, rollback, readback or cleanup work. Never "
+                "act outside the authorized target."
+            )
+        elif context.target:
+            lifecycle_instruction = (
+                "Side-effect lifecycle: the platform task workspace is Run-owned, "
+                "so local workspace edits, builds and computation do not require "
+                "per-action target cleanup. A persistent authorized external target "
+                "is different: state-changing target operations require baseline, "
+                "compensating rollback and a fresh same-target read-only readback. "
+                "Native tools that declare external_side_effect create that durable "
+                "obligation. For read-only external-target work prefer read_only "
+                "capabilities and structured web/session tools that capture bounded "
+                "evidence artifacts; do not use shell/curl merely to download target HTTP "
+                "content. Follow the exact target reported by a policy block."
+            )
+        else:
+            lifecycle_instruction = (
+                "Side-effect lifecycle: this task is workspace-centered. Platform "
+                "workspace file edits, builds, raw commands and computation do not "
+                "require per-action baseline, rollback or readback obligations. The "
+                "platform owns workspace staging and Run boundaries; keep the work "
+                "inside the authorized workspace and produce evidence-grounded results."
+            )
         system = (
             "You are an autonomous security agent. Work from the objective, target, "
             "outcome requirements, provided tools, prior observations and evaluator "
@@ -517,19 +549,11 @@ class ProviderNativeModelCall:
             "web/session capabilities for target HTTP and form login; use "
             "exec.process.run for a single standard CLI binary and shell.exec for "
             "compound or stateful shell work. Professional command entries expose "
-            "effect_class and invoke_via: an external_side_effect command may change "
-            "target or workspace state and requires baseline, cleanup and same-target "
-            "readback. Native tools whose description declares external_side_effect or "
-            "mutating create durable mutation obligations that only a concrete "
-            "compensating side effect on the same target plus a fresh read-only readback "
-            "can discharge; a read-only probe cannot discharge them. For read-only work "
-            "use read_only capabilities and do not call python.execute, shell.exec, or "
-            "exec.process.run unless you have an explicit compensating plan. For a "
-            "read-only objective, do not use curl, wget, shell.exec or "
-            "local file writes merely to download target HTTP content: web.http.request "
-            "captures response bytes as bounded evidence artifacts. Follow the exact "
-            "target reported by a policy block before attempting another side effect. "
-            "When observed evidence confirms a "
+            "effect_class and invoke_via; an external_side_effect classification still "
+            "depends on the Run lifecycle contract below. "
+            + lifecycle_instruction
+            + " "
+            + "When observed evidence confirms a "
             "distinct security issue, call record_observation with a concise "
             "evidence-grounded claim for independent Judge review. Before proposing "
             "finish, ensure the accepted claims collectively cover every required "
@@ -551,7 +575,7 @@ class ProviderNativeModelCall:
             + "\n\nStable task contract:\n"
             + stable_contract_json
             + (
-                "\n\nInstalled professional commands:\n"
+                "\n\nProfessional command catalog (not an installation guarantee; verify availability in the active execution environment and prefer the structured capability pack when one exists):\n"
                 + professional_commands_json
                 if professional_commands
                 else ""

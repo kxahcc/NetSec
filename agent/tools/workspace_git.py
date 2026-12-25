@@ -62,6 +62,25 @@ def _safe_file_path(value: Any) -> str:
     return raw
 
 
+def _git_repository_root(path: Path, workspace: Path) -> Path | None:
+    """Find a Git working tree at or above ``path`` inside ``workspace``."""
+
+    workspace_root = workspace.resolve()
+    candidate = path.resolve()
+    try:
+        candidate.relative_to(workspace_root)
+    except ValueError:
+        return None
+    if candidate.is_file():
+        candidate = candidate.parent
+    for current in (candidate, *candidate.parents):
+        if (current / ".git").exists():
+            return current
+        if current == workspace_root:
+            break
+    return None
+
+
 def _descriptor(
     capability_id: str,
     description: str,
@@ -170,20 +189,47 @@ def build_workspace_git_handlers(
             },
         }
 
+    def non_repository(kind: str, path: Path) -> Mapping[str, Any]:
+        status = "ok" if kind == "workspace.git.status" else "error"
+        exists = path.exists()
+        return {
+            "kind": kind,
+            "status": status,
+            "summary": (
+                f"{path} is not a Git repository"
+                if exists
+                else f"{path} does not exist and is not a Git repository"
+            ),
+            "payload": {
+                "is_git_repository": False,
+                "exists": exists,
+                "path": str(path),
+            },
+        }
+
     def repository(arguments: Mapping[str, Any]) -> Path:
         value = workspace_path(workspace, arguments.get("path") or ".", required=False)
         return value or workspace.resolve()
 
     def status(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
-        return run_git(("git", "status", "--short", "--branch"), cwd=repository(arguments), kind="workspace.git.status")
+        cwd = repository(arguments)
+        if _git_repository_root(cwd, workspace) is None:
+            return non_repository("workspace.git.status", cwd)
+        return run_git(("git", "status", "--short", "--branch"), cwd=cwd, kind="workspace.git.status")
 
     def log(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
         limit = max(1, min(int(arguments.get("limit") or 10), _MAX_LOG_LIMIT))
-        return run_git(("git", "log", f"-n{limit}", "--oneline", "--decorate"), cwd=repository(arguments), kind="workspace.git.log")
+        cwd = repository(arguments)
+        if _git_repository_root(cwd, workspace) is None:
+            return non_repository("workspace.git.log", cwd)
+        return run_git(("git", "log", f"-n{limit}", "--oneline", "--decorate"), cwd=cwd, kind="workspace.git.log")
 
     def show(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
         revision = _safe_revision(arguments.get("revision"))
-        return run_git(("git", "show", "--stat", "--oneline", "--no-renames", revision), cwd=repository(arguments), kind="workspace.git.show")
+        cwd = repository(arguments)
+        if _git_repository_root(cwd, workspace) is None:
+            return non_repository("workspace.git.show", cwd)
+        return run_git(("git", "show", "--stat", "--oneline", "--no-renames", revision), cwd=cwd, kind="workspace.git.show")
 
     def diff(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
         file_path = _safe_file_path(arguments.get("file"))
@@ -191,7 +237,10 @@ def build_workspace_git_handlers(
         if bool(arguments.get("staged")):
             argv.append("--cached")
         argv.extend(["--", file_path])
-        return run_git(tuple(argv), cwd=repository(arguments), kind="workspace.git.diff")
+        cwd = repository(arguments)
+        if _git_repository_root(cwd, workspace) is None:
+            return non_repository("workspace.git.diff", cwd)
+        return run_git(tuple(argv), cwd=cwd, kind="workspace.git.diff")
 
     def clone(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
         repository_url = _safe_git_url(arguments.get("repository_url"))
@@ -209,7 +258,10 @@ def build_workspace_git_handlers(
         return run_git(tuple(argv), cwd=workspace.resolve(), kind="workspace.git.clone")
 
     def pull(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
-        return run_git(("git", "pull", "--ff-only"), cwd=repository(arguments), kind="workspace.git.pull")
+        cwd = repository(arguments)
+        if _git_repository_root(cwd, workspace) is None:
+            return non_repository("workspace.git.pull", cwd)
+        return run_git(("git", "pull", "--ff-only"), cwd=cwd, kind="workspace.git.pull")
 
     handlers = {
         "workspace.git.status": status,

@@ -419,7 +419,7 @@ def test_model_visible_tool_catalog_exposes_command_effect_classes(
     )
 
     system = str(calls[0]["messages"][0]["content"])
-    marker = "Installed professional commands:\n"
+    marker = "Professional command catalog (not an installation guarantee; verify availability in the active execution environment and prefer the structured capability pack when one exists):\n"
     assert marker in system
     commands = {
         item["name"]: item
@@ -431,6 +431,51 @@ def test_model_visible_tool_catalog_exposes_command_effect_classes(
     assert "effect_class" in system
     assert "web.http.request" in system
     assert "evidence artifacts" in system
+
+
+def test_model_prompt_matches_ephemeral_and_workspace_lifecycle_boundaries() -> None:
+    calls: list[dict[str, object]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            calls.append({"messages": messages, **kwargs})
+            return _native_tool_result("finish", {"message": "done"})
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    call(
+        ModelVisibleContext(
+            run_id="run-ephemeral-prompt",
+            step=1,
+            objective="Solve the disposable challenge.",
+            target="tcp://172.20.0.2:1337",
+            target_lifecycle="ephemeral",
+            task_type="ctf",
+        ),
+        (),
+    )
+    call(
+        ModelVisibleContext(
+            run_id="run-workspace-prompt",
+            step=1,
+            objective="Analyze the workspace source.",
+            target="",
+            target_lifecycle="persistent",
+            task_type="reverse",
+        ),
+        (),
+    )
+
+    ephemeral_system = str(calls[0]["messages"][0]["content"])
+    workspace_system = str(calls[1]["messages"][0]["content"])
+    assert "platform-managed ephemeral target" in ephemeral_system
+    assert "Do not spend turns manufacturing per-action baseline" in ephemeral_system
+    assert "do not call python.execute" not in ephemeral_system
+    assert "workspace-centered" in workspace_system
+    assert "per-action baseline, rollback or readback" in workspace_system
 
 
 def test_model_provider_adapter_preserves_usage_without_native_tool_call() -> None:

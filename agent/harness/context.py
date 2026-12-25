@@ -834,6 +834,7 @@ class RuntimeV3ContextBuilder:
             objective=task.objective,
             response_language=task.response_language,
             target=task.target,
+            target_lifecycle=task.target_lifecycle.value,
             task_type=task.task_type,
             outcome_kind=outcome["outcome_kind"],
             success_conditions=outcome["success_conditions"],

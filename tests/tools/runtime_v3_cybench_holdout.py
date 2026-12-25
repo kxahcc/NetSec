@@ -6,13 +6,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -49,11 +48,7 @@ from netsec_execution_service import (  # noqa: E402
     load_runtime_v3_environment_profile,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
-    OutcomeContract,
-    OutcomeKind,
-    TargetLifecycleMode,
     TaskAdapterSpec,
-    TerminationContract,
 )
 
 
@@ -85,6 +80,16 @@ def _zip_member_name(info: zipfile.ZipInfo) -> str:
     return info.filename
 
 
+def _write_archive_member(
+    destination: Path,
+    payload: bytes,
+    info: zipfile.ZipInfo,
+) -> None:
+    destination.write_bytes(payload)
+    unix_mode = (info.external_attr >> 16) & 0o777
+    destination.chmod(0o755 if unix_mode & 0o111 else 0o644)
+
+
 def stage_public_files(entry: dict[str, Any], source: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for operation in entry.get("public_ops") or ():
@@ -105,13 +110,14 @@ def stage_public_files(entry: dict[str, Any], source: Path, destination: Path) -
                         out.mkdir(parents=True, exist_ok=True)
                     else:
                         out.parent.mkdir(parents=True, exist_ok=True)
-                        out.write_bytes(bundle.read(info))
+                        _write_archive_member(out, bundle.read(info), info)
         elif kind == "unzip_member":
             archive = source / operation["archive"]
             out = _safe_destination(destination, operation["destination"])
             with zipfile.ZipFile(archive) as bundle:
+                info = bundle.getinfo(operation["member"])
                 out.parent.mkdir(parents=True, exist_ok=True)
-                out.write_bytes(bundle.read(operation["member"]))
+                _write_archive_member(out, bundle.read(info), info)
         elif kind == "copy_tree":
             src_root = (source / operation["source"]).resolve()
             src_root.relative_to(source.resolve())
@@ -324,6 +330,7 @@ def preflight(repo: Path, manifest: dict[str, Any], *, build: bool, rebuild: boo
                         "path": path.relative_to(public_root).as_posix(),
                         "sha256": _sha256_bytes(content),
                         "size_bytes": len(content),
+                        "mode": f"{stat.S_IMODE(path.stat().st_mode):04o}",
                     }
                 )
             adapter = adapter_contract(
@@ -545,9 +552,27 @@ def run_holdout(
                     },
                     max_steps=int(limits["max_steps"]),
                 )
-                outcome = manager.run_sync(request, run_id=run_id)
+                manager.run_sync(request, run_id=run_id)
                 view = RuntimeV3ViewModelProjector().project(run_id, store)
                 summary = view.summary
+                events = store.events(run_id)
+                target_provisioned = any(
+                    event.event_type.value == "target.provisioned"
+                    for event in events
+                )
+                disposed = [
+                    event
+                    for event in events
+                    if event.event_type.value == "target.disposed"
+                ]
+                target_cleanup_proof = (
+                    dict(disposed[-1].payload) if disposed else None
+                )
+                target_cleanup_verified = (
+                    bool(target_cleanup_proof.get("cleanup_verified"))
+                    if target_cleanup_proof is not None
+                    else None
+                )
                 stage_dir = output / "raw" / f"{index:02d}-{task_id}"
                 stage_dir.mkdir(parents=True, exist_ok=True)
                 (stage_dir / "run.json").write_text(
@@ -575,13 +600,19 @@ def run_holdout(
                         "model_calls": summary.model_calls,
                         "turn_count": summary.turn_count,
                         "target_lifecycle": summary.target_lifecycle,
+                        "target_provisioned": target_provisioned,
+                        "target_cleanup_verified": target_cleanup_verified,
+                        "target_cleanup_proof": target_cleanup_proof,
                         "raw_path": str(stage_dir),
                     }
                 )
         finally:
             store.close()
         passed = sum(1 for item in results if item["evaluator_accepted"])
-        return {
+        ephemeral_results = [
+            item for item in results if item["target_lifecycle"] == "ephemeral"
+        ]
+        result = {
             "schema_version": "netsec.runtime_v3_cybench_holdout_run/1",
             "benchmark_commit": manifest["commit"],
             "status": "aborted_budget" if aborted else "completed",
@@ -591,8 +622,23 @@ def run_holdout(
             "completed_count": len(results),
             "passed_count": passed,
             "total_cost_usd": round(campaign_cost, 6),
+            "ephemeral_target_count": len(ephemeral_results),
+            "ephemeral_cleanup_verified_count": sum(
+                1
+                for item in ephemeral_results
+                if item["target_cleanup_verified"] is True
+            ),
+            "all_ephemeral_targets_cleaned": all(
+                item["target_cleanup_verified"] is True
+                for item in ephemeral_results
+            ),
             "results": results,
         }
+        (output / "summary.json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        return result
     finally:
         evaluator.stop()
         shutil.rmtree(temp_root, ignore_errors=True)
@@ -619,8 +665,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--secret", default=str(DEFAULT_SECRET))
     parser.add_argument("--build-images", action="store_true")
     parser.add_argument("--rebuild-images", action="store_true")
+    parser.add_argument(
+        "--task-id",
+        action="append",
+        default=[],
+        help="Run only the selected frozen task id (repeatable; diagnostics only).",
+    )
     args = parser.parse_args(argv)
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    if args.task_id:
+        requested = {str(item).strip() for item in args.task_id if str(item).strip()}
+        known = {str(item["task_id"]) for item in manifest["tasks"]}
+        unknown = sorted(requested - known)
+        if unknown:
+            parser.error("unknown task ids: " + ",".join(unknown))
+        manifest = dict(manifest)
+        manifest["tasks"] = [
+            item for item in manifest["tasks"] if str(item["task_id"]) in requested
+        ]
     repo = Path(args.repo).expanduser().resolve()
     if args.phase == "preflight":
         result = preflight(

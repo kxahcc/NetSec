@@ -17,8 +17,10 @@ RUN apt-get update \
         openssl \
         quickjs \
         tshark \
+        unzip \
         xxd \
     && rm -rf /var/lib/apt/lists/* \
+    && python3 -m pip install --no-cache-dir ROPGadget==7.7 \
     && useradd --uid 65532 --create-home --home-dir /tmp/runtime-user runtime-user
 
 WORKDIR /workspace

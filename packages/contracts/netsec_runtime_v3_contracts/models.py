@@ -1524,6 +1524,7 @@ class ModelVisibleContext(V3Model):
     objective: str
     response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
     target: str = ""
+    target_lifecycle: Literal["persistent", "ephemeral"] = "persistent"
     task_type: str = "general"
     outcome_kind: str = "open_ended"
     success_conditions: tuple[str, ...] = Field(default_factory=tuple)

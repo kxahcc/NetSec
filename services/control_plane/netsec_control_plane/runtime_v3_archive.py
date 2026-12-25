@@ -54,6 +54,7 @@ def _write_bounded(
     *,
     label: str,
     max_extracted_bytes: int,
+    archive_mode: int | None = None,
 ) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("wb") as output:
@@ -68,6 +69,11 @@ def _write_bounded(
                     f"{label} extracted content exceeds {limit_mib} MiB"
                 )
             output.write(chunk)
+    if archive_mode is not None:
+        # Preserve only the portable file/executable distinction from the
+        # archive. Setuid, group-write and other host-sensitive bits are never
+        # copied into a Run workspace.
+        destination.chmod(0o755 if archive_mode & 0o111 else 0o644)
     state["files"] += 1
 
 
@@ -137,6 +143,7 @@ def _extract_zip(
                     state,
                     label=label,
                     max_extracted_bytes=max_extracted_bytes,
+                    archive_mode=int(unix_mode) & 0o777,
                 )
 
 
@@ -178,6 +185,7 @@ def _extract_tar(
                     state,
                     label=label,
                     max_extracted_bytes=max_extracted_bytes,
+                    archive_mode=int(member.mode),
                 )
 
 

@@ -120,7 +120,11 @@ class CapabilityPackRegistry(CapabilityRegistry):
                 "activated when activate=true, and activation is sticky in this Run."
             ),
             input_schema={
-                "operation": {"type": "string", "required": False},
+                "operation": {
+                    "type": "string",
+                    "required": False,
+                    "enum": ["search", "activate", "deactivate"],
+                },
                 "query": {"type": "string", "required": False},
                 "pack_id": {"type": "string", "required": False},
                 "activate": {"type": "boolean", "required": False},
@@ -476,8 +480,9 @@ class CapabilityPackRegistry(CapabilityRegistry):
         limit = max(1, min(int(arguments.get("limit") or 5), 20))
         if operation not in {"search", "activate", "deactivate"}:
             return _catalog_error(
-                "unsupported capability catalog operation",
+                "unsupported capability catalog operation; use search, activate or deactivate",
                 operation=operation,
+                supported_operations=["search", "activate", "deactivate"],
             )
         if operation in {"activate", "deactivate"} and not pack_id:
             return _catalog_error(

@@ -145,7 +145,10 @@ def _validate_value(value: Any, spec: Any, path: str) -> None:
         raise CapabilityArgumentError(f"{path} must equal the declared constant")
     if isinstance(spec.get("enum"), Sequence) and not isinstance(spec.get("enum"), str):
         if value not in spec["enum"]:
-            raise CapabilityArgumentError(f"{path} is not an allowed value")
+            allowed = ", ".join(str(item) for item in spec["enum"])
+            raise CapabilityArgumentError(
+                f"{path} must be one of: {allowed}"
+            )
     if isinstance(spec.get("anyOf"), Sequence):
         if not any(_matches_schema(value, option, path) for option in spec["anyOf"]):
             raise CapabilityArgumentError(f"{path} does not match any allowed schema")

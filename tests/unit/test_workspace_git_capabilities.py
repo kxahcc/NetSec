@@ -107,6 +107,7 @@ def test_workspace_git_clone_rejects_unsafe_urls(tmp_path: Path, url: str) -> No
 
 
 def test_workspace_git_status_and_diff_remain_workspace_scoped(tmp_path: Path) -> None:
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
     runner = _RecordingRunner()
     handlers = build_workspace_git_handlers(
         tmp_path,
@@ -137,3 +138,30 @@ def test_workspace_git_status_and_diff_remain_workspace_scoped(tmp_path: Path) -
         "workspace.git.clone",
         "workspace.git.pull",
     ]
+
+
+def test_workspace_git_non_repository_is_a_structured_result(tmp_path: Path) -> None:
+    runner = _RecordingRunner()
+    handlers = build_workspace_git_handlers(
+        tmp_path,
+        runner,
+        CapabilityProviderKind.NATIVE_PROCESS,
+    )
+    status = handlers["workspace.git.status"][CapabilityProviderKind.NATIVE_PROCESS](
+        {"path": "plain-directory"},
+        SimpleNamespace(),
+        CapabilityProviderKind.NATIVE_PROCESS,
+    )
+    log = handlers["workspace.git.log"][CapabilityProviderKind.NATIVE_PROCESS](
+        {"path": "plain-directory"},
+        SimpleNamespace(),
+        CapabilityProviderKind.NATIVE_PROCESS,
+    )
+
+    assert status["status"] == "ok"
+    assert status["payload"]["is_git_repository"] is False
+    assert "not a Git repository" in status["summary"]
+    assert log["status"] == "error"
+    assert log["payload"]["is_git_repository"] is False
+    assert "not a Git repository" in log["summary"]
+    assert runner.calls == []

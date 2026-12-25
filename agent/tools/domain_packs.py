@@ -274,10 +274,18 @@ def _process_handler(
         assert resolved is not None
         cwd = str(resolved)
     result = active_runner.run(argv, cwd=cwd)
+    summary = f"process exited {result.exit_code}"
+    if result.exit_code == 127:
+        command = Path(str(argv[0])).name if argv else ""
+        summary = "process exited 127: command not found"
+        if command:
+            summary += f" ({command})"
+    elif result.exit_code == 126:
+        summary = "process exited 126: command is not executable"
     return {
         "kind": "process_result",
         "status": "ok" if result.exit_code == 0 else "error",
-        "summary": f"process exited {result.exit_code}",
+        "summary": summary,
         "payload": {"stdout": result.stdout, "stderr": result.stderr},
     }
 
@@ -747,10 +755,17 @@ def build_domain_pack_registry(
                 process_sessions[key] = session
         output = session.run_line(str(arguments["command"]))
         exit_code = int(getattr(session, "last_exit_code", 0))
+        failed_summary = (
+            "shell exited 127: command not found\n"
+            if exit_code == 127
+            else "shell exited 126: command is not executable\n"
+            if exit_code == 126
+            else f"shell exited {exit_code}\n"
+        )
         return {
             "kind": "shell_result",
             "status": "ok" if exit_code == 0 else "error",
-            "summary": (output[:500] if exit_code == 0 else f"shell exited {exit_code}\n{output[:460]}"),
+            "summary": (output[:500] if exit_code == 0 else failed_summary + output[:420]),
             "payload": {"stdout": output, "exit_code": exit_code},
         }
 

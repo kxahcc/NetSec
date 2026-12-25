@@ -97,12 +97,24 @@ def _target_parts(value: str, *, default_port: int | None = None) -> tuple[str, 
     return host, port
 
 
-def _process_result(result: Any, *, kind: str) -> Mapping[str, Any]:
+def _process_result(
+    result: Any,
+    *,
+    kind: str,
+    argv: list[str] | tuple[str, ...] = (),
+) -> Mapping[str, Any]:
     exit_code = int(getattr(result, "exit_code", 1))
+    summary = f"{kind} exited {exit_code}"
+    if exit_code == 127:
+        summary = f"{kind} exited 127: command not found"
+        if argv:
+            summary += f" ({Path(argv[0]).name})"
+    elif exit_code == 126:
+        summary = f"{kind} exited 126: command is not executable"
     return {
         "kind": kind,
         "status": "ok" if exit_code == 0 else "error",
-        "summary": f"{kind} exited {exit_code}",
+        "summary": summary,
         "payload": {
             "exit_code": exit_code,
             "stdout": str(getattr(result, "stdout", "")),
@@ -367,7 +379,7 @@ def build_extended_security_packs(
         if not argv or Path(argv[0]).name.casefold() != executable:
             raise ValueError(f"cloud argv must start with {executable}")
         result = process_runner.run(argv, cwd=str(workspace))
-        return _process_result(result, kind="cloud_cli")
+        return _process_result(result, kind="cloud_cli", argv=argv)
 
     def iam_policy_analyze(
         arguments: Mapping[str, Any],
@@ -633,7 +645,11 @@ def build_extended_security_packs(
             raise ValueError("argv is required")
         cwd = _workspace_path(workspace, arguments.get("cwd") or ".")
         result = process_runner.run(argv, cwd=str(cwd))
-        return _process_result(result, kind=str(arguments.get("kind") or "process"))
+        return _process_result(
+            result,
+            kind=str(arguments.get("kind") or "process"),
+            argv=argv,
+        )
 
     def repair_test(
         arguments: Mapping[str, Any],

@@ -475,10 +475,10 @@ class ToolRuntime:
                 ActionErrorCode.SCOPE_DENIED,
                 policy.reason,
             )
-        managed_ephemeral_target = bool(
-            task.target_lifecycle is TargetLifecycleMode.EPHEMERAL
-            and capability.scope_type == "network"
-            and task.target
+        platform_side_effect_authority = self._platform_side_effect_authority(
+            task=task,
+            capability=capability,
+            target=policy.normalized_target,
         )
         action_hash = hashlib.sha256(
             _canonical(
@@ -511,7 +511,7 @@ class ToolRuntime:
                 },
             )
         cleanup_required = bool(
-            not managed_ephemeral_target
+            not platform_side_effect_authority
             and (
                 (
                     effect_class != EffectClass.READ_ONLY
@@ -522,7 +522,10 @@ class ToolRuntime:
         )
         rollback_for: MutationRecord | None = None
         baseline: Observation | None = None
-        if effect_class != EffectClass.READ_ONLY and not managed_ephemeral_target:
+        if (
+            effect_class != EffectClass.READ_ONLY
+            and not platform_side_effect_authority
+        ):
             pending = self._pending_mutation(
                 run_id,
                 policy.normalized_target,
@@ -708,16 +711,25 @@ class ToolRuntime:
         observation = observation.model_copy(update={"payload": payload})
 
         if effect_class != EffectClass.READ_ONLY:
-            if managed_ephemeral_target:
+            if platform_side_effect_authority:
+                lifecycle_payload: dict[str, Any] = {
+                    "side_effect_owner": "platform",
+                    "cleanup_authority": platform_side_effect_authority,
+                }
+                if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+                    lifecycle_payload.update(
+                        {
+                            "target_lifecycle": TargetLifecycleMode.EPHEMERAL.value,
+                            "target_lifecycle_owner": "platform",
+                        }
+                    )
                 observation = observation.model_copy(
                     update={
                         "side_effect_possible": True,
                         "cleanup_required": False,
                         "payload": {
                             **observation.payload,
-                            "target_lifecycle": TargetLifecycleMode.EPHEMERAL.value,
-                            "target_lifecycle_owner": "platform",
-                            "cleanup_authority": "platform_run_boundary",
+                            **lifecycle_payload,
                         },
                     }
                 )
@@ -802,6 +814,33 @@ class ToolRuntime:
             )
             observation = observation.model_copy(update={"payload": payload})
         return observation
+
+    @staticmethod
+    def _platform_side_effect_authority(
+        *,
+        task: TaskSpec,
+        capability: CapabilityDescriptor,
+        target: str,
+    ) -> str:
+        """Return the platform boundary that owns a Run-scoped side effect.
+
+        Persistent external network/resource targets keep the per-action
+        baseline -> mutation -> rollback -> readback chain. A disposable Run
+        target, the platform task workspace, and task-local pseudo targets are
+        instead owned by the Run/workspace lifecycle and are proven at terminal
+        cleanup or workspace projection boundaries.
+        """
+
+        if (
+            task.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+            and capability.scope_type != "resource"
+        ):
+            return "platform_run_boundary"
+        if capability.scope_type == "workspace":
+            return "platform_workspace_boundary"
+        if target.startswith(("workspace://", "task://")):
+            return "platform_execution_boundary"
+        return ""
 
     def _pending_mutation(
         self,

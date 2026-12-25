@@ -22,8 +22,6 @@ from agent.verification.persisted_redaction import (
     redact_event_for_persistence as redact_event,
     redact_observation_for_persistence as redact_observation,
 )
-
-
 def _redact(value: object) -> str:
     text = str(value or "")
     return redact_evidence_text(text, max(4096, len(text) * 2))
@@ -255,7 +253,11 @@ class EvidenceLedger:
         with self._lock:
             missing = [item for item in evidence_refs if item not in self._evidence]
             if missing:
-                raise KeyError("unknown evidence: " + ",".join(missing))
+                raise ValueError(
+                    "claim references unknown evidence ids: "
+                    + ",".join(missing)
+                    + "; cite evidence ids from the current workboard/evidence pointers"
+                )
             if not evidence_refs:
                 raise ValueError("claim requires evidence")
             if any(not self._evidence[item].target for item in evidence_refs):
@@ -453,3 +455,11 @@ class EvidenceLedger:
 
 def _canonical_list(values: list[tuple[str, str]]) -> str:
     return "|".join(f"{target}:{kind}" for target, kind in values)
+
+
+__all__ = [
+    "EvidenceLedger",
+    "redact_action",
+    "redact_event",
+    "redact_observation",
+]

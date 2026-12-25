@@ -1462,3 +1462,184 @@ def test_ephemeral_tcp_target_uses_platform_lifecycle_after_normalization(
     assert observation.status == "ok"
     assert observation.payload["cleanup_authority"] == "platform_run_boundary"
     assert runtime.pending_mutations() == ()
+
+
+def test_workspace_mutation_uses_platform_workspace_boundary(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    capability = CapabilityDescriptor(
+        capability_id="fixture.workspace.write",
+        domains=("fixture", "workspace"),
+        description="Write one task workspace file.",
+        input_schema={"path": {"type": "string", "required": True}},
+        scope_type="workspace",
+        effect_class=EffectClass.MUTATING,
+        supports_cleanup=True,
+        metadata={"requires_cleanup": True},
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: _handler(
+                arguments, calls
+            )
+        },
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local-workspace",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(()), workspace=workspace),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-workspace-write",
+        objective="Create a task output file.",
+        task_type="general",
+        target="",
+    )
+
+    observation = runtime.execute(
+        run_id="run-workspace-write",
+        step=0,
+        task=task,
+        capability_id="fixture.workspace.write",
+        arguments={"path": "result.txt"},
+    )
+
+    assert observation.status == "ok"
+    assert observation.side_effect_possible is True
+    assert observation.cleanup_required is False
+    assert observation.payload["cleanup_authority"] == "platform_workspace_boundary"
+    assert runtime.pending_mutations() == ()
+    assert calls == ["ok"]
+
+
+def test_ephemeral_run_scope_free_side_effect_uses_platform_run_boundary(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+    target = "tcp://172.30.0.5:1337"
+    capability = CapabilityDescriptor(
+        capability_id="fixture.ephemeral.raw",
+        domains=("fixture",),
+        description="Run work inside the disposable challenge boundary.",
+        scope_type="none",
+        requires_scope=False,
+        effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+        supports_cleanup=True,
+        metadata={"requires_cleanup": True, "raw_execution": True},
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: _handler(
+                arguments, calls
+            )
+        },
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="runtime-v3-isolated-container",
+            kind=ExecutionEnvironmentKind.CONTAINER,
+            network_policy="isolated_container",
+            filesystem_policy="container_workspace",
+            supports_shell=True,
+            limits={
+                "container": {
+                    "mode": "docker",
+                    "image": "netsec/sandbox:test",
+                    "network_mode": "netsec-v3-net-test",
+                }
+            },
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope((target,))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-ephemeral-raw",
+        objective="Use raw tools against a disposable challenge target.",
+        task_type="ctf",
+        target=target,
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+    )
+
+    observation = runtime.execute(
+        run_id="run-ephemeral-raw",
+        step=0,
+        task=task,
+        capability_id="fixture.ephemeral.raw",
+        arguments={},
+    )
+
+    assert observation.status == "ok"
+    assert observation.payload["cleanup_authority"] == "platform_run_boundary"
+    assert observation.payload["target_lifecycle"] == "ephemeral"
+    assert runtime.pending_mutations() == ()
+    assert calls == ["ok"]
+
+
+def test_persistent_network_scope_free_side_effect_keeps_mutation_protocol(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+    target = "https://target.test"
+    capability = CapabilityDescriptor(
+        capability_id="fixture.persistent.raw",
+        domains=("fixture",),
+        description="Run work that can mutate a persistent network target.",
+        scope_type="none",
+        requires_scope=False,
+        effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+        supports_cleanup=True,
+        metadata={"requires_cleanup": True, "raw_execution": True},
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: _handler(
+                arguments, calls
+            )
+        },
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            network_policy="operator_trusted",
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope((target,))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-persistent-raw",
+        objective="Protect a persistent network target.",
+        task_type="web",
+        target=target,
+    )
+
+    blocked = runtime.execute(
+        run_id="run-persistent-raw",
+        step=0,
+        task=task,
+        capability_id="fixture.persistent.raw",
+        arguments={},
+    )
+
+    assert blocked.kind == "baseline_required"
+    assert blocked.cleanup_required is False
+    assert runtime.pending_mutations() == ()
+    assert calls == []

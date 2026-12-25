@@ -288,7 +288,7 @@ def test_terminal_invariant_never_reports_success_with_unresolved_mutation(
     assert result.reason == TerminationReason.CLEANUP_UNVERIFIED
 
 
-def test_scope_free_mutation_uses_a_stable_task_target_for_cleanup(
+def test_scope_free_workspace_mutation_uses_platform_workspace_boundary(
     tmp_path: Path,
 ) -> None:
     calls: list[str] = []
@@ -392,7 +392,11 @@ def test_scope_free_mutation_uses_a_stable_task_target_for_cleanup(
 
     assert baseline.target == changed.target == restored.target == readback.target
     assert baseline.target.startswith("workspace://")
-    assert changed.cleanup_required is True
-    assert restored.payload["cleanup_for"] == changed.payload["mutation_id"]
-    assert readback.payload["cleanup_verified"] is True
+    assert changed.cleanup_required is False
+    assert changed.side_effect_possible is True
+    assert changed.payload["cleanup_authority"] == "platform_execution_boundary"
+    assert "mutation_id" not in changed.payload
+    assert runtime.pending_mutations() == ()
+    assert restored.status == "ok"
+    assert readback.status == "ok"
     assert calls == ["baseline", "change", "restore", "readback"]

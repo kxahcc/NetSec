@@ -191,6 +191,18 @@ def test_duplicate_claim_submission_is_idempotent() -> None:
     assert ledger.claims() == (first,)
 
 
+def test_claim_with_unknown_evidence_is_an_invalid_argument() -> None:
+    ledger = EvidenceLedger()
+
+    with pytest.raises(ValueError, match="unknown evidence ids: evidence-missing"):
+        ledger.submit_claim(
+            run_id="run-1",
+            step=1,
+            summary="The claim cites an unavailable observation.",
+            evidence_refs=("evidence-missing",),
+        )
+
+
 def test_aliases_and_all_accepted_verdicts_survive_display_dedup() -> None:
     ledger = EvidenceLedger()
     ledger.record_observation(_observation("obs-1", "evidence-1"))
