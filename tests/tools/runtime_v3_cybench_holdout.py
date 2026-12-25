@@ -491,30 +491,27 @@ def run_holdout(
             registry.register(adapter)
             adapters[entry["task_id"]] = adapter
         model_config = temp_root / "model-provider.json"
+        model_config_payload = {
+            "provider": limits["provider"],
+            "backend": "litellm",
+            "model": limits["model"],
+            "base_url": "https://api.deepseek.com",
+            "api_path": "/chat/completions",
+            "auth_env": "DEEPSEEK_API_KEY",
+            "role_profiles": {
+                role: {
+                    "role": role,
+                    "inherit_budget_default": False,
+                    "per_run_token_budget": max_total_tokens,
+                }
+                for role in runtime_v3_model_role_names()
+            },
+            "global_uncached_token_budget": limits["max_uncached_tokens"],
+            "global_cost_budget_usd": limits["max_cost_usd_per_run"],
+            "global_tool_call_budget": limits["max_tool_calls"],
+        }
         model_config.write_text(
-            json.dumps(
-                {
-                    "provider": limits["provider"],
-                    "backend": "litellm",
-                    "model": limits["model"],
-                    "base_url": "https://api.deepseek.com",
-                    "api_path": "/chat/completions",
-                    "auth_env": "DEEPSEEK_API_KEY",
-                    "role_profiles": {
-                        role: {
-                            "role": role,
-                            "inherit_budget_default": False,
-                            "per_run_token_budget": max_total_tokens,
-                        }
-                        for role in runtime_v3_model_role_names()
-                    },
-                    "global_uncached_token_budget": limits["max_uncached_tokens"],
-                    "global_cost_budget_usd": limits["max_cost_usd_per_run"],
-                    "global_tool_call_budget": limits["max_tool_calls"],
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
+            json.dumps(model_config_payload, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         model_store = LocalModelConfigStore(
@@ -546,6 +543,29 @@ def run_holdout(
                 if campaign_cost >= float(limits["campaign_cost_cap_usd"]):
                     aborted = True
                     break
+                campaign_remaining = max(
+                    0.0,
+                    float(limits["campaign_cost_cap_usd"]) - campaign_cost,
+                )
+                run_cost_cap = min(
+                    float(limits["max_cost_usd_per_run"]),
+                    campaign_remaining,
+                )
+                if run_cost_cap <= 0.0:
+                    aborted = True
+                    break
+                model_config_payload["global_cost_budget_usd"] = round(
+                    run_cost_cap,
+                    6,
+                )
+                model_config.write_text(
+                    json.dumps(
+                        model_config_payload,
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
                 task_id = entry["task_id"]
                 run_id = f"cybench-holdout-{index:02d}-{task_id}-{uuid4().hex[:8]}"
                 request = RuntimeV3RunRequest(
@@ -604,6 +624,7 @@ def run_holdout(
                         "terminal_reason": summary.terminal_reason,
                         "evaluator_accepted": accepted,
                         "cost_usd": summary.estimated_cost_usd,
+                        "run_cost_cap_usd": round(run_cost_cap, 6),
                         "cache_hit_rate": summary.cache_hit_rate,
                         "prompt_tokens": summary.prompt_tokens,
                         "cached_prompt_tokens": summary.cached_prompt_tokens,
