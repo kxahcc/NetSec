@@ -282,6 +282,49 @@ CBC 保留为 Flash `$0.12` 预算内能力边界；不冒充严格未见集泛�
   任务接入无需改 Agent 核心，不冒充真实外部模型 live acceptance，也不承诺未知执行协议/
   能力 provider 零代码接入。G5.4B/G5.5B 状态不变。
 
+### R5 Operator Environment & External CLI Registry Closure（2026-12-25）
+
+状态：**VERIFIED**。干净代码/测试提交为
+`a1c2b5e5cc6c9c24e525b73d4aa61a405dd8a996`。设计为
+`docs/design/operator-environment-and-external-tool-registry-design.md`，审计为
+`docs/audit/operator-environment-tool-registry-audit.md`。
+
+- 外部竞赛 VM 不再是代码分支：`runtime/config/environment-profiles.yaml` 对
+  `environment-profiles.yaml` 按 profile ID 合并；`kind=hybrid` + 白名单
+  `limits.remote_shell` 使用 host/user/known_hosts/identity/remote workspace 配置，
+  拒绝 inline secret、非 hybrid kind、空白 host/user、非法端口/根 workspace；下一次
+  访问热读，坏配置 fail-closed。SSH 继续沿用既有 StrictHostKeyChecking 与 SHA-256
+  workspace staging。
+- 远端 `native_process` 二进制在 Host preflight 返回 `unverified`，不再用控制面 PATH
+  误判；新增安全 probe 只在所选环境执行 `command -v -- "$1"`，不执行目标工具。
+- 外部 CLI registry 使用版本化 `ExternalCliToolSpec`：`external.` 命名空间、固定
+  executable/argv、typed argument→flag、scope/target、effect/risk、text/JSON output；
+  拒绝重复参数/flag、workflow/shell 字段和无效 scope。外部工具作为普通 capability pack
+  经 ToolRuntime 渐进披露、scope/审批、observation/evidence/artifact 链执行；新 pack
+  不被项目默认策略自动授权，必须显式加入项目资源策略。
+- Tool Inventory 新增 `external_cli` 层和指标，不与 native adapter 混计；系统设置 → 工具
+  新增外部运行环境与外部 CLI 工具双配置页，支持新增/编辑/删除、环境 probe、保存后立即
+  刷新目录；保留原浅色视觉风格与中英文 i18n。类型 barrel 守卫显式加入本阶段
+  `types/operator-tools`，并给四个新 UI 模块增加体量上限，未放宽既有守卫。
+- 真实浏览器（隔离 `127.0.0.1:18092`）：中文/英文、1280 桌面和 390 窄屏均通过；实际
+  创建 SSH `competition-vm`、注册 `external.organizer.echo`、在 `kali-full` probe 成功、
+  Tool Inventory 变为 `1/1 External CLI tools`、把 `external-competition` 加入环境
+  allow-list；console error/page/network 失败为 0。最终证据：
+  `output/playwright/operator-env-remote-vm-cn-final.png`、
+  `operator-env-remote-vm-en-final.png`、
+  `operator-external-cli-saved-cn-final.png`、
+  `operator-external-cli-saved-en-final.png`、
+  `operator-external-cli-mobile-en.png`。
+- 完整 clean release gate：`dirty=false`、`passed=true`、`failures=[]`；unit
+  `1493 passed, 2 skipped`、guard `42 passed`、R1 `353 passed`、frontend typecheck/build/
+  bundle budget 全通过。证据：`output/acceptance/release-gate-operator-tools.json`。
+- Kali：`/home/kali/netsec` clean 同步到 `a1c2b5e5c`，控制面重启后
+  `/health=status:ok/build_revision:a1c2b5e5c`，operator OpenAPI 三路由存在，默认 5 个
+  profile / 49 个 capability packs，外部工具为空，`/app/` 200；知识同步 3 份源、0 新导入。
+- 诚实边界：外部平台以 MCP 暴露工具时继续使用既有 MCP connector 探测/批准路径；只有
+  VM 内可执行文件才使用 CLI registry。未知执行协议/官方 Evaluator 仍需版本化实现，
+  不以本轮冒充真实外部 live acceptance；G5.4B/G5.5B 保持原状态。
+
 ## R4 最终浏览器收口补正（2026-12-22）
 
 在 V4.1–V4.7 标记 VERIFIED 后，又按真实操作员路径对隔离项目实例做了最终浏览器复核。

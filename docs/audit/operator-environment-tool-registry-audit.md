@@ -1,6 +1,6 @@
 # Operator Execution Environment & External CLI Tool Registry Audit
 
-状态：**实现、定向回归和真实浏览器通过；clean full release gate 与 Kali 回读结果在门禁完成后登记**。
+状态：**VERIFIED（实现、定向回归、真实浏览器、clean full release gate 与 Kali 同步回读全部通过）**。
 
 ## 1. 审计结论
 
@@ -54,10 +54,14 @@ CLI registry 管理，交付/判定继续由 Adapter/manifest 管理。四者正
   **217 passed, 1 skipped**（提交前工作树）。Ruff 全部通过。
 - 影响域 fast gate：`runtime_v3_fast_gate.py` **995 passed, 1 skipped**，Ruff 与
   docs layout 同时通过。
+- 完整 clean release gate（提交 `a1c2b5e5cc6c9c24e525b73d4aa61a405dd8a996`）：
+  `dirty=false`、`passed=true`、`failures=[]`；unit `1493 passed, 2 skipped`、guard
+  `42 passed`、Runtime V3 R1 gate `353 passed`、frontend typecheck/build/bundle budget
+  全通过。证据：`output/acceptance/release-gate-operator-tools.json`。
 - 前端构建：`npm --prefix apps/web run build` 通过；locale `4941` keys、Runtime V3 labels
   `494` keys、i18n/user-copy/table-paging/observed-values/page-glossary/time-format/
   number-format/runtime-analytics/typecheck/Vite/bundle budget 全通过。
-- 浏览器实测（隔离控制面 `127.0.0.1:18092`、独立 SQLite/workspace/package：
+- 浏览器实测（隔离控制面 `127.0.0.1:18092`、独立 SQLite/workspace/package）：
   - 系统设置 → 工具页新增“外部运行环境与工具”，创建 `competition-vm`：`kind=hybrid`、
     SSH host/user/known_hosts/identity/remote workspace，保存后表格显示 `SSH 远端 VM`；
   - 新增外部 CLI `external.organizer.echo`，pack=`external-competition`，固定 argv 为
@@ -91,3 +95,11 @@ CLI registry 管理，交付/判定继续由 Adapter/manifest 管理。四者正
   再按 G5.4B 验收。
 - 原 G5.4B/G5.5B 状态保持不变；本轮把其外部条件从代码阻塞收敛为可配置、可探测、
   可回归的接口。
+
+## 6. 部署回读
+
+代码/测试提交 `a1c2b5e5cc6c9c24e525b73d4aa61a405dd8a996` 已推送；Kali
+`/home/kali/netsec` 工作树干净同步到 `a1c2b5e5c`，控制面重启后 `/health` 返回
+`status=ok`、`build_revision=a1c2b5e5c`，OpenAPI 含 operator environment/tool/probe
+三条路由，operator catalog 返回 5 个 profile / 49 个可用 capability pack、外部工具默认
+为空，`/app/` 返回 200；知识同步 3 份仓库源、0 新导入、3 已存在。
