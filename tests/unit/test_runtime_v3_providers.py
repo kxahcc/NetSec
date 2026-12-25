@@ -160,6 +160,52 @@ def test_container_process_runner_rejects_workspace_and_env_escape(
         )
 
 
+def test_container_process_runner_joins_workspace_group_when_needed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    runner = ContainerProcessRunner(
+        engine="docker",
+        image="netsec/portable:test",
+        workspace=workspace,
+        user="65532:65532",
+    )
+
+    assert providers_module._workspace_supplementary_gid(
+        workspace_mode=0o775,
+        workspace_gid=1000,
+        user="65532:65532",
+    ) == 1000
+    assert providers_module._workspace_supplementary_gid(
+        workspace_mode=0o755,
+        workspace_gid=1000,
+        user="65532:65532",
+    ) is None
+    assert providers_module._workspace_supplementary_gid(
+        workspace_mode=0o775,
+        workspace_gid=65532,
+        user="65532:65532",
+    ) is None
+
+    monkeypatch.setattr(runner, "_workspace_group_add", lambda: 1000)
+    command = runner._container_command(["true"], cwd=None, env=None)
+    assert command[command.index("--user") + 1] == "65532:65532"
+    assert command[command.index("--group-add") + 1] == "1000"
+
+
+def test_sandbox_image_pins_legacy_bytecode_tooling_and_consistent_user() -> None:
+    dockerfile = (
+        ROOT / "deploy" / "runtime-v3" / "sandbox" / "Dockerfile"
+    ).read_text(encoding="utf-8")
+
+    assert "uncompyle6==3.9.3" in dockerfile
+    assert "groupadd --gid 65532 runtime-user" in dockerfile
+    assert "useradd --uid 65532 --gid 65532" in dockerfile
+    assert "HOME=/tmp" in dockerfile
+
+
 def test_ssh_process_runner_maps_the_task_workspace_to_the_remote_path(
     tmp_path: Path,
 ) -> None:

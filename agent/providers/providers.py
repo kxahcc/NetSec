@@ -551,6 +551,27 @@ class SshProcessRunner:
         ).start()
 
 
+def _workspace_supplementary_gid(
+    *,
+    workspace_mode: int,
+    workspace_gid: int,
+    user: str,
+) -> int | None:
+    """Keep the configured container UID while joining the workspace group."""
+
+    if not (workspace_mode & 0o020):
+        return None
+    configured_gid: int | None = None
+    if ":" in user:
+        try:
+            configured_gid = int(user.split(":", 1)[1])
+        except (TypeError, ValueError):
+            configured_gid = None
+    if configured_gid == workspace_gid:
+        return None
+    return workspace_gid
+
+
 class ContainerProcessRunner:
     """Run argv inside a least-privilege, task-scoped container.
 
@@ -647,6 +668,19 @@ class ContainerProcessRunner:
             result.extend(("-e", f"{key}={value}"))
         return result
 
+    def _workspace_group_add(self) -> int | None:
+        if os.name != "posix" or not self.user:
+            return None
+        try:
+            workspace_stat = self.workspace.stat()
+        except OSError:
+            return None
+        return _workspace_supplementary_gid(
+            workspace_mode=int(workspace_stat.st_mode),
+            workspace_gid=int(workspace_stat.st_gid),
+            user=self.user,
+        )
+
     def _container_command(
         self,
         argv: Sequence[str],
@@ -685,6 +719,9 @@ class ContainerProcessRunner:
             command.append("-i")
         if self.user:
             command.extend(("--user", self.user))
+        group_add = self._workspace_group_add()
+        if group_add is not None:
+            command.extend(("--group-add", str(group_add)))
         if name:
             command.extend(("--name", name))
         command.extend(self._environment(env))
