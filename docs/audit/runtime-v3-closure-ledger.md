@@ -1448,6 +1448,24 @@ Kernel/Harness/Judge/终态归属，也不把 benchmark 或领域流程写进控
 自动 heap exploitation、active C2/tunnel、跨主机 pivot 继续按能力矩阵归 G5.4B 或
 `post_R5_extension`。`skills/` 与 `knowledge/` 未修改；临时隔离数据、bundle 和旧中间截图已清理。
 
+### 工具凭据真值、设置操作流与环境清理补口
+
+状态：**VERIFIED（不改变 G5.4B/G5.5B TODO）**。
+
+干净实现提交 `1c56022dd624c7715a037e6337797b8a2ebccd5c`、最终页面口径提交
+`4a17e9aa96f694d18f70f66e8e7df4c495ed6b5e`：
+
+- MCP 工具状态接入工具级凭据判定并输出 `callable`/`credential_mode`/missing 等真值；
+  blocked/unverified 不进入 Runtime 与模型工具目录，degraded 保持可调用并显示降级；
+- 设置 → 工具改为“健康度卡 + 配置顺序 + 服务器卡片 + 选中服务器工具 + 环境/CLI 管理”，
+  并支持直达 MCP 与凭据设置；
+- Kali 真实回读 117 个 MCP 工具中 53 个可调用（41 ready / 12 degraded / 64 blocked），
+  `/mcp-connectors`、`/tool-inventory`、`/system/status` 与中文/英文设置页一致；
+- 停止旧 Kali 实例与旧 SSH 隧道，删除旧 `netsec-live` 目录，清理脚本补齐历史临时模式；
+- 最新 clean full release gate：`1509 passed, 2 skipped`、guard `42`、R1 `353`、前端全通过。
+
+审计见 `docs/audit/tool-credential-truth-and-settings-flow-audit.md`。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
