@@ -11,6 +11,19 @@ skills library and repository artifacts.
 ./entrypoint.sh run --task challenge.yaml
 ```
 
+The portable CLI can also create and inspect a self-contained durable home:
+
+```sh
+./entrypoint.sh init --home /var/lib/netsec
+./entrypoint.sh doctor --home /var/lib/netsec --probe
+./entrypoint.sh env add local local-dev --home /var/lib/netsec
+./entrypoint.sh env check local-dev --home /var/lib/netsec
+```
+
+The portable archive intentionally excludes the control plane. `serve`,
+`worker` and MCP connector management remain available in the full
+control-plane distribution and report an actionable install message here.
+
 The archive also contains a minimal `Dockerfile`:
 
 ```sh

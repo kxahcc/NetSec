@@ -5,6 +5,13 @@ Authority: root `最终改进方案.md`, Phase 7.
 ## Command
 
 ```
+netsec init [--home PATH]
+netsec doctor [--home PATH] [--probe] [--environment PROFILE] [--strict]
+netsec env list|show|check|remove ...
+netsec env add local|ssh|docker|mcp ...
+netsec env mcp list|add|remove|probe ...
+netsec serve [--home PATH] [--check]
+netsec worker [--home PATH] [--once]
 netsec run --task challenge.yaml
 netsec status --task challenge.yaml
 netsec pause --task challenge.yaml
@@ -14,6 +21,29 @@ netsec cancel --task challenge.yaml
 
 The command has no Web or PostgreSQL dependency. It writes one SQLite V3
 EventStore and one artifact volume, then emits a structured JSON result.
+`serve`, `worker` and MCP connector operations import the control-plane
+distribution lazily; missing optional packages return an actionable install
+message instead of breaking the portable headless command.
+
+## Durable home and onboarding
+
+`init` creates a versioned runtime home with config, secrets, state, logs,
+artifacts, workspaces, packages, materials and knowledge-inbox directories. It
+never overwrites existing durable files. A repository checkout preserves the
+existing `artifacts/runtime-v3` and `knowledge/inbox` locations; a custom home is
+self-contained.
+
+`doctor` projects Python, core dependencies, home layout, secret permissions,
+environment profiles, optional control plane/Web build, SSH, Docker and an
+optional selected environment readiness check. Required failures are blocking;
+optional product layers produce warnings with exact repair commands. `--strict`
+turns any degraded state into a nonzero exit code.
+
+Execution environment profiles are persisted by `netsec_execution_service`,
+not the product API. The CLI can add local, SSH, Docker and Remote MCP
+profiles, read them back and run the same readiness projection used by the Web
+control plane. MCP connector metadata and read-only `initialize` / `tools/list`
+probes share one operation implementation between CLI and HTTP routes.
 
 Portable imports are an explicit boundary: importing
 `agent.runtime` must not load the optional V2

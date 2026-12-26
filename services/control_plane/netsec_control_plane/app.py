@@ -36,7 +36,7 @@ from .mcp_config import LocalMCPConnectorConfigStore
 from .mcp_probe import DefaultMCPConnectorProber, MCPConnectorProber
 from .model_config import LocalModelConfigStore
 from .runtime_config_view import runtime_config_snapshot as _runtime_config_snapshot
-from .runtime_v3_environment_profile_store import EnvironmentProfileStore
+from netsec_execution_service import EnvironmentProfileStore
 from .runtime_v3_external_tools import ExternalCliToolStore, attach_external_tool_provider
 from .runtime_v3_app_integration import install_runtime_v3_product_surface
 from .runtime_v3_product_store import RuntimeV3ProductStore
@@ -261,6 +261,7 @@ def create_app(
             reindex_thread.join(timeout=2.0)
             if knowledge_daemon is not None:
                 knowledge_daemon.stop()
+            runtime_surface.manager.stop_supervisor()
 
     app = FastAPI(
         title="NetSec Runtime V3 Control Plane",

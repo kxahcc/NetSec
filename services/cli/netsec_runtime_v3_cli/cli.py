@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+from typing import Any
 
 from .headless import (
     HeadlessResult,
@@ -15,11 +17,181 @@ from .headless import (
 )
 from .challenge_session import ChallengeSessionManager
 from .competition import CompetitionHarness, competition_result_payload
+from .environment_cli import (
+    add_environment,
+    list_environments,
+    remove_environment,
+    show_environment,
+)
+from .mcp_cli import (
+    add_mcp_connector,
+    list_mcp_connectors,
+    probe_connector,
+    remove_mcp_connector,
+)
+from .onboarding import check_environment_profile, diagnose_runtime_home, initialize_runtime_home
+from .runtime_home import RuntimeHome
+from .serve_cli import serve_control_plane, serve_worker
+
+
+def _home_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--home",
+        default="",
+        help="Runtime durable home (defaults to NETSEC_HOME or <repo>/runtime)",
+    )
+
+
+def _json_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="Emit machine-readable JSON (all CLI onboarding commands already use JSON)",
+    )
+
+
+def _environment_add_parser(commands: Any) -> None:
+    env = commands.add_parser("env", help="Configure and inspect execution environments")
+    env_commands = env.add_subparsers(dest="env_command", required=True)
+
+    list_parser = env_commands.add_parser("list", help="List effective environment profiles")
+    _home_argument(list_parser)
+    _json_argument(list_parser)
+    show_parser = env_commands.add_parser("show", help="Show one environment profile")
+    show_parser.add_argument("profile_id")
+    _home_argument(show_parser)
+    _json_argument(show_parser)
+    check_parser = env_commands.add_parser("check", help="Run readiness for one environment profile")
+    check_parser.add_argument("profile_id")
+    check_parser.add_argument("--probe", action="store_true")
+    _home_argument(check_parser)
+    _json_argument(check_parser)
+    remove_parser = env_commands.add_parser("remove", help="Remove one operator environment override")
+    remove_parser.add_argument("profile_id")
+    _home_argument(remove_parser)
+    _json_argument(remove_parser)
+
+    common = argparse.ArgumentParser(add_help=False)
+    _home_argument(common)
+    _json_argument(common)
+    common.add_argument("--title", default="")
+    common.add_argument("--description", default="")
+    common.add_argument("--environment-id", default="")
+    common.add_argument("--pack", action="append", default=[], dest="packs")
+    common.add_argument("--approval-policy", choices=("manual", "auto"), default="manual")
+    common.add_argument("--timeout-seconds", type=float, default=120.0)
+    common.add_argument("--actor-id", default="operator")
+
+    add_parser = env_commands.add_parser("add", help="Add or replace an operator environment")
+    add_kinds = add_parser.add_subparsers(dest="environment_kind", required=True)
+    local = add_kinds.add_parser("local", parents=[common], help="Local VM execution")
+    local.add_argument("profile_id")
+    local.add_argument("--workspace", default="")
+    local.add_argument("--network-policy", default="operator_trusted")
+    local.add_argument("--browser", action="store_true")
+    local.add_argument("--browser-executable", default="")
+    local.add_argument("--browser-timeout-ms", type=int, default=0)
+
+    ssh = add_kinds.add_parser("ssh", parents=[common], help="SSH-backed execution VM")
+    ssh.add_argument("profile_id")
+    ssh.add_argument("--host", required=True)
+    ssh.add_argument("--user", default="")
+    ssh.add_argument("--port", type=int, default=22)
+    ssh.add_argument("--known-hosts", required=True)
+    ssh.add_argument("--identity", default="")
+    ssh.add_argument("--certificate", default="")
+    ssh.add_argument("--proxy-jump", default="")
+    ssh.add_argument("--identities-only", action="store_true")
+    ssh.add_argument("--remote-workspace", default="/workspace")
+    ssh.add_argument("--capability-worker", action="store_true")
+    ssh.add_argument("--python-binary", default="python3")
+    ssh.add_argument("--browser-worker", action="store_true")
+    ssh.add_argument("--browser-executable", default="")
+    ssh.add_argument("--browser-timeout-ms", type=int, default=0)
+    ssh.add_argument("--network-policy", default="operator_trusted")
+
+    docker = add_kinds.add_parser("docker", parents=[common], help="Docker execution container")
+    docker.add_argument("profile_id")
+    docker.add_argument("--image", required=True)
+    docker.add_argument("--engine", default="docker")
+    docker.add_argument("--network-mode", default="none")
+    docker.add_argument("--workspace-mount", default="/workspace")
+    docker.add_argument("--container-user", default="65532:65532")
+    docker.add_argument("--memory", default="1g")
+    docker.add_argument("--cpus", default="2")
+    docker.add_argument("--pids-limit", type=int, default=512)
+    docker.add_argument("--tmpfs-size", default="128m")
+    docker.add_argument("--output-limit", type=int, default=1_000_000)
+    docker.add_argument("--workspace", default="")
+    docker.add_argument("--workspace-mb", type=float, default=2048.0)
+
+    mcp_profile = add_kinds.add_parser("mcp", parents=[common], help="Remote MCP execution boundary")
+    mcp_profile.add_argument("profile_id")
+
+    mcp = env_commands.add_parser("mcp", help="Configure external MCP connectors")
+    mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
+    mcp_list = mcp_commands.add_parser("list", help="List configured MCP connectors")
+    _home_argument(mcp_list)
+    _json_argument(mcp_list)
+    mcp_add = mcp_commands.add_parser("add", help="Add or replace one MCP connector")
+    mcp_add.add_argument("server_id")
+    mcp_add.add_argument("--transport", choices=("stdio", "http"), required=True)
+    mcp_add.add_argument("--url", default="")
+    mcp_add.add_argument("--command-json", default="")
+    mcp_add.add_argument("--credential-env", action="append", default=[])
+    mcp_add.add_argument("--risk-level", choices=("low", "medium", "high"), default="low")
+    mcp_add.add_argument("--approved", action="store_true")
+    mcp_add.add_argument("--disabled", action="store_true")
+    mcp_add.add_argument("--prompt-hint", default="")
+    mcp_add.add_argument("--notes", default="")
+    mcp_add.add_argument("--actor-id", default="operator")
+    mcp_add.add_argument("--reason", default="CLI updated external MCP connector")
+    _home_argument(mcp_add)
+    _json_argument(mcp_add)
+    mcp_remove = mcp_commands.add_parser("remove", help="Remove one MCP connector")
+    mcp_remove.add_argument("server_id")
+    mcp_remove.add_argument("--actor-id", default="operator")
+    mcp_remove.add_argument("--reason", default="CLI removed external MCP connector")
+    _home_argument(mcp_remove)
+    _json_argument(mcp_remove)
+    mcp_probe = mcp_commands.add_parser("probe", help="Run read-only MCP initialize/tools-list probe")
+    mcp_probe.add_argument("server_id")
+    mcp_probe.add_argument("--timeout-seconds", type=float, default=10.0)
+    mcp_probe.add_argument("--no-persist", action="store_true")
+    mcp_probe.add_argument("--actor-id", default="operator")
+    _home_argument(mcp_probe)
+    _json_argument(mcp_probe)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="netsec")
     commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init", help="Initialize a durable Runtime V3 home")
+    _home_argument(init)
+    _json_argument(init)
+    doctor = commands.add_parser("doctor", help="Diagnose Runtime V3 startup readiness")
+    _home_argument(doctor)
+    _json_argument(doctor)
+    doctor.add_argument("--probe", action="store_true")
+    doctor.add_argument("--environment", default="")
+    doctor.add_argument("--strict", action="store_true")
+    serve = commands.add_parser("serve", help="Run the Runtime V3 control plane")
+    _home_argument(serve)
+    _json_argument(serve)
+    serve.add_argument("--host", default=os.environ.get("NETSEC_HOST", "127.0.0.1"))
+    serve.add_argument("--port", type=int, default=int(os.environ.get("NETSEC_PORT", "8000")))
+    serve.add_argument("--auth", action="store_true", dest="auth_enabled")
+    serve.add_argument("--database-url", default=None)
+    serve.add_argument("--no-auto-recover", action="store_true")
+    serve.add_argument("--no-background-services", action="store_true")
+    serve.add_argument("--check", action="store_true")
+    worker = commands.add_parser("worker", help="Run Runtime V3 background maintenance")
+    _home_argument(worker)
+    _json_argument(worker)
+    worker.add_argument("--once", action="store_true")
+    worker.add_argument("--no-auto-recover", action="store_true")
+    _environment_add_parser(commands)
     run = commands.add_parser("run", help="Run one headless Runtime V3 challenge")
     run.add_argument("--task", required=True, help="Challenge YAML file")
     run.add_argument("--resume", action="store_true", help="Resume a paused or partial run")
@@ -74,7 +246,77 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return int(exc.code or 0)
     try:
-        if args.command == "run":
+        if args.command == "init":
+            home = RuntimeHome.discover(args.home)
+            payload = initialize_runtime_home(home)
+            return_code = 0
+        elif args.command == "doctor":
+            home = RuntimeHome.discover(args.home)
+            payload = diagnose_runtime_home(
+                home,
+                probe=args.probe,
+                environment_profile=str(args.environment or ""),
+            )
+            return_code = (
+                2
+                if payload["status"] == "blocked"
+                else 1
+                if args.strict and payload["status"] != "ready"
+                else 0
+            )
+        elif args.command == "serve":
+            payload = serve_control_plane(RuntimeHome.discover(args.home), args)
+            return_code = 0
+        elif args.command == "worker":
+            payload = serve_worker(RuntimeHome.discover(args.home), args)
+            return_code = 0
+        elif args.command == "env":
+            home = RuntimeHome.discover(getattr(args, "home", ""))
+            if args.env_command == "list":
+                payload = list_environments(home)
+            elif args.env_command == "show":
+                payload = show_environment(home, args.profile_id)
+            elif args.env_command == "check":
+                payload = check_environment_profile(
+                    home,
+                    args.profile_id,
+                    probe=args.probe,
+                )
+            elif args.env_command == "remove":
+                payload = remove_environment(home, args.profile_id)
+            elif args.env_command == "add":
+                payload = add_environment(
+                    home,
+                    args.environment_kind,
+                    args.profile_id,
+                    args,
+                )
+            elif args.env_command == "mcp":
+                if args.mcp_command == "list":
+                    payload = list_mcp_connectors(home)
+                elif args.mcp_command == "add":
+                    payload = add_mcp_connector(home, args.server_id, args)
+                elif args.mcp_command == "remove":
+                    payload = remove_mcp_connector(
+                        home,
+                        args.server_id,
+                        actor_id=args.actor_id,
+                        reason=args.reason,
+                    )
+                elif args.mcp_command == "probe":
+                    payload = probe_connector(
+                        home,
+                        args.server_id,
+                        timeout_seconds=args.timeout_seconds,
+                        persist=not args.no_persist,
+                        actor_id=args.actor_id,
+                    )
+                else:
+                    raise ValueError(f"unsupported mcp command: {args.mcp_command}")
+            else:
+                raise ValueError(f"unsupported env command: {args.env_command}")
+            return_code = 0
+        elif args.command == "run":
             challenge = load_challenge(args.task)
             run_kwargs: dict[str, object] = {}
             if args.resume:

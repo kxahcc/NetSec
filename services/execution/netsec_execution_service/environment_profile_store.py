@@ -13,15 +13,17 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from netsec_execution_service import (
-    ENVIRONMENT_PROFILES_SCHEMA_VERSION,
-    load_runtime_v3_environment_profiles,
-    runtime_v3_environment_operator_profiles_path,
-    validate_runtime_v3_environment_profile,
-)
 from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
+)
+
+from .profiles import (
+    DEFAULT_PROFILES,
+    ENVIRONMENT_PROFILES_SCHEMA_VERSION,
+    load_environment_profile_mappings,
+    runtime_v3_environment_operator_profiles_path,
+    validate_runtime_v3_environment_profile,
 )
 
 
@@ -175,12 +177,39 @@ def _profile_view(profile_id: str, spec: Any, *, source: str) -> OperatorEnviron
 class EnvironmentProfileStore:
     """Persist operator profiles outside Git while preserving committed defaults."""
 
-    def __init__(self, path: str | Path | None = None) -> None:
-        self.path = Path(path) if path is not None else runtime_v3_environment_operator_profiles_path()
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        *,
+        base_profiles_path: str | Path | None = None,
+    ) -> None:
+        explicit_base = os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES", "").strip()
+        self.base_profiles_path = Path(
+            base_profiles_path
+            or explicit_base
+            or DEFAULT_PROFILES
+        )
+        self.path = (
+            Path(path)
+            if path is not None
+            else self.base_profiles_path
+            if explicit_base
+            else runtime_v3_environment_operator_profiles_path()
+        )
 
     def _effective_profiles(self) -> tuple[dict[str, Any], Mapping[str, Any]]:
         operator_profiles = _operator_document(self.path).get("profiles") or {}
-        effective: dict[str, Any] = dict(load_runtime_v3_environment_profiles())
+        effective: dict[str, Any] = {
+            str(profile_id): validate_runtime_v3_environment_profile(
+                raw,
+                profile_name=str(profile_id),
+            )
+            for profile_id, raw in load_environment_profile_mappings(
+                self.base_profiles_path,
+                required=True,
+            ).items()
+            if isinstance(raw, Mapping)
+        }
         for profile_id, raw in operator_profiles.items():
             if not isinstance(raw, Mapping):
                 raise ValueError(

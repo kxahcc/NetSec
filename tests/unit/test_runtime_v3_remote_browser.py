@@ -28,7 +28,7 @@ from agent.providers.remote_browser_worker import (  # noqa: E402
 from agent.providers.value_transport import encode_transport_value  # noqa: E402
 from agent.runtime import build_domain_pack_registry  # noqa: E402
 from agent.runtime.scope import ScopeEnvelope  # noqa: E402
-from netsec_control_plane.runtime_v3_environment_readiness import (  # noqa: E402
+from netsec_execution_service import (  # noqa: E402
     build_environment_readiness,
 )
 from netsec_execution_service import (  # noqa: E402

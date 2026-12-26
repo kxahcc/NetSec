@@ -31,13 +31,20 @@ Product API / Web UI / Portable CLI
 ## 快速开始
 
 ```bash
-python -m pip install -e .
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[control-plane,model-litellm,capabilities]"
 npm --prefix apps/web ci
 npm --prefix apps/web run build
-python -m netsec_control_plane --host 127.0.0.1 --port 8000
+netsec init
+netsec doctor --probe
+netsec serve
 ```
 
 打开 `http://127.0.0.1:8000/app/`，在设置页配置模型 Provider、Role 模型路由和控制面凭据，再创建授权 Project 并配置 Scope、Rules of Engagement、环境档位和 WorkSession 目标。
+
+完整的跨平台初始化、SSH/Docker/Remote MCP 配置、后台 worker 和诊断流程见
+[Runtime V3 Getting Started](docs/guides/getting-started.md)。
 
 默认变量见 `configs/runtime-v3/defaults.yaml`。本地 Kali 开发使用 `kali-full`；容器与比赛运行使用 `configs/runtime-v3/environment-profiles.yaml` 中的受控档位。
 
@@ -57,6 +64,7 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 - [Runtime V3 合同索引](docs/runtime-v3-contracts/README.md)
 - [Runtime V3 ADR](docs/runtime-v3-contracts/29-runtime-v3-adr.md)
 - [Runtime 架构图](docs/runtime-v3-contracts/21-runtime-architecture-map.md)
+- [跨平台启动与环境配置](docs/guides/getting-started.md)
 - [独立分发单元与依赖图](packages/README.md)
 - [仓库生命周期与清理规则](docs/guides/repository-lifecycle.md)
 - [能力与环境边界](docs/runtime-v3-contracts/04-capability-and-environment.md)

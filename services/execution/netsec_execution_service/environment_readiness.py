@@ -14,11 +14,12 @@ from agent.providers.providers import (
     LocalProcessRunner,
     SshProcessRunner,
 )
-from netsec_execution_service import create_browser_driver, create_process_runner
 from netsec_runtime_v3_contracts import (
     CapabilityPreflightItem,
     ExecutionEnvironmentSpec,
 )
+
+from .adapters import create_browser_driver, create_process_runner
 
 
 ENVIRONMENT_READINESS_SCHEMA = "netsec.operator_environment_readiness/1"

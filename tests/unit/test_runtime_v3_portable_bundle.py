@@ -225,3 +225,115 @@ print("portable-mcp-ok")
 
     assert completed.returncode == 0, completed.stderr
     assert "portable-mcp-ok" in completed.stdout
+
+
+def test_portable_cli_initializes_doctor_and_local_environment(tmp_path: Path) -> None:
+    builder = _build_module()
+    archive_path = tmp_path / "portable.tar.gz"
+    builder.build_portable_bundle(archive_path)
+    extract_root = tmp_path / "extract"
+    extract_root.mkdir()
+    with tarfile.open(archive_path, "r:gz") as archive:
+        archive.extractall(extract_root, filter="data")
+    bundle_root = extract_root / "netsec-runtime-v3-portable"
+    home = tmp_path / "operator-home"
+    blocker = tmp_path / "portable-site"
+    blocker.mkdir()
+    (blocker / "sitecustomize.py").write_text(
+        "import sys\n"
+        "class _BlockControlPlane:\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        if fullname == 'netsec_control_plane' or fullname.startswith('netsec_control_plane.'):\n"
+        "            raise ModuleNotFoundError(fullname)\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _BlockControlPlane())\n",
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        (str(blocker), str(bundle_root / "python"))
+    )
+    env.pop("NETSEC_HOME", None)
+
+    def run_cli(*arguments: str) -> dict:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "netsec_runtime_v3_cli.cli",
+                *arguments,
+                "--home",
+                str(home),
+                "--json",
+            ],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stderr or completed.stdout
+        return json.loads(completed.stdout)
+
+    initialized = run_cli("init")
+    doctor = run_cli("doctor")
+    saved = run_cli(
+        "env",
+        "add",
+        "local",
+        "portable-local",
+        "--pack",
+        "exec-whitebox",
+    )
+    checked = run_cli("env", "check", "portable-local")
+
+    assert initialized["path_profile"] == "portable"
+    assert Path(initialized["manifest_path"]).is_relative_to(home)
+    assert doctor["status"] in {"ready", "degraded"}
+    assert saved["profile"]["kind"] == "local_vm"
+    assert checked["schema_version"] == "netsec.operator_environment_readiness/1"
+    assert checked["profile_id"] == "portable-local"
+
+    discovery = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from pathlib import Path;"
+                "from netsec_execution_service import load_runtime_v3_environment_profile;"
+                "from netsec_runtime_v3_cli.runtime_home import PROJECT_ROOT;"
+                "environment=load_runtime_v3_environment_profile('kali-full');"
+                "assert environment.supports_browser;"
+                f"assert PROJECT_ROOT.resolve() == Path({str(bundle_root)!r}).resolve()"
+            ),
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert discovery.returncode == 0, discovery.stderr or discovery.stdout
+
+    serve_check = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "netsec_runtime_v3_cli.cli",
+            "serve",
+            "--check",
+            "--home",
+            str(home),
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert serve_check.returncode == 2
+    assert "control-plane package" in serve_check.stderr
+    assert "pip install -e '.[control-plane]'" in serve_check.stderr

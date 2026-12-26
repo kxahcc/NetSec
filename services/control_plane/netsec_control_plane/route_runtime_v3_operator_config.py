@@ -8,13 +8,11 @@ from typing import Any
 from fastapi import Query
 
 from .control_plane_errors import ControlPlaneContractError
-from .runtime_v3_environment_profile_store import (
+from netsec_execution_service import (
     EnvironmentProfileStore,
+    OperatorEnvironmentReadinessResponse,
     OperatorEnvironmentProfileUpdate,
     OperatorEnvironmentProfilesResponse,
-)
-from .runtime_v3_environment_readiness import (
-    OperatorEnvironmentReadinessResponse,
     build_environment_readiness,
     invoke_capability_preflight,
 )

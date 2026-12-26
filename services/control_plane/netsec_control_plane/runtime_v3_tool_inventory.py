@@ -7,7 +7,7 @@ from typing import Any
 
 from netsec_runtime_v3_contracts import is_resident_base_capability
 
-from .runtime_v3_environment_readiness import invoke_capability_preflight
+from netsec_execution_service import invoke_capability_preflight
 
 
 def build_platform_tool_inventory(

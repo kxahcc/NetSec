@@ -1,5 +1,18 @@
 # NetSec Agent Runtime V3 deployment assets
 
+For a clean checkout, the cross-platform product entrypoint is:
+
+```text
+netsec init
+netsec doctor --probe
+netsec serve
+```
+
+See [Runtime V3 Getting Started](../docs/guides/getting-started.md) for durable
+home layout, SSH/Docker/Remote MCP environment setup, background workers and
+portable operation. The Kali scripts below remain deployment automation over
+the same services.
+
 Runtime V3 reads immutable product configuration from `configs/runtime-v3/` and
 reviewed operational data (`model-pricing.json`, `provider-probes.yaml`) from
 `configs/shared/`. Web-managed operator settings live under `runtime/config/`,

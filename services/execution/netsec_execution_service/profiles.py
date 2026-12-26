@@ -15,7 +15,24 @@ from netsec_runtime_v3_contracts import (
 )
 
 
-ROOT = Path(__file__).resolve().parents[3]
+
+def discover_project_root() -> Path:
+    """Find the checkout or portable bundle that owns Runtime V3 configs."""
+
+    explicit = os.environ.get("NETSEC_PROJECT_ROOT", "").strip()
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    candidates = [*Path(__file__).resolve().parents, Path.cwd().resolve()]
+    for candidate in candidates:
+        for parent in (candidate, *candidate.parents):
+            if (
+                parent / "configs" / "runtime-v3" / "environment-profiles.yaml"
+            ).is_file():
+                return parent
+    return Path(__file__).resolve().parents[3]
+
+
+ROOT = discover_project_root()
 DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3" / "defaults.yaml"
 DEFAULT_PROFILES = ROOT / "configs" / "runtime-v3" / "environment-profiles.yaml"
 OPERATOR_PROFILES = ROOT / "runtime" / "config" / "environment-profiles.yaml"
@@ -282,6 +299,16 @@ def _read_profile_file(path: Path, *, required: bool) -> Mapping[str, Any]:
     if not isinstance(profiles, Mapping):
         raise ValueError("environment profile config requires a profiles mapping")
     return profiles
+
+
+def load_environment_profile_mappings(
+    path: str | Path,
+    *,
+    required: bool = False,
+) -> dict[str, Any]:
+    """Load one schema-checked profile mapping without implicit env overlays."""
+
+    return dict(_read_profile_file(Path(path), required=required))
 
 
 def _profile_mappings(config_path: Path) -> Mapping[str, Any]:

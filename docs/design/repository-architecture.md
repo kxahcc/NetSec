@@ -92,9 +92,9 @@ command parser.
   role profiles and local persistence modules with a stable `model_config.py`
   facade.
 - `services/execution/netsec_execution_service/` owns declarative environment
-  profile resolution and selection of local, container, SSH and browser adapters
-  for one Run. A requested isolated adapter never falls back to an unrequested
-  Host runner.
+  profile resolution, operator overlay persistence, readiness projection and
+  selection of local, container, SSH and browser adapters for one Run. A
+  requested isolated adapter never falls back to an unrequested Host runner.
 - `services/knowledge/netsec_knowledge_service/` owns Knowledge ingestion,
   retrieval, citations and graph/search projections.
 - `services/skills/netsec_skill_service/` owns indexing and loading the external
@@ -103,13 +103,17 @@ command parser.
   parsing and Recon, Web/API and OSINT capability-result normalization. It is a
   pure typed service: no FastAPI, control-plane store, Agent loop or fixed
   workflow dependency.
-- `services/cli/netsec_runtime_v3_cli/` owns headless/competition/portable CLI
-  composition over the same Agent core.
+- `services/cli/netsec_runtime_v3_cli/` owns clean-checkout onboarding
+  (`init`, `doctor`, `env`), control-plane/worker launch composition and the
+  headless/competition/portable CLI over the same Agent core. Control-plane
+  imports stay lazy so the portable distribution does not acquire FastAPI,
+  SQLAlchemy, Knowledge or browser dependencies.
 
 External MCP connectors are global installed resources managed by the control
 plane; the execution service owns the `remote_mcp` environment-profile boundary
-and provider availability. Tool schemas are consumed by the Agent capability
-runtime without introducing a second workflow engine.
+and provider availability. CLI and HTTP routes share the same MCP read-only
+probe/catalog operation, while the Agent capability runtime consumes the stored
+tool schemas without introducing a second workflow engine.
 
 ## Change placement rules
 

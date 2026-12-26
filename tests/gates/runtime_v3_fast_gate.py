@@ -29,7 +29,6 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/control_plane/netsec_control_plane/runtime_v3_packages.py",
             "services/control_plane/netsec_control_plane/runtime_v3_task_admission.py",
             "services/control_plane/netsec_control_plane/runtime_v3_task_manifests.py",
-            "services/control_plane/netsec_control_plane/runtime_v3_environment_profile_store.py",
             "services/control_plane/netsec_control_plane/runtime_v3_external_tools.py",
             "services/control_plane/netsec_control_plane/route_runtime_v3_operator_config.py",
             "services/control_plane/netsec_control_plane/runtime_v3_tool_inventory.py",
