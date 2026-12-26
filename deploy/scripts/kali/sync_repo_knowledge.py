@@ -260,9 +260,70 @@ def _post_multipart(url: str, fields: Mapping[str, str], path: Path, data: bytes
 
 
 def _catalog() -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
     with urllib.request.urlopen(f"{BASE}/knowledge/catalog", timeout=120) as response:  # noqa: S310
         payload = json.load(response)
-    return list(payload.get("entries") or ())
+    entries.extend(payload.get("entries") or ())
+    # The catalog is not the only authority for ingested document identity:
+    # hand-chosen IDs and SQL-backed document versions live under
+    # /knowledge/documents.  Planning only against /knowledge/catalog made a
+    # deploy upload the same raw file again whenever its existing source used
+    # a different source_id.
+    offset = 0
+    limit = 200
+    while offset < 10000:
+        with urllib.request.urlopen(  # noqa: S310
+            f"{BASE}/knowledge/documents?limit={limit}&offset={offset}",
+            timeout=120,
+        ) as response:
+            documents_payload = json.load(response)
+        documents = list(documents_payload.get("documents") or ())
+        entries.extend(
+            _document_catalog_entry(document)
+            for document in documents
+            if isinstance(document, Mapping)
+        )
+        if len(documents) < limit:
+            break
+        offset += limit
+    return entries
+
+
+def _document_catalog_entry(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Project one SQL document record into the catalog source shape."""
+
+    latest = document.get("latest")
+    latest = latest if isinstance(latest, Mapping) else {}
+    metadata = document.get("metadata")
+    metadata = dict(metadata) if isinstance(metadata, Mapping) else {}
+    original_filename = str(
+        latest.get("original_filename")
+        or metadata.get("original_filename")
+        or ""
+    ).strip()
+    if original_filename:
+        metadata["original_filename"] = original_filename
+    digest = str(
+        latest.get("object_sha256")
+        or latest.get("raw_sha256")
+        or ""
+    ).strip()
+    uri = str(latest.get("object_uri") or "").strip()
+    if not uri and digest:
+        uri = f"cas://raw/sha256/{digest}"
+    return {
+        "source": {
+            "source_id": str(
+                document.get("source_id")
+                or document.get("document_id")
+                or ""
+            ).strip(),
+            "status": str(document.get("status") or latest.get("status") or ""),
+            "title": str(document.get("title") or ""),
+            "uri": uri,
+            "metadata": metadata,
+        }
+    }
 
 
 def main(argv: Sequence[str]) -> int:

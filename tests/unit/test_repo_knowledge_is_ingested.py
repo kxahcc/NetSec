@@ -61,6 +61,28 @@ def test_a_file_already_in_the_library_is_skipped(tmp_path: Path) -> None:
     assert _entry("some.other.id", "f" * 64)["source"]["content_sha256"] == "f" * 64
 
 
+def test_sql_document_with_hand_chosen_id_is_skipped_by_raw_filename_and_hash(tmp_path: Path) -> None:
+    path = _write(tmp_path / "knowledge" / "default-credentials.md", "generic material\n")
+    digest = sync.hashlib.sha256(path.read_bytes()).hexdigest()
+    document = {
+        "document_id": "default.credentials.generic",
+        "source_id": "default.credentials.generic",
+        "title": "Default and weak credentials (generic)",
+        "status": "active",
+        "metadata": {"owner": "global"},
+        "latest": {
+            "original_filename": "default-credentials.md",
+            "object_sha256": digest,
+            "object_uri": f"cas://raw/sha256/{digest}",
+        },
+    }
+
+    plan = sync.plan_sync((path,), (sync._document_catalog_entry(document),))
+
+    assert plan[0]["action"] == "skip", plan
+    assert plan[0]["why"] == "already in the library (same content)"
+
+
 def test_a_new_file_is_ingested(tmp_path: Path) -> None:
     """Non-vacuous: the sync must actually upload something it has not seen."""
 
