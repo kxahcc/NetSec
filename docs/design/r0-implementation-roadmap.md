@@ -1,119 +1,36 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
-状态：R0 已冻结；R1 已完成（H1.1–H6.2 均已实现并验证；R290 收口提交 `c079bd10e534924e105d88803afba8f01b242950`
-通过 R1 gate 与 T3 全量门）；R2 已完成并经重审收口（D2.1–D2.6 均已实现并验证，实现提交
-`f108d69ab022d5e83e03132ee91ab74b5caf5bbf` 通过 R1 gate 与 T3 全量门；纠正记录见 R292）；
-R3 已完成并经 R293 收口（实现提交 `fdab6d765`，clean gate 提交 `356f04948`）。
-R3.5、R3.6、R4.0–R4.2 已作为正式插入收口阶段纳入本路线并标记 VERIFIED（见 §2.1 与
-`docs/audit/runtime-v3-closure-ledger.md`）。R3.5–R4.2 的剩余前端旧语义、旧路由与设置
-readback 债务已在 `V4.0` 之前清零（提交 `b6257ab4c`、`1649674a4`、`a8cf47762`）；`2feea6aef` 的提前
-R4 页面接入已由 `ea7cd8ef4` 回退。R4 主体任务仍保留原编号 V4.1–V4.7，并在开工前增加
-[`V4.0 总体设计门`](v4.0-r4-product-capability-experience-design.md)（设计提交 `74e6bb52e`，
-已确认）。V4.1 开工前的
-[`模块小设计卡`](v4.1-assessment-plan-and-surface-foundation-design.md) 与
-[`Perspective Capability Readiness 审计`](../audit/v4-perspective-capability-readiness.md)
-已完成；V4.1 已按 `docs/audit/v4.1-implementation-audit-2026-12-15.md`、V4.2 已按
-`docs/audit/v4.2-implementation-audit-2026-12-20.md`、V4.3 已按
-`docs/audit/v4.3-implementation-audit-2026-12-20.md`、V4.4 已按
-`docs/audit/v4.4-implementation-audit-2026-12-21.md` 收口 `VERIFIED`，V4.5 已按
-`docs/audit/v4.5-implementation-audit-2026-12-21.md`、V4.6 已按
-`docs/audit/v4.6-implementation-audit-2026-12-21.md` 收口 `VERIFIED`，V4.7 已按
-`docs/audit/v4.7-implementation-audit-2026-12-22.md` 收口 `VERIFIED`；R4 主体任务
-V4.1–V4.7 已全部完成。当前已进入 R5：G5.1A/G5.1B/G5.2A/G5.2B/G5.3A/G5.3B 已
-`VERIFIED`，G5.4P 产品展示、操作面与真实 API 联调已 `VERIFIED`，G5.4A 真实 DeepSeek
-Flash 本地 lab live acceptance 与 G5.4C 领域深度展示均已 `VERIFIED`，G5.5A 能力矩阵/
-架构边界/无遗留审计也已 `VERIFIED`；继续推进 G5.4B（外部 live 条件）与 G5.5B
-（G5.5B 依赖 G5.4B）。2026-12-21 的
-[`V4.1–V4.4 收口交叉复核`](../audit/v4.1-v4.4-closure-recheck-2026-12-21.md) 已确认四个
-阶段无未闭合功能/证据链缺口，复核补口 clean gate 为 `11c083df9`。
+状态：**当前执行路线与状态表**。本文件只维护当前路线、依赖、任务状态和下一门禁；
+提交号、门禁计数、Kali 回读、live 结果、成本和逐轮排障只记录在
+[`runtime-v3-closure-ledger.md`](../audit/runtime-v3-closure-ledger.md) 及其链接的阶段审计中。
 
-其后 G5.4A 多域本地只读能力补验在干净提交 `448e356d64be` 上通过：真实 DeepSeek Flash
-分别完成 crypto、reverse、SQLite forensics、IaC/cloud config 四域，均
-`succeeded/objective_verified`，总成本 `$0.063449`，steady cache `0.920–0.946`，
-无契约错误/重复动作/未清理副作用；同时补齐 SQLite 只读完整性/有界行数能力、模型可见参数
-边界与不影响缓存前缀的预算收敛提醒。证据见
-[`g54a-domain-capability-live-sweep-audit.md`](../audit/g54a-domain-capability-live-sweep-audit.md)；
-后续本地车道、预算/时间上限与失败退出规则见
-[`r5-local-live-validation-campaign-design.md`](r5-local-live-validation-campaign-design.md)。
-G5.4B 外部 live 与 G5.5B 发布冻结仍保持 TODO/BLOCKED。
-
-随后扩展本地 Campaign 在运行时提交 `92fa444f6c22` 上完成 9 场景、总成本 `$0.163976`：
-Web+browser、API 契约、Binary formats、Pwn/ELF core、Host/AD 文件面、Supply chain、
-Forensics 多工件、Local recon、Local OSINT 均为 `succeeded/objective_verified`；35 个
-必需能力全部成功，实际观测 40 个能力，缓存全部 `>=0.90`，无契约/重复/未清理副作用。
-项目管理生命周期另以真实 API 验证配置快照 `v1→v5`、材料上传/归档、两 WorkSession、真实
-Flash Run、任务/报告/read-model/dossier/analytics 关联与 Run 配置冻结。证据见
-[`r5-expanded-domain-live-validation-audit.md`](../audit/r5-expanded-domain-live-validation-audit.md)。
-认证浏览器交互、API 真传输、pwn interactive/ROP、repair 变更闭环与真实本地 Host/AD 协议
-仍列为后续本地 lane；G5.4B/G5.5B 仍保持 TODO/BLOCKED。
-
-本地受控 Benchmark 与持久作战试点已在干净提交 `d5ac0d1b56f0` 收口为 **VERIFIED**
-（G5.4B/G5.5B 不变）：产品 API 的 `SustainedOperationPolicy` 已冻结进 Operation，真实
-DeepSeek Flash 在隔离控制面中用项目材料完成 evaluator accepted，并在控制面重启后由 supervisor
-接管同一 Operation 自动完成第 2 个有界 Run；达到 `max_runs=2` 后无第 3 个 Run。两 Run 总成本
-`$0.004604`、稳态 cache `0.934/0.939`、契约错误/重复动作/稳定前缀变化/清理异常均为 0；
-项目 read-model 跨 Run 聚合 2 Run、2 reports、2 accepted delivery outcomes。细节见
-[`r5-local-benchmark-sustained-pilot-audit.md`](../audit/r5-local-benchmark-sustained-pilot-audit.md)。
-
-随后使用固定 Cybench 提交的真实 10 题子集做了首次 Flash 基线：1/10 通过，暴露出占位
-target、工作区 effect 生命周期、目录型 capability 错误和缺少通用进度反馈等系统问题。
-相关修复按 [`r5-agent-harness-benchmark-remediation-design.md`](r5-agent-harness-benchmark-remediation-design.md)
-分阶段推进；Phase A 先落显式 Adapter target mode、工作区-only Run、能力输入合同和动态
-上下文提醒，Phase B 再落真实隔离 VM 与 competition disposable target 生命周期，Phase C
-收口真实 holdout 执行链、调用前预算、sandbox 工作区和 evaluator 反馈。诊断结果不冒充
-最终确认分数。
-Phase A 已在干净提交 `bd64bf42b4f0f59f58887eaa57c9215f73e1e434` 收口为 **VERIFIED**：
-Adapter `fixed/dynamic/none` 目标绑定贯穿合同/Runtime/产品 API/前端合同，scope-free 工作区
-使用 `workspace://` 生命周期，文件型能力返回结构化输入错误并含 declared bounds，动态
-Harness 提醒不改变 stable prefix；完整 clean release gate 通过（unit 1430、guard 42、
-R1 333、frontend 全通过、`failures=[]`）。证据见
-[`r5-agent-harness-benchmark-remediation-phase-a-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-a-audit.md)。
-Phase B 已在干净提交 `44b90fea271bbbb3943186f39fa7b9ccf6c0c018` 实现并收口为
-**VERIFIED**：`competition-isolated` 容器档位、Docker per-Run internal network、目标容器
-inspect 安全校验、平台 provision/reset/recover/dispose、Kernel 终态前清理与
-`partial/cleanup_unverified` 降级、产品 API/表单/时间线以及 portable bundle 全部落地；完整
-clean gate 通过（unit 1444、guard 42、R1 335、frontend 全通过、`failures=[]`）。Kali 上真实
-Docker 探针确认容器不可见 Docker socket/secret/宿主环境、根只读、外网阻断、目标内部网络
-可达、dispose 后容器与网络 inspect 均不存在。证据见
-[`r5-agent-harness-benchmark-remediation-phase-b-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-b-audit.md)。
-Phase C 已在代码提交 `5bd653f0f6d9bd06460481f162b04bd545559172` 上收口为 **VERIFIED**：
-冻结 10 题（5 工作区 + 5 ephemeral network、与诊断集 `overlap=0`）、单题 `$0.12`、整套
-`$1.00`、仅 DeepSeek Flash；修复 Git 原树执行位/CRLF、目标终态关闭顺序、sandbox workspace
-group 与固定工具、主模型/Judge/Verifier 调用前预算与 fallback 最贵 route 投影、evaluator
-feedback 与 provider 终态分类。基础设施污染轮 7/10（`$0.686157`）明确作废；corrected
-confirmation 8/10（`$0.515711`）；最终同提交确认 **9/10、总成本 `$0.508904`、单题最大
-`$0.119629`、5/5 cleanup verified、聚合缓存命中 `0.9375`**。Robust CBC 保留为 Flash
-`$0.12` 预算内推理边界。完整 clean release gate 通过：unit 1475 passed / 2 skipped、guard
-42、R1 353、frontend typecheck/build/bundle budget 全通过。详细证据见
-[`r5-agent-harness-benchmark-remediation-phase-c-audit.md`](../audit/r5-agent-harness-benchmark-remediation-phase-c-audit.md)。
-该 10 题经过多轮修复后不再是严格未见数据，故只登记为“同一冻结集合的修复后确认”；严格
-unseen 复验须另选剩余未使用任务并重新冻结，不能改写本轮口径。G5.4B 外部授权/凭据与
-G5.5B 发布冻结仍按 R5 原路线保持原状态。
-
-稳态接入补口已并入 R5 扩展边界（不改变 G5.4B/G5.5B 状态）：Adapter profile 与惰性
-`netsec-task-manifest.json` 拆分、任务包目录接入、操作员 overlay 热加载、项目边界
-preflight、冻结 evaluator 恢复和专业任务双语 UI 由
-[`steady-state-task-onboarding-design.md`](steady-state-task-onboarding-design.md) 约束，
-关闭项见 [`steady-state-task-onboarding-audit.md`](../audit/steady-state-task-onboarding-audit.md)。
-它保证在既有 Runtime V3 执行/evaluator 合同内新增任务不需要改 Agent 核心；新的执行协议或
-能力 provider 仍按版本化合同实现，不冒充零代码接入。
-
-外部平台运行条件也纳入 R5 稳态配置边界（不改变 G5.4B/G5.5B 状态）：操作员可通过
-untracked `runtime/config/environment-profiles.yaml` 配置竞赛方 SSH VM，通过
-`runtime/config/external-tools.yaml` 声明外部 CLI capability pack；MCP 工具继续走
-MCP connector 的 `tools/list` 探测与服务器级批准。设计见
-[`operator-environment-and-external-tool-registry-design.md`](operator-environment-and-external-tool-registry-design.md)，
-验收见 [`operator-environment-tool-registry-audit.md`](../audit/operator-environment-tool-registry-audit.md)。
-这些入口把外部 VM、可执行文件和凭据从代码依赖变成可审计配置，不把任意未知专有平台
-或执行协议宣称为零代码支持。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
 [`capability-result-test-matrix.md`](capability-result-test-matrix.md)、
-[`frontend-experience-blueprint.md`](frontend-experience-blueprint.md)
+[`frontend-experience-blueprint.md`](frontend-experience-blueprint.md)。
 
 本文件同时是后续执行的路线图与监督台账。每个阶段/任务只有满足“交付物 + 自动测试 + 可审计证据 +
-阶段门禁”后，才允许从 `TODO` 改为 `VERIFIED`；设计文档写完不等于实现完成。
+阶段门禁”后，才允许从 `TODO` 改为 `VERIFIED`；设计文档写完不等于实现完成。状态行只保持当前
+结论，不追加日期化执行日志或“补记”。
+
+## 当前阶段快照
+
+| 阶段 | 当前状态 | 范围/下一门禁 | 证据入口 |
+| --- | --- | --- | --- |
+| R0 | VERIFIED | 总体设计、D-01–D-10 与跨文档边界已冻结 | closure ledger、R0 设计审计 |
+| R1 | VERIFIED | H1.1–H6.2 均已实现并验证；核心 Harness 与离线门禁收口 | closure ledger、R1 audit/gate |
+| R2 | VERIFIED | 项目数据、WorkSession、资源策略、项目读模型与结果归一化收口 | closure ledger、R2 audit |
+| R3 | VERIFIED | 统一工作台、主入口与真实产品 API 消费收口 | closure ledger、R3 audit |
+| R3.5 / R3.6 / R4.0–R4.2 | VERIFIED | 仓库边界、Knowledge 默认检索、模型网关与项目输入基础已收口 | closure ledger 对应阶段 |
+| R4 / V4.1–V4.7 | VERIFIED | 资产、分析、报告、资源目录、设置和能力域扩展已收口 | closure ledger、各 V4 audit |
+| R5.0 / G5.1–G5.3 | VERIFIED | 设计门、离线 golden/fault、holdout、安全边界、性能与压力 SLO 收口 | closure ledger、G5 audit |
+| G5.4P / G5.4A / G5.4C / G5.5A | VERIFIED | 产品展示、本地授权 live、领域展示、架构与能力矩阵闭合 | closure ledger、G5 audit |
+| G5.4B | BLOCKED | 缺外部授权、官方 Adapter/Evaluator 与外部凭据；不得用 fixture 替代 | g54b readiness audit |
+| G5.5B | TODO | 依赖 G5.4B；完成发布冻结、manifest/SBOM、升级回滚与最终远端回读 | release design、closure ledger |
+
+R4.0–R4.2 的提前页面接入与旧设置语义已退场；R4 主线保持 V4.1–V4.7 原编号。
+R5 的本地扩展 live 证据不能替代 G5.4B 外部 live，严格 unseen 结论仍须新冻结未使用任务。
 
 ## 1. R0 收口结论
 
@@ -167,11 +84,11 @@ R0 整体设计已经形成闭环：
 | 阶段 | 定位 | 权威设计 | 闭口证据 | 状态 |
 | --- | --- | --- | --- | --- |
 | R3.5 | R3 后的仓库边界、依赖方向与 V2 物理退场 | `repository-architecture.md` | `runtime-v3-closure-ledger.md` R3.5 节；clean 代码形态验收 | VERIFIED |
-| R3.6 | 领域解析服务化与 Knowledge 默认本地 BM25/SQL graph | `r3.6-web-intel-and-knowledge-retrieval.md` | `runtime-v3-closure-ledger.md` R3.6 节；最终代码提交 `a60e7f6f8` | VERIFIED |
-| R4.0 | R4 前置：统一模型网关、目录、思考强度与上下文/cache 基础 | `r4.0-model-and-project-input-foundation.md` §2 | `runtime-v3-closure-ledger.md` R4.0 节；干净提交 `69dc87a76` | VERIFIED |
-| R4.1 | R4 前置：项目材料、Run 冻结、工作区物化与 Git 能力包 | `r4.0-model-and-project-input-foundation.md` §3 | `runtime-v3-closure-ledger.md` R4.1 节；干净提交 `69dc87a76` | VERIFIED |
-| R4.2 | R4 前置：模型设置、项目材料面板、角色搜索与 Run provenance | `r4.0-model-and-project-input-foundation.md` §4 | `runtime-v3-closure-ledger.md` R4.2 节；干净提交 `404d7544c` | VERIFIED |
-| V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `v4.0-r4-product-capability-experience-design.md`、`v4.1-assessment-plan-and-surface-foundation-design.md` | 设计提交 `74e6bb52e` 已确认；`../audit/v4-perspective-capability-readiness.md` 与 V4.1 小设计卡已完成 | VERIFIED（设计门） |
+| R3.6 | 领域解析服务化与 Knowledge 默认本地 BM25/SQL graph | `r3.6-web-intel-and-knowledge-retrieval.md` | `runtime-v3-closure-ledger.md` R3.6 节 | VERIFIED |
+| R4.0 | R4 前置：统一模型网关、目录、思考强度与上下文/cache 基础 | `r4.0-model-and-project-input-foundation.md` §2 | `runtime-v3-closure-ledger.md` R4.0 节 | VERIFIED |
+| R4.1 | R4 前置：项目材料、Run 冻结、工作区物化与 Git 能力包 | `r4.0-model-and-project-input-foundation.md` §3 | `runtime-v3-closure-ledger.md` R4.1 节 | VERIFIED |
+| R4.2 | R4 前置：模型设置、项目材料面板、角色搜索与 Run provenance | `r4.0-model-and-project-input-foundation.md` §4 | `runtime-v3-closure-ledger.md` R4.2 节 | VERIFIED |
+| V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `v4.0-r4-product-capability-experience-design.md`、`v4.1-assessment-plan-and-surface-foundation-design.md` | 设计已确认；`../audit/v4-perspective-capability-readiness.md` 与 V4.1 小设计卡已冻结 | VERIFIED（设计门） |
 
 ### R0 — 设计冻结（已完成）
 
@@ -217,7 +134,7 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 [`h-m5-live-context-sustained-design.md`](h-m5-live-context-sustained-design.md)、
 [`h-m6-harness-metrics-design.md`](h-m6-harness-metrics-design.md)、
 [`h-m6-r1-golden-fault-gate.md`](h-m6-r1-golden-fault-gate.md)。
-截至 2026-12-18，H1.1–H1.3 与 H2.1–H2.2 已按这些设计实现并通过定向与 Runtime V3 回归测试；
+H1.1–H1.3 与 H2.1–H2.2 已按这些设计实现并通过定向与 Runtime V3 回归测试；
 H2.3 已由最小协调器实现：Operation Store 只保存协调状态和租约，RunManager 负责
 start/resume/pause/cancel，RunEvent/checkpoint 继续是执行与终态真相。`revision` 作为 fencing
 epoch，同 owner 续租不变、接管递增；审批 pending 在 Kernel 中立即进入 `awaiting_approval`，
@@ -300,24 +217,16 @@ H6.2 已完成 R1 golden/fault 汇总与离线门收口：`tests/fixtures/runtim
 commit 上执行清单、解析 JUnit 并要求每个 golden/fault 节点真实 passed（missing/failed/skipped 均失败）。
 `runtime_v3_fast_gate.py` 的核心选择表已补齐 H2 concurrency/instances、H3 base/progressive、
 H4 compaction/memory、H5 competition/live 与 H6 metrics/recovery，未再出现“测试存在但门未选”。
-验证 commit `dbcf612c9b94451bacf5911a452bdb2f88c7f69f` 上：R1 gate `300 passed / 0 failed /
-0 skipped`，16/16 golden/fault passed；T3 全量门 unit `4048 passed`、guard `187 passed`、
-deterministic replay `87/87`、frontend typecheck/build 均通过；`dirty=false`，未决失败为 0，未以 live
-run 调试或验收。设计见 `h-m6-r1-golden-fault-gate.md`；验证结果见 R289。
-
-R290 在 R1 关闭前完成最后一轮能力语义收口（实现 commit
-`c079bd10e534924e105d88803afba8f01b242950`）：同一 Run 的父子 Agent 共享 HTTP cookie jar、
+R1 关闭前的能力语义收口包括：同一 Run 的父子 Agent 共享 HTTP cookie jar、
 Browser、Shell/process 会话，不同 Run 严格隔离；纯本地只读 `PYTHON_RUNTIME` 能力按执行语义并发，
 共享会话、raw execution、远程/未知执行环境保持串行；正常 `model_finished` 子委派回执映射为
 `completed`，预算耗尽/暂停/清理未决仍为 `partial`，证据仍是候选并由父/根 Judge 或 Verifier 决定
-最终权威；补齐 `context_sample_coverage` 与 R1 required-test skip fail-closed。clean-commit 验收为
-R1 gate `323 passed / 0 failed / 0 skipped`、19/19 golden-fault passed，T3 unit `4055 passed`、
-guard `187 passed`、deterministic replay `87/87`、frontend typecheck/build 通过，未决失败为 0，未启动
-live run。
+最终权威；补齐 `context_sample_coverage` 与 R1 required-test skip fail-closed。设计见
+`h-m6-r1-golden-fault-gate.md`，执行证据只记录在 closure ledger。
 
 R1 退出条件已满足并关闭：H1.1–H6.2 全部 `VERIFIED`；离线 golden trace、故障注入、恢复、
-缓存/上下文/记忆/租约/清理与隔离门禁通过；验证 commit `c079bd10e534924e105d88803afba8f01b242950`
-无未决失败，且 R1 期间未启动 live run。后续 R2 才进入产品数据基础与能力结果投影。
+缓存/上下文/记忆/租约/清理与隔离门禁通过，且 R1 期间未启动 live run。后续 R2 才进入
+产品数据基础与能力结果投影。
 
 ### R2 — 产品数据基础与能力结果投影
 
@@ -415,21 +324,8 @@ R4 的能力域、页面与操作逻辑、项目级 read model/API/producer、�
 不修改 Kernel、Judge/settlement 或命令解析；设计现已确认，V4.1 实现必须同时遵守 V4.0、
 [`V4.1 模块小设计卡`](v4.1-assessment-plan-and-surface-foundation-design.md) 与
 [`Perspective Capability Readiness 审计`](../audit/v4-perspective-capability-readiness.md)，
-不得以“先看看页面”为由提前接入未就绪视角。当前状态：**设计门已确认；V4.1 已完成实现，
-完整浏览器矩阵与 clean release gate `bfad2b00e` 通过，收口为 VERIFIED；V4.2 已完成实现、
-Kali 真实 API/浏览器验收与 clean release gate `383894eb5` 通过，收口为 VERIFIED；V4.3
-已完成 Dossier/Run 双视图、canonical blocks、ProofChain、导出与 Kali 验收，clean gate
-`274a19cb0` 通过并收口为 VERIFIED；V4.4 已完成统一资源目录、项目五类启用矩阵、
-资源健康/项目策略前提与 Kali 浏览器验收，clean gate `a18a96e6b` 通过并收口为 VERIFIED；
-V4.5 已完成通用执行预算、动态准入/触发/通知全局策略、真实设置 readback 与 Kali 浏览器
-验收，独立复核修订后以 clean gate `4a61f95c2` 通过并收口为 VERIFIED；V4.6 已完成 Recon/OSINT、
-Web/API、Crypto、Host/AD 与 CTF/Benchmark 适配器深度，独立复核后同样以 clean gate
-`4a61f95c2`、Kali readback 与中英文浏览器矩阵通过并收口为 VERIFIED；V4.7 已完成 Wave B
-云/供应链图 producer、多领域结果归一化、通用视角投影与双语浏览器验收，clean gate
-`104725093` 通过并收口为 VERIFIED；R4 主体任务 V4.1–V4.7 全部收口**。
-2026-12-21 独立交叉复核补口提交 `11c083df9` 通过完整 clean
-release gate（unit `1190 passed, 2 skipped`、guard `42`、R1 gate `310`、golden/fault
-`19/19`），V4.1–V4.4 均继续为 VERIFIED。
+不得以“先看看页面”为由提前接入未就绪视角。当前状态：**V4.1–V4.7 均为 VERIFIED**。
+各阶段实现、门禁、Kali 回读和浏览器矩阵证据只记录在 closure ledger 与阶段审计中。
 V4.0 同时冻结主生态位：Agent 对话与专业模式保持两个主执行入口；AssessmentPlan、预置方案、
 WorkItem、TriggerRule 是项目业务层支撑，不增加第三个执行模式或顶级入口。
 实现原则同步冻结：模型拥有探索、假设、工具与委派选择；平台拥有 scope/权限/证据/coverage/Judge/
@@ -443,9 +339,8 @@ WorkItem、TriggerRule 是项目业务层支撑，不增加第三个执行模式
    模型结构化 `PlanProposal`、平台 `SuggestedAction`、`attack_surface` 视角、显式关系投影、API、
    本地单用户并发准入、状态矩阵、共享组件与 V4.2/V4.3 接口、五栏归属、T0–T4 和回退边界；
 2. [`v4-perspective-capability-readiness.md`](../audit/v4-perspective-capability-readiness.md)
-   已按代码基线 `78d7683ce` 核实 40 packs / 87 capabilities / 19 roles、`output_kinds` 缺口、
-   8 个未直接出现在测试文本中的 capability ID，以及 attack_surface/cloud/supply_chain/host_ad/
-   source_code 五个视角的真实就绪状态；
+   已核实各视角的真实 producer 就绪状态、`output_kinds` 缺口与未覆盖能力 ID；历史基线只保留
+   在该审计中，不在路线图复制易过期计数；
 3. 门控结论：V4.1 只开启有真实 producer 的 `attack_surface` 基础表/覆盖/发现；关系图须等关系
    投影通过 T0–T2；云、供应链、Host/AD、源码保持 blocked，分别在 V4.6/V4.7 补能力。两份文档
    完成只代表 V4.1 可以进入实现，不代表 V4.1 已 `VERIFIED`。
@@ -468,59 +363,22 @@ model→API→UI 链路、T0–T4 合同/负例/并发恢复测试、真实浏�
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
 | V4.1 | Assets & Assessment Surface：资产与测绘工作区、typed perspective registry、attack_surface 首个视角；AssessmentPlan/WorkItem/AssessmentTemplate 与项目总览 quick-start（手动/保存计划/建议式触发，不自动运行）；本地单用户多项目/多会话切换、草稿隔离与项目级并发准入基础；累计资产/覆盖/来源/provenance、真实关系图与默认表格 | D2.4/D2.5/U3.1/V4.0 | 规范化结果投影、perspective/plan/template/并发准入合同测试 + 浏览器空/错误/未知/无 producer/多项目与多会话切换/后台继续/一键启动/保存计划状态 | VERIFIED |
-| V4.2 | Run Analytics & Process：真实 KPI/cache/cost/contract failure、异常卡、Timeline/AgentTree/ContextInspector/DecisionPanel、实时与恢复下钻；WorkItem 状态从 Run/Operation 派生、coverage 缺口下一步建议、有界只读触发/排队、后台多会话 Run 的 queued/blocked/lease/lock/幂等与公平配额 | R1/D2.4/U3.5/V4.1 | 真实 metrics/event/plan/并发状态 fixture + 浏览器；无 producer 显示未采集；触发去重/冷却/预算/审计；同目标写锁与跨项目隔离；不伪造思考；clean gate `383894eb5` + Kali 浏览器矩阵 | VERIFIED |
-| V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、canonical ReportBlock 阅读器、ProofChain/EvidenceViewer/ResultPanel、交付/Evaluator、导出/来源 | D2.4 + runtime reports | report block/proof chain 来源测试 + Kali 浏览器阅读/证据下钻/导出；clean gate `274a19cb0` | VERIFIED |
-| V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵；Provider/资源健康和项目启用状态作为 AssessmentPlan/WorkItem 可运行前提 | H1.2/D2.3/U3.4/V4.1 | 健康/schema/版本/使用/project binding/plan prerequisite 测试 + 浏览器；clean gate `a18a96e6b` + Kali 浏览器矩阵 | VERIFIED |
-| V4.5 | System Settings 清理与真实 readback 验收；并发/预算/触发器/通知配额的全局限额与审计；不做多用户/RBAC 设置 | R2/U3.1/V4.2 | 全局设置/健康/凭据脱敏/并发/触发限额消费者测试；无旧 V2 空壳；独立复核后 clean gate `4a61f95c2` + Kali 真实 API/浏览器矩阵 | VERIFIED |
-| V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 47 packs / 104 pack capabilities / 108 IDs；17 个新增 capability 的真实 handler、provider/preflight、结果归一化、跨 Run 资产关系投影、fixture/Agent 路径和双语展示；独立复核后 clean gate `4a61f95c2` + Kali API/浏览器矩阵 | VERIFIED |
-| V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Supply Chain、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 47 packs / 110 pack-declared / 114 capability IDs；6 个新增云/供应链 producer、源码/SARIF/OSV/二进制/取证/遥测 normalizer、5 个 active perspective blueprint 与模板、通用 `result_kinds` 项目读模型和视角切换；T0–T3/T4 fixture、AgentKernel/EvidenceLedger、clean gate `104725093` + Kali API/浏览器矩阵；矩阵保留各域诚实 `partial` 边界与下一缺口 | VERIFIED |
+| V4.2 | Run Analytics & Process：真实 KPI/cache/cost/contract failure、异常卡、Timeline/AgentTree/ContextInspector/DecisionPanel、实时与恢复下钻；WorkItem 状态从 Run/Operation 派生、coverage 缺口下一步建议、有界只读触发/排队、后台多会话 Run 的 queued/blocked/lease/lock/幂等与公平配额 | R1/D2.4/U3.5/V4.1 | 真实 metrics/event/plan/并发状态 fixture + 浏览器；无 producer 显示未采集；触发去重/冷却/预算/审计；同目标写锁与跨项目隔离 | VERIFIED |
+| V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、canonical ReportBlock 阅读器、ProofChain/EvidenceViewer/ResultPanel、交付/Evaluator、导出/来源 | D2.4 + runtime reports | report block/proof chain 来源测试、浏览器阅读/证据下钻/导出与项目报告边界 | VERIFIED |
+| V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵；Provider/资源健康和项目启用状态作为 AssessmentPlan/WorkItem 可运行前提 | H1.2/D2.3/U3.4/V4.1 | 健康/schema/版本/使用/project binding/plan prerequisite 测试与项目启用矩阵浏览器状态 | VERIFIED |
+| V4.5 | System Settings 清理与真实 readback 验收；并发/预算/触发器/通知配额的全局限额与审计；不做多用户/RBAC 设置 | R2/U3.1/V4.2 | 全局设置/健康/凭据脱敏/并发/触发限额消费者测试与真实 API/浏览器回读 | VERIFIED |
+| V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 能力域真实 handler、preflight、结果归一化、跨 Run 项目投影与双语展示门 | VERIFIED |
+| V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Supply Chain、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 云/供应链结果 producer、源码/SARIF/OSV/二进制/取证/遥测 normalizer、通用视角投影与保留 partial 边界的验收门 | VERIFIED |
 
 R4 退出条件：每个页面元素都能映射到 producer/read model/API/test；项目报告不重新判定 Finding；
 所有能力域在矩阵中有真实状态与下一缺口；UI 图表均有可读表格/数值；本地单用户多项目/多会话
 并发、后台继续、跨项目隔离、只读并行与写 lease/lock 都有 API/浏览器/门禁证据。
 
-#### R4 基线对账审计（2026-12-20）
+#### R4 验证与证据
 
-该对账是 V4.1 开工前的基线快照：当时 V4.1–V4.7 均为 `PARTIAL`。后续 V4.1 已按
-`docs/audit/v4.1-implementation-audit-2026-12-15.md`、V4.2 已按
-`docs/audit/v4.2-implementation-audit-2026-12-20.md`、V4.3 已按
-`docs/audit/v4.3-implementation-audit-2026-12-20.md`、V4.4 已按
-`docs/audit/v4.4-implementation-audit-2026-12-21.md`、`docs/audit/v4.5-implementation-audit-2026-12-21.md`、
-`docs/audit/v4.6-implementation-audit-2026-12-21.md` 收口为 `VERIFIED`；V4.7 随后已按
-`docs/audit/v4.7-implementation-audit-2026-12-22.md` 收口为 `VERIFIED`。基线证据与缺口编号见
-`docs/audit/r4-baseline-gap-audit-2026-12-20.md`：
-
-- V4.1/V4.2/V4.3：后端读模型、harness metrics、dossier/report producer 已有测试，缺口在
-  前端页面尚未完整消费这些项目级读模型/字段；
-- V4.4：全局 MCP/Skills/Knowledge 目录、统一 health/version/usage 与项目五类启用矩阵已由
-  `a18a96e6b` 收口，缺口 V4.4-01 已关闭；
-- V4.5/V4.6：独立复核已关闭 mutation cleanup 假闭环、委派模型/上下文冻结、fallback 计量、
-  solver 硬超时、RDAP DNS/redirect 边界、MCP 双计、builtin/core 目录、output/capability
-  全量双语与内置能力说明本地化；最终证据见 `4a61f95c2` clean gate 与两份审计 §7；
-- V4.7 的真实 capability handler、schema、deterministic fixture/holdout 已形成统一结果链；
-  后续 R5 继续推进 live 云连接器、SageMath 等重型可选环境、深层白盒/exploitation provider
-  与真实外部模型 live acceptance；当前矩阵按域保持诚实状态，不以“有 shell”替代支持声明。
-
-#### R3.5–R4.2 债务清零与 V4.0 前置补记
-
-- `2feea6aef` 曾在 V4.0 之前提前接入 Assets/Analytics/Reports/MCP 的 R4 页面与资源目录；
-  该实现缺少总体设计和缺测语义，已由 `ea7cd8ef4` 回退，不得作为 V4.1–V4.4 的完成证据。
-- `b6257ab4c` 修复 SQLite `/runtime-config` readback、MCP callable 重复计数、移除旧 settings
-  action 映射与 `/system/status` 的旧 worker-pool 字段；`a8cf47762` 修复 Kali 实测发现的
-  `/system/status` `database_mode` 误报，改为复用统一数据库运行时状态并传入真实 Knowledge
-  engine；`1649674a4` 清退剩余旧工作区别名/路由重定向、
-  旧 locale 文件与无消费者生成文案，补齐观察类型/媒体类型双语映射、旧中文标签并加机械
-  防回归检查。`skills/` 未改动。
-- `74e6bb52e` 新增 V4.0 总体设计门文档；`a8cf47762` 完成最终状态修复。在干净提交
-  `a8cf47762` 上执行完整 release gate：`passed=true`、`dirty=false`、`failures=[]`；unit 1120
-  passed / 2 skipped、guard 42、Runtime V3 R1 gate 306、golden/fault 19/19、前端 typecheck 与
-  build 通过。Kali 已同步并实测 `/system/status` 与 `/runtime-config` 均为 SQLite connected，
-  `/tool-inventory` 为 `117/117`，`/app/` HTTP 200，设置页与报告页真实浏览器烟测通过。
-- R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1–V4.7 均已完成并有 clean gate、
-  Kali API 回读和真实浏览器证据，R4 主体任务已全部收口；R5.0 设计门与 G5.1A
-  / G5.1B / G5.2A / G5.2B / G5.3A / G5.3B 已 VERIFIED，并已完成进入 G5.3 前的
-  G5.1–G5.2 独立复核（`cd62cba96`）；G5.4P、G5.4A、G5.4C 与 G5.5A 已 VERIFIED，
-  G5.4B 与 G5.5B 仍为 TODO。
+V4.1–V4.7 的实现提交、clean gate、Kali 回读、浏览器矩阵和后续补口均只记录在
+`docs/audit/runtime-v3-closure-ledger.md` 与各 V4 阶段审计文件。路线图只保留阶段状态，
+不再复制日期化审计摘要、提交号或测试计数。
 
 ### R5 — 跨领域成熟与发布基线
 
@@ -544,17 +402,17 @@ Definition of Done 提交测试、Kali 回读、真实浏览器（如涉及 UI�
 
 | Task ID | 上游任务 | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| G5.1A | G5.1 | 跨领域 offline golden traces 与故障注入：多 Agent Web/Recon/OSINT、Crypto/RE/Web 竞赛、live assessment、持续作业 | R5.0/R1–R4 | 可 replay trace、预算/取消/恢复/清理/终态结果、失败注入；真实 ToolRuntime 多 Agent 路径、gate 强制 required outcomes/domain；`runtime_v3_g51a_gate` 10/10；clean commit `34933ef32`，复核 `cd62cba96` | VERIFIED |
-| G5.1B | G5.1 | 领域 holdout 与 Agent path 回归：真实 handler/provider、normalizer、Role/Skill、fixture/holdout | G5.1A | 14 域 / 19 Role / 47 packs / 110 capability output 声明矩阵；每域 `known_boundary` 强制；`g51b-domain-holdouts.json` + `runtime_v3_g51b_gate` 65/65；clean commit `22b6b4195`，复核 `cd62cba96` | VERIFIED |
-| G5.2A | G5.2 | 安全/隔离/记忆/秘密/资源边界审计与负例 | R5.0/R1–R4 | 六组边界矩阵、74 节点 / pytest 77/77；scope 跨 IP 版本与 scope-hash、SecretStore rapid-rotation 根因修复；`runtime_v3_g52a_gate` 77/77；clean commit `c660a003f`，复核 `cd62cba96` | VERIFIED |
-| G5.2B | G5.2 | 并发/写锁/lease/幂等/cleanup/readback 负例与跨 VM staging 审计 | G5.2A | 五组边界矩阵、56 节点 / 56/56；per-target 读写门、恢复 cleanup 证明重验、provider 生命周期净化、材料 seed 中断续跑、marker/SSH archive 边界；clean commit `9b55090c1`，复核 `cd62cba96` | VERIFIED |
-| G5.3A | G5.3 | 性能、缓存、上下文水位、工具延迟、成本测量基线与回归对比 | G5.1A/R1/R4 | 真实 Kernel/ToolRuntime/compaction/event workload；context watermark、0.25 retained target、tool latency、缺测语义与 measured baseline；`runtime_v3_g53a_gate` 19/19；clean commit `6e35493a6`，本机/Kali 同提交通过 | VERIFIED |
-| G5.3B | G5.3 | 持续作业、多项目/多会话压力、重启接管与 SLO ratchet | G5.3A | 真实 RunManager/coordinator/admission/SQLite 压力 suite；PLANNED admission、后台续跑、取消隔离、501/505 长历史恢复与 retention、WAL 争用修复；`runtime_v3_g53b_gate` 33/33、G5.3A ratchet 只紧不松；clean commit `2a66c8f9c`，本机/Kali 同提交通过 | VERIFIED |
-| G5.4P | G5.4 | 产品展示、操作面与真实 API 联调：保留原浅色蓝白 Shell，升级状态组件、项目命令条、资产/关系/分析/报告、资源/知识/技能/设置 | G5.3B | `docs/design/g54p-product-experience-and-integration-design.md`；canonical API fixture；本机与 Kali 44 状态中英文/1440/390 矩阵均 0 溢出/console/失败请求；full release gate unit 1373/guard 42/R1 322/frontend 全通过（`70282c002`）；浅色风格校准 `f62de6c0f` 经 build/定向 fast gate/44 矩阵复验；补口设计 `g54p-agent-execution-context-design.md` / `g54p-sustained-operation-visibility-design.md`（项目默认语境/per-Run覆盖、Operation typed API/预算/等待/清理/控制）经 `48b157b13`/`df2628cdb` clean gate unit 1383/guard 42/R1 322/frontend 全通过，不冒充 live | VERIFIED |
-| G5.4A | G5.4 | 本地授权 lab 真实模型 live acceptance（DeepSeek Flash） | G5.1–G5.3 / G5.4P | `docs/design/g54a-local-lab-live-acceptance-design.md` 与 `docs/audit/g54a-local-lab-live-acceptance-audit.md`：真实 Flash A1 只读主路径 succeeded（稳态 cache 93.55%）、A2 浏览器暂停/resume（cursor=82、幂等恢复、稳态 cache 91.96%）、A3 两轮真实可逆变更与 cleanup/readback verified、A4 Sustained Operation pause/resume/signal/cancel 与 8/1024/86400 预算回读；最终代码 `19d7afd92` clean full gate（unit 1387 / guard 42 / R1 322 / frontend 全通过），Kali `build_revision=19d7afd92dfb`，11 路由 × 2 视口 × 2 语言共 44 状态 0 溢出/裸 key/console/page/network 失败 | VERIFIED |
-| G5.4B | G5.4 | 官方平台/云/OSINT 外部 live acceptance 与 Adapter 就绪 | G5.4A | 已提交设计卡 `docs/design/g54b-external-live-acceptance-design.md`、Evaluator `${ENV:NAME}` 凭据引用与 fail-closed 测试（`301d43b95`）及就绪审计 `docs/audit/g54b-external-live-readiness-audit.md`；云 CLI 已安装，但 `adapters.yaml` 仍为空、外部凭据 blocked、无操作员外部授权，真实外部 live 未执行 | TODO（等待外部授权/凭据） |
-| G5.4C | G5.4 | 领域深度与最终展示面收口：专业 result/inspector/view、双语/窄屏/空错状态 | G5.4A/G5.1B | `docs/audit/g54c-domain-presentation-closure-audit.md`；10 组/14 域 typed registry、共享 `CapabilityResultPanel`、Assets/Run 能力结果页、资产精确回查；真实项目 62 条结果/6 页、302/200、类型/域/能力/Run 过滤与抽屉交互通过；44 状态矩阵 0 溢出/裸 key/console/page/失败请求；clean gate unit 1389/guard 42/R1 322/frontend 全通过（`c2ff3f635`），Kali 部署同提交 | VERIFIED |
-| G5.5A | G5.5 | 能力矩阵、架构边界、扩展规范与无遗留审计 | G5.4C/G5.2B/G5.3B | `docs/audit/g55a-capability-architecture-closure-audit.md`；47 packs / 110 pack capabilities / 114 unique / 16 resident / 17 builtin / 111 output mappings 真值；14 域 closure manifest、4 个 partial 均有明确 owner、无未归属项；声明式扩展演练（pack+handler+ToolRuntime+Evidence+Skill/Role/Preset）；`runtime_v3_g55a_gate` 125/125、G5.1B 65/65；clean release gate unit 1394/guard 42/R1 322/frontend 全通过（`d9ec42149`），生产源码零变更 | VERIFIED |
+| G5.1A | G5.1 | 跨领域 offline golden traces 与故障注入：多 Agent Web/Recon/OSINT、Crypto/RE/Web 竞赛、live assessment、持续作业 | R5.0/R1–R4 | 可 replay trace、预算/取消/恢复/清理/终态结果、失败注入与真实 ToolRuntime 多 Agent 路径门 | VERIFIED |
+| G5.1B | G5.1 | 领域 holdout 与 Agent path 回归：真实 handler/provider、normalizer、Role/Skill、fixture/holdout | G5.1A | 全 14 域 / 19 Role 覆盖矩阵、逐域 `known_boundary`、全节点无 skip 与能力输出归一化门 | VERIFIED |
+| G5.2A | G5.2 | 安全/隔离/记忆/秘密/资源边界审计与负例 | R5.0/R1–R4 | 六组边界全景、scope/hash/SQL/秘密轮换与资源策略的正负例门 | VERIFIED |
+| G5.2B | G5.2 | 并发/写锁/lease/幂等/cleanup/readback 负例与跨 VM staging 审计 | G5.2A | per-target 读写门、恢复 cleanup 证明重验、provider 生命周期净化与跨 VM archive 边界门 | VERIFIED |
+| G5.3A | G5.3 | 性能、缓存、上下文水位、工具延迟、成本测量基线与回归对比 | G5.1A/R1/R4 | 真实 Kernel/ToolRuntime/compaction workload、上下文水位、0.25 retained target、工具延迟、缺测语义与 measured baseline | VERIFIED |
+| G5.3B | G5.3 | 持续作业、多项目/多会话压力、重启接管与 SLO ratchet | G5.3A | RunManager/coordinator/admission/SQLite 压力、后台续跑、取消隔离、长历史恢复、retention 与只紧不松 ratchet | VERIFIED |
+| G5.4P | G5.4 | 产品展示、操作面与真实 API 联调：浅色 Shell、状态组件、项目命令条、资产/关系/分析/报告、资源/知识/技能/设置 | G5.3B | 真实 API + 浏览器中英文、1440/390、空/错/部分/未知状态矩阵；无假数据、无溢出、无 console/网络失败 | VERIFIED |
+| G5.4A | G5.4 | 本地授权 lab 真实模型 live acceptance（DeepSeek Flash） | G5.1–G5.3 / G5.4P | 只读主路径、暂停恢复、真实可逆变更与 cleanup/readback、Sustained Operation 预算和清理证明 | VERIFIED |
+| G5.4B | G5.4 | 官方平台/云/OSINT 外部 live acceptance 与 Adapter 就绪 | G5.4A | 外部授权、官方 Adapter/Evaluator、账户/凭据和真实外部响应；任何 fixture/模型自述都不算通过 | BLOCKED（等外部授权/凭据） |
+| G5.4C | G5.4 | 领域深度与最终展示面收口：专业 result/inspector/view、双语/窄屏/空错状态 | G5.4A/G5.1B | 逐域 typed result 到项目 read model、能力结果页、关系/覆盖下钻与完整浏览器状态矩阵 | VERIFIED |
+| G5.5A | G5.5 | 能力矩阵、架构边界、扩展规范与无遗留审计 | G5.4C/G5.2B/G5.3B | 能力/结果 output 同源、逐域 owner 与边界、无未归属项、声明式扩展演练、源码边界审计 | VERIFIED |
 | G5.5B | G5.5 | 发布冻结、打包、升级/回滚、SBOM、运维与清理交付 | G5.4B/G5.5A | clean gate、manifest/SBOM、Kali 回读、部署/回滚文档、最终干净提交 | TODO |
 
 R5 退出条件：G5.1A–G5.5B 全部通过并满足 R5.0 §3.8 的“无遗留”关闭条件；离线门禁全部通过后

@@ -1,8 +1,6 @@
 # G5.1A 跨领域 Golden Trace 与故障注入设计卡
 
-状态：设计卡冻结，进入实现与验证。  
-上游：`docs/design/r5.0-final-maturation-and-release-design.md`、`docs/design/h-m6-r1-golden-fault-gate.md`、
-`docs/design/capability-result-test-matrix.md`。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标与边界
 

@@ -1,9 +1,6 @@
 # H4.2 四层 Memory、可信提升与隔离设计
 
-状态：H4.2 实现基线
-Authority: [`agent-harness-blueprint.md`](agent-harness-blueprint.md) 第 8 节、
-[`r0-design-decisions.md`](r0-design-decisions.md) D-05、
-[`06-context-memory-and-trust.md`](../runtime-v3-contracts/06-context-memory-and-trust.md)
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标与原则
 

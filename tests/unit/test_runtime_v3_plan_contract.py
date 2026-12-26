@@ -270,12 +270,12 @@ def test_product_blueprint_is_the_supported_overall_product_baseline() -> None:
     assert PRODUCT_BLUEPRINT_AUDIT.is_file()
     assert "docs/design/product-blueprint.md" in plan
     assert "docs/audit/product-blueprint-audit-2026-12-18.md" in plan
-    assert "overall product blueprint amendment" in plan
+    assert "产品与前端总体蓝图" in plan
     assert "product-blueprint.md" in design_index
     assert "../design/product-blueprint.md" in frontend_contract
 
     for marker in (
-        "Status: R0 multi-agent product baseline (2026-12-18); R0 Harness/decision design frozen after cross-document audit; R1 implementation is not started.",
+        "Status: **Current design**.",
         "### 3.4 WorkSession kinds",
         "`agent_chat`",
         "`professional_task`",
@@ -355,7 +355,7 @@ def test_r0_harness_design_package_is_linked_and_frozen() -> None:
     ):
         assert marker in harness, marker
 
-    assert "D-01 至 D-10 已结合操作员 2026-12-18 反馈完成设计决策并通过" in decisions
+    assert "状态：**当前有效设计**" in decisions
     assert "R0 设计包已冻结" in decisions
     for number in range(1, 11):
         assert f"D-{number:02d}" in decisions
@@ -375,7 +375,7 @@ def test_r0_harness_design_package_is_linked_and_frozen() -> None:
     assert "Live-environment Sustained Operation" in matrix
     assert "状态：R0 整体设计与决策审计完成并已冻结" in audit
     assert "R0 设计基线已冻结" in audit
-    assert "R1 implementation is not started" in product
+    assert "Status: **Current design**" in product
     assert "R0 已冻结" in harness
 
     assert "R0 — 设计冻结" in roadmap

@@ -1,9 +1,6 @@
 # H6.1 Harness 指标、阈值门与回归报告设计
 
-状态：R1 Harness 实施的模块级设计合同。  
-权威输入：`最终改进方案.md`、`agent-harness-blueprint.md`、`r0-design-decisions.md`
-D-04/D-05、H-M2/H-M3/H-M4/H-M5 设计合同，以及 Runtime V3 的
-`03-events-checkpoint-recovery.md` / `06-context-memory-and-trust.md`。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目的与非目标
 

@@ -1,11 +1,6 @@
 # G5.4A 本地授权 Lab 真实模型 Live Acceptance 设计卡
 
-状态：**VERIFIED（2026-12-23）**。设计冻结后已用真实 DeepSeek Flash 完成 A1–A4，
-并通过最终 clean release gate、Kali 部署回读与 44 状态浏览器矩阵；证据与差异审计见
-`docs/audit/g54a-local-lab-live-acceptance-audit.md`。
-上游：`docs/design/r5.0-final-maturation-and-release-design.md`、
-`docs/design/g54p-product-experience-and-integration-design.md`、
-`docs/runtime-v3-contracts/10-delivery-governance.md`。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标与不可变边界
 

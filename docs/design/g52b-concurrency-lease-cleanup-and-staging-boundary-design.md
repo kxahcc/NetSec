@@ -1,11 +1,6 @@
 # G5.2B 并发、写锁、lease、清理证明与跨 VM staging 边界设计卡
 
-状态：设计卡冻结，进入实现与离线验收。  
-上游：`docs/design/r5.0-final-maturation-and-release-design.md`、
-`docs/design/h-m2-agent-instance-delegation-design.md`、
-`docs/design/h-m3-sustained-operation-design.md`、
-`docs/runtime-v3-contracts/03-events-checkpoint-recovery.md`、
-`docs/runtime-v3-contracts/04-capability-and-environment.md`。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标与不变量
 

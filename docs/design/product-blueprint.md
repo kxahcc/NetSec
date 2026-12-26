@@ -1,12 +1,6 @@
 # NetSec Agent V3 Product Blueprint
 
-Status: R0 multi-agent product baseline (2026-12-18); R0 Harness/decision
-design frozen after cross-document audit; R1 implementation is not started.
-Authority: root [`最终改进方案.md`](../../最终改进方案.md). This document is the
-maintained product/UI supporting design for entities, page responsibilities,
-operator workflows and collected result surfaces. Runtime execution, evidence,
-authority and terminal semantics remain governed by
-[`docs/runtime-v3-contracts/`](../runtime-v3-contracts/README.md).
+Status: **Current design**. Implementation state, commits and verification evidence are recorded only in the roadmap and audit ledger.
 
 R0 multi-agent/Harness execution details are defined in
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md); cross-domain

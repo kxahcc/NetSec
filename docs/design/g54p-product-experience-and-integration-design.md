@@ -1,10 +1,6 @@
 # G5.4P 产品展示、操作面与联调详细设计
 
-状态：**VERIFIED（2026-12-22）**：设计冻结、实现、真实 API/浏览器联调与 clean gate 均完成；不冒充 G5.4A live。
-上游：`docs/design/r5.0-final-maturation-and-release-design.md`、
-`docs/design/v4.0-r4-product-capability-experience-design.md`、
-`docs/design/frontend-experience-blueprint.md`、
-`docs/design/repository-architecture.md`。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标与边界
 
@@ -23,21 +19,16 @@ DeepSeek Flash 与外部场景验收能力。它不是单页美化，也不是�
 Finding/Verdict/Evaluator 成功，不新增领域固定 workflow，也不允许页面绕过项目 scope、RoE、
 admission 或审批边界。
 
-## 2. 当前体验基线与关键差距
+## 2. 体验问题定义
 
-2026-12-22 对 Kali 当前部署（`145115e75`）做了真实浏览器复核：
-
-- 后端/服务已同步，页面确实是最新构建；G5.3A/B 只改 Harness、调度、恢复、压力门和指标类型，
-  没有改页面布局，因此视觉没有明显变化是代码范围决定的事实。
-- 首页/Agent 对话已有清晰导航、状态芯片、对话/上下文工作区和空态，但仍偏通用后台：
-  浅色卡片层数多、圆角与阴影重复、第一屏缺少“安全行动台”的视觉重心和能力叙事。
-- 生产实例没有项目时，资产测绘等页面只显示项目选择卡片，已有覆盖矩阵、关系图、
-  provenance、报告和评审能力处于不可感知状态。
-- 资产、分析、报告代码内部已有专业组件，但整体 tokens 仍是分散的卡片样式；
-  多页共用 `WorkspaceOverview`、`ProductProjectContextBar`、`ProductMessagePanel`，
-  适合从共享基座统一升级，而不是每页各写一套 CSS。
-- 高级感必须来自：真实状态、清晰层级、可感知的能力边界、结构化结果、快速下钻、
-  一致的操作反馈和数据可视化；不能来自装饰性图表、假 KPI 或空壳抽屉。
+- 页面变化必须来自明确的信息架构、组件与样式实现，不能假设后端升级会自动带来体验改进。
+- 通用后台式堆卡片、重复圆角阴影和缺少主任务重心会削弱操作员判断；应使用统一基座、清晰
+  信息层级与单一主操作。
+- 没有选中项目时仍必须让用户看懂系统能力、当前阻塞和下一步；有项目时必须展示真实覆盖、
+  关系、证据、报告与评审入口。
+- 资产、运行分析、报告等页面可以复用共享布局和历史专业组件，但不得各自复制一套主题或 CSS。
+- 高级感必须来自真实状态、能力边界、结构化结果、快速下钻、一致反馈和数据可视化；不能来自
+  装饰性图表、假 KPI、空壳抽屉或不可用控件。
 
 ## 3. 统一视觉与布局语言
 
@@ -257,70 +248,8 @@ G5.4P 是 R5.0 的正式插入阶段，位于 G5.3B 与 G5.4A 之间；完成后
 任何 G5.4P 页面实现都必须保持同一 Kernel/ToolRuntime/Evidence/Judge/Evaluator，不新增
 领域 workflow。
 
-## 12. 实现与联调记录
+## 12. 验证与审计边界
 
-- 功能区体验基座落地到 `g54p-experience.css`、`ProductMessagePanel`、`ProductProjectContextBar`
-  与 Agent MissionDeck：富状态面板、项目信息条与任务指挥区；不重写原 Shell 主题。
-- 视觉校准：撤回深色导航、海军蓝项目条、青绿主题、侧栏 Runtime 卡与自建背景，恢复原有浅色
-  蓝白产品风格；新增区域仅复用 `--accent`、`--accent-2`、`--ink`、`--muted`、`--line` 等原 token。
-- Agent 自由入口在无运行状态使用全宽 Mission Command，空会话壳不再占据首屏；授权确认与启动错误
-  优先占用对话主画布，不再被欢迎卡压到折叠区域。
-- 资产/测绘、运行分析、报告、项目任务使用真实项目读模型；重复的资源准入大面板在资产与专业页
-  收起为仅在阻塞时出现的状态提示；关系图增加交互提示与可读节点/边字号，关系表保留键盘等价面。
-- 专业模式区分“尚未选择任务”与真实 0 次运行；知识图谱在空数据时显示可行动的候选审核引导，
-  并修复 Cytoscape 卸载清理会清空 React 空态的真实浏览器问题。
-- 联调使用隔离控制面与正式 `RuntimeV3ProductStore` / `RuntimeV3SQLiteStore` 写入的 canonical
-  Project、WorkSession、Run、ModelDecision（含 usage/context_sample）、Observation、Evidence、
-  Verdict 和 Report 数据，未在前端拼接假结论或假 KPI。
-- 验证结果：`npm --prefix apps/web run build` 全通过（4584 个双语 locale key、36 个 JS chunk、
-  bundle budget 通过）；`test_runtime_v3_frontend_contract.py` 30 passed；真实 API 浏览器矩阵在
-  隔离实例与 Kali 均覆盖 11 页面 × 中英文 × 1440/390 共 44 状态，0 文档横向溢出、0 裸 locale key、
-  0 console/page error、0 非中止失败请求。隔离实例英文界面出现的中文仅来自已存储任务文本、报告
-  或外部技能语料，不属于 UI 词典。
-- clean gate：代码提交 `70282c0023255372c1b857bab8a6eec3f2cc76c5` 上
-  `release_regression_gate.py` 通过：unit `1373 passed, 2 skipped`、guard `42 passed`、Runtime V3
-  R1 `322 passed`、前端 typecheck/build 通过，`dirty=false`、`failures=[]`。
-- 视觉校准后续提交 `f62de6c0f973d797e27fe80a1d02294301bb0d9e` 未触碰 runtime/harness；复验
-  `npm build`、定向 fast gate（30 passed）与本机/Kali 44 状态矩阵均通过。
-- Kali：`/home/kali/netsec` 已同步至视觉校准提交 `f62de6c0f`，控制面重启后 `/health` 为
-  `status=ok`、`build_revision=f62de6c0f`；远端 44 状态浏览器矩阵 0 溢出、0 裸 key、0 失败。
-- 阶段清理：本机 `cleanup_dev_tmp.py --older-than-hours 0 --no-system-temp --apply` 释放
-  `10,337,619` bytes、`errors=[]`；13 个既有 0-byte ACL 锁定目录按策略保留。
-- 诚实边界：本轮不调用真实模型或外部平台，G5.4A/B live acceptance 仍在其后执行。
-
-## 13. 2026-12-23 展示、i18n 与交互复核补正
-
-- 语言闭环：`response_language` 从 Agent 对话、专业模式、Quick Start 贯通到
-  `WorkSessionRunCreateRequest`、`RuntimeV3RunRequest`、`TaskSpec`、
-  `ModelVisibleContext` 与子 Agent；系统 Prompt 明确要求模型生成内容跟随所选语言，同时保留
-  命令、代码、工具/能力 ID、hash、协议字段、URL 和目标/工具原文。确定性报告标题与兜底文案
-  使用同一语言，历史已存报告不回写。
-- 报告与结果阅读：Run Report 将最终 Markdown 渲染在主要阅读区，技术详情只保留来源与哈希；
-  确认发现与 ProofChain 去掉标题/摘要重复，主卡 ID 采用可悬停的紧凑表示。
-- 操作与配置：Agent 对话上下文栏加入运行中/暂停态的暂停、恢复、取消控制；主 Agent 的角色
-  目录正确显示“可委派”；关系表提供与关系图等价的“查看来源”入口；任务与报告在窄屏选择后
-  自动定位详情；核心筛选 Select 补齐 aria-label。
-- 分析与上下文：运行分析展示累计/稳态缓存对照、冷启动样本、上下文水位、压缩保留比、活跃/
-  常驻工具与工具延迟 P95；上下文检查器增加独立 Harness 诊断区，缺测仍显示“未采集”。
-- 资源边界：UI 新建 Skill 写入运行时目录 `runtime/approved-skills`，不再修改 Git 跟踪的
-  `skills/` 语料；Skill 详情显示 `netsec://skills/...` 逻辑 URI。
-- 窄屏：390×844 下 Agent 对话隐藏重复概览指标与装饰支柱，项目条元数据改为横向滚动，
-  首个主操作（目标输入）位于首屏内；任务/报告选择后主动滚动到详情。
-- 验证：干净提交 `90c5d4336` 通过完整 release gate（unit `1379 passed, 2 skipped`、guard
-  `42 passed`、R1 `322 passed`、前端 typecheck/build/i18n/bundle 全通过、`dirty=false`、
-  `failures=[]`）；隔离业务数据实例 11 页面 × 中英文 × 1440/390 共 44 状态矩阵 0 横向溢出、
-  0 裸 key、0 console/page error、0 失败请求；390×844 Agent 首屏 composer 完整可见。
-- 诚实边界：旧 fixture/历史任务正文、证据原文与报告内容保持原语言；本轮不调用真实模型，
-  G5.4A/B live acceptance 仍按路线执行。
-
-## 14. G5.4A 前置设计补口
-
-- [`G5.4A 本地授权 Lab Live Acceptance 设计卡`](g54a-local-lab-live-acceptance-design.md)：明确
-  DeepSeek Flash 模型、lab 授权边界、A1–A4 场景、预算/cache/context/recovery/cleanup 验收、
-  证据留存与失败处理；
-- [`Agent 执行语境与项目默认设计卡`](g54p-agent-execution-context-design.md)：项目默认
-  TargetContext/Continuity 与 Agent 授权卡/输入区 per-Run 覆盖，competition Adapter 阻塞；
-- [`Sustained Operation 可见性与控制设计卡`](g54p-sustained-operation-visibility-design.md)：typed
-  Operation view、项目授权 API、预算/等待/清理/Run 历史与控制，不新增执行状态机；
-- [`G5.4C 领域深度展示收口设计框架`](g54c-domain-presentation-closure-design.md)：冻结共享层、
-  14 域映射、逐域设计卡模板和 G5.4A 后样本驱动的 DoR；具体高工艺域卡在真实样本后补写。
+实现状态、clean gate、Kali 部署和浏览器矩阵证据只记录于
+`docs/audit/g54p-product-experience-and-integration-audit.md` 或 closure ledger。
+本设计不内嵌提交号、测试数量、日期化复核补记或临时执行日志。

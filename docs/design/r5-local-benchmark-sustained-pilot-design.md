@@ -1,6 +1,6 @@
 # R5 Local Benchmark and Sustained Operation Pilot
 
-状态：**设计生效，用于 G5.4A 本地验证；不修改 G5.4B 外部官方 Benchmark 的 BLOCKED 状态。**
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 目的
 

@@ -1,7 +1,6 @@
 # G5.4P 补口设计卡：Sustained Operation 可见性、预算与控制
 
-状态：**设计冻结并已接入实现**。补充 G5.4P 5.4/5.6/5.7 对持续作业读取面的缺口，不新增第二条
-执行状态机。事实来源始终是 `SustainedOperationSnapshot/State` 与 canonical Run events。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标
 

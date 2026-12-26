@@ -1,9 +1,6 @@
 # H5.2 Live Context Policy, Change Control and Sustained Composition
 
-Status: implementation contract for H5.2 (R1 Harness core).  
-Authority: `最终改进方案.md`, `agent-harness-blueprint.md` sections 4, 6.6,
-`r0-design-decisions.md` D-07/D-09, `h-m3-sustained-operation-design.md`, and
-`h-m3-base-tools-and-authorization-design.md`.
+Status: **Current design**. Implementation state, commits and verification evidence are recorded only in the roadmap and audit ledger.
 
 ## 1. Purpose and non-goals
 

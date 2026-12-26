@@ -1,5 +1,8 @@
 # Benchmark Adapter Boundary
 
+Status: **Current design**. Implementation state, commits and verification evidence
+are recorded only in the roadmap and audit ledger.
+
 Runtime V3 is one autonomous security Agent platform. Benchmark and competition
 support is a declarative delivery/verification adapter, not a second Kernel,
 workflow engine or model-facing command DSL.

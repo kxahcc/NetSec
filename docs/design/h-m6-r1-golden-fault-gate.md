@@ -1,8 +1,6 @@
 # H6.2 R1 Golden Trace / Fault Injection 汇总与离线门禁
 
-状态：VERIFIED（R290 收口提交 `c079bd10e534924e105d88803afba8f01b242950` 上 R1 gate
-`323 passed / 0 skipped / 19 golden-fault passed`，T3 unit `4055 passed`、guard `187 passed`、
-replay `87/87`、frontend typecheck/build 通过；执行证据见 R290，原始 R289 证据保留）。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 权威输入：`r0-implementation-roadmap.md`、H-M1..H-M6 模块设计、`capability-result-test-matrix.md`
 和 `docs/runtime-v3-contracts/08-testing-and-release-gates.md`。

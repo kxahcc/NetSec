@@ -1,10 +1,6 @@
 # G5.2A 安全、隔离、记忆、秘密与资源边界审计与负例设计卡
 
-状态：设计卡冻结，进入实现与验证。  
-上游：`docs/design/r5.0-final-maturation-and-release-design.md`、
-`docs/runtime-v3-contracts/04-capability-and-environment.md`、
-`docs/runtime-v3-contracts/06-context-memory-and-trust.md`、
-`docs/runtime-v3-contracts/08-testing-and-release-gates.md`。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标与边界
 

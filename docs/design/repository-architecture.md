@@ -1,5 +1,7 @@
 # Repository Architecture
 
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
+
 This is the canonical repository map for NetSec Agent Runtime V3. Every
 feature, Harness change, capability, platform service and test has one obvious
 home. The repository contains V3 production code only; V2 workflows, configs

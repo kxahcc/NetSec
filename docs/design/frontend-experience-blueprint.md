@@ -1,7 +1,6 @@
 # NetSec Agent V3 前端体验与可观测界面蓝图（R0 冻结基线）
 
-状态：R0 设计基线已冻结（2026-12-18），配合 `product-blueprint.md` 与
-`agent-harness-blueprint.md`；R3/R4 实施前仍需按模块完成页面详细设计、接口契约和浏览器验收。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、

@@ -1,8 +1,6 @@
 # H-M1 配置、注册表与 Deterministic Prompt Composer 详细设计
 
-状态：H1.1–H1.3 已按本设计实现并通过 Registry、Role 解析、Coverage Matrix、
-Prompt Composer 与 Runtime V3 回归测试（2026-12-18）；后续变更必须保持本文件合同与
-[`r0-implementation-roadmap.md`](r0-implementation-roadmap.md) 中的验收要求。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

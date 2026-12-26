@@ -1,17 +1,6 @@
 # 能力结果与测试矩阵（R0 冻结基线）
 
-状态：R0 设计基线已冻结（2026-12-18）；G5.5A 已于 2026-12-24 按
-[`28-unified-capability-matrix.md`](../runtime-v3-contracts/28-unified-capability-matrix.md)、
-G5.1B holdout、G5.4C 结果展示与当前注册表复核。本文件保留 R0 结果期望和测试分层；当前
-14 域状态、边界 owner 与无未归属判定以
-`tests/fixtures/runtime-v3/g55a-capability-closure.json` 和 G5.5A 审计为准。表中“剩余边界”
-是已归属的扩展方向，不是未归属 TODO。
-
-2026-12-24 的扩展本地 Live Campaign 已为 35 个必需能力提供真实 Flash `objective_verified`
-证据，并在 9 个场景中实际观测 40 个能力；其中 Web+browser、API 契约、ELF/PE/Mach-O/APK、
-ELF core、Host/AD 文件面、Supply chain、扩展 Forensics、Recon 和本地 OSINT 均获得 live
-结果链证据。覆盖与仍未 live 的边界见
-`docs/audit/r5-expanded-domain-live-validation-audit.md`；该证据不替代 G5.4B 外部 live。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
@@ -55,7 +44,7 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 
 ### 3.1 网络、主机、云与攻击面
 
-| 能力域 | 当前已有依据（G5.5A 复核） | 必须产出的结构化结果 | 主要页面 | 测试证据 / 剩余边界归属 |
+| 能力域 | 设计期能力依据 | 必须产出的结构化结果 | 主要页面 | 测试要求 / 剩余边界归属 |
 | --- | --- | --- | --- | --- |
 | Recon / OSINT | 28 号矩阵：Recon partial、OSINT partial；有 DNS/reverse-DNS/TLS/TCP/HTTP、CIDR/wildcard scope、Nmap XML 归一化、OSINT source provenance | 规范化资产身份（domain/IP/CIDR/ASN/host）、服务/端口、证书/TLS、技术栈、来源/置信度、覆盖状态、资产关系和 first/last seen | 项目管理概览、资产与攻击面、项目任务/报告 | T1 provider fixture；T2 资产规范化和去重；T3 动态 Recon/OSINT 委派与项目累积；T4 coverage 状态；T5 live 资产发现 |
 | Web / HTTP / Browser | 28 号矩阵：Web implemented；按 subject namespace 隔离的 HTTP cookie jar 与浏览器会话、通用表单登录、source/file | endpoint/URL、方法/参数/表单、身份隔离会话、认证/session 引用（脱敏）、响应摘要、客户端行为、artifact/evidence refs、候选漏洞 | 资产与攻击面、项目任务、报告与证据 | T1 浏览器/HTTP 真实 fixture 和多身份隔离测试；T2 endpoint/session 规范化；T3 多 Role 调度和证据链；T4 资产页面投影；T5 live authorized target |
@@ -66,7 +55,7 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 
 ### 3.2 密码、逆向、二进制、取证与杂项
 
-| 能力域 | 当前已有依据（G5.5A 复核） | 必须产出的结构化结果 | 主要页面 | 测试证据 / 剩余边界归属 |
+| 能力域 | 设计期能力依据 | 必须产出的结构化结果 | 主要页面 | 测试要求 / 剩余边界归属 |
 | --- | --- | --- | --- | --- |
 | Cryptography | 28 号矩阵：implemented；变换、数论、RSA 结构分析、Python/OpenSSL/CLI | input/output artifact、变换链、算法/参数/密钥分析、脚本与可复现结果、verifier/evaluator 结果 | 项目任务、报告、artifact | T1 crypto primitives/CLI fixture；T2 结果结构化；T3 题目→角色调度；T4 报告/证据；Z3/Sage 深度为后续项 |
 | Reverse Engineering | 28 号矩阵：partial；ELF/PE/Mach-O/APK、符号/反汇编、r2 pdc 有界函数反编译、r2/gdb | 二进制身份、file/arch/strings/sections/symbols、函数/调用、有界伪代码引用、动态行为、artifact | 项目任务、报告 | T1 二进制 fixture；T2 结构结果 schema；T3 r2 pdc decompile provider/角色 holdout；T4 artifact read/report；高保真 JADX/Ghidra 仍为边界 |
@@ -76,7 +65,7 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 
 ### 3.3 白盒、漏洞与修复
 
-| 能力域 | 当前已有依据（G5.5A 复核） | 必须产出的结构化结果 | 主要页面 | 测试证据 / 剩余边界归属 |
+| 能力域 | 设计期能力依据 | 必须产出的结构化结果 | 主要页面 | 测试要求 / 剩余边界归属 |
 | --- | --- | --- | --- | --- |
 | Whitebox / Source | 28 号矩阵：source index/search、Python/JS/TS source graph、dependency lockfile/SBOM、patch diff、SARIF/OSV | file/symbol/line、调用/数据流、dependency/config 事实、候选 finding、source artifact/evidence | 项目任务、报告、资产（可选） | T1 repo fixture；T2 source ref/结果 schema；T3 静态→动态验证；T4 report；跨语言 taint/holdout 仍是缺口 |
 | Vulnerability Discovery | 28 号矩阵：partial；source search、patch diff、SARIF 2.1.0 / Semgrep JSON / OSV normalization、shell/HTTP | hypothesis/candidate、repro action、evidence artifact、baseline/after/cleanup、impact/severity rationale、Judge verdict | 项目任务、报告、资产 | T1 scanner/fixture；T2 Semgrep JSON→资产与 candidate→finding 规则；T3 多步探索/证据；T4 report；不把 scanner 输出直接判 finding，active taint/fuzz 仍为边界 |
@@ -85,18 +74,18 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 
 ### 3.4 专业竞赛、Evaluator 与 Agent 组织
 
-| 能力域 | 当前已有依据（G5.5A 复核） | 必须产出的结构化结果 | 主要页面/入口 | 测试证据 / 剩余边界归属 |
+| 能力域 | 设计期能力依据 | 必须产出的结构化结果 | 主要页面/入口 | 测试要求 / 剩余边界归属 |
 | --- | --- | --- | --- | --- |
-| Competition / Headless | H5.1 已实现 CompetitionHarness/ChallengeSession/Adapter-Evaluator、多 Role AgentInstance 调度、官方反馈闭环、可恢复 paused session 与 typed result bundle；产品页面投影仍由 R2/R4 承接 | problem/attachments 读取、根/子 AgentInstance 树、提交 attempt、官方 evaluator status/score/feedback、answer/flag/solution、result bundle | headless CLI/API、专业任务、项目任务、报告 | H-M5 离线 golden/隔离/恢复/时限已通过；剩余 T4 产品投影与成功 live acceptance 后的 T5 官方平台验证 |
+| Competition / Headless | H5.1 设计覆盖 CompetitionHarness/ChallengeSession/Adapter-Evaluator、多 Role AgentInstance 调度、官方反馈闭环、可恢复 paused session 与 typed result bundle；产品页面投影由 R2/R4 承接 | problem/attachments 读取、根/子 AgentInstance 树、提交 attempt、官方 evaluator status/score/feedback、answer/flag/solution、result bundle | headless CLI/API、专业任务、项目任务、报告 | H-M5 离线 golden/隔离/恢复/时限门；T4 产品投影；T5 官方平台 live 验收 |
 | Benchmark / CTF Adapter | 现有 declarative adapter/evaluator contract；项目仍有 legacy benchmark_mode/proof_channels 输入 | adapter/submission contract、official submission id/attempt/redacted payload hash、evaluator 反馈、official final verdict | 专业模式、项目任务、报告 | T1 adapter contract；T2 result/projection；T3 多角色 Benchmark/CTF golden trace；T4 专业任务页；T5 官方平台 live |
-| Live-environment Sustained Operation | H2.3 已实现 Sustained Operation/Durable Run 协调器，H5.2 已接入冻结 live policy、RoE/risk 映射、审批/raw/mutation 控制、baseline/cleanup 与恢复；产品跨 Run 连续性聚合页面由 R2/R4 承接 | Sustained Operation/WorkSession 状态、TargetContext=live、范围/RoE/预算/时间窗、Run 链与调度、checkpoint/cursor、waiting/resume、连续资产/发现覆盖、审批/清理/health | 项目管理、项目任务、资产、运行分析、报告 | H-M5 离线审批/清理/续跑 golden、重启恢复与边界已通过；剩余 T4 产品投影与离线门禁后的 T5 live acceptance |
+| Live-environment Sustained Operation | H2.3 设计覆盖 Sustained Operation/Durable Run 协调器，H5.2 覆盖冻结 live policy、RoE/risk 映射、审批/raw/mutation 控制、baseline/cleanup 与恢复；产品跨 Run 连续性聚合由 R2/R4 承接 | Sustained Operation/WorkSession 状态、TargetContext=live、范围/RoE/预算/时间窗、Run 链与调度、checkpoint/cursor、waiting/resume、连续资产/发现覆盖、审批/清理/health | 项目管理、项目任务、资产、运行分析、报告 | H-M5 离线审批/清理/续跑 golden、重启恢复与边界门；T4 产品投影；T5 live 验收 |
 | Agent orchestration / Preset × Role | 现有 Runtime V3 role catalog、delegation prototype、capability pack search/activate、context builder、memory ports | AgentInstance/root-child tree、Preset/TargetContext/ContinuityMode/Role/EffectiveProfile hash、delegation request/result、thinking effort/额度、tool/skill activation、context/cache/memory metrics | Agent 对话、专业模式、项目任务、运行分析 | H-M1/M2/M3/M4：配置注册表、常驻基础工具、渐进披露、上下文/缓存、分层记忆、隔离/并发/恢复；先离线 golden/fault gate |
 
 ### 3.5 Harness 可观测性与成熟度门
 
-| 能力域 | 当前已有依据 | 必须产出的结构化结果 | 主要页面 | 测试证据 / 剩余边界归属 |
+| 能力域 | 设计期能力依据 | 必须产出的结构化结果 | 主要页面 | 测试要求 / 剩余边界归属 |
 | --- | --- | --- | --- | --- |
-| Harness Metrics | H6.1 已实现 Run-event 纯投影、context sample、provider cache 真实性、delegation/memory/recovery 统计与 typed gates；H6.2 已完成 R1 golden/fault 清单与离线 clean-commit 门禁 | `HarnessMetricsReport`：model usage/cache、context、active tools、delegation quality、memory isolation、recovery、gates/status | Run 详情/运行分析/报告的数据源；产品可见扩展由 R2/R4 承接 | H6.1 真实 Kernel/缺测/失败回归与 H6.2 R1 gate `300 passed`、T3 unit `4048` + guard `187` + replay `87` + frontend 通过；无未决失败 |
+| Harness Metrics | H6.1 设计覆盖 Run-event 纯投影、context sample、provider cache 真实性、delegation/memory/recovery 统计与 typed gates；H6.2 覆盖 R1 golden/fault 清单与离线 clean-commit 门禁 | `HarnessMetricsReport`：model usage/cache、context、active tools、delegation quality、memory isolation、recovery、gates/status | Run 详情/运行分析/报告的数据源；产品可见扩展由 R2/R4 承接 | H6.1 Kernel/缺测/失败回归；H6.2 R1 gate、T3 unit、guard、replay 与 frontend 门禁 |
 
 ## 4. R0 能力结果对象的最低公共契约
 

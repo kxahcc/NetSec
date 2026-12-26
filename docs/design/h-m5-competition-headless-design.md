@@ -1,9 +1,6 @@
 # H5.1 Competition Headless Runtime Design
 
-Status: implementation contract for H5.1 (R1 Harness core).  
-Authority: `最终改进方案.md`, `agent-harness-blueprint.md` section 6.5,
-`product-blueprint.md` section 4.5, `24-challenge-session.md`, and
-`26-competition-harness.md`.
+Status: **Current design**. Implementation state, commits and verification evidence are recorded only in the roadmap and audit ledger.
 
 ## 1. Purpose and non-goals
 

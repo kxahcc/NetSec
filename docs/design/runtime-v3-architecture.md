@@ -1,8 +1,7 @@
 # Runtime V3 architecture and migration
 
-Status: active design; Runtime V3 is the sole product execution owner. The V2
-Host execution runtime and its compatibility switches are physically removed
-from the product tree and release package.
+Status: **Current design**. Implementation state, commits and verification evidence
+are recorded only in the roadmap and audit ledger.
 
 The complete product plan is kept at the repository root in `最终改进方案.md`.
 This document records the implementation invariants that code and review must

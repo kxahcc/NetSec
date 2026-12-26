@@ -93,8 +93,9 @@ package-dir = { "netsec_runtime_v3_contracts" = "packages/contracts/netsec_runti
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-norecursedirs = ["ref", "runtime", "artifacts", "output", ".tmp", ".pytest-tmp", ".git", "node_modules"]
-addopts = "--basetemp=.pytest-tmp --import-mode=importlib"
+norecursedirs = ["ref", "runtime", "artifacts", "output", ".tmp", ".git", "node_modules"]
+cache_dir = ".tmp/pytest-cache"
+addopts = "--basetemp=.tmp/pytest --import-mode=importlib"
 markers = [
     "slow: long-running or environment-dependent tests (excluded from the quick regression channel)",
     "integration: requires real services or network",

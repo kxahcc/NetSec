@@ -21,7 +21,14 @@ Runtime V3 的唯一设计与验收权威是仓库根目录的
 ## Rules
 
 1. 根目录最终方案是唯一 V3 设计权威；本目录不得产生第二份同义权威文档。
-2. 当前 V3 设计变化更新 `docs/design/`；阶段状态只更新 `docs/audit/runtime-v3-closure-ledger.md`。
-3. 门禁工具放 `tests/gates/`，验收工具放 `tests/tools/`，机器消费的验收产物、门禁清单、fixture 与预算基线放 `tests/fixtures/runtime-v3/`；不得混入 `configs/`、`docs/` 或产品目录。
-4. 不向 `docs/` 添加 V2 历史运行记录、V2 台账或 V2 门禁；它们属于旧分支或 `ref/`。
-5. 新文档必须选择上述目录之一，不允许继续堆在 `docs/` 根层。
+2. 根方案与 `docs/design/` 只保存当前有效设计。不得在主设计正文追加日期化 amendment、
+   提交号、测试流水、实现结果或聊天摘录；新结论必须归并回所属章节或具名模块设计。
+3. `docs/design/r0-implementation-roadmap.md` 是当前路线与任务状态表；状态在原地更新，
+   不在文末堆叠“补记”。每个 `VERIFIED` 行只链接到审计账本，不复制执行日志。
+4. `docs/audit/runtime-v3-closure-ledger.md` 是唯一可追加的实施与验收历史台账，记录
+   exact commit、clean gate、Kali 回读、live 证据、失败分类和阻塞解除条件。
+5. 门禁工具放 `tests/gates/`，验收工具放 `tests/tools/`，机器消费的验收产物、门禁清单、
+   fixture 与预算基线放 `tests/fixtures/runtime-v3/`；不得混入 `configs/`、`docs/` 或产品目录。
+6. 不向 `docs/` 添加 V2 历史运行记录、V2 台账或 V2 门禁；它们属于旧分支或 `ref/`。
+7. 新文档必须选择上述目录之一，不允许继续堆在 `docs/` 根层。每份设计文档必须在开头说明
+   它拥有的设计范围，且正文禁止写当前实现状态、clean gate 计数或提交哈希。

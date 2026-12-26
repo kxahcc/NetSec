@@ -1,8 +1,6 @@
 # H3.1 常驻基础工具、Preflight 与 Open/Full 授权语义
 
-状态：H3.1 实现基线
-Authority: [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
-[`r0-design-decisions.md`](r0-design-decisions.md) D-07
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标
 

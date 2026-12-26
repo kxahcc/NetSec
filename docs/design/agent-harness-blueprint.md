@@ -1,9 +1,6 @@
 # NetSec Agent V3 Harness、Agent 组合与竞赛执行蓝图
 
-状态：R0 设计确认并冻结（2026-12-18；跨文档审计与 D-01 至 D-10 已关闭；不代表 R1 已实现）
-权威来源：根目录 [`最终改进方案.md`](../../最终改进方案.md)、
-[`product-blueprint.md`](product-blueprint.md) 以及
-[`docs/runtime-v3-contracts/`](../runtime-v3-contracts/README.md)
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 本文件把产品目标翻译成 Harness 机制：模型怎样组织、怎样调度多个 Agent、
 怎样看工具与 Skills、怎样组织上下文和记忆、怎样保持缓存与隔离，以及怎样用同一套

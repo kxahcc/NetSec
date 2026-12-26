@@ -1,8 +1,6 @@
 # H-M2 AgentInstance、委派合同与运行边界详细设计
 
-状态：H2.1、H2.2 与 H2.3 已按本设计实现并通过 AgentInstance 解析、共享 Run 事件流、并发锁/租约、
-取消传播、结构化回执、持久化恢复与 Sustained Operation 离线 golden trace（2026-12-18）。
-H2.3 协调器细节见 [`h-m3-sustained-operation-design.md`](h-m3-sustained-operation-design.md)。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、

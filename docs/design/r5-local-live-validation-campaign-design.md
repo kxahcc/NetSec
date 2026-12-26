@@ -1,20 +1,7 @@
 # R5 本地 Live 验证 Campaign 设计与执行计划
 
-状态：**设计生效；2026-12-24 扩展本地 Campaign 的 9 个能力场景、项目管理生命周期与本地
-Benchmark/Evaluator + 跨重启 Sustained Operation pilot 已在实际部署上通过；L3 预算压力车道
-与 L4 真实协议服务闭环仍待后续执行，G5.4B 外部 live 仍为 TODO/BLOCKED**。
-
-执行证据：9 场景在运行时提交 `92fa444f6` 上 `9/9 passed`，总成本 `$0.163976`，
-35 个必需能力全部成功、实际观测 40 个能力，所有场景 steady cache `>= 0.90` 且 cleanup
-verified；项目管理生命周期 Run `v3-69955bf944814d9485a3c01392dda647` 通过配置快照、
-材料、双会话、任务关联、报告/read-model/dossier/analytics 与配置冻结检查。详见
-`docs/audit/r5-expanded-domain-live-validation-audit.md`。
-
-本地受控 Benchmark 与跨重启 Sustained Operation 试点在 `d5ac0d1b56f0` 上通过：真实 Flash
-经 `whitebox.file.read` + 两次 `crypto.transform` + `submit_solution` 在两个有界 Run 中获得
-`succeeded/evaluator_accepted`，并在隔离控制面重启后由 supervisor 续跑 Run 2；总成本
-`$0.004604`，稳态 cache `0.934/0.939`，无第 3 个 Run。详见
-`docs/audit/r5-local-benchmark-sustained-pilot-audit.md`。
+状态：**当前有效设计**。本文件定义本地 live 验证车道的输入、预算、期望和退出规则；运行结果、
+提交、成本与被阻断条件只记录在 `docs/audit/` 和 closure ledger。
 
 ## 1. 原则
 
@@ -48,13 +35,13 @@ verified；项目管理生命周期 Run `v3-69955bf944814d9485a3c01392dda647` �
 
 ## 3. 验证车道
 
-### L1. 授权 Web/API 本地回归（已通过，变更后按需重跑）
+### L1. 授权 Web/API 本地回归
 
 - 靶标：本机授权 DVWA、stdlib vulnpy；只用只读方法。
 - 期望：根路径/登录页/robots/setup 与受限 Web 探针形成 evidence/Judge/report；成本 `<= $0.05/run`。
 - 风险控制：禁止真实凭据、外部域名、写方法；scope 精确到 host/port/path。
 
-### L2. 多域本地材料能力（本轮已通过）
+### L2. 多域本地材料能力
 
 | 车道 | 输入 | 期望受控结果 | 成本/时间上限 |
 | --- | --- | --- | --- |
@@ -67,7 +54,7 @@ verified；项目管理生命周期 Run `v3-69955bf944814d9485a3c01392dda647` �
 shell/python/process 时，必须证明这是无专用能力覆盖的必要动作且 cleanup/readback 通过，否则
 回到专能补全，不通过放宽策略解决。
 
-### L3. 预算收敛压力车道（后续、尚未 live）
+### L3. 预算收敛压力车道
 
 - 使用已通过的本地 Crypto 或 Forensics fixture，`max_steps=8`，单 Run 成本 `$0.08`，
   uncached `100,000`，tool calls `32`。
@@ -77,14 +64,14 @@ shell/python/process 时，必须证明这是无专用能力覆盖的必要动�
 - 验收重点不是强行完成，而是：预算耗尽时不静默中断，报告仍 final 或有 truthfully partial
   终态，`contract_failure_count=0`、duplicate=0、无未清理副作用、steady cache `>=0.90`。
 
-### L4. Host/AD 本地闭环（后续、条件式）
+### L4. Host/AD 本地闭环（条件式）
 
 - 只有在 Kali 本机已有受控 Samba/OpenLDAP 或明确授权的实验网络时才执行；否则保持未测，
   不以字符串解析 fixture 冒充 live。
 - 期望：目录/主机只读枚举、基线、必要的可逆变更、补偿与同目标 readback；不访问外部 AD。
 - 上限：单 Run `$0.15`、`300–600s`；出现不可用依赖时记录环境原因，不引入不可信二进制。
 
-### L5. G5.4B 外部权威 live（BLOCKED，不随本地 campaign 解锁）
+### L5. G5.4B 外部权威 live（需要外部授权）
 
 - 需要操作员提供外部授权范围、RoE、官方 endpoint/账户/区域及 SecretStore 凭据；
   `configs/runtime-v3/adapters.yaml` 为空、外部 provider 与 MCP 凭据缺失时保持 TODO。

@@ -1,12 +1,6 @@
 # G5.3B 持续作业、多项目/多会话压力与 SLO Ratchet 设计卡
 
-状态：设计卡已冻结，G5.3B 已实现并通过离线验收（审计见
-`docs/audit/g53b-sustained-pressure-slo-ratchet-audit.md`）。
-上游：`docs/design/r5.0-final-maturation-and-release-design.md`、
-`docs/design/h-m3-sustained-operation-design.md`、
-`docs/design/h-m6-harness-metrics-design.md`、
-`docs/design/g53a-performance-cache-context-cost-baseline-design.md`、
-`docs/runtime-v3-contracts/03-events-checkpoint-recovery.md`。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标与非目标
 

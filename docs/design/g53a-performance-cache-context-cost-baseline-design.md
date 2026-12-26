@@ -1,12 +1,6 @@
 # G5.3A 性能、缓存、上下文与成本测量基线设计卡
 
-状态：设计卡已冻结，G5.3A 已实现并通过离线验收（审计见
-`docs/audit/g53a-performance-cache-context-cost-audit.md`）。
-上游：`docs/design/r5.0-final-maturation-and-release-design.md`、
-`docs/design/h-m4-context-compaction-design.md`、
-`docs/design/h-m6-harness-metrics-design.md`、
-`docs/runtime-v3-contracts/03-events-checkpoint-recovery.md`、
-`docs/runtime-v3-contracts/06-context-memory-and-trust.md`。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标与非目标
 

@@ -1,7 +1,6 @@
 # G5.5A 能力矩阵、架构边界、扩展规范与无遗留审计设计卡
 
-状态：**VERIFIED（2026-12-23，实现、门禁与审计已完成）**。最终证据见
-`docs/audit/g55a-capability-architecture-closure-audit.md`。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 上游：`docs/design/r5.0-final-maturation-and-release-design.md` §3.8、`docs/design/r0-implementation-roadmap.md`、`docs/runtime-v3-contracts/28-unified-capability-matrix.md`、`docs/design/repository-architecture.md`。
 

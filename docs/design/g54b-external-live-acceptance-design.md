@@ -1,6 +1,6 @@
 # G5.4B 外部授权 Live 验收与 Adapter 就绪设计卡
 
-状态：**设计已就绪，实现分两部分推进：可离线完成的 Adapter/凭据就绪已实现，真实外部 live 保持 TODO，等待操作员授权与凭据。**
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标
 
@@ -11,8 +11,8 @@
 3. OSINT/外部情报源：授权实体/域名上的来源归因、凭据/限速与证据边界；
 4. 外部 MCP/连接器：已批准工具的凭据状态、工具目录与运行时拒绝语义。
 
-G5.4B 不以“Adapter 能解析配置”代替“真实平台 live 通过”；任何没有真实外部权威反馈的结果都不能标为
-`VERIFIED`。G5.5B 发布冻结继续依赖 G5.4B 与 G5.5A。
+G5.4B 不以“Adapter 能解析配置”代替“真实平台 live 通过”；任何没有真实外部权威反馈的结果都不能宣称
+通过。G5.5B 发布冻结继续依赖 G5.4B 与 G5.5A。
 
 ## 2. 当前可离线完成的 Adapter 就绪
 
@@ -21,7 +21,7 @@ G5.4B 不以“Adapter 能解析配置”代替“真实平台 live 通过”；
 `EvaluatorContract` 明确 submission URL/method/body 编码、oracle 轮询与 response 状态映射，
 且 URL 必须落入 evaluator 自身声明的 scope。Adapter 不得写入 Kernel、Judge 或领域 workflow。
 
-本轮补齐官方 Evaluator 在生产凭据上的基本就绪要求：
+官方 Evaluator 在生产凭据上的基本就绪要求：
 
 - `configs/runtime-v3/adapters.yaml`、文档、日志、事件和报告永远不写真实密钥；
 - submission/oracle 的 `headers` 与 operator-authored `body_template`/`raw_body` 支持
@@ -58,7 +58,7 @@ G5.4B 不以“Adapter 能解析配置”代替“真实平台 live 通过”；
 
 ### 3.2 云只读能力
 
-若本轮 G5.4B 包含云 live：
+若 G5.4B 包含云 live：
 
 - 操作员提供只读凭据/角色、目标账户、区域与允许的资源范围；
 - Kali 需要在 R5.0 §6 的磁盘阈值内安装并使用经确认的云 CLI/Provider（aws/az/gcloud/kubectl），
@@ -96,7 +96,7 @@ G5.4B 不以“Adapter 能解析配置”代替“真实平台 live 通过”；
 
 ## 5. 退出条件（G5.4B 标 VERIFIED 前）
 
-- 所有被列为 G5.4B 范围的外部域已完成真实授权 live，或有操作员明确确认的“不在本轮范围”
+- 所有被列为 G5.4B 范围的外部域已完成真实授权 live，或有操作员明确确认“不在本次范围”
   的书面边界且不冒充完成；
 - 官方平台/Evaluator 的 accepted 只来自真实官方反馈；pending/rejected/unknown/unreachable
   均保持 truthful terminal；
@@ -104,4 +104,4 @@ G5.4B 不以“Adapter 能解析配置”代替“真实平台 live 通过”；
 - Adapter/云/OSINT/MCP 的不可用项有明确原因与 owner；
 - 受影响 gate、Kali 回读、审计文档与清理记录完成。
 
-G5.4B 未满足上述条件前保持 **TODO**；G5.5B 发布冻结不得开始或标记 VERIFIED。
+G5.4B 未满足上述条件前保持阻塞；G5.5B 发布冻结不得开始或宣称通过。

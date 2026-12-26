@@ -1,11 +1,6 @@
 # R2 产品数据基础与能力结果投影设计
 
-状态：VERIFIED（D2.1–D2.6 已实现并经重审收口；实现提交
-`f108d69ab022d5e83e03132ee91ab74b5caf5bbf`；验证结果见 R292。R291 的提前关闭结论已由 R292 纠正）。
-权威输入：[`最终改进方案.md`](../../最终改进方案.md)、
-[`product-blueprint.md`](product-blueprint.md)、
-[`r0-design-decisions.md`](r0-design-decisions.md)、
-[`r0-implementation-roadmap.md`](r0-implementation-roadmap.md) 及 Runtime V3 contracts。
+状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
 ## 1. 目标与边界
 
@@ -284,10 +279,7 @@ V2 `engagement_id` 列迁移和旧 schema 修复已经删除，旧数据库必�
   记录与缺失的 `config_snapshot_id` 列；未知未来版本 fail-closed；初始化使用 `BEGIN IMMEDIATE`
   避免多进程启动竞态。
 
-## 10. R292 重审收口记录
+## 10. 验证与审计边界
 
-R291 在独立重审时被发现过早关闭：资源策略只在 API 层收窄而 production ToolRuntime 仍继承全量
-packs/MCP/Skill；项目创建/重命名与 scope 输入校验不完整；能力结果缺少真实执行 provenance 与
-RSA 结构化；WorkSession 绑定未冻结 config snapshot；run-link 索引无启动 reconciliation；产品库
-无 schema 版本；sustained 接口只写画像未启动 Operation。R292 已将上述问题全部在实现与测试层修复，
-并在 clean commit `f108d69ab022d5e83e03132ee91ab74b5caf5bbf` 上通过 R1 gate 与 T3 全量门后关闭。
+R2 的复核发现、修复提交、门禁结果和 Kali 回读只记录在
+`docs/audit/runtime-v3-closure-ledger.md` 与对应阶段审计文件，不写回本设计。
