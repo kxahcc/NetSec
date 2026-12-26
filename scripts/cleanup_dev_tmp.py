@@ -39,6 +39,13 @@ SYSTEM_TEMP_PATTERNS = (
     "netsec-r4-closure",
     "netsec-r4-browser*",
     "pytest-v3-*",
+    "netsec-ffuf-wordlist-*",
+    "netsec-r3-pytest",
+    "netsec-app-index.html",
+    "netsec-v4*-browser*",
+    "netsec-sandbox-build-*",
+    "r4-accept.bin",
+    "r4-source.zip",
 )
 
 

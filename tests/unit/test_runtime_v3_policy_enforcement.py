@@ -158,8 +158,24 @@ def test_mcp_tools_and_skill_adapter_honor_project_allowlists(
         input_schema={"target": {"type": "string", "required": True}},
         annotations={"readOnlyHint": True},
         availability="available_with_server",
+        callable=True,
     )
-    catalog = SimpleNamespace(connectors=(connector,), tool_schemas=(tool,))
+    blocked_tool = SimpleNamespace(
+        server_id="project-tool",
+        tool_name="github_admin",
+        title="GitHub admin",
+        description="Requires a GitHub token.",
+        input_schema={"type": "object"},
+        annotations={"readOnlyHint": True},
+        availability="blocked_by_credentials",
+        callable=False,
+        credential_mode="blocked",
+        missing_credentials=("GITHUB_TOKEN",),
+    )
+    catalog = SimpleNamespace(
+        connectors=(connector,),
+        tool_schemas=(tool, blocked_tool),
+    )
     manager = _manager(
         tmp_path,
         mcp_config_store=SimpleNamespace(response=lambda: catalog),

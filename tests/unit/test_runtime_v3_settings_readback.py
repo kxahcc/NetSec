@@ -147,6 +147,88 @@ def test_tool_inventory_counts_callable_mcp_tools_without_double_counting() -> N
     assert items["mcp.tool.server-pending.gamma"]["callable"] is False
 
 
+def test_tool_inventory_reports_mcp_credential_blocked_tools_honestly() -> None:
+    connector = SimpleNamespace(
+        server_id="github-security",
+        enabled=True,
+        approval_status="approved",
+        availability="configured",
+        risk_level="high",
+        notes="",
+    )
+    tool_schemas = (
+        SimpleNamespace(
+            server_id="github-security",
+            tool_name="repo_scan",
+            title="Scan repository",
+            description="Scan a repository.",
+            availability="available_with_server",
+            callable=True,
+            credential_mode="ready",
+            credential_source="declared",
+            credential_providers=("github",),
+            required_credentials=("GITHUB_TOKEN",),
+            optional_credentials=(),
+            missing_credentials=(),
+        ),
+        SimpleNamespace(
+            server_id="github-security",
+            tool_name="secret_scan",
+            title="Scan secrets",
+            description="Scan repository secrets.",
+            availability="blocked_by_credentials",
+            callable=False,
+            credential_mode="blocked",
+            credential_source="declared",
+            credential_providers=("github",),
+            required_credentials=("GITHUB_TOKEN",),
+            optional_credentials=(),
+            missing_credentials=("GITHUB_TOKEN",),
+        ),
+        SimpleNamespace(
+            server_id="github-security",
+            tool_name="unknown_operation",
+            title="Unknown operation",
+            description="Unclassified operation.",
+            availability="blocked_by_credentials",
+            callable=False,
+            credential_mode="unverified",
+            credential_source="unclassified",
+            credential_providers=(),
+            required_credentials=(),
+            optional_credentials=(),
+            missing_credentials=(),
+        ),
+    )
+    store = SimpleNamespace(
+        response=lambda: SimpleNamespace(
+            connectors=(connector,),
+            tool_schemas=tool_schemas,
+        )
+    )
+
+    inventory = build_platform_tool_inventory(
+        catalog_provider=lambda: SimpleNamespace(
+            capability_packs=(),
+            builtin_capabilities=(),
+        ),
+        mcp_config_store=store,
+    )
+
+    metrics = inventory["metrics"]
+    assert metrics["external_mcp_total"] == 3
+    assert metrics["external_mcp_callable"] == 1
+    assert metrics["external_mcp_ready"] == 1
+    assert metrics["external_mcp_blocked"] == 1
+    assert metrics["external_mcp_unverified"] == 1
+    items = {item["item_id"]: item for item in inventory["items"]}
+    blocked = items["mcp.tool.github-security.secret_scan"]
+    assert blocked["callable"] is False
+    assert blocked["availability"] == "blocked_by_credentials"
+    assert blocked["credential_mode"] == "blocked"
+    assert blocked["missing_credentials"] == ["GITHUB_TOKEN"]
+
+
 def test_tool_inventory_projects_mcp_once_and_separates_builtins() -> None:
     connectors = (
         SimpleNamespace(

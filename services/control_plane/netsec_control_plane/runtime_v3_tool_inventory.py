@@ -183,6 +183,10 @@ def build_platform_tool_inventory(
 
     external_servers = 0
     external_callable = 0
+    external_ready = 0
+    external_degraded = 0
+    external_credential_blocked = 0
+    external_unverified = 0
     response = getattr(mcp_config_store, "response", lambda: None)() if mcp_config_store else None
     connectors = tuple(getattr(response, "connectors", ()) or ()) if response else ()
     connector_by_id = {
@@ -249,9 +253,29 @@ def build_platform_tool_inventory(
         tool_available = (
             str(getattr(schema, "availability", "")) == "available_with_server"
         )
+        schema_callable = getattr(schema, "callable", None)
+        credential_mode = str(getattr(schema, "credential_mode", "") or "")
+        credential_source = str(getattr(schema, "credential_source", "") or "")
+        if schema_callable is not None and not bool(schema_callable):
+            tool_available = False
         callable_now = enabled and approved and server_configured and tool_available
+        if credential_mode in {"ready", "public"}:
+            external_ready += 1
+        elif credential_mode == "degraded":
+            external_degraded += 1
+        elif credential_mode == "blocked":
+            external_credential_blocked += 1
+        elif credential_mode == "unverified" or not credential_mode:
+            if credential_mode == "unverified":
+                external_unverified += 1
         external_total += 1
         external_callable += int(callable_now)
+        if callable_now:
+            inventory_availability = "available"
+        elif credential_mode in {"blocked", "unverified"}:
+            inventory_availability = "blocked_by_credentials"
+        else:
+            inventory_availability = "disabled"
         items.append(
             {
                 "item_id": f"mcp.tool.{server_id}.{tool_name}",
@@ -261,7 +285,7 @@ def build_platform_tool_inventory(
                 "category": "mcp",
                 "binary": "",
                 "runtime_provider": "remote_mcp",
-                "availability": "available" if callable_now else "disabled",
+                "availability": inventory_availability,
                 "enabled": enabled,
                 "registered": True,
                 "callable": callable_now,
@@ -274,8 +298,12 @@ def build_platform_tool_inventory(
                 "repair_hint": None,
                 "dependencies": [],
                 "external_mcp_server_id": server_id,
-                "credential_mode": "",
-                "missing_credentials": [],
+                "credential_mode": credential_mode,
+                "credential_source": credential_source,
+                "credential_providers": list(getattr(schema, "credential_providers", ()) or ()),
+                "required_credentials": list(getattr(schema, "required_credentials", ()) or ()),
+                "optional_credentials": list(getattr(schema, "optional_credentials", ()) or ()),
+                "missing_credentials": list(getattr(schema, "missing_credentials", ()) or ()),
             }
         )
 
@@ -301,6 +329,10 @@ def build_platform_tool_inventory(
             "adapter_callable": adapter_callable,
             "external_mcp_total": external_total,
             "external_mcp_callable": external_callable,
+            "external_mcp_ready": external_ready,
+            "external_mcp_degraded": external_degraded,
+            "external_mcp_blocked": external_credential_blocked,
+            "external_mcp_unverified": external_unverified,
             "external_mcp_server_count": external_servers,
             "external_cli_total": len(external_cli_items),
             "external_cli_configured": sum(

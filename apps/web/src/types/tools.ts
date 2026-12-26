@@ -57,7 +57,18 @@ export interface MCPToolSchemaStatus {
   imported_by: string;
   schema_hash: string;
   source: "runtime_config" | "runtime_defaults" | "generated_default";
-  availability: "cataloged" | "available_with_server" | "blocked_by_server";
+  availability:
+    | "cataloged"
+    | "available_with_server"
+    | "blocked_by_server"
+    | "blocked_by_credentials";
+  callable: boolean;
+  credential_mode: "ready" | "degraded" | "blocked" | "public" | "unverified";
+  credential_source: "declared" | "auto_detected" | "public" | "unclassified";
+  credential_providers: string[];
+  required_credentials: string[];
+  optional_credentials: string[];
+  missing_credentials: string[];
   checks: MCPConnectorValidationCheck[];
 }
 
@@ -130,6 +141,10 @@ export interface PlatformToolInventoryItem {
   repair_hint?: string | null;
   external_mcp_server_id?: string | null;
   credential_mode?: string;
+  credential_source?: string;
+  credential_providers?: string[];
+  required_credentials?: string[];
+  optional_credentials?: string[];
   missing_credentials?: string[];
   dependencies?: Array<{
     provider: string;

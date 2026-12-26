@@ -4,11 +4,12 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Sequence
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .credential_providers import ToolCredentialVerdict, tool_credential_verdict
 from .mcp_secrets import configured_secret_names, connector_credential_rows, secret_names_for
 
 MCP_CONNECTOR_SCHEMA_VERSION = "netsec.mcp_connectors/3"
@@ -191,7 +192,19 @@ class MCPConnectorStatus(MCPConnectorDocument):
 class MCPToolSchemaStatus(MCPToolSchemaDocument):
     schema_hash: str
     source: Literal["runtime_config", "runtime_defaults", "generated_default"] = "generated_default"
-    availability: Literal["cataloged", "available_with_server", "blocked_by_server"] = "cataloged"
+    availability: Literal[
+        "cataloged",
+        "available_with_server",
+        "blocked_by_server",
+        "blocked_by_credentials",
+    ] = "cataloged"
+    callable: bool = False
+    credential_mode: Literal["ready", "degraded", "blocked", "public", "unverified"] = "unverified"
+    credential_source: Literal["declared", "auto_detected", "public", "unclassified"] = "unclassified"
+    credential_providers: tuple[str, ...] = Field(default_factory=tuple)
+    required_credentials: tuple[str, ...] = Field(default_factory=tuple)
+    optional_credentials: tuple[str, ...] = Field(default_factory=tuple)
+    missing_credentials: tuple[str, ...] = Field(default_factory=tuple)
     checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
 
 
@@ -294,16 +307,23 @@ class LocalMCPConnectorConfigStore:
 
     def response(self) -> MCPConnectorConfigResponse:
         document, source, warnings = self.get_document_with_source()
+        configured = tuple(configured_secret_names())
         statuses = tuple(
             self._status_for(
                 connector,
                 source=source,
                 tool_schemas=document.tool_schemas,
+                configured=configured,
             )
             for connector in document.connectors
         )
         tool_statuses = tuple(
-            self._tool_status_for(tool_schema, connectors=statuses, source=source)
+            self._tool_status_for(
+                tool_schema,
+                connectors=statuses,
+                source=source,
+                configured=configured,
+            )
             for tool_schema in document.tool_schemas
         )
         return MCPConnectorConfigResponse(
@@ -320,8 +340,12 @@ class LocalMCPConnectorConfigStore:
                 "invalid_count": sum(1 for item in statuses if item.availability == "invalid"),
                 "approved_server_count": sum(1 for item in statuses if item.approval_status == "approved"),
                 "tool_schema_count": len(tool_statuses),
-                "available_tool_count": sum(1 for item in tool_statuses if item.availability == "available_with_server"),
+                "available_tool_count": sum(1 for item in tool_statuses if item.callable),
                 "tool_blocked_by_server_count": sum(1 for item in tool_statuses if item.availability == "blocked_by_server"),
+                "tool_blocked_by_credentials_count": sum(
+                    1 for item in tool_statuses if item.availability == "blocked_by_credentials"
+                ),
+                "tool_degraded_count": sum(1 for item in tool_statuses if item.credential_mode == "degraded"),
             },
             warnings=tuple(warnings),
         )
@@ -587,6 +611,7 @@ class LocalMCPConnectorConfigStore:
         *,
         source: Literal["runtime_config", "runtime_defaults", "generated_default"],
         tool_schemas: tuple[MCPToolSchemaDocument, ...] = (),
+        configured: Sequence[str] | None = None,
     ) -> MCPConnectorStatus:
         checks = _validate_connector(connector)
         blocked = any(check.status == "blocked" for check in checks)
@@ -608,6 +633,7 @@ class LocalMCPConnectorConfigStore:
             services=self._service_rows_for(
                 connector.server_id,
                 tool_schemas=tool_schemas,
+                configured=configured,
             ),
         )
 
@@ -616,6 +642,7 @@ class LocalMCPConnectorConfigStore:
         server_id: str,
         *,
         tool_schemas: tuple[MCPToolSchemaDocument, ...] = (),
+        configured: Sequence[str] | None = None,
     ) -> tuple[dict[str, object], ...]:
         """Aggregate this connector's tools into the services they depend on.
 
@@ -627,14 +654,14 @@ class LocalMCPConnectorConfigStore:
         service does this tool actually use" unanswerable for half the tools.
         """
 
-        from .credential_providers import PROVIDERS, tool_credential_verdict
+        from .credential_providers import PROVIDERS
 
         schemas = [
             schema
             for schema in tool_schemas
             if schema.server_id == server_id
         ]
-        present = set(configured_secret_names())
+        present = set(configured) if configured is not None else set(configured_secret_names())
         aggregated: dict[str, dict[str, object]] = {}
         for schema in schemas:
             verdict = tool_credential_verdict(
@@ -688,22 +715,49 @@ class LocalMCPConnectorConfigStore:
         *,
         connectors: tuple[MCPConnectorStatus, ...],
         source: Literal["runtime_config", "runtime_defaults", "generated_default"],
+        configured: Sequence[str] | None = None,
     ) -> MCPToolSchemaStatus:
         connector = next((item for item in connectors if item.server_id == tool_schema.server_id), None)
-        checks = _validate_tool_schema(tool_schema, connector)
-        blocked = any(check.status == "blocked" for check in checks)
-        availability: Literal["cataloged", "available_with_server", "blocked_by_server"]
-        if blocked:
+        server_checks = _validate_tool_schema(tool_schema, connector)
+        blocked_by_server = any(check.status == "blocked" for check in server_checks)
+        verdict = tool_credential_verdict(
+            tool_schema.server_id,
+            tool_schema.tool_name,
+            tool_schema.description,
+            configured=configured,
+        )
+        checks = (*server_checks, _credential_check(verdict))
+        availability: Literal[
+            "cataloged",
+            "available_with_server",
+            "blocked_by_server",
+            "blocked_by_credentials",
+        ]
+        if blocked_by_server:
             availability = "blocked_by_server"
-        elif connector and connector.availability == "configured":
-            availability = "available_with_server"
+        elif verdict.mode in {"blocked", "unverified"}:
+            availability = "blocked_by_credentials"
         else:
-            availability = "cataloged"
+            availability = "available_with_server"
+        callable_now = bool(
+            availability == "available_with_server"
+            and connector is not None
+            and connector.enabled
+            and connector.approval_status == "approved"
+            and connector.availability == "configured"
+        )
         return MCPToolSchemaStatus(
             **tool_schema.model_dump(mode="python"),
             schema_hash=_schema_hash(tool_schema),
             source=source,
             availability=availability,
+            callable=callable_now,
+            credential_mode=verdict.mode,
+            credential_source=verdict.source,
+            credential_providers=tuple(verdict.providers),
+            required_credentials=tuple(verdict.required),
+            optional_credentials=tuple(verdict.optional),
+            missing_credentials=tuple(verdict.missing),
             checks=checks,
         )
 
@@ -777,6 +831,61 @@ def _validate_connector(connector: MCPConnectorDocument) -> tuple[MCPConnectorVa
             )
         )
     return tuple(checks)
+
+
+def _credential_check(verdict: ToolCredentialVerdict) -> MCPConnectorValidationCheck:
+    """Translate the tool-level credential verdict into the same check surface.
+
+    Required-key absence blocks the tool; an optional-key absence is a visible
+    degradation; an unclassified tool is not silently exposed as callable.
+    """
+
+    missing = ", ".join(verdict.missing)
+    providers = ", ".join(verdict.providers) or verdict.source
+    if verdict.mode == "blocked":
+        return MCPConnectorValidationCheck(
+            check_id="credential_verdict",
+            status="blocked",
+            summary=f"Required credential is missing for this tool: {missing}.",
+            remediation=(
+                "Save the missing key in Settings > Credentials and services, "
+                "then refresh the tool inventory."
+            ),
+            detail=missing,
+        )
+    if verdict.mode == "unverified":
+        return MCPConnectorValidationCheck(
+            check_id="credential_verdict",
+            status="blocked",
+            summary="This tool's credential requirement has not been classified.",
+            remediation=(
+                "Review the MCP server and declare the needed credential before "
+                "making this tool available to the Agent."
+            ),
+            detail=missing,
+        )
+    if verdict.mode == "degraded":
+        return MCPConnectorValidationCheck(
+            check_id="credential_verdict",
+            status="warn",
+            summary=f"Optional credential is missing; this tool remains usable with reduced coverage: {missing}.",
+            remediation=(
+                "Configure the optional key in Settings > Credentials and services "
+                "to restore full coverage."
+            ),
+            detail=missing,
+        )
+    return MCPConnectorValidationCheck(
+        check_id="credential_verdict",
+        status="ok",
+        summary=(
+            "This tool uses a public source."
+            if verdict.source == "public"
+            else "The credential required by this tool is configured."
+        ),
+        remediation="",
+        detail=providers,
+    )
 
 
 def _validate_tool_schema(

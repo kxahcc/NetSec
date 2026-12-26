@@ -108,7 +108,7 @@
         "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_source_graph_rejects_oversized_source_as_structured_file_error",
         "tests/unit/test_runtime_v3_capability_depth_wave7.py::test_sarif_and_osv_report_projection_truncation_and_schema_errors"
       ],
-      "known_boundary": "Bounded parsers, source graph, repair graph and SARIF/OSV projections are verified; cross-language taint/fuzz providers remain tracked in the capability matrix."
+      "known_boundary": "Bounded source graph, SARIF 2.1.0 and Semgrep JSON ingestion, OSV relations and repair graph are verified; active cross-language taint/fuzz providers, a full JS/TS parser adapter and deeper build/test holdouts remain post-release capability depth gaps."
     },
     {
       "domain_id": "cryptography",
@@ -157,7 +157,7 @@
       "negative_tests": [
         "tests/unit/test_runtime_v3_capability_depth_wave6.py::test_elf_core_inspection_rejects_non_core_input"
       ],
-      "known_boundary": "Bounded binary/core inspection and cyclic patterns are verified; decompiler and heap-reliability providers remain tracked as capability depth gaps."
+      "known_boundary": "Bounded binary/core inspection, r2 pdc function decompilation and cyclic patterns are verified; Ghidra/JADX high-fidelity decompiler providers and automated heap-reliability remain post-release capability depth gaps."
     },
     {
       "domain_id": "forensics",
@@ -304,7 +304,7 @@
       "negative_tests": [
         "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_adversarial_malformed_telemetry_is_truthful"
       ],
-      "known_boundary": "Bounded telemetry summarization is verified; detection connectors and active C2/tunnel simulation remain tracked capability depth."
+      "known_boundary": "Bounded telemetry summarization with Suricata EVE and Zeek detection-log parsing is verified; live detection-feed ingestion and active C2/tunnel simulation remain post-release capability depth gaps."
     },
     {
       "domain_id": "misc",
@@ -357,7 +357,7 @@
       "negative_tests": [
         "tests/unit/test_runtime_v3_domain_packs.py::test_http_host_header_cannot_rebind_the_authorized_authority"
       ],
-      "known_boundary": "Multi-capability same-run composition is verified; authorized multi-identity and pivot live chains remain G5.4A/B."
+      "known_boundary": "Multi-capability same-run composition and task-scoped multi-identity session isolation are verified; cross-host live pivot and authorized attack-chain providers remain G5.4B/post-release boundaries."
     },
     {
       "domain_id": "competition_benchmark",

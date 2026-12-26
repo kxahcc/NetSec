@@ -58,15 +58,21 @@ enabled/approved/configured，可用工具 schema 117 个；但 required credent
 - `osint`：缺 `SHODAN_API_KEY`；
 - `cve` 的 `NVD_API_KEY` 仍为可选缺失（degraded）。
 
+按统一的工具级判据，当前 117 个外部 MCP 工具真实状态为：41 个 ready、12 个 degraded、
+64 个 blocked（缺少必需凭据）。117 是工具目录规模，不是可调用数量；blocked 工具不会进入
+模型可用工具目录，degraded 工具保留可用但明确提示覆盖降级。
+
 ### 2.3 云与重型 CLI
 
 Kali 回读（`command -v`）：
 
-- 已安装：`docker`、`nmap`、`sqlmap`、`nuclei`、`ffuf`；
-- 缺失：`aws`、`az`、`gcloud`、`kubectl`、`semgrep`、`osv-scanner`。
+- 已安装：`docker`、`nmap`、`sqlmap`、`nuclei`、`ffuf`、`r2`、`sqlite3`、`tshark`，
+  以及云 CLI `aws`、`az`、`gcloud`、`kubectl`；
+- 缺失：`semgrep`、`osv-scanner`、`afl-fuzz`、`gdb`、`ghidra`、`jadx`、`volatility3`。
 
-因此本轮不执行云 live：没有云账户只读凭据/目标范围，也缺少相应 CLI。按 R5.0 §6，
-后续安装须先检查根盘/临时目录余量、记录来源/版本/体积/卸载方式，并在 Agent 主循环外完成。
+因此本轮不执行云 live 的原因不是缺少 CLI，而是没有云账户只读凭据、角色和目标范围。
+缺少的重型工具属于能力矩阵已登记的环境/能力深度边界；如后续安装，仍须先检查根盘/临时
+目录余量、记录来源/版本/体积/卸载方式，并在 Agent 主循环外完成。
 
 ## 3. 未执行的真实外部 live 清单
 
@@ -92,5 +98,5 @@ Kali 回读（`command -v`）：
 ## 5. 结论
 
 G5.4B 的离线 Adapter/凭据脱敏就绪已推进，且本审计不把任何未执行的 live 写成通过。
-由于官方 Adapter 为空、外部凭据全 blocked/缺失、云 CLI 未安装且没有操作员外部授权/RoE，
+由于官方 Adapter 为空、外部 MCP/情报源/云凭据仍为 blocked 或缺失，且没有操作员外部授权/RoE，
 **G5.4B 保持 TODO/BLOCKED**；**G5.5B（发布冻结）依赖 G5.4B，继续保持 TODO**。

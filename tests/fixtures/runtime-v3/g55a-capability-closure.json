@@ -52,8 +52,8 @@
       "disposition": "owned_partial_surface",
       "surface_owner": "runtime_v3",
       "boundary_owners": ["post_R5_extension"],
-      "r5_scope_claim": "bounded_source_sarif_osv_repair_surface_not_cross_language_taint_fuzz",
-      "known_boundary": "Bounded parsers, source graph, repair graph and SARIF/OSV projections are verified; cross-language taint/fuzz providers remain tracked in the capability matrix.",
+      "r5_scope_claim": "bounded_source_semgrep_sarif_osv_repair_surface_not_cross_language_taint_fuzz",
+      "known_boundary": "Bounded source graph, SARIF 2.1.0 and Semgrep JSON ingestion, OSV relations and repair graph are verified; active cross-language taint/fuzz providers, a full JS/TS parser adapter and deeper build/test holdouts remain post-release capability depth gaps.",
       "evidence_refs": [
         "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         "docs/audit/g51b-domain-holdout-audit.md",
@@ -82,8 +82,8 @@
       "disposition": "owned_partial_surface",
       "surface_owner": "runtime_v3",
       "boundary_owners": ["post_R5_extension"],
-      "r5_scope_claim": "bounded_binary_core_surface_not_decompiler_heap_reliability",
-      "known_boundary": "Bounded binary/core inspection and cyclic patterns are verified; decompiler and heap-reliability providers remain tracked as capability depth gaps.",
+      "r5_scope_claim": "bounded_binary_core_r2_pdc_surface_not_high_fidelity_decompiler_heap_reliability",
+      "known_boundary": "Bounded binary/core inspection, r2 pdc function decompilation and cyclic patterns are verified; Ghidra/JADX high-fidelity decompiler providers and automated heap-reliability remain post-release capability depth gaps.",
       "evidence_refs": [
         "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         "docs/audit/g51b-domain-holdout-audit.md",
@@ -172,8 +172,8 @@
       "disposition": "owned_partial_surface",
       "surface_owner": "runtime_v3",
       "boundary_owners": ["post_R5_extension"],
-      "r5_scope_claim": "bounded_telemetry_summary_surface_not_detection_c2",
-      "known_boundary": "Bounded telemetry summarization is verified; detection connectors and active C2/tunnel simulation remain tracked capability depth.",
+      "r5_scope_claim": "bounded_suricata_zeek_telemetry_surface_not_active_c2",
+      "known_boundary": "Bounded telemetry summarization with Suricata EVE and Zeek detection-log parsing is verified; live detection-feed ingestion and active C2/tunnel simulation remain post-release capability depth gaps.",
       "evidence_refs": [
         "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         "docs/audit/g51b-domain-holdout-audit.md",
@@ -203,7 +203,7 @@
       "surface_owner": "runtime_v3",
       "boundary_owners": ["G5.4B", "post_R5_extension"],
       "r5_scope_claim": "bounded_same_run_composition_not_cross_host_pivot_chain",
-      "known_boundary": "Multi-capability same-run composition is verified; authorized multi-identity and pivot live chains remain G5.4A/B.",
+      "known_boundary": "Multi-capability same-run composition and task-scoped multi-identity session isolation are verified; cross-host live pivot and authorized attack-chain providers remain G5.4B/post-release boundaries.",
       "evidence_refs": [
         "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         "docs/audit/g51b-domain-holdout-audit.md",

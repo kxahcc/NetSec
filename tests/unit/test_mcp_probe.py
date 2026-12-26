@@ -141,6 +141,96 @@ def test_mcp_tools_list_refresh_atomically_removes_stale_catalog_entries(tmp_pat
     assert "ticket.get" not in store.config_path.read_text(encoding="utf-8")
 
 
+def test_mcp_tool_status_applies_tool_level_credential_verdicts(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    secret_file = tmp_path / "missing-mcp.env"
+    monkeypatch.setenv("NETSEC_MCP_SECRET_FILE", str(secret_file))
+    store = LocalMCPConnectorConfigStore(
+        config_path=tmp_path / "runtime" / "mcp-connectors.yaml",
+        defaults_path=tmp_path / "missing-defaults.yaml",
+    )
+    for server_id in ("osint", "cve"):
+        store.upsert(
+            server_id,
+            MCPConnectorUpdate(
+                enabled=True,
+                transport="http",
+                url=f"http://127.0.0.1:9900/{server_id}",
+                approval_status="approved",
+            ),
+        )
+    store.replace_tool_catalog(
+        "osint",
+        (
+            (
+                "dns_lookup",
+                MCPToolSchemaImportRequest(
+                    title="DNS lookup",
+                    description="Public DNS records.",
+                ),
+            ),
+            (
+                "shodan_host",
+                MCPToolSchemaImportRequest(
+                    title="Shodan host",
+                    description="Shodan host lookup.",
+                ),
+            ),
+            (
+                "need_key",
+                MCPToolSchemaImportRequest(
+                    title="Needs a key",
+                    description="This tool requires an API key to run.",
+                ),
+            ),
+        ),
+    )
+    store.replace_tool_catalog(
+        "cve",
+        (
+            (
+                "nvd_search",
+                MCPToolSchemaImportRequest(
+                    title="NVD search",
+                    description="NVD CVE lookup; optional NVD key improves rate limits.",
+                ),
+            ),
+        ),
+    )
+
+    response = store.response()
+    tools = {(tool.server_id, tool.tool_name): tool for tool in response.tool_schemas}
+
+    public = tools[("osint", "dns_lookup")]
+    assert public.availability == "available_with_server"
+    assert public.callable is True
+    assert public.credential_mode == "ready"
+    assert public.credential_source == "public"
+
+    blocked = tools[("osint", "shodan_host")]
+    assert blocked.availability == "blocked_by_credentials"
+    assert blocked.callable is False
+    assert blocked.credential_mode == "blocked"
+    assert blocked.missing_credentials == ("SHODAN_API_KEY",)
+
+    unverified = tools[("osint", "need_key")]
+    assert unverified.availability == "blocked_by_credentials"
+    assert unverified.callable is False
+    assert unverified.credential_mode == "unverified"
+
+    degraded = tools[("cve", "nvd_search")]
+    assert degraded.availability == "available_with_server"
+    assert degraded.callable is True
+    assert degraded.credential_mode == "degraded"
+    assert degraded.missing_credentials == ("NVD_API_KEY",)
+
+    assert response.metrics["available_tool_count"] == 2
+    assert response.metrics["tool_blocked_by_credentials_count"] == 2
+    assert response.metrics["tool_degraded_count"] == 1
+
+
 def test_mcp_server_identity_change_revokes_server_approval(
     tmp_path: Path,
     monkeypatch,

@@ -332,7 +332,9 @@ function SettingsPageContent(props: SettingsPageProps) {
             ) : null}
             {activeSection === "settings-mcp" ? <McpConnectorSettings {...props} /> : null}
             {activeSection === "settings-data" ? <RuntimeDataSettings {...props} /> : null}
-            {activeSection === "settings-tools" ? <KaliToolRuntimeSettings {...props} /> : null}
+            {activeSection === "settings-tools" ? (
+              <KaliToolRuntimeSettings {...props} onNavigateSection={setActiveSection} />
+            ) : null}
             {isAdmin && activeSection === "settings-credentials" ? (
               <Panel id="settings-credentials" title={t("settings.credentialsNavTitle")} eyebrow={t("settings.credentialsEyebrow")} span="span-12">
                 <CredentialProvidersPanel t={t} L={L} runAction={runAction} />

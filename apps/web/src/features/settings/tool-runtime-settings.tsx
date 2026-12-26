@@ -23,9 +23,14 @@ const { Paragraph, Text } = Typography;
 export function ToolRuntimeSettings({
   L,
   locale,
-}: Pick<SettingsPageProps, "L" | "locale">) {
+  onNavigateSection,
+}: Pick<SettingsPageProps, "L" | "locale"> & {
+  onNavigateSection?: (section: string) => void;
+}) {
   const queryClient = useQueryClient();
   const [selectedEnvironment, setSelectedEnvironment] = useState("");
+  const [activeInventoryTab, setActiveInventoryTab] = useState("adapters");
+  const [selectedMcpServerId, setSelectedMcpServerId] = useState("");
   const inventoryKey = useMemo(
     () => [...netsecQueryKeys.global.toolInventory, selectedEnvironment || "default"] as const,
     [selectedEnvironment],
@@ -56,6 +61,31 @@ export function ToolRuntimeSettings({
     }),
     [items],
   );
+  const mcpServerRows = groups.externalMcp.filter((item) => item.item_id.startsWith("mcp.server."));
+  const mcpToolRows = groups.externalMcp.filter((item) => !item.item_id.startsWith("mcp.server."));
+  const activeMcpServerId = selectedMcpServerId || mcpServerRows[0]?.external_mcp_server_id || "";
+  const selectedMcpTools = mcpToolRows.filter(
+    (item) => item.external_mcp_server_id === activeMcpServerId,
+  );
+  const builtinCallable = metric(metrics, "builtin_callable");
+  const builtinTotal = metric(metrics, "builtin_total");
+  const adapterCallable = metric(metrics, "adapter_callable");
+  const adapterTotal = metric(metrics, "adapter_total");
+  const externalMcpCallable = metric(metrics, "external_mcp_callable");
+  const externalMcpTotal = metric(metrics, "external_mcp_total");
+  const externalCliConfigured = metric(metrics, "external_cli_configured");
+  const externalCliTotal = metric(metrics, "external_cli_total");
+  const adapterMissing = Math.max(0, adapterTotal - adapterCallable);
+  const mcpReady = mcpToolRows.filter(
+    (item) => item.callable && (item.credential_mode === "ready" || item.credential_mode === "public"),
+  ).length;
+  const mcpDegraded = mcpToolRows.filter(
+    (item) => item.callable && item.credential_mode === "degraded",
+  ).length;
+  const mcpCredentialBlocked = mcpToolRows.filter(
+    (item) => !item.callable && ["blocked", "unverified"].includes(item.credential_mode || ""),
+  ).length;
+  const needsConfiguration = adapterMissing + mcpCredentialBlocked;
 
   const columns: TableColumnsType<PlatformToolInventoryItem> = [
     {
@@ -113,7 +143,7 @@ export function ToolRuntimeSettings({
         const details = toolDisplayDetails(item, locale, L);
         return (
           <Paragraph
-            type={item.repair_hint ? "warning" : "secondary"}
+            type={toolRepairHint(item, locale, L) ? "warning" : "secondary"}
             ellipsis={{ rows: 2, tooltip: details }}
             style={{ marginBottom: 0 }}
           >
@@ -128,7 +158,11 @@ export function ToolRuntimeSettings({
     <Table
       rowKey="item_id"
       columns={columns}
-      dataSource={rows}
+      dataSource={[...rows].sort(
+        (left, right) =>
+          Number(left.callable) - Number(right.callable)
+          || left.item_id.localeCompare(right.item_id),
+      )}
       size="middle"
       tableLayout="fixed"
       pagination={{ pageSize: 10, showSizeChanger: false, showLessItems: true }}
@@ -138,9 +172,8 @@ export function ToolRuntimeSettings({
   ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("settings.tools.empty")} />;
 
   return (
-    <>
-      <section id="settings-tools" className="settings-domain-section tool-runtime-card">
-      <div className="settings-section-head">
+    <section id="settings-tools" className="settings-domain-section tool-runtime-card">
+      <div className="settings-section-head tool-runtime-head">
         <div>
           <h3>{L("settings.tools.inventoryTitle")}</h3>
           <p className="muted">{L("settings.tools.description")}</p>
@@ -171,21 +204,86 @@ export function ToolRuntimeSettings({
         </Space>
       </div>
 
-      <div className="settings-mini-metrics">
-        <span>{metric(metrics, "builtin_callable")}/{metric(metrics, "builtin_total")} {L("settings.tools.builtins")}</span>
-        <span>{metric(metrics, "adapter_callable")}/{metric(metrics, "adapter_total")} {L("settings.tools.adapters")}</span>
-        <span>
-          {metric(metrics, "external_mcp_callable")}/{metric(metrics, "external_mcp_total")} {L("settings.tools.externalMcp")}
-        </span>
-        <span>
-          {metric(metrics, "external_cli_configured")}/{metric(metrics, "external_cli_total")} {L("operatorTools.tabs.cli")}
-        </span>
-      </div>
       <Text type="secondary">
         {L("settings.tools.environmentScope", {
           environment: inventory?.environment_profile || L("settings.tools.environmentDefault"),
         })}
       </Text>
+
+      <div className="tool-health-grid">
+        <ToolHealthCard
+          label={L("settings.tools.builtins")}
+          value={`${builtinCallable}/${builtinTotal}`}
+          detail={builtinCallable === builtinTotal
+            ? L("settings.tools.health.allReady")
+            : L("settings.tools.health.unavailableCount", { count: Math.max(0, builtinTotal - builtinCallable) })}
+          tone={builtinCallable === builtinTotal ? "ok" : "warn"}
+        />
+        <ToolHealthCard
+          label={L("settings.tools.adapters")}
+          value={`${adapterCallable}/${adapterTotal}`}
+          detail={adapterMissing === 0
+            ? L("settings.tools.health.allReady")
+            : L("settings.tools.health.adapterMissing", { count: adapterMissing })}
+          tone={adapterMissing === 0 ? "ok" : "warn"}
+        />
+        <ToolHealthCard
+          label={L("settings.tools.externalMcp")}
+          value={`${externalMcpCallable}/${externalMcpTotal}`}
+          detail={externalMcpTotal
+            ? L("settings.tools.health.mcpDetail", {
+                ready: mcpReady,
+                degraded: mcpDegraded,
+                blocked: mcpCredentialBlocked,
+              })
+            : L("settings.tools.health.mcpEmpty")}
+          tone={mcpCredentialBlocked === 0 ? "ok" : "warn"}
+        />
+        <ToolHealthCard
+          label={L("operatorTools.tabs.cli")}
+          value={`${externalCliConfigured}/${externalCliTotal}`}
+          detail={externalCliTotal
+            ? L("settings.tools.health.cliDetail", {
+                configured: externalCliConfigured,
+                total: externalCliTotal,
+              })
+            : L("settings.tools.health.cliEmpty")}
+          tone={externalCliTotal === externalCliConfigured ? "ok" : "neutral"}
+        />
+      </div>
+
+      <div className="tool-runtime-guide">
+        <div>
+          <strong>{L("settings.tools.guide.title")}</strong>
+          <p>{L("settings.tools.guide.description")}</p>
+        </div>
+        <Space wrap>
+          {onNavigateSection ? (
+            <Button onClick={() => onNavigateSection("settings-mcp")}>
+              {L("settings.tools.guide.openMcp")}
+            </Button>
+          ) : null}
+          {onNavigateSection ? (
+            <Button onClick={() => onNavigateSection("settings-credentials")}>
+              {L("settings.tools.guide.openCredentials")}
+            </Button>
+          ) : null}
+          <Button type="link" onClick={() => setActiveInventoryTab("integration")}>
+            {L("settings.tools.guide.openIntegration")}
+          </Button>
+        </Space>
+      </div>
+
+      {needsConfiguration > 0 ? (
+        <Alert
+          type="warning"
+          showIcon
+          title={L("settings.tools.summary.needsConfiguration", { count: needsConfiguration })}
+          description={L("settings.tools.summary.needsConfigurationDetail")}
+        />
+      ) : inventory ? (
+        <Alert type="success" showIcon title={L("settings.tools.summary.ready")} />
+      ) : null}
 
       {inventoryQuery.isError ? (
         <Alert
@@ -201,17 +299,25 @@ export function ToolRuntimeSettings({
 
       <Tabs
         className="tool-inventory-tabs"
+        activeKey={activeInventoryTab}
+        onChange={setActiveInventoryTab}
         items={[
-          { key: "adapters", label: `${L("settings.tools.adapters")} (${groups.adapters.length})`, children: table(groups.adapters) },
-          { key: "builtins", label: `${L("settings.tools.builtins")} (${groups.builtins.length})`, children: table(groups.builtins) },
           {
-            key: "externalCli",
-            label: `${L("operatorTools.tabs.cli")} (${groups.externalCli.length})`,
-            children: table(groups.externalCli),
+            key: "adapters",
+            label: `${L("settings.tools.adapters")} (${groups.adapters.length})`,
+            children: table(groups.adapters),
+          },
+          {
+            key: "builtins",
+            label: `${L("settings.tools.builtins")} (${groups.builtins.length})`,
+            children: table(groups.builtins),
           },
           {
             key: "externalMcp",
-            label: `${L("settings.tools.externalMcp")} (${metric(metrics, "external_mcp_server_count")} / ${metric(metrics, "external_mcp_total")})`,
+            label: L("settings.tools.tab.mcpCount", {
+              servers: mcpServerRows.length,
+              tools: mcpToolRows.length,
+            }),
             children: (
               <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
                 <Alert
@@ -220,11 +326,64 @@ export function ToolRuntimeSettings({
                   title={L("settings.tools.mcpServerBoundaryNotice")}
                   description={L("settings.tools.mcpCatalogReadOnly")}
                 />
-                {groups.externalMcp.length ? table(groups.externalMcp) : (
+                {mcpServerRows.length ? (
+                  <>
+                    <div className="mcp-server-grid">
+                      {mcpServerRows.map((server) => {
+                        const serverId = server.external_mcp_server_id || server.title;
+                        const stats = mcpServerStats(mcpToolRows, serverId);
+                        const selected = serverId === activeMcpServerId;
+                        return (
+                          <button
+                            type="button"
+                            key={server.item_id}
+                            className={`mcp-server-card${selected ? " is-selected" : ""}`}
+                            aria-pressed={selected}
+                            onClick={() => setSelectedMcpServerId(serverId)}
+                          >
+                            <span className="mcp-server-card-head">
+                              <strong>{server.title || serverId}</strong>
+                              <ToolStatusTag item={server} L={L} />
+                            </span>
+                            <span>{L("settings.tools.mcp.serverSummary", {
+                              callable: stats.callable,
+                              total: stats.total,
+                            })}</span>
+                            <span className="mcp-server-card-meta">
+                              {stats.blocked > 0
+                                ? L("settings.tools.mcp.serverBlocked", { count: stats.blocked })
+                                : L("settings.tools.mcp.serverCredentialReady")}
+                              {stats.degraded > 0 ? ` · ${L("settings.tools.mcp.serverDegraded", { count: stats.degraded })}` : ""}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="mcp-tool-workspace">
+                      <div className="mcp-tool-workspace-head">
+                        <strong>{L("settings.tools.mcp.toolWorkspace", { server: activeMcpServerId })}</strong>
+                        <Text type="secondary">{L("settings.tools.mcpCatalogReadOnly")}</Text>
+                      </div>
+                      {table(selectedMcpTools)}
+                    </div>
+                    {onNavigateSection ? (
+                      <div>
+                        <Button onClick={() => onNavigateSection("settings-mcp")}>
+                          {L("settings.tools.mcp.configure")}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("settings.tools.noMcpServers")} />
                 )}
               </Space>
             ),
+          },
+          {
+            key: "integration",
+            label: L("settings.tools.tab.integration"),
+            children: <OperatorToolSourcesPanel />,
           },
         ]}
       />
@@ -235,10 +394,45 @@ export function ToolRuntimeSettings({
           <Text type="secondary">MCP: <Text code>{inventory.mcp_runtime_store_path}</Text></Text>
         </Space>
       ) : null}
-      </section>
-      <OperatorToolSourcesPanel />
-    </>
+    </section>
   );
+}
+
+function ToolHealthCard({
+  label,
+  value,
+  detail,
+  tone,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  tone: "ok" | "warn" | "neutral";
+}) {
+  return (
+    <div className={`tool-health-card is-${tone}`}>
+      <span>{label}</span>
+      <strong>{value}</strong>
+      <small>{detail}</small>
+    </div>
+  );
+}
+
+function mcpServerStats(
+  tools: PlatformToolInventoryItem[],
+  serverId: string,
+): { total: number; callable: number; blocked: number; degraded: number } {
+  const rows = tools.filter((item) => item.external_mcp_server_id === serverId);
+  return {
+    total: rows.length,
+    callable: rows.filter((item) => item.callable).length,
+    blocked: rows.filter(
+      (item) => !item.callable && ["blocked", "unverified"].includes(item.credential_mode || ""),
+    ).length,
+    degraded: rows.filter(
+      (item) => item.callable && item.credential_mode === "degraded",
+    ).length,
+  };
 }
 
 function toolDisplayTitle(
@@ -283,6 +477,20 @@ function toolRepairHint(
   locale: SettingsPageProps["locale"],
   L: SettingsPageProps["L"],
 ): string {
+  if (item.layer === "external_mcp" && !item.item_id.startsWith("mcp.server.")) {
+    const keys = (item.missing_credentials || []).join(", ");
+    if (item.credential_mode === "blocked") {
+      return keys
+        ? L("settings.tools.hint.credentialMissing", { keys })
+        : L("settings.tools.hint.credentialRequired");
+    }
+    if (item.credential_mode === "unverified") {
+      return L("settings.tools.hint.credentialUnverified");
+    }
+    if (item.credential_mode === "degraded") {
+      return L("settings.tools.hint.credentialDegraded", { keys });
+    }
+  }
   const dependencyHints = dependencyHint(item, L);
   if (dependencyHints) return dependencyHints;
   if (item.layer === "external_cli") return "";
@@ -384,21 +592,28 @@ function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: Settin
     return <Tag>{L("settings.tools.status.serverDisabled")}</Tag>;
   }
   if (item.layer === "external_mcp") {
+    if ((item.credential_mode || "") === "unverified") {
+      return <Tag color="orange">{L("settings.tools.status.credentialUnverified")}</Tag>;
+    }
     if ((item.credential_mode || "") === "blocked") {
-      // The server is approved and enabled, but the tool's service has no key:
-      // saying "available with server" here would contradict the Agent catalog,
-      // which already tells the model this tool is blocked.
+      const keys = (item.missing_credentials || []).join(", ");
       return (
         <Tag color="orange">
-          {L("settings.tools.status.credentialMissing", {
-            keys: (item.missing_credentials || []).join(", "),
-          })}
+          {keys
+            ? L("settings.tools.status.credentialMissing", { keys })
+            : L("settings.tools.status.credentialBlocked")}
         </Tag>
       );
+    }
+    if (item.callable && item.credential_mode === "degraded") {
+      return <Tag color="gold">{L("settings.tools.status.degraded")}</Tag>;
     }
     if (item.callable) return <Tag color="success">{L("settings.tools.status.availableWithServer")}</Tag>;
     if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.serverPending")}</Tag>;
     if (item.availability === "invalid") return <Tag color="error">{L("settings.tools.status.serverInvalid")}</Tag>;
+    if (item.availability === "blocked_by_server") {
+      return <Tag color="warning">{L("settings.tools.status.blockedByServer")}</Tag>;
+    }
     return <Tag>{L("settings.tools.status.serverDisabled")}</Tag>;
   }
   if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.pendingApproval")}</Tag>;

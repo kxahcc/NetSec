@@ -121,6 +121,21 @@ operator external tool manifest
 - 多个身份的 cookie jar 与 browser session 互不串扰，可服务多身份授权流程；
 - 跨主机 live pivot、真实凭据链和官方平台验收仍归 G5.4B。
 
+### 7.5 工具凭据真值与设置页操作路径
+
+- 外部 MCP 的服务器批准只决定“该服务器目录可被发现”，不能替代工具级凭据判断；
+  每个工具统一输出 `credential_mode`、`credential_source`、providers、required/optional、
+  missing 和实际 `callable`；
+- `blocked`（缺少必需凭据）与 `unverified`（未确认依赖）fail-closed，不进入 Runtime 的
+  `McpToolAdapter` 和模型工具目录；`degraded`（仅缺可选凭据）仍可调用，但在目录与结果中
+  保留降级提示；公开来源显示为无需密钥；
+- Tool Inventory、`/system/status`、MCP 目录与设置页共用同一真值，不再把目录总数当作
+  可调用数；
+- 设置 → 工具按“当前执行环境 → 健康度 → 缺失原因 → 配置入口”组织：顶部显示内置、
+  原生适配器、外部 MCP、外部 CLI 四类健康度与配置顺序；MCP 先显示服务器卡片，再查看所选
+  服务器的工具；执行环境与外部 CLI 放在同一管理层，不再与库存表重复嵌套；
+- “配置 MCP 服务器”和“配置凭据”直接切换到对应设置域，用户无需在多个页面猜测入口。
+
 ## 8. 测试与门禁分工
 
 - 合同/provider/normalizer 测试验证 schema、scope、truncation、错误与结构化实体；

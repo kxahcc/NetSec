@@ -464,11 +464,42 @@ export function McpToolCatalogPanel({
       title: t("settings.mcp.serverState"),
       key: "availability",
       width: 150,
-      render: (_, tool) => (
-        <Tag color={tool.availability === "available_with_server" ? "success" : "default"}>
-          {tool.availability === "available_with_server" ? t("settings.mcp.availableWithServer") : t("settings.mcp.cataloged")}
-        </Tag>
-      ),
+      render: (_, tool) => {
+        if (tool.availability === "available_with_server") {
+          return <Tag color="success">{t("settings.mcp.availableWithServer")}</Tag>;
+        }
+        if (tool.availability === "blocked_by_server") {
+          return <Tag color="warning">{L("settings.tools.status.blockedByServer")}</Tag>;
+        }
+        return <Tag>{t("settings.mcp.cataloged")}</Tag>;
+      },
+    },
+    {
+      title: t("settings.mcp.credentialState"),
+      key: "credential",
+      width: 170,
+      render: (_, tool) => {
+        if (tool.credential_mode === "unverified") {
+          return <Tag color="orange">{L("settings.tools.status.credentialUnverified")}</Tag>;
+        }
+        if (tool.credential_mode === "blocked" || tool.availability === "blocked_by_credentials") {
+          const keys = (tool.missing_credentials || []).map((name) => credentialKeyLabel(L, name)).join("、");
+          return (
+            <Tag color="orange">
+              {keys
+                ? L("settings.tools.status.credentialMissing", { keys })
+                : L("settings.tools.status.credentialBlocked")}
+            </Tag>
+          );
+        }
+        if (tool.credential_mode === "degraded") {
+          return <Tag color="gold">{L("settings.tools.status.degraded")}</Tag>;
+        }
+        if (tool.credential_mode === "ready" || tool.credential_mode === "public") {
+          return <Tag color="success">{L("settings.tools.status.credentialReady")}</Tag>;
+        }
+        return <Tag>{L("settings.tools.status.credentialUnverified")}</Tag>;
+      },
     },
     {
       title: t("settings.mcp.description"),
@@ -528,7 +559,7 @@ export function McpToolCatalogPanel({
           size="middle"
           tableLayout="fixed"
           pagination={{ pageSize: 8, showSizeChanger: false, showLessItems: true }}
-          scroll={{ x: 760 }}
+          scroll={{ x: 930 }}
           expandable={{
             expandedRowRender: (tool) => (
               <Descriptions bordered size="small" column={1}>

@@ -2325,10 +2325,12 @@ class RuntimeV3RunManager:
         capability_ids: set[str] = set()
         for tool in getattr(response, "tool_schemas", ()):
             connector = connectors.get(str(getattr(tool, "server_id", "")))
+            tool_callable = getattr(tool, "callable", None)
             if (
                 connector is None
                 or str(getattr(tool, "availability", ""))
                 != "available_with_server"
+                or (tool_callable is not None and not bool(tool_callable))
             ):
                 continue
             capability_id = _mcp_capability_id(

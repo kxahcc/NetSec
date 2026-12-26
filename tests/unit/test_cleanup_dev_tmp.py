@@ -36,6 +36,10 @@ def test_cleanup_is_dry_run_then_only_removes_old_generated_artifacts(tmp_path: 
 
     old_bundle = system / "netsec-v41-test.bundle"
     old_bundle.write_bytes(b"bundle-old")
+    old_wordlist = system / "netsec-ffuf-wordlist-old.txt"
+    old_wordlist.write_text("admin\n", encoding="utf-8")
+    old_browser_log = system / "netsec-v41-browser.log"
+    old_browser_log.write_text("old browser log\n", encoding="utf-8")
     recent_bundle = system / "netsec-recent.bundle"
     recent_bundle.write_bytes(b"bundle-new")
     old_sync_repo = system / "netsec-sync.git"
@@ -46,7 +50,7 @@ def test_cleanup_is_dry_run_then_only_removes_old_generated_artifacts(tmp_path: 
     unrelated = system / "someone-else.tmp"
     unrelated.write_text("keep\n", encoding="utf-8")
 
-    for path in (old_pytest, old_pytest / "case.log", shared_pytest, shared_pytest / "old.log", old_tmp, old_bundle, old_sync_repo, old_sync_repo / "HEAD", keep_log, unrelated):
+    for path in (old_pytest, old_pytest / "case.log", shared_pytest, shared_pytest / "old.log", old_tmp, old_bundle, old_wordlist, old_browser_log, old_sync_repo, old_sync_repo / "HEAD", keep_log, unrelated):
         _age(path, 7200)
     for path in (recent_pytest, recent_pytest / "case.log", recent_tmp, recent_bundle):
         _age(path, 60)
@@ -61,6 +65,8 @@ def test_cleanup_is_dry_run_then_only_removes_old_generated_artifacts(tmp_path: 
     assert not old_pytest.exists()
     assert not old_tmp.exists()
     assert not old_bundle.exists()
+    assert not old_wordlist.exists()
+    assert not old_browser_log.exists()
     assert not old_sync_repo.exists()
     assert not shared_pytest.exists()
     assert recent_pytest.exists() and recent_tmp.exists() and recent_bundle.exists()
