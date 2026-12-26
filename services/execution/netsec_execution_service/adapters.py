@@ -14,6 +14,7 @@ from agent.providers.providers import (
     PlaywrightBrowserDriver,
     SshProcessRunner,
 )
+from agent.providers.remote_browser import RemotePlaywrightBrowserDriver
 from netsec_runtime_v3_contracts import (
     CapabilityProviderKind,
     ExecutionEnvironmentKind,
@@ -149,11 +150,36 @@ def create_browser_driver(
     environment: ExecutionEnvironmentSpec,
     *,
     policy: Any | None = None,
-) -> PlaywrightBrowserDriver | None:
+    process_runner: ProcessRunner | None = None,
+) -> PlaywrightBrowserDriver | RemotePlaywrightBrowserDriver | None:
     if not environment.supports_browser:
         return None
-    if environment.limits.get("remote_shell") is not None:
-        return None
+    remote_shell = environment.limits.get("remote_shell")
+    if remote_shell is not None:
+        if (
+            not isinstance(remote_shell, Mapping)
+            or remote_shell.get("browser_worker") is not True
+        ):
+            return None
+        runner = process_runner or create_process_runner(environment)
+        if not isinstance(runner, SshProcessRunner):
+            return None
+        scope_targets: tuple[str, ...] | None = None
+        if policy is not None:
+            scope = getattr(policy, "scope", None)
+            export_targets = getattr(scope, "export_targets", None)
+            scope_targets = (
+                tuple(str(item) for item in export_targets())
+                if callable(export_targets)
+                else ()
+            )
+        return RemotePlaywrightBrowserDriver(
+            runner=runner,
+            python_binary=str(remote_shell.get("python_binary") or "python3"),
+            headless=bool(environment.limits.get("headless_browser", True)),
+            timeout_ms=int(environment.limits.get("browser_timeout_ms") or 30_000),
+            scope_targets=scope_targets,
+        )
     if environment.kind in {
         ExecutionEnvironmentKind.PLATFORM_SANDBOX,
         ExecutionEnvironmentKind.REMOTE_MCP,

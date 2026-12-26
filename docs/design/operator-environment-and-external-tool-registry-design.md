@@ -70,7 +70,7 @@ profiles:
 
 - `remote_shell` 只允许 `kind: hybrid`，防止平台沙箱被错误地投影成 SSH 主机；
 - 只接受白名单字段：host、user、port、known hosts path、identity path、远端目录、
-  timeout、`capability_worker` 与 `python_binary`；
+  timeout、`capability_worker`、`browser_worker` 与 `python_binary`；
 - 不接收 inline password/token/私钥内容，密钥只引用本机受控文件路径；
 - `host`/`user` 拒绝空白与控制字符，端口与 timeout 有边界，`remote_workspace` 必须是
   非根绝对路径；`known_hosts_file` 必填，SSH 使用 `StrictHostKeyChecking=yes`；
@@ -79,6 +79,10 @@ profiles:
   `capability_worker`，并确认远端安装了同版本 NetSec 包与可选依赖后，才通过
   `python -m agent.tools.remote_capability_worker` 在远端 cwd 执行。worker 不可用或失败时
   返回结构化错误，绝不回退控制面本机；
+- 浏览器能力只有在 `supports_browser: true` 且
+  `remote_shell.browser_worker: true`、`available_providers` 包含 `python_runtime`
+  时才可声明；远端 worker 通过同一 SSH 边界保活浏览器会话，作用域、Cookie 隔离、
+  会话身份和失败语义与本地 driver 一致，控制面本机浏览器绝不代跑；
 - 操作员只能选择项目资源策略允许的环境 profile；目录投影不暴露密钥文件内容。
 
 平台不把远端 VM 上的二进制是否存在误报为本机 PATH 结果：对带 `remote_shell` 的
@@ -91,7 +95,9 @@ VM 仍使用本机 preflight。配置页可调用安全探测接口，在指定�
 `GET/PUT/DELETE /runtime-v3/operator/environment-profiles` 提供持久化、原子写入与
 读回。系统设置 → 工具页展示环境类型、SSH 接入方式、允许能力包、来源（内置/操作员）
 并提供新增、编辑、删除覆盖。执行环境 ID 唯一；修改已审核 profile 会写操作员覆盖，
-删除覆盖会恢复内置版本。
+删除覆盖会恢复内置版本。每个环境可打开 readiness 检测，按进程边界、浏览器运行时、
+远端 Python worker 与能力预检分别展示可用、待验证、不可用和未启用状态；只有显式
+重新检测时才执行 SSH 连接探测、Chromium 启动回读或远端模块导入。
 
 ## 3. 外部 CLI 工具注册表
 

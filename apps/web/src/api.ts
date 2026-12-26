@@ -509,6 +509,12 @@ export const api = {
     });
   },
   operatorEnvironmentProfiles: () => requestJson("/runtime-v3/operator/environment-profiles"),
+  operatorEnvironmentReadiness: (profileId: string, probe = true) => {
+    const params = new URLSearchParams({ probe: String(probe) });
+    return requestJson(
+      `/runtime-v3/operator/environment-profiles/${encodeURIComponent(profileId)}/readiness?${params.toString()}`,
+    );
+  },
   operatorEnvironmentExecutables: (profileId: string, query = "", limit = 200) => {
     const params = new URLSearchParams({ query, limit: String(limit) });
     return requestJson(

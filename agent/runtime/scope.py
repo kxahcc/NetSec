@@ -165,6 +165,14 @@ class ScopeEnvelope:
     def __init__(self, targets: tuple[str, ...] | list[str]) -> None:
         self._targets = tuple(_target(item) for item in targets if item.strip())
 
+    def export_targets(self) -> tuple[str, ...]:
+        """Return canonical scope targets safe for typed cross-process transport."""
+
+        return tuple(
+            _canonical_target(item, raw="")
+            for item in self._targets
+        )
+
     def authorize(self, value: str) -> PolicyDecision:
         if not self._targets:
             return PolicyDecision(False, "empty scope denies all targets")

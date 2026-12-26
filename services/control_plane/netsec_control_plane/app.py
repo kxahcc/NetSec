@@ -392,6 +392,7 @@ def create_app(
         external_tool_store=active_external_tool_store,
         snapshot_config_before_change=snapshot_config_before_change,
         catalog_provider=lambda: runtime_surface.manager.catalog(),
+        capability_preflight_provider=runtime_surface.manager.capability_preflight,
     )
     register_runtime_config_routes(
         app,

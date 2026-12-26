@@ -1037,6 +1037,7 @@ def test_operator_config_routes_save_settings_and_refresh_tool_inventory(
     client: TestClient = runtime_v3_client(tmp_path)
     schema = client.get("/openapi.json").json()
     assert "/runtime-v3/operator/environment-profiles" in schema["paths"]
+    assert "/runtime-v3/operator/environment-profiles/{profile_id}/readiness" in schema["paths"]
     assert "/runtime-v3/operator/external-tools" in schema["paths"]
     assert "/runtime-v3/operator/external-tools:import" in schema["paths"]
     initial = client.get("/runtime-v3/operator/environment-profiles")
@@ -1080,6 +1081,20 @@ def test_operator_config_routes_save_settings_and_refresh_tool_inventory(
         and item["remote_access"] == "ssh_remote_vm"
         for item in saved_profile.json()["profiles"]
     )
+    readiness = client.get(
+        "/runtime-v3/operator/environment-profiles/organizer-vm/readiness"
+    )
+    assert readiness.status_code == 200, readiness.text
+    readiness_payload = readiness.json()
+    assert readiness_payload["profile_id"] == "organizer-vm"
+    assert readiness_payload["status"] == "unverified"
+    process_check = next(
+        item
+        for item in readiness_payload["checks"]
+        if item["check_id"] == "process_runner"
+    )
+    assert process_check["provider"] == "ssh_remote"
+    assert process_check["status"] == "unverified"
     tool = _tool()
     saved_tool = client.put(
         f"/runtime-v3/operator/external-tools/{tool.capability_id}",

@@ -13,6 +13,11 @@ from .runtime_v3_environment_profile_store import (
     OperatorEnvironmentProfileUpdate,
     OperatorEnvironmentProfilesResponse,
 )
+from .runtime_v3_environment_readiness import (
+    OperatorEnvironmentReadinessResponse,
+    build_environment_readiness,
+    invoke_capability_preflight,
+)
 from .runtime_v3_external_tools import (
     ExternalCliToolStore,
     OperatorEnvironmentExecutablesResponse,
@@ -49,6 +54,7 @@ def register_runtime_v3_operator_config_routes(
     external_tool_store: ExternalCliToolStore,
     snapshot_config_before_change: Callable[[], None],
     catalog_provider: Callable[[], Any] | None = None,
+    capability_preflight_provider: Callable[..., Any] | None = None,
 ) -> None:
     def environment_response(store: EnvironmentProfileStore) -> OperatorEnvironmentProfilesResponse:
         return store.response(capability_pack_ids=_pack_ids(catalog_provider))
@@ -94,6 +100,35 @@ def register_runtime_v3_operator_config_routes(
             return environment_response(environment_profile_store)
         except ValueError as exc:
             raise ControlPlaneContractError(str(exc)) from exc
+
+    @app.get(
+        "/runtime-v3/operator/environment-profiles/{profile_id}/readiness",
+        response_model=OperatorEnvironmentReadinessResponse,
+    )
+    def get_operator_environment_readiness(
+        profile_id: str,
+        probe: bool = Query(default=False),
+    ) -> OperatorEnvironmentReadinessResponse:
+        try:
+            environment = environment_profile_store.get_profile(profile_id)
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+        preflight: tuple[Any, ...] = ()
+        warning = ""
+        try:
+            preflight = invoke_capability_preflight(
+                capability_preflight_provider,
+                profile_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - readiness must remain readable
+            warning = f"capability preflight unavailable: {type(exc).__name__}"
+        return build_environment_readiness(
+            profile_id=profile_id,
+            environment=environment,
+            preflight_items=preflight,
+            probe=probe,
+            preflight_warning=warning,
+        )
 
     @app.get(
         "/runtime-v3/operator/environment-profiles/{profile_id}/executables",

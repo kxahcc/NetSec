@@ -326,7 +326,10 @@ class RuntimeV3RunManager:
         environment = resolve_inventory_environment(self.default_environment, environment_profile)
         workspace = (self.workspace_directory / "_catalog").resolve()
         process_runner = create_process_runner(environment, workspace=workspace)
-        browser_driver = create_browser_driver(environment)
+        browser_driver = create_browser_driver(
+            environment,
+            process_runner=process_runner,
+        )
         extra_packs = (
             tuple(self._extra_pack_factory(None))
             if self._extra_pack_factory is not None
@@ -1819,6 +1822,7 @@ class RuntimeV3RunManager:
             browser_driver=create_browser_driver(
                 environment,
                 policy=policy,
+                process_runner=process_runner,
             ),
             allowed_pack_ids=effective_allowed_packs,
             extra_packs=extra_packs,

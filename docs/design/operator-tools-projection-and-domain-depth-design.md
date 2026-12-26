@@ -105,6 +105,9 @@ operator external tool manifest
 - 依赖类别包含 binary、Python module、remote-provider 校验与 handler；
 - 远端 SSH 环境中的 binary 依赖标为 `unverified`，由远端实际执行验证，不用控制面宿主 PATH 误判；
 - `/tool-inventory` 接受 `environment_profile`，返回当前探测环境、汇总 metrics 与逐能力依赖；
+- `/runtime-v3/operator/environment-profiles/{profile_id}/readiness` 统一投影进程边界、
+  浏览器运行时、远端 Python worker 与能力预检状态；未执行 live probe 时保持
+  `unverified`，缺失能力保持 `unavailable`，不会把配置声明伪装成已实测可用；
 - UI 提供环境选择、缺失/可选/远端校验提示，并把能力包来源放在能力标识下方，便于定位配置；
 - 所有新增键和状态在中英文 locale 中同步，表格内部可横向滚动但不造成页面级横向溢出。
 

@@ -3,16 +3,19 @@ import {
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SafetyCertificateOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
   App as AntApp,
   Button,
   Col,
+  Divider,
   Drawer,
   Form,
   Input,
   InputNumber,
+  Modal,
   Popconfirm,
   Row,
   Select,
@@ -30,10 +33,12 @@ import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
 import { netsecQueryKeys } from "../../product/query-keys";
+import { formatTimestamp } from "../../product/time-format";
 import type {
   OperatorEnvironmentKind,
   OperatorEnvironmentProfile,
   OperatorEnvironmentProfilesResponse,
+  OperatorEnvironmentReadinessResponse,
 } from "../../types";
 import { OperatorEnvironmentRemoteSshFields } from "./OperatorEnvironmentRemoteSshFields";
 
@@ -84,6 +89,7 @@ type EnvironmentFormValues = {
   remote_identities_only: boolean;
   remote_workspace: string;
   remote_capability_worker: boolean;
+  remote_browser_worker: boolean;
   remote_python_binary: string;
 };
 
@@ -96,6 +102,15 @@ function remoteShell(record: OperatorEnvironmentProfile): Record<string, unknown
 }
 
 
+function readinessColor(status: string): string {
+  if (status === "ready" || status === "available") return "success";
+  if (status === "unverified") return "processing";
+  if (status === "degraded") return "warning";
+  if (status === "disabled") return "default";
+  return "error";
+}
+
+
 export function OperatorEnvironmentProfilesPanel() {
   const { L } = useI18n();
   const { message } = AntApp.useApp();
@@ -103,10 +118,19 @@ export function OperatorEnvironmentProfilesPanel() {
   const [form] = Form.useForm<EnvironmentFormValues>();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<OperatorEnvironmentProfile | null>(null);
+  const [readinessProfile, setReadinessProfile] = useState<OperatorEnvironmentProfile | null>(null);
   const remoteEnabled = Form.useWatch("remote_enabled", form);
+  const readinessProfileId = readinessProfile?.profile_id || "";
   const query = useQuery({
     queryKey: netsecQueryKeys.global.operatorEnvironmentProfiles,
     queryFn: () => api.operatorEnvironmentProfiles() as Promise<OperatorEnvironmentProfilesResponse>,
+  });
+  const readinessQuery = useQuery({
+    queryKey: ["runtime-v3-environment-readiness", readinessProfileId],
+    queryFn: () => api.operatorEnvironmentReadiness(readinessProfileId, true) as Promise<OperatorEnvironmentReadinessResponse>,
+    enabled: Boolean(readinessProfileId),
+    staleTime: 0,
+    gcTime: 0,
   });
   const refreshDependants = async () => {
     await Promise.all([
@@ -135,6 +159,7 @@ export function OperatorEnvironmentProfilesPanel() {
           identities_only: Boolean(values.remote_identities_only),
           remote_workspace: values.remote_workspace.trim() || "/workspace",
           capability_worker: Boolean(values.remote_capability_worker),
+          browser_worker: Boolean(values.remote_browser_worker),
           python_binary: values.remote_python_binary.trim() || "python3",
         };
       }
@@ -206,6 +231,7 @@ export function OperatorEnvironmentProfilesPanel() {
       remote_proxy_jump: "",
       remote_identities_only: false,
       remote_capability_worker: false,
+      remote_browser_worker: false,
       remote_python_binary: "python3",
     });
     setOpen(true);
@@ -241,6 +267,7 @@ export function OperatorEnvironmentProfilesPanel() {
       remote_identities_only: Boolean(remote.identities_only),
       remote_workspace: String(remote.remote_workspace || "/workspace"),
       remote_capability_worker: Boolean(remote.capability_worker),
+      remote_browser_worker: Boolean(remote.browser_worker),
       remote_python_binary: String(remote.python_binary || "python3"),
     });
     setOpen(true);
@@ -297,10 +324,18 @@ export function OperatorEnvironmentProfilesPanel() {
     {
       title: L("operatorTools.env.columns.actions"),
       key: "actions",
-      width: 88,
+      width: 124,
       fixed: "right",
       render: (_, record) => (
         <Space size={4}>
+          <Button
+            aria-label={L("operatorTools.env.readiness.action")}
+            title={L("operatorTools.env.readiness.action")}
+            icon={<SafetyCertificateOutlined />}
+            size="small"
+            loading={readinessQuery.isFetching && readinessProfileId === record.profile_id}
+            onClick={() => setReadinessProfile(record)}
+          />
           <Button aria-label={L("operatorTools.common.edit")} icon={<EditOutlined />} size="small" onClick={() => openEdit(record)} />
           {record.source === "operator" ? (
             <Popconfirm title={L("operatorTools.common.deleteConfirm")} onConfirm={() => remove.mutate(record.profile_id)}>
@@ -311,6 +346,13 @@ export function OperatorEnvironmentProfilesPanel() {
       ),
     },
   ];
+  const checkLabel = (checkId: string): string => {
+    if (checkId === "process_runner") return L("operatorTools.env.readiness.check.process_runner");
+    if (checkId === "browser_runtime") return L("operatorTools.env.readiness.check.browser_runtime");
+    if (checkId === "remote_python_worker") return L("operatorTools.env.readiness.check.remote_python_worker");
+    return checkId;
+  };
+  const readiness = readinessQuery.data;
 
   return (
     <section className="operator-tool-source-panel">
@@ -335,7 +377,7 @@ export function OperatorEnvironmentProfilesPanel() {
         size="middle"
         pagination={false}
         tableLayout="fixed"
-        scroll={{ x: 578 }}
+        scroll={{ x: 614 }}
         locale={{ emptyText: L("operatorTools.env.empty") }}
       />
       <Drawer
@@ -390,6 +432,82 @@ export function OperatorEnvironmentProfilesPanel() {
           ) : null}
         </Form>
       </Drawer>
+      <Modal
+        open={Boolean(readinessProfile)}
+        width={760}
+        destroyOnHidden
+        title={readinessProfile
+          ? `${L("operatorTools.env.readiness.title")} · ${readinessProfile.title || readinessProfile.profile_id}`
+          : L("operatorTools.env.readiness.title")}
+        onCancel={() => setReadinessProfile(null)}
+        footer={[
+          <Button key="close" onClick={() => setReadinessProfile(null)}>{L("operatorTools.common.close")}</Button>,
+          <Button
+            key="recheck"
+            type="primary"
+            icon={<SafetyCertificateOutlined />}
+            loading={readinessQuery.isFetching}
+            onClick={() => void readinessQuery.refetch()}
+          >
+            {L("operatorTools.common.recheck")}
+          </Button>,
+        ]}
+      >
+        {readinessQuery.isError ? (
+          <Alert
+            type="error"
+            showIcon
+            title={L("operatorTools.env.readiness.failed")}
+            description={userFacingErrorMessage(readinessQuery.error, L)}
+          />
+        ) : readinessQuery.isLoading ? (
+          <Alert type="info" showIcon title={L("operatorTools.env.readiness.loading")} />
+        ) : readiness ? (
+          <Space orientation="vertical" size={12} style={{ width: "100%" }}>
+            <Space wrap>
+              <Tag color={readinessColor(readiness.status)}>
+                {L(`operatorTools.env.readiness.status.${readiness.status}`)}
+              </Tag>
+              <Tag>{L("operatorTools.env.readiness.availableCount", { count: readiness.capability_counts.available || 0 })}</Tag>
+              <Tag color="processing">{L("operatorTools.env.readiness.unverifiedCount", { count: readiness.capability_counts.unverified || 0 })}</Tag>
+              <Tag color={(readiness.capability_counts.unavailable || 0) > 0 ? "error" : "default"}>
+                {L("operatorTools.env.readiness.unavailableCount", { count: readiness.capability_counts.unavailable || 0 })}
+              </Tag>
+            </Space>
+            <Text type="secondary">{L("operatorTools.env.readiness.probeHint")}</Text>
+            <Text type="secondary">{L("operatorTools.env.readiness.checkedAt", { time: formatTimestamp(readiness.checked_at) })}</Text>
+            <Divider style={{ margin: "4px 0" }}>{L("operatorTools.env.readiness.runtimeChecks")}</Divider>
+            {readiness.checks.map((check) => (
+              <div key={check.check_id} style={{ padding: "10px 12px", border: "1px solid var(--ant-color-border-secondary)", borderRadius: 8 }}>
+                <Space wrap>
+                  <Tag color={readinessColor(check.status)}>{L(`operatorTools.env.readiness.checkStatus.${check.status}`)}</Tag>
+                  <Text strong>{checkLabel(check.check_id)}</Text>
+                  <Text type="secondary" code>{check.provider}</Text>
+                </Space>
+                <div style={{ marginTop: 6 }}>{check.detail}</div>
+                {check.repair_hint ? <Text type="warning">{L("operatorTools.env.readiness.repair", { hint: check.repair_hint })}</Text> : null}
+              </div>
+            ))}
+            <Divider style={{ margin: "4px 0" }}>{L("operatorTools.env.readiness.capabilityIssues")}</Divider>
+            {readiness.capability_issues.length ? (
+              <div style={{ maxHeight: 260, overflowY: "auto" }}>
+                {readiness.capability_issues.map((issue) => (
+                  <div key={`${issue.capability_id}:${issue.status}`} style={{ padding: "6px 0", borderBottom: "1px solid var(--ant-color-border-secondary)" }}>
+                    <Space wrap>
+                      <Tag color={readinessColor(issue.status)}>{L(`operatorTools.env.readiness.checkStatus.${issue.status}`)}</Tag>
+                      <Text code>{issue.capability_id}</Text>
+                      {issue.provider ? <Text type="secondary">{issue.provider}</Text> : null}
+                    </Space>
+                    {issue.reason ? <div>{issue.reason}</div> : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <Alert type="success" showIcon title={L("operatorTools.env.readiness.noCapabilityIssues")} />
+            )}
+          </Space>
+        ) : null}
+      </Modal>
     </section>
   );
 }

@@ -41,6 +41,44 @@ export interface OperatorEnvironmentProfilesResponse {
   capability_pack_ids: string[];
 }
 
+export type OperatorEnvironmentReadinessStatus =
+  | "ready"
+  | "unverified"
+  | "degraded"
+  | "blocked";
+
+export interface OperatorEnvironmentReadinessCheck {
+  check_id: string;
+  category: "process" | "browser" | "remote_python";
+  provider: string;
+  status: "available" | "unverified" | "unavailable" | "disabled";
+  required: boolean;
+  detail: string;
+  repair_hint: string;
+}
+
+export interface OperatorEnvironmentCapabilityIssue {
+  capability_id: string;
+  status: "unavailable" | "unverified";
+  provider: string;
+  reason: string;
+}
+
+export interface OperatorEnvironmentReadinessResponse {
+  schema_version: "netsec.operator_environment_readiness/1";
+  profile_id: string;
+  environment_id: string;
+  kind: OperatorEnvironmentKind;
+  remote_access: OperatorRemoteAccess;
+  status: OperatorEnvironmentReadinessStatus;
+  checked_at: string;
+  probe: boolean;
+  checks: OperatorEnvironmentReadinessCheck[];
+  capability_counts: Record<string, number>;
+  capability_issues: OperatorEnvironmentCapabilityIssue[];
+  warnings: string[];
+}
+
 export interface OperatorEnvironmentProfilePayload {
   title: string;
   description: string;

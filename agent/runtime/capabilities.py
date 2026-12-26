@@ -312,6 +312,42 @@ def _provider_dependency_details(
         else None
     )
     if (
+        capability.metadata.get("runtime_dependency") == "browser"
+        and isinstance(remote_shell, Mapping)
+    ):
+        if remote_shell.get("browser_worker") is not True:
+            dependencies.append(
+                CapabilityDependencyStatus(
+                    provider=provider,
+                    kind="remote_provider",
+                    name="remote_browser_worker",
+                    status="unavailable",
+                    detail="remote_shell.browser_worker is not enabled",
+                )
+            )
+            return (
+                False,
+                "browser capability requires remote_shell.browser_worker=true; "
+                "host browser fallback is forbidden",
+                binary,
+                tuple(dependencies),
+            )
+        dependencies.append(
+            CapabilityDependencyStatus(
+                provider=provider,
+                kind="remote_provider",
+                name="remote_browser_worker",
+                status="unverified",
+                detail="browser runtime availability is verified by the remote browser worker",
+            )
+        )
+        return (
+            True,
+            "browser runtime availability is verified by the remote browser worker",
+            binary,
+            tuple(dependencies),
+        )
+    if (
         provider is CapabilityProviderKind.PYTHON_RUNTIME
         and capability.scope_type == "workspace"
         and isinstance(remote_shell, Mapping)
@@ -618,6 +654,32 @@ class CapabilityRegistry:
                         capability_id=capability.capability_id,
                         status="unavailable",
                         reason=environment_reason,
+                    )
+                )
+                continue
+            remote_shell = environment.limits.get("remote_shell")
+            if (
+                capability.metadata.get("runtime_dependency") == "browser"
+                and isinstance(remote_shell, Mapping)
+                and remote_shell.get("browser_worker") is not True
+            ):
+                items.append(
+                    CapabilityPreflightItem(
+                        capability_id=capability.capability_id,
+                        status="unavailable",
+                        reason=(
+                            "browser capability requires remote_shell.browser_worker=true; "
+                            "host browser fallback is forbidden"
+                        ),
+                        dependencies=(
+                            CapabilityDependencyStatus(
+                                provider=CapabilityProviderKind.PYTHON_RUNTIME,
+                                kind="remote_provider",
+                                name="remote_browser_worker",
+                                status="unavailable",
+                                detail="remote browser worker is not enabled",
+                            ),
+                        ),
                     )
                 )
                 continue

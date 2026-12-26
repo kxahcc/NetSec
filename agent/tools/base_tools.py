@@ -38,6 +38,7 @@ def browser_base_capabilities() -> tuple[CapabilityDescriptor, ...]:
             metadata={
                 "requires_cleanup": False,
                 "implicit_session": True,
+                "runtime_dependency": "browser",
             },
         ),
         CapabilityDescriptor(
@@ -55,6 +56,7 @@ def browser_base_capabilities() -> tuple[CapabilityDescriptor, ...]:
             metadata={
                 "target_free_operations": ["create", "close", "list"],
                 "implicit_session": True,
+                "runtime_dependency": "browser",
             },
         ),
         CapabilityDescriptor(
@@ -74,7 +76,10 @@ def browser_base_capabilities() -> tuple[CapabilityDescriptor, ...]:
             risk="high",
             supports_cleanup=True,
             provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
-            metadata={"implicit_session": True},
+            metadata={
+                "implicit_session": True,
+                "runtime_dependency": "browser",
+            },
         ),
         CapabilityDescriptor(
             capability_id="web.browser.interact",
@@ -99,6 +104,7 @@ def browser_base_capabilities() -> tuple[CapabilityDescriptor, ...]:
             provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
             metadata={
                 "implicit_session": True,
+                "runtime_dependency": "browser",
                 "effect_policy": {
                     "argument": "operation",
                     "default_effect": "external_side_effect",

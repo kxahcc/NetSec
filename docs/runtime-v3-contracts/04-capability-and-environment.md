@@ -272,6 +272,21 @@ provider. Without this explicit opt-in, workspace-scoped Python capabilities
 remain unavailable in remote-shell environments while generic `python.execute`,
 shell and external CLI execution continue through the selected runner.
 
+Remote browser execution has a separate explicit boundary. A hybrid SSH profile may
+set `supports_browser: true` only together with `remote_shell.browser_worker: true`
+and `python_runtime` in `available_providers`. The control plane starts one
+long-lived `agent.providers.remote_browser_worker` over encrypted SSH stdin/stdout for
+the Run. Session identity, cookies, DOM state, screenshots and page contents remain
+inside the remote VM across steps. Canonical authorized scope targets are transported
+to the worker and enforced for navigation, subresources and WebSockets; scope-empty
+states continue to deny target traffic. The worker uses the configured remote Python
+interpreter and optional Playwright/Chromium installation. Missing packages, browser
+launch failures, malformed protocol responses and transport loss return structured
+blocked/error observations. The Host Playwright driver is never selected as a remote
+fallback. Browser preflight is `unverified` for a configured remote worker because the
+remote VM owns the final runtime check; an environment readiness probe can verify it
+without opening a task target.
+
 Declarative task packages are copied only from one direct child of the configured
 package root. Symbolic links, special files, path escape and packages above the
 staging safety envelope are rejected before any content reaches the run
@@ -288,4 +303,20 @@ Observation-level provider errors never enable fallback implicitly. A provider
 must set `provider_fallback_allowed` explicitly for a safe read-only retry.
 Malformed provider observations normalize to a structured tool crash instead of
 escaping the Tool Runtime boundary.
+
+## Environment readiness
+
+`GET /runtime-v3/operator/environment-profiles/{profile_id}/readiness` returns one
+versioned projection for an execution environment. It combines process-boundary
+construction, browser runtime state, optional remote Python capability worker state,
+and capability preflight counts/issues. `probe=true` performs only bounded readiness
+work: a no-op process command, a real Chromium launch/close, or an import check of the
+remote capability worker. A normal catalog read does not start a remote worker.
+
+Each check is `available`, `unverified`, `unavailable` or `disabled`. Overall state is
+`blocked` when a required check is unavailable, `unverified` when live confirmation is
+still required, `degraded` when optional checks or preflighted capabilities are
+unavailable, and `ready` only when required checks are available and no capability
+preflight failure remains. This projection is read-only and never manufactures a
+placeholder browser or successful process result.
 

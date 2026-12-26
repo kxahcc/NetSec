@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import os
 import hashlib
 import json
@@ -452,6 +453,30 @@ class SshProcessRunner:
             relative.as_posix(),
         )
 
+    def service_command(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+    ) -> list[str]:
+        """Build a non-interactive SSH service channel for a typed worker."""
+
+        if not argv:
+            raise ValueError("SSH service argv must not be empty")
+        remote = shlex.join([str(item) for item in argv])
+        remote_cwd = self._remote_cwd(cwd)
+        if remote_cwd:
+            remote = f"cd -- {shlex.quote(remote_cwd)} && {remote}"
+        target = f"{self.user}@{self.host}" if self.user else self.host
+        return [
+            "ssh",
+            "-T",
+            *self._connection_args(),
+            "--",
+            target,
+            remote,
+        ]
+
     def remote_workspace_path(self, path: str | Path) -> str:
         if self.workspace is None:
             raise ValueError("SSH workspace path mapping requires a local workspace")
@@ -485,12 +510,7 @@ class SshProcessRunner:
         env: Mapping[str, str] | None = None,
         input_text: str | None = None,
     ) -> ProcessResult:
-        remote = shlex.join([str(item) for item in argv])
-        remote_cwd = self._remote_cwd(cwd)
-        if remote_cwd:
-            remote = f"cd -- {shlex.quote(remote_cwd)} && {remote}"
-        command = ["ssh", *self._connection_args()]
-        command.extend(("--", f"{self.user}@{self.host}" if self.user else self.host, remote))
+        command = self.service_command(argv, cwd=cwd)
         return self.runner.run(
             command,
             env=env,
@@ -1700,6 +1720,53 @@ class BrowserAdapter:
         )
 
 
+def probe_playwright_runtime(
+    *,
+    headless: bool = True,
+    timeout_ms: int = 30_000,
+) -> dict[str, Any]:
+    """Launch and close Chromium to verify that the browser runtime is usable."""
+
+    if importlib.util.find_spec("playwright") is None:
+        return {
+            "status": "unavailable",
+            "provider": "playwright_local",
+            "detail": "Playwright Python package is not installed",
+        }
+    playwright: Any = None
+    browser: Any = None
+    try:
+        from playwright.sync_api import sync_playwright
+
+        playwright = sync_playwright().start()
+        browser = playwright.chromium.launch(
+            headless=bool(headless),
+            timeout=max(1, int(timeout_ms)),
+        )
+        return {
+            "status": "available",
+            "provider": "playwright_local",
+            "detail": "Playwright Chromium launched and closed successfully",
+        }
+    except Exception as exc:  # noqa: BLE001 - readiness must return structured status
+        return {
+            "status": "unavailable",
+            "provider": "playwright_local",
+            "detail": f"Playwright browser probe failed: {type(exc).__name__}: {exc}"[:800],
+        }
+    finally:
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception:  # noqa: BLE001 - best-effort probe cleanup
+                pass
+        if playwright is not None:
+            try:
+                playwright.stop()
+            except Exception:  # noqa: BLE001 - best-effort probe cleanup
+                pass
+
+
 class PlaywrightBrowserDriver:
     """Serialized Playwright sessions with cross-step cookie/page state."""
 
@@ -1733,6 +1800,47 @@ class PlaywrightBrowserDriver:
             operation,
             arguments,
         ).result()
+
+    def probe(self) -> dict[str, Any]:
+        """Verify the local browser executable without opening a durable session."""
+
+        if self._closed:
+            return {
+                "status": "unavailable",
+                "provider": "playwright_local",
+                "detail": "browser driver is closed",
+            }
+        return self._executor.submit(self._probe_sync).result()
+
+    def _probe_sync(self) -> dict[str, Any]:
+        if self._playwright is None:
+            return probe_playwright_runtime(
+                headless=self.headless,
+                timeout_ms=self.timeout_ms,
+            )
+        browser: Any = None
+        try:
+            browser = self._playwright.chromium.launch(
+                headless=self.headless,
+                timeout=max(1, self.timeout_ms),
+            )
+            return {
+                "status": "available",
+                "provider": "playwright_local",
+                "detail": "Playwright Chromium launched and closed successfully",
+            }
+        except Exception as exc:  # noqa: BLE001 - readiness must return structured status
+            return {
+                "status": "unavailable",
+                "provider": "playwright_local",
+                "detail": f"Playwright browser probe failed: {type(exc).__name__}: {exc}"[:800],
+            }
+        finally:
+            if browser is not None:
+                try:
+                    browser.close()
+                except Exception:  # noqa: BLE001 - best-effort probe cleanup
+                    pass
 
     def cookies_for_url(self, session_id: str, url: str) -> dict[str, str]:
         """Return browser cookie values for internal HTTP-session bridging only."""

@@ -292,7 +292,11 @@ def _openai_compatible_bundle(
         workspace=workspace,
         process_runner=process_runner,
         process_provider=process_provider_kind(environment),
-        browser_driver=create_browser_driver(environment, policy=policy),
+        browser_driver=create_browser_driver(
+            environment,
+            policy=policy,
+            process_runner=process_runner,
+        ),
         allowed_pack_ids=(
             tuple(str(item) for item in environment.limits.get("allowed_packs", ()))
             if isinstance(environment.limits.get("allowed_packs"), (list, tuple))

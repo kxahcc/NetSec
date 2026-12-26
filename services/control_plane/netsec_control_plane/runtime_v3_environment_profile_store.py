@@ -200,6 +200,14 @@ class EnvironmentProfileStore:
             for profile_id, spec in sorted(effective.items())
         )
 
+    def get_profile(self, profile_id: str) -> Any:
+        normalized_id = _validate_profile_id(profile_id)
+        effective, _operator_profiles = self._effective_profiles()
+        spec = effective.get(normalized_id)
+        if spec is None:
+            raise ValueError(f"unknown runtime environment profile: {normalized_id}")
+        return spec
+
     def response(self, *, capability_pack_ids: tuple[str, ...] = ()) -> OperatorEnvironmentProfilesResponse:
         return OperatorEnvironmentProfilesResponse(
             profiles_path=str(self.path),

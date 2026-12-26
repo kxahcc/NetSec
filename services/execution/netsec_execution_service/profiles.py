@@ -69,8 +69,12 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
         ) from exc
 
     defaults = _kind_defaults(kind)
+    declared_supports_browser = bool(
+        raw.get("supports_browser", defaults["supports_browser"])
+    )
     limits = dict(raw.get("limits") or {})
     remote_shell = limits.get("remote_shell")
+    browser_worker = False
     if remote_shell is not None:
         if kind is not ExecutionEnvironmentKind.HYBRID:
             raise ValueError("remote_shell requires environment kind=hybrid")
@@ -89,6 +93,7 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
             "timeout_seconds",
             "capability_worker",
             "python_binary",
+            "browser_worker",
         }
         unknown = sorted(str(key) for key in remote_shell if key not in allowed_keys)
         if unknown:
@@ -126,10 +131,17 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
         remote_workspace = str(remote_shell.get("remote_workspace") or "/workspace").strip()
         if not remote_workspace.startswith("/") or remote_workspace.rstrip("/") == "":
             raise ValueError("remote_shell.remote_workspace must be a non-root absolute path")
-        if bool(raw.get("supports_browser", False)):
+        browser_worker = remote_shell.get("browser_worker", False)
+        if not isinstance(browser_worker, bool):
+            raise ValueError("remote_shell.browser_worker must be boolean")
+        if declared_supports_browser and not browser_worker:
             raise ValueError(
-                "remote_shell environments cannot advertise host browser support; "
-                "use a remote_mcp profile or declare an actual remote browser provider"
+                "remote_shell browser support requires remote_shell.browser_worker=true; "
+                "host browser fallback is forbidden"
+            )
+        if browser_worker and not declared_supports_browser:
+            raise ValueError(
+                "remote_shell.browser_worker=true requires supports_browser=true"
             )
         timeout = float(remote_shell.get("timeout_seconds") or 120)
         if timeout <= 0:
@@ -163,6 +175,15 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
             for item in available
             if str(item).strip()
         ]
+    configured_providers = limits.get("available_providers")
+    if (
+        browser_worker
+        and isinstance(configured_providers, list)
+        and "python_runtime" not in configured_providers
+    ):
+        raise ValueError(
+            "remote_shell.browser_worker=true requires python_runtime in available_providers"
+        )
     allowed_packs = raw.get("allowed_packs")
     if isinstance(allowed_packs, (list, tuple, set)):
         limits["allowed_packs"] = [
@@ -182,9 +203,7 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
         network_policy=str(raw.get("network_policy") or ""),
         filesystem_policy=str(raw.get("filesystem_policy") or ""),
         supports_shell=bool(raw.get("supports_shell", defaults["supports_shell"])),
-        supports_browser=bool(
-            raw.get("supports_browser", defaults["supports_browser"])
-        ),
+        supports_browser=declared_supports_browser,
         supports_binary_execution=bool(
             raw.get(
                 "supports_binary_execution",

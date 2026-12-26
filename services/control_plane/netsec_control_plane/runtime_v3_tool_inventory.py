@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable
 from typing import Any
 
 from netsec_runtime_v3_contracts import is_resident_base_capability
+
+from .runtime_v3_environment_readiness import invoke_capability_preflight
 
 
 def build_platform_tool_inventory(
@@ -22,17 +23,9 @@ def build_platform_tool_inventory(
     preflight_by_id: dict[str, Any] = {}
     if callable(capability_preflight_provider):
         try:
-            supports_profile = False
-            try:
-                supports_profile = len(
-                    inspect.signature(capability_preflight_provider).parameters
-                ) > 0
-            except (TypeError, ValueError):
-                supports_profile = False
-            preflight_items = (
-                capability_preflight_provider(environment_profile)
-                if environment_profile and supports_profile
-                else capability_preflight_provider()
+            preflight_items = invoke_capability_preflight(
+                capability_preflight_provider,
+                environment_profile,
             )
             for item in preflight_items or ():
                 capability_id = str(getattr(item, "capability_id", "") or "")

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Col, Form, Input, InputNumber, Row, Switch } from "antd";
 
 import { useI18n } from "../../i18n";
@@ -5,6 +6,13 @@ import { useI18n } from "../../i18n";
 
 export function OperatorEnvironmentRemoteSshFields() {
   const { L } = useI18n();
+  const form = Form.useFormInstance();
+  const supportsBrowser = Boolean(Form.useWatch("supports_browser", form));
+  useEffect(() => {
+    if (!supportsBrowser) {
+      form.setFieldValue("remote_browser_worker", false);
+    }
+  }, [form, supportsBrowser]);
   return (
     <>
       <Row gutter={16}>
@@ -34,6 +42,16 @@ export function OperatorEnvironmentRemoteSshFields() {
           </Form.Item>
         </Col>
       </Row>
+      <Form.Item
+        name="remote_browser_worker"
+        label={L("operatorTools.env.form.remoteBrowserWorker")}
+        valuePropName="checked"
+        extra={supportsBrowser
+          ? L("operatorTools.env.form.remoteBrowserWorkerHint")
+          : L("operatorTools.env.form.remoteBrowserWorkerDisabled")}
+      >
+        <Switch disabled={!supportsBrowser} />
+      </Form.Item>
     </>
   );
 }
