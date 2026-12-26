@@ -45,7 +45,7 @@ netsec init --home /srv/netsec
 netsec doctor --home /srv/netsec --probe
 ```
 
-The durable layout is:
+For a custom `--home`, the durable layout is:
 
 ```text
 <home>/netsec-home.json              layout manifest
@@ -60,9 +60,11 @@ The durable layout is:
 <home>/logs/                         operational logs
 ```
 
-In a repository checkout, existing `artifacts/runtime-v3` and
-`knowledge/inbox` locations are preserved so initialization does not detach
-durable data. A custom `--home` keeps every durable path inside that home.
+In a repository checkout, initialization preserves the existing
+`artifacts/runtime-v3`, `knowledge/inbox` and
+`runtime/runtime-v3-{workspaces,packages,project-materials}` locations so it
+does not detach durable data. A custom `--home` keeps every durable path inside
+that home.
 
 ## 3. Run the product
 
@@ -174,9 +176,11 @@ installed.
 ## Diagnostics
 
 - `netsec doctor` checks Python, core dependencies, durable layout, profile
-  loading, control-plane availability, Web build, SSH and Docker discovery.
+  loading, default browser configuration, control-plane availability, Web build,
+  SSH and Docker discovery.
 - `netsec doctor --probe` additionally checks SSH/Docker executables and any
-  explicitly selected `--environment` profile.
+  explicitly selected `--environment` profile, and launches Chromium for the
+  default browser-capable profile.
 - `netsec serve --check` verifies that the product application can be built
   from the selected home without binding a port.
 - `netsec worker --once` verifies recovery, sustained-operation and trigger

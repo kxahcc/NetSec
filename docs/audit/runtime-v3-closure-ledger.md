@@ -1576,6 +1576,41 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `status=ok`、`build_revision=50a171b51`；仓库 Knowledge 同步为 3 sources 已存在。
   本机历史 runtime 生成物清理 294,627,844 bytes，durable config/secrets/state 保留。
 
+### V3.1 W2 跨平台启动与工作区接入
+
+状态：**VERIFIED**。实现提交 `6aa8b2ddb`。
+
+- 新增 durable runtime home 合同，`netsec init` 幂等创建 manifest、config、secrets、state、
+  logs、artifacts、workspaces、packages、materials 与 knowledge inbox；仓库默认 home 保留既有
+  `artifacts/runtime-v3` 与 `knowledge/inbox`，自定义 home 保持完全自包含，不覆盖 durable 文件。
+- 新增 `netsec doctor`：检查 Python、核心依赖、home、secrets 权限、profile 目录、可选控制面
+  Web 构建、默认浏览器运行时、SSH、Docker 与显式选择的环境 readiness；所有失败带 repair action，
+  `--strict` 可把 degraded 提升为非零诊断码，`--probe` 才执行真实 Chromium、SSH/Docker 和环境探测。
+- 新增 `netsec env`：对 local、SSH、Docker、Remote MCP 四类 profile 提供 add/list/show/check/remove；
+  CLI 与控制面共享 `netsec_execution_service` 中的 profile overlay store 与 readiness 投影。
+  SSH 浏览器、capability worker、可执行文件路径和 Docker 网络/资源边界都由同一套
+  `ExecutionEnvironmentSpec` 校验，不产生第二套配置语义。
+- 新增 `netsec env mcp`：配置、readback、移除并 probe 外部 MCP connector；CLI 与 HTTP 路由共享
+  `mcp_operations.probe_mcp_connector`，probe 只执行 `initialize` 与 `tools/list`，审批仍由操作员
+  显式决定，成功探测不会自动批准服务器。
+- 新增 `netsec serve` 与 `netsec worker`：同一 `RuntimeHome` 映射 system/model/MCP/environment/
+  external-tool/secrets/database/workspace/artifact/knowledge 路径。`serve --check` 可无监听验证完整
+  product surface；`worker --once` 可执行一次 recovery、sustained-operation tick 与 trigger dispatch；
+  持续 worker 复用相同 lifespan，并在关闭时停止 supervisor。
+- 跨平台启动与诊断写入 [getting-started.md](../guides/getting-started.md)，README、CLI、
+  portable bundle 和 Phase 7 CLI 合同同步；portable archive 的 init/doctor/env/headless 可独立运行，
+  对缺失的控制面明确给出安装命令。
+- 本地相关回归 `134 passed`（CLI/onboarding、便携包、headless、环境、设置、MCP、架构、文档、
+  分发边界、生产审计与部署资产）；控制面/API/快门口径 `37 passed`；8/8 独立 wheel 构建成功，
+  execution、CLI 与 control-plane wheel 均包含新增模块。真实本地 `netsec serve` 进程回读
+  `/health=ok` 且 `/app/` 返回 200。
+- Kali 同步至 `6aa8b2ddb` 后相关回归 `81 passed`。默认 home 执行 `netsec init` 只新增 home
+  manifest 与缺失目录，未覆盖既有环境覆盖配置；`netsec doctor --probe --environment kali-full`
+  的 Python、home、secrets、profiles、control plane/Web、Playwright/Chromium、SSH、Docker 均通过，
+  整体仅因 SageMath 缺失如实显示 `degraded`。
+- Kali 隔离临时 home 实测通过：`serve --check`、`worker --once`、local/SSH/Docker/remote_mcp
+  四类 profile 保存与 readback、MCP connector add/list/remove 回读；验证后临时 home 已清理。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
