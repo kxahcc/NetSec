@@ -19,7 +19,10 @@ from netsec_execution_service import (
     runtime_v3_environment_operator_profiles_path,
     validate_runtime_v3_environment_profile,
 )
-from netsec_runtime_v3_contracts import ExecutionEnvironmentKind
+from netsec_runtime_v3_contracts import (
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
+)
 
 
 PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
@@ -200,7 +203,7 @@ class EnvironmentProfileStore:
             for profile_id, spec in sorted(effective.items())
         )
 
-    def get_profile(self, profile_id: str) -> Any:
+    def get_profile(self, profile_id: str) -> ExecutionEnvironmentSpec:
         normalized_id = _validate_profile_id(profile_id)
         effective, _operator_profiles = self._effective_profiles()
         spec = effective.get(normalized_id)

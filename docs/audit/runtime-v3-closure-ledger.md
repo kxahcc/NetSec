@@ -1526,14 +1526,17 @@ Kernel/Harness/Judge/终态归属，也不把 benchmark 或领域流程写进控
 - dry-run 审核后清理本机历史 runtime 生成物 294,627,844 bytes；清理后 durable 目录均保留。
   回归覆盖默认保护、显式开关和时间阈值。
 
-### V3.1 W1 架构边界（进行中）
+### V3.1 W1 架构边界
+
+状态：**VERIFIED**。
 
 已将平台级 `CapabilityRegistry` 与 `ToolRuntime` 从 `agent/tools` 迁入 `agent/runtime`，
 使 core wheel 自带标准工具执行框架，能力包目录只保留 pack 定义与具体实现；同时抽取
-`runtime_v3_environment_registry.py`，避免 Run manager 重新膨胀。W1 尚未收口，继续完成
-Provider/环境 readiness、远端浏览器 provider 和 pack 扩展合同。
+`runtime_v3_environment_registry.py`，避免 Run manager 重新膨胀。W1 的 Provider/环境
+readiness、远端 Python/browser provider 与 pack 扩展合同已经完成。
 
-W1 已落地并验证的切片（代码提交 `d945e9ced`、`50a171b51`）：
+W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`8915ba261`、
+`347a50555`）：
 
 - Core wheel 隔离安装后可从 `agent.runtime` 直接导入 `ToolRuntime`、`CapabilityRegistry`
   和 `AgentKernel`，同时 `agent.tools` 仍为 `None`；核心依赖 guard 与分发边界测试通过。
@@ -1543,6 +1546,30 @@ W1 已落地并验证的切片（代码提交 `d945e9ced`、`50a171b51`）：
 - 第三方能力包可通过 `netsec.runtime_v3.capability_packs` entry point 注册；加载失败带
   entry point 名称 fail-closed，支持显式禁用；插件仍只返回 CapabilityPack，不获得平台
   事件/结算/证据写入权限。
+- 远端浏览器使用 `remote_shell.browser_worker=true` 的显式边界：同一 Run 复用一条
+  SSH stdin/stdout JSON worker 通道，Playwright 会话、Cookie、DOM 和页面状态保留在远端
+  VM；导出的规范化 Scope 在 worker 内拦截导航、子资源与 WebSocket。远端缺包、启动失败、
+  协议损坏或传输中断返回结构化失败，控制面本机浏览器不会作为回退。可选
+  `remote_shell.browser_executable` 指定远端已审核 Chromium，不进行 shell 拼接。
+- 新增统一环境 readiness 投影
+  `GET /runtime-v3/operator/environment-profiles/{profile_id}/readiness`。检查项区分
+  `available / unverified / unavailable / disabled`，覆盖进程执行边界、浏览器运行时、
+  可选远端 Python capability worker 与完整能力预检；仅 `probe=true` 时执行有界空操作、
+  真实 Chromium 启动/关闭或远端 worker 导入，普通目录读取不启动远端进程。设置页显示
+  检测按钮、逐项原因、修复建议和能力问题列表，所有中英文键同步。
+- 本机定向回归 `103 passed`（readiness/remote browser、环境配置、设置回读、外部工具、
+  架构/插件/分发/仓库清理/生产审计与核心依赖守卫）；执行/provider/远端工作区组合
+  `106 passed, 1 skipped`；前端 5250 个双语 key 与完整 `npm build` 通过；8/8 分发 wheel
+  构建通过，core wheel 包含远端浏览器 provider、worker 与共享值传输模块。
+- Kali 同步至 `347a50555` 后相关回归 `56 passed`，控制面重启 `/health`
+  `status=ok`、`build_revision=347a50555`，Knowledge 同步后 3 个仓库 source 已存在。
+  真实 SSH 浏览器链路回读：远端 Chromium 探针 `available`，同会话跨 step 读取
+  `remote-session-ok`，越界导航返回 `error`，显式关闭返回 `closed=true`。Kali 的
+  Playwright CDN 下载停在 0%，没有伪造安装；通过未跟踪运行配置将 `kali-full` 的
+  `browser_executable` 指向已安装的 `/usr/bin/chromium` 后真实启动成功。
+- 真实 readiness API 回读 `kali-full` 为 `degraded`：进程边界与浏览器运行时均
+  `available`，能力预检 113 available / 0 unverified / 1 unavailable；唯一不可用项是
+  缺少 SageMath 的 `crypto.sage.factor`，没有被状态投影隐瞒。
 - 本地 W0/W1 定向回归通过（`113 passed`；执行/环境回归 `110 passed, 1 skipped`；
   文档/分发/插件/清理组合 `54 passed`，路由/清理最终组合 `30 passed`）。
 - Kali 同步至 `50a171b51`，迁移后相关测试 `14 passed`，控制面重启后 `/health`
