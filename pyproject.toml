@@ -101,3 +101,6 @@ markers = [
     "integration: requires real services or network",
     "allow_model_provider: this test fakes its own model provider on purpose (see tests/conftest.py)",
 ]
+
+[tool.ruff]
+cache-dir = ".tmp/ruff-cache"
