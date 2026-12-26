@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -55,6 +56,9 @@ def build_distributions(output: Path) -> list[str]:
             cwd=ROOT,
             check=True,
         )
+        for generated in (project / "build", *project.glob("*.egg-info")):
+            if generated.is_dir():
+                shutil.rmtree(generated)
         matched = sorted(output.glob(f"{wheel_prefix}-*.whl"))
         if not matched:
             raise RuntimeError(f"wheel was not produced for {name}")

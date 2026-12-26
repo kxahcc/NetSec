@@ -12,7 +12,7 @@ __pycache__/
 .tmp/
 *.egg-info/
 .eggs/
-/build/
+build/
 
 /artifacts/
 /services/control_plane/artifacts/

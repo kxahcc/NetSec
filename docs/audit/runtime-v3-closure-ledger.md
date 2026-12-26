@@ -1485,6 +1485,34 @@ Kernel/Harness/Judge/终态归属，也不把 benchmark 或领域流程写进控
 
 审计见 `docs/audit/adapterless-environment-cli-onboarding-audit.md`。
 
+### R5 仓库分发边界、JS/TS 语法解析与远端 Python Provider 收口
+
+状态：**VERIFIED（不改写 G5.4B/G5.5B 外部阻塞状态）**。
+
+- `3726f23a3` 为 `discovery.source.graph` 增加可选 Tree-sitter JavaScript/TypeScript
+  语法解析：符号、import/export、别名、函数、类、方法、调用和 type/interface/enum 均可
+  提取；依赖缺失时继续返回 `javascript_lexical_heuristic` 与
+  `analysis_complete=false`，不冒充语法图。本地相关回归 `67 passed, 2 skipped`；同步
+  Kali 后在真实 `tree_sitter_language_pack` 环境运行同一测试文件 `22 passed`。
+- `387a09939` 将单仓库拆成 8 个可独立构建的 setuptools 分发单元：
+  `netsec-runtime-v3-core`、capabilities、execution、web-intel、skills、knowledge、
+  control-plane 与 cli。`scripts/build_runtime_v3_distributions.py` 实际构建 8/8 wheel；
+  隔离 venv 只安装 core wheel 后，kernel/harness/verification/contracts 可导入，
+  `agent.tools` 返回 `None`。分发图见 `packages/README.md`。
+- `1d004ff84` 关闭远端 `PYTHON_RUNTIME` 工作区缺口：SSH profile 只有显式设置
+  `remote_shell.capability_worker=true` 才通过远端 Python 执行
+  `agent.tools.remote_capability_worker`；没有 worker 或执行失败时返回结构化阻塞，
+  不回退控制面本机。远端请求经 SSH stdin 传输，bytes 使用 JSON 安全编码，权限、审批、
+  evidence/Judge/终态仍由控制面 ToolRuntime 持有。
+- 本地相关回归：`114 passed, 1 skipped`（remote provider/workspace/environment/execution/
+  operator tool sources），前端完整 `npm build` 与 5219 个双语 key 检查通过；同步 Kali 后
+  `38 passed`。真实 SSH 端到端验证在 Kali 独立远端工作区放置仅远端存在的
+  `remote-only.txt`，控制面经 SSH provider 读取得到 `b"REMOTE_PROVIDER_OK"`，本地工作区
+  不存在该文件；远端临时目录验证后删除。
+- 本机 Docker Desktop 在后续 Cybench holdout preflight 中出现 `docker container inspect`
+  30 秒超时；失败发生在目标生命周期探测阶段，未启动模型 live，也不计为 holdout 通过。
+  该执行条件仍独立于上述代码能力验证，待 Docker 执行通道恢复后重试。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
