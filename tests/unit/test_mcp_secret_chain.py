@@ -20,6 +20,7 @@ from netsec_control_plane.mcp_secrets import (  # noqa: E402
     configured_secret_names,
     connectors_needing,
     is_mcp_secret_name,
+    mcp_process_environment,
     mirror_secret,
     mirror_secret_store,
     parse_dotenv,
@@ -199,3 +200,64 @@ def test_connector_credential_rows_are_frontend_ready(monkeypatch, tmp_path: Pat
     assert rows["SHODAN_API_KEY"]["purpose"]
     assert rows["VT_API_KEY"]["configured"] is False
     assert rows["VT_API_KEY"]["required"] is False
+
+
+def test_custom_mcp_credential_is_mirrored_and_child_environment_is_minimal(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "model-provider-secret")
+    monkeypatch.setenv("OPENAI_API_KEY", "another-model-secret")
+    secret_file = tmp_path / "mcp-connectors.env"
+
+    assert mirror_secret(
+        "ACME_API_KEY",
+        "acme-example",
+        path=secret_file,
+        allowed_names=("ACME_API_KEY",),
+    ) is True
+    env = mcp_process_environment(
+        "competition-tools",
+        extra_names=("ACME_API_KEY",),
+        path=secret_file,
+    )
+
+    assert env["ACME_API_KEY"] == "acme-example"
+    assert "DEEPSEEK_API_KEY" not in env
+    assert "OPENAI_API_KEY" not in env
+    assert env["NETSEC_MCP_ALLOWED_SECRETS"] == "ACME_API_KEY"
+    assert env["NETSEC_MCP_SECRET_FILE"] == str(secret_file)
+
+    rows = {
+        row["name"]: row
+        for row in connector_credential_rows(
+            "competition-tools",
+            extra_names=("ACME_API_KEY",),
+            path=secret_file,
+        )
+    }
+    assert rows["ACME_API_KEY"]["configured"] is True
+
+
+def test_connector_credential_environment_names_are_bounded_and_explicit() -> None:
+    from netsec_control_plane.mcp_config import MCPConnectorDocument
+
+    connector = MCPConnectorDocument(
+        server_id="custom-mcp",
+        transport="stdio",
+        command=("tool",),
+        credential_env=("acme_api_key", "OPENAI_API_KEY"),
+    )
+    assert connector.credential_env == ("ACME_API_KEY", "OPENAI_API_KEY")
+
+    for invalid in (("PATH",), ("bad-name",), tuple(f"KEY_{i}" for i in range(33))):
+        try:
+            MCPConnectorDocument(
+                server_id="custom-mcp",
+                transport="stdio",
+                command=("tool",),
+                credential_env=invalid,
+            )
+        except ValueError:
+            continue
+        raise AssertionError(f"credential_env accepted invalid value: {invalid!r}")

@@ -5,7 +5,6 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .llm_json import NetSecPydanticOutputParser
 from .models import KnowledgeQuery
 
 QUERY_REWRITE_PROMPT_VERSION = "netsec-knowledge-query-rewrite/1"
@@ -46,6 +45,7 @@ def build_langchain_query_rewriter(chat_model: Any) -> QueryRewriteRunnable:
     """Build a framework-managed structured query planner around a LangChain chat model."""
 
     from langchain_core.prompts import ChatPromptTemplate
+    from .llm_json import NetSecPydanticOutputParser
 
     prompt = ChatPromptTemplate.from_messages(
         [

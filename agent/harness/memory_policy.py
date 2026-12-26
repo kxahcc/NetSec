@@ -16,7 +16,7 @@ from netsec_runtime_v3_contracts import (
     TaskSpec,
 )
 
-from agent.tools.capability_pack_support import safe_url
+from agent.runtime.text_safety import safe_url
 from agent.verification.evidence_redaction import redact_evidence_text
 from agent.runtime.task_context_projection import task_outcome_projection
 

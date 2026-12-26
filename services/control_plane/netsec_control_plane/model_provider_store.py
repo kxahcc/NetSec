@@ -14,6 +14,7 @@ from .model_provider_types import (
     ModelAgentRole,
     ModelProviderDefaults,
     ModelProviderOverrides,
+    ModelProviderRoute,
     ModelProviderStatus,
     ModelProviderUpdate,
     _empty_to_none,
@@ -42,6 +43,7 @@ class ModelProviderConfigDocument(BaseModel):
     api_path: str | None = None
     auth_env: str | None = None
     role_profiles: dict[str, ModelRoleProfileDocument] = Field(default_factory=dict)
+    configured_models: tuple[ModelProviderRoute, ...] = Field(default_factory=tuple)
     # Project/run-wide hard budgets. Zero means use the server/environment
     # default. These live on the model config document so the Web role-model
     # settings page can expose one global budget alongside per-role budgets.
@@ -188,6 +190,149 @@ class LocalModelConfigStore:
             }
         )
 
+    def list_configured_routes(
+        self,
+        owner: str | None = None,
+    ) -> tuple[ModelProviderRoute, ...]:
+        """Return every installed model route project/session UI may select.
+
+        The active global route, explicit configured models, role primary routes
+        and role fallback routes all participate. Role routes stay capability
+        defaults but no longer form the sole model catalog.
+        """
+
+        document = self.get_config_document(owner)
+        routes: list[ModelProviderRoute] = []
+        seen: set[tuple[str, str, str, str, str, str]] = set()
+
+        def add(route: ModelProviderRoute) -> None:
+            normalized = ModelProviderRoute(
+                provider=route.provider.strip(),
+                backend=(route.backend or "auto").strip() or "auto",
+                model=route.model.strip(),
+                base_url=_empty_to_none(route.base_url),
+                api_path=_empty_to_none(route.api_path),
+                auth_env=_empty_to_none(route.auth_env),
+                label=(route.label or f"{route.provider} · {route.model}").strip(),
+                reason=route.reason.strip(),
+            )
+            identity = _model_route_identity(normalized)
+            if not normalized.provider or not normalized.model or identity in seen:
+                return
+            seen.add(identity)
+            routes.append(normalized)
+
+        add(
+            ModelProviderRoute(
+                provider=document.provider,
+                backend=document.backend,
+                model=document.model,
+                base_url=document.base_url,
+                api_path=document.api_path,
+                auth_env=document.auth_env,
+                label=f"{document.provider} · {document.model}",
+                reason="global_default",
+            )
+        )
+        for route in document.configured_models:
+            add(route)
+        for role, profile in sorted(document.role_profiles.items()):
+            if not profile.inherit_default or any(
+                value is not None
+                for value in (
+                    profile.provider,
+                    profile.backend,
+                    profile.model,
+                    profile.base_url,
+                    profile.api_path,
+                    profile.auth_env,
+                )
+            ):
+                add(
+                    ModelProviderRoute(
+                        provider=profile.provider or document.provider,
+                        backend=profile.backend or document.backend,
+                        model=profile.model or document.model,
+                        base_url=(
+                            profile.base_url
+                            if profile.base_url is not None
+                            else document.base_url
+                        ),
+                        api_path=(
+                            profile.api_path
+                            if profile.api_path is not None
+                            else document.api_path
+                        ),
+                        auth_env=(
+                            profile.auth_env
+                            if profile.auth_env is not None
+                            else document.auth_env
+                        ),
+                        label=(
+                            f"{profile.provider or document.provider} · "
+                            f"{profile.model or document.model}"
+                        ),
+                        reason=f"role_default:{role}",
+                    )
+                )
+            for index, route in enumerate(profile.fallback_chain, start=1):
+                add(
+                    route.model_copy(
+                        update={
+                            "reason": route.reason
+                            or f"role_fallback:{role}:{index}"
+                        }
+                    )
+                )
+        return tuple(routes)
+
+    def get_route_status(
+        self,
+        route: ModelProviderRoute,
+        role: str = "main_agent",
+        owner: str | None = None,
+    ) -> RoleModelProviderStatus:
+        """Resolve an installed route with one role's default budgets."""
+
+        requested = _model_route_identity(route)
+        configured = next(
+            (
+                item
+                for item in self.list_configured_routes(owner)
+                if _model_route_identity(item) == requested
+            ),
+            None,
+        )
+        if configured is None:
+            raise ValueError(
+                "requested model route is not present in the configured model catalog"
+            )
+        document = self.get_config_document(owner)
+        profile = default_role_profile(role)
+        status = resolve_role_model_provider_status(
+            document.to_defaults(),
+            profile,
+            overrides=ModelProviderOverrides(
+                provider=configured.provider,
+                backend=configured.backend,
+                model=configured.model,
+                base_url=configured.base_url,
+                api_path=configured.api_path,
+                auth_env=configured.auth_env,
+            ),
+            environ=self.effective_environment(owner),
+        )
+        config_path, _secret_path = self.paths_for(owner)
+        return status.model_copy(
+            update={
+                "config_path": str(config_path),
+                "owner_user_id": owner,
+                "global_uncached_token_budget": document.global_uncached_token_budget,
+                "global_cost_budget_usd": document.global_cost_budget_usd,
+                "global_tool_call_budget": document.global_tool_call_budget,
+            }
+        )
+
     def list_role_statuses(self, owner: str | None = None) -> tuple[RoleModelProviderStatus, ...]:
         return tuple(self.get_role_status(role, owner=owner) for role in runtime_v3_model_role_names())
 
@@ -236,6 +381,7 @@ class LocalModelConfigStore:
             ),
             auth_env=auth_env,
             role_profiles=current_document.role_profiles,
+            configured_models=current_document.configured_models,
             global_uncached_token_budget=(
                 update.global_uncached_token_budget
                 if update.global_uncached_token_budget is not None
@@ -259,6 +405,34 @@ class LocalModelConfigStore:
             ),
             updated_by=update.actor_id,
         )
+        routing_fields = {
+            "provider",
+            "backend",
+            "model",
+            "base_url",
+            "api_path",
+            "auth_env",
+        }
+        if update.model_fields_set & routing_fields:
+            route = ModelProviderRoute(
+                provider=document.provider,
+                backend=document.backend,
+                model=document.model,
+                base_url=document.base_url,
+                api_path=document.api_path,
+                auth_env=document.auth_env,
+                label=f"{document.provider} · {document.model}",
+                reason="configured_by_operator",
+            )
+            existing = list(document.configured_models)
+            if not any(
+                _model_route_identity(item) == _model_route_identity(route)
+                for item in existing
+            ):
+                existing.append(route)
+            document = document.model_copy(
+                update={"configured_models": tuple(existing)}
+            )
         self._write_json(document.model_dump(mode="json"), owner=owner)
         if update.clear_api_key:
             self._clear_secret(auth_env, owner=owner)
@@ -429,6 +603,17 @@ def _unquote_dotenv(value: str) -> str:
         body = value[1:-1]
         return body.replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\")
     return value
+
+
+def _model_route_identity(route: ModelProviderRoute) -> tuple[str, str, str, str, str, str]:
+    return (
+        str(route.provider or "").strip(),
+        str(route.backend or "auto").strip() or "auto",
+        str(route.model or "").strip(),
+        str(route.base_url or "").strip(),
+        str(route.api_path or "").strip(),
+        str(route.auth_env or "").strip(),
+    )
 
 __all__ = [
     "ModelProviderConfigDocument",

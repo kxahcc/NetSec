@@ -44,6 +44,7 @@ def resolve_run_resources(
     requested_capability_packs: tuple[str, ...] = (),
     requested_environment_profile: str = "",
     direct_environment_id: str = "",
+    project_default_environment_profile: str = "",
 ) -> ResolvedRunResources:
     """Resolve one Run selection strictly inside project policy and global inventory."""
 
@@ -69,6 +70,16 @@ def resolve_run_resources(
                 "direct execution environment is not enabled by the project policy"
             )
         selected_environment = direct_environment_id
+    elif (
+        project_default_environment_profile
+    ):
+        if project_default_environment_profile not in allowed_environments:
+            raise ValueError(
+                "project default environment profile is not enabled by the "
+                "project policy: "
+                + project_default_environment_profile
+            )
+        selected_environment = project_default_environment_profile
     elif inventory.default_environment_profile in allowed_environments:
         selected_environment = inventory.default_environment_profile
     else:

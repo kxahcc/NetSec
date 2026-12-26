@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import copy
+import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from agent.providers.llm.reasoning import normalize_reasoning_effort
 from netsec_runtime_v3_contracts import TaskSpec
+from .model_provider_types import ModelProviderRoute
 
 
 def status_value(value: Any, key: str, default: str = "") -> str:
@@ -55,6 +59,7 @@ def freeze_model_binding(
         "auth_env": status_value(value, "auth_env"),
         "backend": status_value(value, "backend", "auto"),
     }
+    binding["route_id"] = model_route_id(binding)
     for key in (
         "max_context_tokens",
         "context_window_tokens",
@@ -170,3 +175,143 @@ def binding_effective_context_window(binding: Any) -> int:
     if budget and provider_window:
         return min(budget, provider_window)
     return budget or provider_window
+
+
+_MODEL_ROUTE_FIELDS = (
+    "provider",
+    "backend",
+    "model",
+    "base_url",
+    "api_path",
+    "auth_env",
+)
+
+
+def _route_field(value: Any, key: str) -> str:
+    raw = value.get(key) if isinstance(value, Mapping) else getattr(value, key, "")
+    return str(raw or "").strip()
+
+
+def model_route_key(value: Any) -> tuple[str, ...]:
+    return tuple(_route_field(value, field) for field in _MODEL_ROUTE_FIELDS)
+
+
+def model_route_id(value: Any) -> str:
+    identity = "|".join(model_route_key(value))
+    return "model-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+
+def _candidate_bindings(bindings: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    candidates: list[Mapping[str, Any]] = []
+
+    def add(binding: Any) -> None:
+        if not isinstance(binding, Mapping):
+            return
+        candidates.append(binding)
+        raw_fallbacks = binding.get("fallback_chain")
+        if isinstance(raw_fallbacks, (list, tuple)):
+            for fallback in raw_fallbacks:
+                add(fallback)
+
+    roles = bindings.get("roles")
+    if isinstance(roles, Mapping):
+        for role in sorted(str(item) for item in roles):
+            add(roles.get(role))
+    for key in ("planner", "judge", "objective_verifier"):
+        add(bindings.get(key))
+    return candidates
+
+
+def apply_task_model_overrides(
+    bindings: Mapping[str, Any],
+    *,
+    primary_role: str,
+    model_route: ModelProviderRoute | None = None,
+    reasoning_effort: str = "",
+    route_status_provider: Callable[[ModelProviderRoute, str], Any] | None = None,
+    roles: Sequence[str] = (),
+    selection_source: str = "run_override",
+) -> dict[str, Any]:
+    """Apply a configured model route and reasoning effort to one Run only."""
+
+    updated = copy.deepcopy(dict(bindings))
+    selected_route_id = ""
+    if model_route is not None:
+        requested = model_route_key(model_route)
+        selected_route_id = model_route_id(model_route)
+        if route_status_provider is not None:
+            registered_roles = (
+                tuple(dict.fromkeys(str(item) for item in roles if str(item)))
+                or tuple(sorted((updated.get("roles") or {}).keys()))
+            )
+            role_bindings = dict(updated.get("roles") or {})
+            for role in registered_roles:
+                status = route_status_provider(model_route, role)
+                if not bool(getattr(status, "configured", False)):
+                    raise ValueError(
+                        "requested model route is not configured in model settings"
+                    )
+                role_bindings[role] = freeze_model_binding(status, role=role)
+            if not role_bindings:
+                raise ValueError(
+                    "requested model route cannot be bound to any model role"
+                )
+            primary = role_bindings.get(primary_role) or role_bindings.get(
+                "main_agent"
+            ) or next(iter(role_bindings.values()))
+            updated["planner"] = {**primary, "role": "planner"}
+            updated["roles"] = role_bindings
+        else:
+            selected = next(
+                (
+                    binding
+                    for binding in _candidate_bindings(updated)
+                    if binding.get("configured") is not False
+                    and model_route_key(binding) == requested
+                ),
+                None,
+            )
+            if selected is None:
+                raise ValueError(
+                    "requested model route is not configured in model settings"
+                )
+            selected_binding = copy.deepcopy(dict(selected))
+            planner = {**selected_binding, "role": "planner"}
+            role_binding = {**selected_binding, "role": primary_role}
+            updated["planner"] = planner
+            role_bindings = dict(updated.get("roles") or {})
+            role_bindings[primary_role] = role_binding
+            updated["roles"] = role_bindings
+
+    effort = normalize_reasoning_effort(reasoning_effort)
+    if effort:
+        planner = dict(updated.get("planner") or {})
+        planner["reasoning_effort"] = effort
+        updated["planner"] = planner
+        roles = dict(updated.get("roles") or {})
+        primary = dict(roles.get(primary_role) or planner)
+        primary.update({"role": primary_role, "reasoning_effort": effort})
+        roles[primary_role] = primary
+        updated["roles"] = roles
+    if selected_route_id or effort:
+        updated["selection"] = {
+            "source": selection_source,
+            "route_id": selected_route_id,
+            "reasoning_effort": effort,
+        }
+    return updated
+
+
+__all__ = [
+    "apply_task_model_overrides",
+    "binding_effective_context_window",
+    "freeze_model_binding",
+    "freeze_role_bindings",
+    "model_route_key",
+    "model_route_id",
+    "optional_float",
+    "optional_positive_int",
+    "primary_model_role",
+    "role_status",
+    "status_value",
+]

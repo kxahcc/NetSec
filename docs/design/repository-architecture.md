@@ -145,6 +145,21 @@ agent/runtime facade -> agent/{kernel,harness,runtime,providers,tools,verificati
 routes or frontend code. Contracts flow downward. Platform services depend on
 the Agent public API, never the reverse.
 
+### Core Runtime dependency boundary
+
+The core Runtime (`agent/kernel`, `agent/harness`, `agent/runtime`,
+`agent/verification`) must remain importable without concrete capability packs,
+FastAPI, SQLAlchemy, Playwright, LiteLLM, Knowledge/LangChain, Docker, MCP or
+other optional periphery. `agent/runtime/__init__.py` is a lazy public facade;
+importing it must not eagerly import `agent.tools` or provider implementations.
+`tests/guard/test_core_dependency_boundaries.py` enforces this direction.
+
+The base project dependencies stay at Pydantic and PyYAML. Optional runtime
+profiles are declared in `pyproject.toml` under `control-plane`,
+`model-litellm`, `browser`, `knowledge`, `capabilities` and `dev`. A capability
+whose optional profile is not installed must be reported as unavailable rather
+than silently falling back to another environment.
+
 ## Repository hygiene rules
 
 - There is one V3 implementation of each runtime responsibility. Do not keep a

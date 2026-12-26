@@ -142,7 +142,7 @@ export function toolToForm(tool: ExternalCliTool): ToolFormValues {
     result_projection_enabled: Boolean(tool.result_projection),
     result_projection: tool.result_projection || defaultProjection(),
     enabled: tool.enabled,
-    read_only_confirmed: true,
+    read_only_confirmed: false,
     arguments: (tool.arguments || []).map(argumentToForm),
   };
 }
@@ -210,6 +210,7 @@ export function formToTool(values: ToolFormValues): ExternalCliTool {
     title: values.title || "",
     description: values.description.trim(),
     invocation_mode: invocationMode,
+    read_only_reviewed: argvMode ? Boolean(values.read_only_confirmed) : false,
     command,
     arguments: argumentsList,
     domains: values.domains || ["external"],
@@ -252,6 +253,7 @@ export function draftToolFromExecutable(
     description: description
       || `Read-only CLI ${executable} provided by execution environment ${profileId}. Review its arguments, risk and output mode before saving.`,
     invocation_mode: "argv",
+    read_only_reviewed: false,
     command: [executable],
     arguments: [],
     domains: ["external"],

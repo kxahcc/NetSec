@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
+    ProjectModelPolicy,
     ProjectRecord,
     ProjectResourcePolicy,
     ProjectScopeSnapshot,
@@ -72,6 +73,8 @@ class ProjectRecordStoreMixin:
         owner_user_id: str | None,
         resource_policy: ProjectResourcePolicy,
         assessment_focus: tuple[str, ...] = (),
+        default_environment_profile: str = "",
+        model_policy: ProjectModelPolicy | None = None,
         actor_id: str = "operator",
         reason: str = "project created",
     ) -> tuple[ProjectRecord, ProjectConfigSnapshot]:
@@ -110,6 +113,8 @@ class ProjectRecordStoreMixin:
                     scope_snapshot=scope_snapshot,
                     resource_policy=resource_policy,
                     assessment_focus=assessment_focus,
+                    default_environment_profile=default_environment_profile,
+                    model_policy=model_policy or ProjectModelPolicy(),
                     previous_config_snapshot_id="",
                     actor_id=actor_id,
                     reason=reason,
@@ -194,6 +199,8 @@ class ProjectRecordStoreMixin:
         scope_snapshot: ProjectScopeSnapshot,
         *,
         assessment_focus: tuple[str, ...] | None = None,
+        default_environment_profile: str | None = None,
+        model_policy: ProjectModelPolicy | None = None,
         actor_id: str = "operator",
         reason: str = "project authorization updated",
     ) -> tuple[ProjectRecord, ProjectConfigSnapshot]:
@@ -227,6 +234,24 @@ class ProjectRecordStoreMixin:
                     if assessment_focus is not None
                     else current_focus
                 )
+                current_default_environment = (
+                    str(latest["default_environment_profile"] or "")
+                    if "default_environment_profile" in latest.keys()
+                    else ""
+                )
+                effective_default_environment = (
+                    str(default_environment_profile or "").strip()
+                    if default_environment_profile is not None
+                    else current_default_environment
+                )
+                current_model_policy = ProjectConfigStoreMixin._model_policy_from_row(
+                    latest
+                )
+                effective_model_policy = (
+                    model_policy
+                    if model_policy is not None
+                    else current_model_policy
+                )
                 focus_json = canonical_json(effective_focus)
                 scope_json = canonical_json(scope_snapshot)
                 connection.execute(
@@ -246,6 +271,10 @@ class ProjectRecordStoreMixin:
                 if (
                     str(latest["scope_json"]) == scope_json
                     and str(latest["assessment_focus_json"]) == focus_json
+                    and current_default_environment
+                    == effective_default_environment
+                    and canonical_json(current_model_policy)
+                    == canonical_json(effective_model_policy)
                 ):
                     snapshot = ProjectConfigStoreMixin._config_from_row(latest)
                 else:
@@ -256,6 +285,8 @@ class ProjectRecordStoreMixin:
                         scope_snapshot=scope_snapshot,
                         resource_policy=resource_policy,
                         assessment_focus=effective_focus,
+                        default_environment_profile=effective_default_environment,
+                        model_policy=effective_model_policy,
                         previous_config_snapshot_id=str(
                             latest["config_snapshot_id"]
                         ),

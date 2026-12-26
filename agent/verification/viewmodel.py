@@ -467,6 +467,19 @@ class RuntimeV3ViewModelProjector:
         environment_meta = (
             environment_meta if isinstance(environment_meta, Mapping) else {}
         )
+        bindings_meta = task.metadata.get("model_bindings")
+        planner_binding = (
+            bindings_meta.get("planner")
+            if isinstance(bindings_meta, Mapping)
+            else {}
+        )
+        planner_binding = (
+            planner_binding if isinstance(planner_binding, Mapping) else {}
+        )
+        budget_policy = task.metadata.get("run_budget_policy")
+        budget_policy = (
+            budget_policy if isinstance(budget_policy, Mapping) else {}
+        )
         scope_targets = tuple(
             str(item)
             for item in task.metadata.get("scope_targets") or ()
@@ -515,6 +528,31 @@ class RuntimeV3ViewModelProjector:
                     or ""
                 ),
                 environment_kind=str(environment_meta.get("kind") or ""),
+                model_route_id=str(planner_binding.get("route_id") or ""),
+                reasoning_effort=str(
+                    planner_binding.get("reasoning_effort") or ""
+                ),
+                model_selection_source=str(
+                    task.metadata.get("model_selection_source") or ""
+                ),
+                reasoning_selection_source=str(
+                    task.metadata.get("reasoning_selection_source") or ""
+                ),
+                max_cost_usd=(
+                    float(budget_policy.get("max_cost_usd"))
+                    if budget_policy.get("max_cost_usd") is not None
+                    else None
+                ),
+                max_uncached_tokens=(
+                    int(budget_policy.get("max_uncached_tokens"))
+                    if budget_policy.get("max_uncached_tokens") is not None
+                    else None
+                ),
+                max_tool_calls=(
+                    int(budget_policy.get("max_tool_calls"))
+                    if budget_policy.get("max_tool_calls") is not None
+                    else None
+                ),
                 adapter_id=task.adapter_id,
                 target_lifecycle=task.target_lifecycle.value,
                 task_package=str(task.metadata.get("task_package") or ""),

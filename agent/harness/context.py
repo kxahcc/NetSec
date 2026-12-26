@@ -21,9 +21,10 @@ from netsec_runtime_v3_contracts import (
     TaskSpec,
 )
 
-from agent.tools.capabilities import capabilities_after_preflight
+from agent.kernel.capability_policy import capabilities_after_preflight
 from agent.kernel.live_context import model_visible_live_context
 from agent.harness.prompt_composer import PromptComposer
+from agent.harness.model_route_context import model_route_manifest, model_route_manifest_json
 from agent.harness.runtime_guidance import append_operational_guidance
 from agent.runtime.coverage_context import (
     coverage_blueprint_refs,
@@ -430,6 +431,7 @@ class RuntimeV3ContextBuilder:
                 sort_keys=True,
                 separators=(",", ":"),
             ),
+            "available_model_routes": model_route_manifest_json(task),
             "project_materials": json.dumps(
                 [
                     item.model_dump(mode="json")
@@ -849,6 +851,7 @@ class RuntimeV3ContextBuilder:
                 for item in dynamic_skills
             ),
             available_roles=self._available_roles(task),
+            available_model_routes=model_route_manifest(task),
             allowed_actions=task.allowed_actions,
             stable_prefix_sha256=_canonical_sha256(stable_prefix_payload),
             prompt_bundle_hash=prompt_bundle_hash,

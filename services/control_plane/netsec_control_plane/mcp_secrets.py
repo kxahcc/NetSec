@@ -19,7 +19,7 @@ import os
 import re
 import stat
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 # Keep in sync with ``ALLOWED_SECRET_NAMES`` in
 # deploy/scripts/kali/run-mcp-connector.sh; ``test_mcp_secret_chain.py`` fails
@@ -38,6 +38,60 @@ MCP_CONNECTOR_SECRETS: Mapping[str, tuple[str, ...]] = {
 
 MCP_SECRET_FILE_NAME = "mcp-connectors.env"
 MCP_SECRET_ENV_OVERRIDE = "NETSEC_MCP_SECRET_FILE"
+_MCP_CREDENTIAL_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,80}$")
+_MCP_RESERVED_ENV_NAMES = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "USERPROFILE",
+        "PYTHONPATH",
+        "NODE_OPTIONS",
+    }
+)
+_MCP_SAFE_CHILD_ENV_NAMES = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "USERPROFILE",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+)
 
 # What each key is for, whether the connector can work without it, and where an
 # operator gets it.  The console renders this so nobody has to guess which of
@@ -93,6 +147,33 @@ MCP_SECRET_SPECS: Mapping[str, Mapping[str, str]] = {
         "connectors": "osint",
     },
 }
+
+
+def normalize_mcp_credential_env(value: object) -> tuple[str, ...]:
+    """Validate the explicit environment-variable allowlist for one MCP server."""
+
+    if value in (None, ""):
+        return ()
+    if isinstance(value, str):
+        items = (value,)
+    elif isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+        items = tuple(value)
+    else:
+        raise ValueError("credential_env must be a list of environment variable names")
+    normalized: list[str] = []
+    for raw in items:
+        name = str(raw or "").strip().upper()
+        if not name:
+            continue
+        if not _MCP_CREDENTIAL_ENV_RE.fullmatch(name):
+            raise ValueError(f"credential_env name is invalid: {raw!r}")
+        if name in _MCP_RESERVED_ENV_NAMES or name.startswith("NETSEC_"):
+            raise ValueError(f"credential_env name is reserved: {name}")
+        if name not in normalized:
+            normalized.append(name)
+    if len(normalized) > 32:
+        raise ValueError("credential_env may declare at most 32 environment variables")
+    return tuple(normalized)
 
 # Tool-level inference: a tool whose name/description names a provider consumes
 # that provider's credential.  Declared per-tool overrides in the connector
@@ -181,19 +262,33 @@ def tool_credential_status(
 
 
 def connector_credential_rows(
-    server_id: str, *, path: str | os.PathLike[str] | None = None
+    server_id: str,
+    *,
+    extra_names: Sequence[str] = (),
+    required_names: Sequence[str] | None = None,
+    path: str | os.PathLike[str] | None = None,
 ) -> tuple[dict[str, object], ...]:
     """Per-key rows for the console: name, purpose, where to get it, configured?"""
 
     configured = set(configured_secret_names(path=path))
     rows: list[dict[str, object]] = []
-    for name in secret_names_for(server_id):
+    required_lookup = (
+        {str(name).strip().upper() for name in required_names}
+        if required_names is not None
+        else None
+    )
+    for name in secret_names_for(server_id, extra_names):
         spec = secret_spec(name)
+        required = secret_is_required(name) if spec else (
+            name in required_lookup
+            if required_lookup is not None
+            else True
+        )
         rows.append(
             {
                 "name": name,
                 "label": str(spec.get("label") or name),
-                "required": secret_is_required(name),
+                "required": required,
                 "configured": name in configured,
                 "purpose": str(spec.get("purpose") or ""),
                 "source_url": str(spec.get("source_url") or ""),
@@ -232,14 +327,52 @@ def mcp_secret_path(path: str | os.PathLike[str] | None = None) -> Path:
     return Path.cwd().resolve() / "runtime" / "secrets" / MCP_SECRET_FILE_NAME
 
 
-def is_mcp_secret_name(name: str) -> bool:
-    return str(name or "").strip() in {
+def is_mcp_secret_name(
+    name: str,
+    *,
+    allowed_names: Sequence[str] = (),
+) -> bool:
+    candidate = str(name or "").strip()
+    return candidate in {
         secret for names in MCP_CONNECTOR_SECRETS.values() for secret in names
-    }
+    } or candidate in normalize_mcp_credential_env(tuple(allowed_names))
 
 
-def secret_names_for(connector_id: str) -> tuple[str, ...]:
-    return tuple(MCP_CONNECTOR_SECRETS.get(str(connector_id or "").strip(), ()))
+def secret_names_for(
+    connector_id: str,
+    extra_names: Sequence[str] = (),
+) -> tuple[str, ...]:
+    base = MCP_CONNECTOR_SECRETS.get(str(connector_id or "").strip(), ())
+    return tuple(dict.fromkeys((*base, *normalize_mcp_credential_env(tuple(extra_names)))))
+
+
+def mcp_catalog_secret_names(
+    *,
+    connectors: Sequence[Any] = (),
+    tool_schemas: Sequence[Any] = (),
+) -> tuple[str, ...]:
+    names: set[str] = set()
+    for connector in connectors:
+        names.update(
+            normalize_mcp_credential_env(
+                tuple(getattr(connector, "credential_env", ()) or ())
+            )
+        )
+    for schema in tool_schemas:
+        for field in ("required_credentials", "optional_credentials"):
+            for name in getattr(schema, field, ()) or ():
+                try:
+                    names.update(normalize_mcp_credential_env((name,)))
+                except ValueError:
+                    continue
+    return tuple(sorted(names))
+
+
+def mcp_response_secret_names(response: Any) -> tuple[str, ...]:
+    return mcp_catalog_secret_names(
+        connectors=tuple(getattr(response, "connectors", ()) or ()),
+        tool_schemas=tuple(getattr(response, "tool_schemas", ()) or ()),
+    )
 
 
 def connectors_needing(name: str) -> tuple[str, ...]:
@@ -277,11 +410,17 @@ def _write_dotenv(secrets: Mapping[str, str], path: Path) -> None:
         pass
 
 
-def mirror_secret(name: str, value: str, *, path: str | os.PathLike[str] | None = None) -> bool:
+def mirror_secret(
+    name: str,
+    value: str,
+    *,
+    path: str | os.PathLike[str] | None = None,
+    allowed_names: Sequence[str] = (),
+) -> bool:
     """Copy one MCP credential into the launcher's dotenv.  Returns whether it applied."""
 
     secret = str(name or "").strip()
-    if not is_mcp_secret_name(secret) or not str(value or ""):
+    if not is_mcp_secret_name(secret, allowed_names=allowed_names) or not str(value or ""):
         return False
     target = mcp_secret_path(path)
     secrets = parse_dotenv(target.read_text(encoding="utf-8")) if target.exists() else {}
@@ -290,9 +429,14 @@ def mirror_secret(name: str, value: str, *, path: str | os.PathLike[str] | None 
     return True
 
 
-def unmirror_secret(name: str, *, path: str | os.PathLike[str] | None = None) -> bool:
+def unmirror_secret(
+    name: str,
+    *,
+    path: str | os.PathLike[str] | None = None,
+    allowed_names: Sequence[str] = (),
+) -> bool:
     secret = str(name or "").strip()
-    if not is_mcp_secret_name(secret):
+    if not is_mcp_secret_name(secret, allowed_names=allowed_names):
         return False
     target = mcp_secret_path(path)
     if not target.exists():
@@ -319,7 +463,10 @@ def configured_secret_names(*, path: str | os.PathLike[str] | None = None) -> tu
 
 
 def mirror_secret_store(
-    secret_store: Any, *, path: str | os.PathLike[str] | None = None
+    secret_store: Any,
+    *,
+    path: str | os.PathLike[str] | None = None,
+    allowed_names: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Sync every MCP credential the encrypted store holds into the dotenv.
 
@@ -330,18 +477,60 @@ def mirror_secret_store(
     mirrored: list[str] = []
     missing: list[str] = []
     failures: list[str] = []
+    configured_names: list[tuple[str, str]] = []
     for connector, names in MCP_CONNECTOR_SECRETS.items():
-        for name in names:
-            try:
-                value = secret_store.get_secret(name)
-            except Exception:  # noqa: BLE001 - a missing key is not an error here
-                value = ""
-            if not str(value or "").strip():
-                missing.append(f"{connector}:{name}")
-                continue
-            try:
-                if mirror_secret(name, value, path=path):
-                    mirrored.append(name)
-            except Exception as exc:  # noqa: BLE001 - best-effort mirror
-                failures.append(f"{name}:{type(exc).__name__}")
+        configured_names.extend((connector, name) for name in names)
+    configured_names.extend(
+        ("custom", name)
+        for name in normalize_mcp_credential_env(tuple(allowed_names))
+        if name not in {inner for _connector, inner in configured_names}
+    )
+    for connector, name in configured_names:
+        try:
+            value = secret_store.get_secret(name)
+        except Exception:  # noqa: BLE001 - a missing key is not an error here
+            value = ""
+        if not str(value or "").strip():
+            missing.append(f"{connector}:{name}")
+            continue
+        try:
+            if mirror_secret(
+                name,
+                value,
+                path=path,
+                allowed_names=tuple(allowed_names),
+            ):
+                mirrored.append(name)
+        except Exception as exc:  # noqa: BLE001 - best-effort mirror
+            failures.append(f"{name}:{type(exc).__name__}")
     return {"mirrored": sorted(set(mirrored)), "missing": missing, "failures": failures}
+
+
+def _safe_child_environment() -> dict[str, str]:
+    return {
+        name: os.environ[name]
+        for name in _MCP_SAFE_CHILD_ENV_NAMES
+        if name in os.environ
+    }
+
+
+def mcp_process_environment(
+    connector_id: str,
+    *,
+    extra_names: Sequence[str] = (),
+    path: str | os.PathLike[str] | None = None,
+) -> dict[str, str]:
+    """Build the minimal MCP child environment with only declared credentials."""
+
+    target = mcp_secret_path(path)
+    allowed = secret_names_for(connector_id, extra_names)
+    environment = _safe_child_environment()
+    environment[MCP_SECRET_ENV_OVERRIDE] = str(target)
+    environment["NETSEC_MCP_ALLOWED_SECRETS"] = " ".join(allowed)
+    if target.exists():
+        values = parse_dotenv(target.read_text(encoding="utf-8"))
+        for name in allowed:
+            value = str(values.get(name) or "")
+            if value:
+                environment[name] = value
+    return environment

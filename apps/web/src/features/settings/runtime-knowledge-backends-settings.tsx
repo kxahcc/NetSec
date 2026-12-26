@@ -339,7 +339,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
   const objectProvider = Form.useWatch("provider", objectForm) || runtimeConfig?.saved.object_storage.provider || "local";
 
   if (!runtimeConfig) {
-    return <Card loading className="settings-card" bordered={false} />;
+    return <Card loading className="settings-card" variant="borderless" />;
   }
 
   const actions = (
@@ -358,7 +358,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
     const active = runtimeConfig.active.search_index;
     return (
       <div className="runtime-settings-grid">
-        <Card className="settings-card" bordered={false} title={L("settings.knowledgeBackends.searchTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
+        <Card className="settings-card" variant="borderless" title={L("settings.knowledgeBackends.searchTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
           <p className="muted">{L("settings.knowledgeBackends.searchDescription")}</p>
           <Form form={searchForm} layout="vertical" initialValues={searchDefaults} requiredMark={false}>
             <Form.Item name="provider" label={L("settings.knowledgeBackends.searchProvider")} rules={[{ required: true }]}>
@@ -380,7 +380,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
           {actions}
           <CheckResult check={check} L={L} />
         </Card>
-        <Card className="settings-card compact" bordered={false} title={L("settings.knowledgeBackends.active")}>
+        <Card className="settings-card compact" variant="borderless" title={L("settings.knowledgeBackends.active")}>
           <Descriptions column={1} size="small">
             <Descriptions.Item label={L("settings.knowledgeBackends.searchProvider")}>{backendLabel(active.provider, L)}</Descriptions.Item>
             <Descriptions.Item label={L("settings.knowledgeBackends.baseUrl")}>{active.base_url || "-"}</Descriptions.Item>
@@ -396,7 +396,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
     const active = runtimeConfig.active.knowledge_graph;
     return (
       <div className="runtime-settings-grid">
-        <Card className="settings-card" bordered={false} title={L("settings.knowledgeBackends.graphTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
+        <Card className="settings-card" variant="borderless" title={L("settings.knowledgeBackends.graphTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
           <p className="muted">{L("settings.knowledgeBackends.graphDescription")}</p>
           <Form form={graphForm} layout="vertical" initialValues={graphDefaults} requiredMark={false}>
             <Form.Item name="provider" label={L("settings.knowledgeBackends.graphProvider")} rules={[{ required: true }]}>
@@ -418,7 +418,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
           {actions}
           <CheckResult check={check} L={L} />
         </Card>
-        <Card className="settings-card compact" bordered={false} title={L("settings.knowledgeBackends.active")}>
+        <Card className="settings-card compact" variant="borderless" title={L("settings.knowledgeBackends.active")}>
           <Descriptions column={1} size="small">
             <Descriptions.Item label={L("settings.knowledgeBackends.graphProvider")}>{backendLabel(active.provider, L)}</Descriptions.Item>
             <Descriptions.Item label={L("settings.knowledgeBackends.uri")}>{active.provider === "neo4j" ? active.uri : "SQL"}</Descriptions.Item>
@@ -432,7 +432,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
   const active = runtimeConfig.active.object_storage;
   return (
     <div className="runtime-settings-grid">
-      <Card className="settings-card" bordered={false} title={L("settings.knowledgeBackends.storageTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
+      <Card className="settings-card" variant="borderless" title={L("settings.knowledgeBackends.storageTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
         <p className="muted">{L("settings.knowledgeBackends.storageDescription")}</p>
         <Form form={objectForm} layout="vertical" initialValues={objectStorageDefaults} requiredMark={false}>
           <Form.Item name="provider" label={L("settings.knowledgeBackends.storageProvider")} rules={[{ required: true }]}>
@@ -461,7 +461,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
         {actions}
         <CheckResult check={check} L={L} />
       </Card>
-      <Card className="settings-card compact" bordered={false} title={L("settings.knowledgeBackends.active")}>
+      <Card className="settings-card compact" variant="borderless" title={L("settings.knowledgeBackends.active")}>
         <Descriptions column={1} size="small">
           <Descriptions.Item label={L("settings.knowledgeBackends.storageProvider")}>{backendLabel(active.provider, L)}</Descriptions.Item>
           <Descriptions.Item label={active.provider === "local" ? L("settings.knowledgeBackends.localPath") : L("settings.knowledgeBackends.bucket")}>{active.provider === "local" ? active.local_path : active.bucket}</Descriptions.Item>

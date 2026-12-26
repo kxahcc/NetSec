@@ -221,6 +221,7 @@ def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     operator_drawer = _read("features/settings/OperatorExternalCliToolDrawer.tsx")
     operator_toolbar = _read("features/settings/OperatorExternalCliToolbar.tsx")
     operator_discovery = _read("features/settings/OperatorEnvironmentExecutableDiscoveryModal.tsx")
+    operator_form = _read("features/settings/external-cli-form.ts")
     assert "api.operatorEnvironmentProfiles()" in operator_env
     assert "api.upsertOperatorEnvironmentProfile(" in operator_env
     assert "remote_shell" in operator_env
@@ -232,6 +233,9 @@ def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     assert "draftToolFromExecutable" in operator_discovery
     assert "invocation_mode" in operator_drawer
     assert "read_only_confirmed" in operator_drawer
+    assert "read_only_reviewed" in operator_form
+    assert "read_only_reviewed: argvMode" in operator_form
+    assert "annotations: Record<string, unknown>" in _read("types/tools.ts")
     for forbidden in ("benchmark_name", "cybench", "dvwa", "workflow_steps", "tool_sequence"):
         assert forbidden not in operator_env.casefold()
         assert forbidden not in operator_cli.casefold()
@@ -341,6 +345,13 @@ def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
         "features/projects/ProjectResourcePolicyDrawer.tsx": 190,
         "features/projects/ProjectResourceMatrixPanel.tsx": 230,
         "features/projects/ProjectMaterialsPanel.tsx": 320,
+        "features/projects/ProjectMaterialIntake.tsx": 230,
+        "features/projects/ProjectMaterialPreviewDrawer.tsx": 150,
+        "features/projects/ProjectMaterialGitImportModal.tsx": 190,
+        "features/projects/ProjectModelPolicyFields.tsx": 210,
+        "features/task-config/TaskRunConfigurationFields.tsx": 120,
+        "features/task-config/TaskRunBudgetFields.tsx": 100,
+        "features/settings/ConfiguredModelCatalogPanel.tsx": 100,
         "features/resources/ResourceCatalogPage.tsx": 330,
         "features/resources/ResourceCatalogCard.tsx": 180,
         "features/project-tasks/ProjectTasksPage.tsx": 360,
@@ -522,6 +533,33 @@ def test_model_catalog_and_project_materials_are_product_driven() -> None:
     assert "summary.project_materials" in provenance
 
 
+def test_project_and_session_model_policy_share_bounded_task_configuration() -> None:
+    project_policy = _read("features/projects/ProjectModelPolicyFields.tsx")
+    task_config = _read("features/task-config/TaskRunConfigurationFields.tsx")
+    task_budget = _read("features/task-config/TaskRunBudgetFields.tsx")
+    agent_context = _read("features/agent-chat/use-agent-run-context.ts")
+    professional_config = _read("features/professional/ProfessionalTaskRunConfiguration.tsx")
+    catalog_panel = _read("features/settings/ConfiguredModelCatalogPanel.tsx")
+    api = _read("api.ts")
+
+    assert "allowed_model_choice_ids" in project_policy
+    assert "default_model_choice_id" in project_policy
+    assert "max_uncached_tokens" in project_policy
+    assert "TaskRunBudgetFields" in task_config
+    assert "maxCostUsd" in task_budget
+    assert "filterTaskModelCatalog" in agent_context
+    assert "executionDefaults" in agent_context
+    assert "overrideOnly" in agent_context
+    assert "allowed_model_routes" in agent_context
+    assert "TaskRunConfigurationFields" in professional_config
+    assert "modelCatalog" in professional_config
+    assert "max_cost_usd" in professional_config
+    assert "ConfiguredModelCatalogPanel" in _read("features/settings/model-settings-sections.tsx")
+    assert "model-configured-catalog" in catalog_panel
+    assert "projectMaterialPreview" in api
+    assert "deleteSecret" in api
+
+
 def test_runtime_v3_machine_values_use_shared_bilingual_labels() -> None:
     locale = _read("locales/runtimeV3Kinds.ts")
     zh, en = locale.split("export const RUNTIME_V3_KINDS_EN", 1)
@@ -593,6 +631,7 @@ def test_project_tasks_are_project_scoped_backend_paginated_and_not_global_searc
 def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> None:
     page = _read("features/professional/ProfessionalModePage.tsx")
     form = _read("features/professional/ProfessionalTaskForm.tsx")
+    submission = _read("features/professional/professional-submission.ts")
     advanced_fields = _read("features/professional/ProfessionalAdvancedTaskFields.tsx")
     agent_chat = _read("features/agent-chat/AgentChatPage.tsx")
     agent_launch = _read("features/agent-chat/agent-chat-launch.ts")
@@ -630,10 +669,10 @@ def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> No
     assert "targetLifecycle" in form
     assert "ProfessionalAdvancedTaskFields" in form
     assert "ephemeralMessage" in advanced_fields
-    assert 'adapter?.targetLifecycle === "ephemeral"' in form
+    assert 'adapter?.target_lifecycle === "ephemeral"' in submission
     assert "workspaceOnlyAdapter" in advanced_fields
-    assert 'adapter?.targetMode === "none"' in form
-    assert 'adapter?.targetMode === "fixed"' in form
+    assert 'adapter?.target_mode === "none"' in submission
+    assert 'adapter?.target_mode === "fixed"' in submission
     assert 'adapter?.targetLifecycle === "ephemeral"' in target_fields
     assert "ephemeralMessage" in target_fields
     assert "environment_id === environmentId" in environment_sync

@@ -24,6 +24,7 @@ from agent.runtime import (  # noqa: E402
 from agent.tools.capabilities import (  # noqa: E402
     resolve_effect_class,
 )
+from agent.kernel.errors import ToolTimeoutError  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
     ActionKind,
@@ -483,6 +484,22 @@ def test_process_effect_uses_the_executable_basename(tmp_path: Path) -> None:
         resolve_effect_class(capability, {"argv": ["custom-binary", "target"]})
         == EffectClass.EXTERNAL_SIDE_EFFECT
     )
+    side_effecting_arguments = (
+        ["nmap", "-oX", "scan.xml", "target"],
+        ["rg", "--pre", "helper", "pattern", "."],
+        ["john", "hashes.txt"],
+        ["openssl", "genrsa", "-out", "private.pem", "2048"],
+        ["yq", "-i", ".value = 1", "config.yaml"],
+        ["exiftool", "-o", "copy.jpg", "source.jpg"],
+        ["binwalk", "-e", "firmware.bin"],
+        ["file", "-C", "-m", "magic"],
+        ["objdump", "--plugin", "helper.so", "binary"],
+    )
+    for argv in side_effecting_arguments:
+        assert (
+            resolve_effect_class(capability, {"argv": argv})
+            == EffectClass.EXTERNAL_SIDE_EFFECT
+        )
 
 
 def test_session_operation_without_url_is_bound_to_the_task_scope(
@@ -1082,6 +1099,68 @@ def test_large_output_is_truncated_at_artifact_boundary(tmp_path: Path) -> None:
     assert observation.payload["capture_truncated"] is True
     artifact = observation.artifact_refs[0]
     assert artifact.size == 16
+
+
+def test_timeout_partial_output_is_captured_as_artifact_and_evidence(
+    tmp_path: Path,
+) -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.partial-timeout",
+        domains=("fixture",),
+        description="Timeout after producing partial stdout and stderr.",
+        input_schema={"target": {"type": "string", "required": True}},
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        scope_type="network",
+        effect_class=EffectClass.READ_ONLY,
+    )
+
+    def handler(arguments, task, provider):
+        del arguments, task, provider
+        raise ToolTimeoutError(
+            "process timed out",
+            stdout="partial stdout finding",
+            stderr="partial stderr warning",
+            stdout_truncated=False,
+            stderr_truncated=True,
+        )
+
+    registry = CapabilityRegistry(
+        (capability,),
+        {CapabilityProviderKind.PYTHON_RUNTIME: handler},
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+
+    observation = runtime.execute(
+        run_id="run-partial-timeout",
+        step=0,
+        task=_task(),
+        capability_id="fixture.partial-timeout",
+        arguments={"target": "https://target.test/data"},
+    )
+
+    assert observation.error_code is ActionErrorCode.TIMEOUT
+    assert len(observation.artifact_refs) == 1
+    assert len(observation.evidence_refs) == 1
+    assert observation.payload["partial_output"] is True
+    assert observation.payload["timed_out"] is True
+    assert observation.payload["stdout_truncated"] is False
+    assert observation.payload["stderr_truncated"] is True
+    assert "partial stdout finding" in observation.payload["output_excerpt"]
+    artifact_text = runtime.artifacts.read(observation.artifact_refs[0]).decode(
+        "utf-8",
+        errors="replace",
+    )
+    assert "partial stdout finding" in artifact_text
+    assert "partial stderr warning" in artifact_text
 
 
 def test_error_output_is_captured_and_visible_to_the_model(tmp_path: Path) -> None:

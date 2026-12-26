@@ -1,51 +1,41 @@
 import { Alert, Button, Col, Form, Input, Row, Select, Typography } from "antd";
 import { useEffect, useMemo, useRef } from "react";
-
 import { useI18n } from "../../i18n";
 import { runtimeV3PackLabel, runtimeV3RoleDescription, runtimeV3RoleLabel, runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
 import type { ProfessionalDraft } from "../../product/handoff";
 import type {
+  ProductModelPolicy,
   ProductResourceOptions,
   WorkSessionRecord,
 } from "../../types/product-v3";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
+import type { ModelProviderRoute } from "../../types/system";
+import {
+  filterTaskModelCatalog,
+  taskModelChoiceIdForRoute,
+  useTaskModelCatalog,
+} from "../task-config/use-task-model-catalog";
 import { ProfessionalAdvancedTaskFields } from "./ProfessionalAdvancedTaskFields";
 import { ProfessionalAdapterEnvironmentSync } from "./ProfessionalAdapterEnvironmentSync";
 import { ProfessionalExecutionTargetFields } from "./ProfessionalExecutionTargetFields";
 import { draftFromFormValues } from "./professional-draft";
+import {
+  buildProfessionalTaskSubmission,
+  lines,
+  type ProfessionalTaskSubmission,
+} from "./professional-submission";
 import { allowedPackIds, environmentPolicyAllows, presetOptions as buildPresetOptions } from "./professional-support";
+
+export type { ProfessionalTaskSubmission } from "./professional-submission";
 
 const { TextArea } = Input;
 const { Text } = Typography;
-
-export type ProfessionalTaskSubmission = {
-  title: string;
-  objective: string;
-  task_type: string;
-  preset_id: string;
-  agent_role: string;
-  agent_profile_id: string;
-  target_context: "lab" | "live" | "competition";
-  continuity_mode: "single_run" | "sustained";
-  verification_mode: "report" | "flag" | "evaluator" | "trace" | "repair";
-  environment_profile: string;
-  capability_packs: string[];
-  adapter_id: string;
-  task_package: string;
-  max_steps: number;
-  target: string;
-  resource_scope_targets: string[];
-};
-
-function lines(value: string | string[] | undefined): string[] {
-  const rows = Array.isArray(value) ? value : String(value || "").split(/\r?\n|,/);
-  return rows.map((item) => item.trim()).filter(Boolean);
-}
 
 export function ProfessionalTaskForm({
   projectId,
   catalog,
   resourceOptions,
+  projectModelPolicy,
   initialDraft,
   initialSession,
   submitLabel,
@@ -57,6 +47,7 @@ export function ProfessionalTaskForm({
   projectId: string;
   catalog: RuntimeV3CatalogResponse;
   resourceOptions: ProductResourceOptions;
+  projectModelPolicy?: ProductModelPolicy | null;
   initialDraft?: ProfessionalDraft | null;
   initialSession?: WorkSessionRecord | null;
   submitLabel?: string;
@@ -67,6 +58,14 @@ export function ProfessionalTaskForm({
 }) {
   const { L } = useI18n();
   const [form] = Form.useForm();
+  const modelCatalogState = useTaskModelCatalog();
+  const modelCatalog = useMemo(
+    () => filterTaskModelCatalog(
+      modelCatalogState.data,
+      projectModelPolicy?.allowed_model_routes || [],
+    ),
+    [modelCatalogState.data, projectModelPolicy?.allowed_model_routes],
+  );
   const lastAppliedAdapterRef = useRef("");
   const hydratedKeyRef = useRef("");
   const taskType = Form.useWatch("task_type", form) || catalog.default_task_type;
@@ -134,24 +133,32 @@ export function ProfessionalTaskForm({
     hydratedKeyRef.current = hydrationKey;
     const contract = initialSession?.delivery_contract || null;
     const metadata = initialSession?.metadata || {};
+    const executionDefaults = initialSession?.execution_defaults;
     const initialTaskType = contract?.task_type || catalog.default_task_type;
     const initialPreset = contract?.preset_id || catalog.default_preset_id;
     const allowedEnvironments = catalog.environments
       .filter((item) => environmentPolicyAllows(resourceOptions, item.profile_id));
-    const preferredEnvironment = catalog.default_environment_profile
-      || resourceOptions.default_environment_profile;
-    const environment = contract?.environment_profile
+    const preferredEnvironment = resourceOptions.default_environment_profile
+      || catalog.default_environment_profile;
+    const environment = executionDefaults?.environment_profile
+      || contract?.environment_profile
       || allowedEnvironments.find((item) => item.profile_id === preferredEnvironment)?.profile_id
       || allowedEnvironments[0]?.profile_id
       || "";
     const allowedPacksForEnvironment = allowedPackIds(catalog, resourceOptions, environment);
-    const requestedPacks = contract?.capability_packs?.length
+    const requestedPacks = executionDefaults?.capability_packs?.length
+      ? executionDefaults.capability_packs
+      : contract?.capability_packs?.length
       ? contract.capability_packs
       : (resourceOptions.default_capability_packs.length
         ? resourceOptions.default_capability_packs
         : catalog.default_capability_packs);
     const roleProfile = String(metadata.agent_profile_id || "")
       || catalog.roles.find((role) => role.role === String(metadata.agent_role || "") && (!role.task_types.length || role.task_types.includes(initialTaskType)))?.profile_id
+      || undefined;
+    const desiredModelRoute = executionDefaults?.model_route
+      || (metadata.model_route as ModelProviderRoute | undefined)
+      || projectModelPolicy?.default_model_route
       || undefined;
     form.setFieldsValue({
       title: initialSession?.title || initialDraft?.title || "",
@@ -162,16 +169,33 @@ export function ProfessionalTaskForm({
       target_context: contract?.target_context || initialDraft?.target_context || catalog.default_target_context,
       continuity_mode: contract?.continuity_mode || initialDraft?.continuity_mode || catalog.default_continuity_mode,
       verification_mode: contract?.verification_mode || initialDraft?.verification_mode || catalog.default_delivery_mode,
-      environment_profile: contract?.environment_profile || initialDraft?.environment_profile || environment,
-      capability_packs: (contract?.capability_packs?.length ? contract.capability_packs : initialDraft?.capability_packs?.length ? initialDraft.capability_packs : requestedPacks).filter((pack) => allowedPacksForEnvironment.has(pack)),
+      environment_profile: environment,
+      capability_packs: (executionDefaults?.capability_packs?.length ? executionDefaults.capability_packs : contract?.capability_packs?.length ? contract.capability_packs : initialDraft?.capability_packs?.length ? initialDraft.capability_packs : requestedPacks).filter((pack) => allowedPacksForEnvironment.has(pack)),
       adapter_id: contract?.adapter_id || initialDraft?.adapter_id || undefined,
       task_package: contract?.task_package || initialDraft?.task_package || "",
-      max_steps: Number(metadata.max_steps || initialDraft?.max_steps || catalog.default_max_steps || 96),
+      max_steps: Number(executionDefaults?.max_steps || metadata.max_steps || initialDraft?.max_steps || catalog.default_max_steps || 96),
+      max_cost_usd: executionDefaults?.max_cost_usd ?? initialDraft?.max_cost_usd ?? null,
+      max_uncached_tokens: executionDefaults?.max_uncached_tokens ?? initialDraft?.max_uncached_tokens ?? null,
+      max_tool_calls: executionDefaults?.max_tool_calls ?? initialDraft?.max_tool_calls ?? null,
+      model_choice_id: taskModelChoiceIdForRoute(modelCatalog, desiredModelRoute) || String(initialDraft?.model_choice_id || metadata.model_choice_id || ""),
+      model_route: desiredModelRoute,
+      reasoning_effort: String(executionDefaults?.reasoning_effort || metadata.reasoning_effort || projectModelPolicy?.default_reasoning_effort || initialDraft?.reasoning_effort || ""),
       target: String(metadata.target || initialDraft?.target || ""),
       resource_scope_targets: lines((metadata.resource_scope_targets as string[] | undefined) || initialDraft?.resource_scope_targets).join("\n"),
     });
     lastAppliedAdapterRef.current = String(contract?.adapter_id || initialDraft?.adapter_id || "");
-  }, [catalog, form, hydrationKey, initialDraft, initialSession, resourceOptions]);
+  }, [catalog, form, hydrationKey, initialDraft, initialSession, modelCatalog, projectModelPolicy, resourceOptions]);
+
+  useEffect(() => {
+    if (!modelCatalog || String(form.getFieldValue("model_choice_id") || "")) return;
+    const desiredRoute = initialSession?.execution_defaults?.model_route
+      || (initialSession?.metadata?.model_route as ModelProviderRoute | undefined)
+      || projectModelPolicy?.default_model_route;
+    const choiceId = taskModelChoiceIdForRoute(modelCatalog, desiredRoute);
+    if (choiceId) {
+      form.setFieldsValue({ model_choice_id: choiceId, model_route: desiredRoute });
+    }
+  }, [form, initialSession, modelCatalog, projectModelPolicy]);
 
   useEffect(() => {
     if (roleProfileId && !roleOptions.some((option) => option.value === roleProfileId)) {
@@ -273,40 +297,17 @@ export function ProfessionalTaskForm({
       onValuesChange={(_changed, allValues) => onDraftChange?.(draftFromFormValues(projectId, allValues, catalog))}
       onFinish={() => {
         const values = form.getFieldsValue(true);
-        const role = catalog.roles.find((item) => (item.profile_id || item.role) === values.role_profile_id) || null;
         const adapter = adapterOptions.find((item) => item.value === values.adapter_id) || null;
         if (values.verification_mode === "evaluator" && !adapter?.hasEvaluator) {
           form.setFields([{ name: "adapter_id", errors: [L("r3.professional.evaluatorAdapterRequired")] }]);
           return;
         }
-        const objective = String(values.objective || "").trim();
-        onSubmit({
-          title: String(values.title || "").trim() || objective.slice(0, 80),
-          objective,
-          task_type: String(values.task_type || catalog.default_task_type),
-          preset_id: String(values.preset_id || catalog.default_preset_id),
-          agent_role: role?.role || "",
-          agent_profile_id: role?.profile_id || "",
-          target_context: values.target_context || catalog.default_target_context,
-          continuity_mode: values.continuity_mode || catalog.default_continuity_mode,
-          verification_mode: values.verification_mode || catalog.default_delivery_mode,
-          environment_profile: String(values.environment_profile || ""),
-          capability_packs: Array.isArray(values.capability_packs) ? values.capability_packs : [],
-          adapter_id: String(values.adapter_id || ""),
-          task_package: String(values.task_package || "").trim(),
-          max_steps: Number(values.max_steps || catalog.default_max_steps || 96),
-          target: adapter?.targetLifecycle === "ephemeral" || adapter?.targetMode === "none"
-            ? ""
-            : adapter?.targetMode === "fixed"
-              ? String(adapter.target || "").trim()
-              : String(values.target || "").trim(),
-          resource_scope_targets: lines(values.resource_scope_targets),
-        });
+        onSubmit(buildProfessionalTaskSubmission(values, catalog));
       }}
     >
       <ProfessionalAdapterEnvironmentSync environmentId={selectedAdapter?.environmentId} environments={catalog.environments} />
-      {error ? <Alert type="error" showIcon message={error} className="r3-form-alert" /> : null}
-      {noEnvironment ? <Alert type="error" showIcon message={L("r3.professional.noEnvironment")} className="r3-form-alert" /> : null}
+      {error ? <Alert type="error" showIcon title={error} className="r3-form-alert" /> : null}
+      {noEnvironment ? <Alert type="error" showIcon title={L("r3.professional.noEnvironment")} className="r3-form-alert" /> : null}
       <Row gutter={16}>
         <Col xs={24} lg={10}>
           <Form.Item name="title" label={L("r3.professional.fieldTitle")}>
@@ -365,7 +366,7 @@ export function ProfessionalTaskForm({
         <Alert
           type="warning"
           showIcon
-          message={evaluatorAvailable ? L("r3.professional.evaluatorAdapterRequired") : L("r3.professional.noEvaluationAdapter")}
+          title={evaluatorAvailable ? L("r3.professional.evaluatorAdapterRequired") : L("r3.professional.noEvaluationAdapter")}
           description={evaluatorAvailable ? undefined : L("r3.professional.noEvaluationAdapterHint")}
           className="r3-form-alert"
         />
@@ -379,6 +380,9 @@ export function ProfessionalTaskForm({
         environmentOptions={environmentOptions}
         packOptions={packOptions}
         selectedPacks={selectedPacks}
+        modelCatalog={modelCatalog}
+        modelLoading={modelCatalogState.loading || modelCatalogState.fetching}
+        modelError={modelCatalogState.error as Error | null}
       />
       <div className="r3-form-actions">
         <Button type="primary" htmlType="submit" loading={submitting} disabled={noEnvironment || evaluatorBlocked} size="large">

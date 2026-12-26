@@ -36,6 +36,7 @@ import type {
   UnifiedResourceCatalogView,
   WorkSessionCreateRequest,
   WorkSessionDeliveryContract,
+  WorkSessionExecutionDefaults,
   WorkSessionKind,
   WorkSessionListResponse,
   WorkSessionRunCreateRequest,
@@ -92,6 +93,8 @@ export const productApi = {
       objectives?: string;
       new_roots?: string[];
       assessment_focus?: AssessmentPerspectiveId[];
+      default_environment_profile?: string;
+      model_policy?: unknown;
       reason?: string;
     },
   ) =>
@@ -147,6 +150,7 @@ export const productApi = {
       title: string;
       objective?: string;
       delivery_contract?: WorkSessionDeliveryContract | null;
+      execution_defaults?: WorkSessionExecutionDefaults;
       metadata?: Record<string, unknown>;
     },
   ) =>
@@ -166,6 +170,7 @@ export const productApi = {
       title?: string;
       objective?: string;
       delivery_contract?: WorkSessionDeliveryContract | null;
+      execution_defaults?: WorkSessionExecutionDefaults;
       metadata?: Record<string, unknown>;
     },
   ) =>

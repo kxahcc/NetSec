@@ -17,6 +17,7 @@ import {
   getBackendOptions,
   getProviderPresetMap,
 } from "./settings-detail-panels";
+import { McpConnectorCredentials } from "./McpConnectorCredentials";
 import type { Locale } from "../../i18n";
 import type {
   ModelProviderCapabilityCatalog,
@@ -404,7 +405,17 @@ export function McpConnectorSettings({
                 key: "services",
                 label: t("settings.mcp.servicesTab"),
                 disabled: !selectedMcpConnectorId,
-                children: <McpServiceCatalog t={t} L={L} connector={selectedConnector} />,
+                children: (
+                  <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
+                    <McpConnectorCredentials
+                      t={t}
+                      L={L}
+                      connector={selectedConnector}
+                      runAction={runAction}
+                    />
+                    <McpServiceCatalog t={t} L={L} connector={selectedConnector} />
+                  </Space>
+                ),
               },
             ]}
           />

@@ -32,6 +32,7 @@ import { ProfessionalNoProject } from "./ProfessionalNoProject";
 import { ProfessionalPageHeader } from "./ProfessionalPageHeader";
 import { ProfessionalTemplatePicker } from "./ProfessionalTemplatePicker";
 import { ProfessionalTaskTracking } from "./ProfessionalTaskTracking";
+import { professionalExecutionDefaults } from "./professional-run-overrides";
 
 const { Text } = Typography;
 
@@ -142,9 +143,7 @@ export function ProfessionalModePage({
       queryClient.invalidateQueries({ queryKey: productQueryKeys.workSessions(currentProjectId, "professional_task") }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.projects }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.readModel(currentProjectId) }),
-      sessionId
-        ? queryClient.invalidateQueries({ queryKey: productQueryKeys.workSession(sessionId) })
-        : Promise.resolve(),
+      sessionId ? queryClient.invalidateQueries({ queryKey: productQueryKeys.workSession(sessionId) }) : Promise.resolve(),
       queryClient.invalidateQueries({ queryKey: ["runtime-v3-runs"] }),
       queryClient.invalidateQueries({ queryKey: ["product-v3", "tasks"] }),
     ]);
@@ -152,10 +151,7 @@ export function ProfessionalModePage({
 
   const startRun = async (sessionId: string, objective: string, title: string) => {
     const launched = await productApi.startWorkSessionRun(sessionId, {
-      project_id: currentProjectId,
-      objective,
-      response_language: locale,
-      title,
+      project_id: currentProjectId, objective, response_language: locale, title,
     });
     await invalidateProject(sessionId);
     setSelectedRunId(launched.run_id);
@@ -180,12 +176,11 @@ export function ProfessionalModePage({
       metadata: {},
     };
     const metadata = {
-      agent_role: values.agent_role,
-      agent_profile_id: values.agent_profile_id,
-      max_steps: values.max_steps,
-      target: values.target,
-      resource_scope_targets: values.resource_scope_targets,
+      agent_role: values.agent_role, agent_profile_id: values.agent_profile_id, max_steps: values.max_steps,
+      model_choice_id: values.model_choice_id, model_route: values.model_route, reasoning_effort: values.reasoning_effort,
+      target: values.target, resource_scope_targets: values.resource_scope_targets,
     };
+    const executionDefaults = professionalExecutionDefaults(values, selectedSession?.execution_defaults);
     let sessionId = editing ? selectedSessionId : "";
     try {
       if (editing && selectedSessionId) {
@@ -194,6 +189,7 @@ export function ProfessionalModePage({
           objective: values.objective,
           delivery_contract: contract,
           metadata,
+          execution_defaults: executionDefaults,
         });
       } else {
         const created = await productApi.createProjectWorkSession(currentProjectId, {
@@ -202,6 +198,7 @@ export function ProfessionalModePage({
           objective: values.objective,
           delivery_contract: contract,
           metadata,
+          execution_defaults: executionDefaults,
         });
         sessionId = created.session.work_session_id;
       }
@@ -233,11 +230,7 @@ export function ProfessionalModePage({
     setSubmitting(true);
     setFormError("");
     try {
-      await startRun(
-        sessionView.session.work_session_id,
-        sessionView.session.objective,
-        sessionView.session.title,
-      );
+      await startRun(sessionView.session.work_session_id, sessionView.session.objective, sessionView.session.title);
       message.success(L("r3.professional.launched"));
     } catch (error) {
       setFormError(userFacingErrorMessage(error, L));
@@ -368,6 +361,7 @@ export function ProfessionalModePage({
                   projectId={currentProjectId}
                   catalog={catalogQuery.data}
                   resourceOptions={resourceOptionsQuery.data}
+                  projectModelPolicy={currentProject?.config_snapshot.model_policy}
                   initialDraft={initialDraft}
                   onDraftChange={editing ? undefined : (draft) => writeProfessionalDraft(draft, { projectId: currentProjectId })}
                   initialSession={editing ? selectedSession : null}
@@ -385,7 +379,7 @@ export function ProfessionalModePage({
             <Alert
               type="error"
               showIcon
-              message={L("r3.state.failedTitle")}
+              title={L("r3.state.failedTitle")}
               description={sessionQuery.isError
                 ? userFacingErrorMessage(sessionQuery.error, L)
                 : L("r3.tasks.runNotFound")}

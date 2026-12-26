@@ -418,6 +418,10 @@ def register_runtime_v3_routes(
         package_directory=package_directory,
         project_materials_directory=project_materials_directory,
         model_status_provider=lambda role: model_config_store.get_role_status(role),
+        model_route_status_provider=lambda route, role: model_config_store.get_route_status(
+            route,
+            role,
+        ),
         secret_provider=lambda: model_config_store.secret_environment(),
         default_environment=load_execution_environment(),
         mcp_config_store=mcp_config_store,

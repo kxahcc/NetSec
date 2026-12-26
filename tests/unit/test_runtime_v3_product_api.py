@@ -77,6 +77,76 @@ def _create_project(client: TestClient, project_id: str = "eng-r2-api") -> None:
     assert response.status_code == 201, response.text
 
 
+def test_project_default_environment_is_persisted_and_used_by_run(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+
+    created = client.post(
+        "/runtime-v3/projects",
+        json={
+            "project_id": "proj-default-env",
+            "title": "Project default environment",
+            "targets": ["example.test"],
+            "default_environment_profile": "container-portable",
+        },
+    )
+    assert created.status_code == 201, created.text
+    project = created.json()
+    assert (
+        project["config_snapshot"]["default_environment_profile"]
+        == "container-portable"
+    )
+    options = client.get(
+        "/runtime-v3/projects/proj-default-env/resource-options"
+    )
+    assert options.status_code == 200, options.text
+    assert options.json()["default_environment_profile"] == "container-portable"
+
+    session = client.post(
+        "/runtime-v3/projects/proj-default-env/work-sessions",
+        json={
+            "kind": "agent_chat",
+            "title": "Run with project default environment",
+        },
+    )
+    assert session.status_code == 201, session.text
+    session_id = session.json()["session"]["work_session_id"]
+    launched = client.post(
+        f"/runtime-v3/work-sessions/{session_id}/runs",
+        json={"objective": "Inspect the authorized test target."},
+    )
+    assert launched.status_code == 202, launched.text
+    assert launched.json()["environment_profile"] == "container-portable"
+
+    updated = client.patch(
+        "/runtime-v3/projects/proj-default-env",
+        json={
+            "default_environment_profile": "competition-sandbox",
+            "reason": "change the project default environment",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert (
+        updated.json()["config_snapshot"]["default_environment_profile"]
+        == "competition-sandbox"
+    )
+    assert updated.json()["config_snapshot"]["version"] == 2
+
+    invalid = client.post(
+        "/runtime-v3/projects",
+        json={
+            "project_id": "proj-invalid-default-env",
+            "title": "Invalid default environment",
+            "targets": ["example.test"],
+            "default_environment_profile": "not-installed",
+        },
+    )
+    assert invalid.status_code == 400
+    assert "default_environment_profile" in invalid.json()["detail"]
+
+
 def test_r2_project_work_session_resource_policy_and_read_model_api(
     tmp_path: Path,
     monkeypatch,
@@ -202,7 +272,7 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
         },
     )
     assert denied.status_code == 400
-    assert "capability_packs is versioned" in denied.json()["detail"]
+    assert "not enabled by the project policy" in denied.json()["detail"]
 
     launched = client.post(
         f"/runtime-v3/work-sessions/{session_id}/runs",

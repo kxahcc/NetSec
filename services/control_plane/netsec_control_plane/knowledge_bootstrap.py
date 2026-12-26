@@ -6,33 +6,19 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agent.providers.llm.config import LLMConfig
 from agent.providers.llm.factory import build_provider
-from netsec_knowledge_service import (
-    KnowledgeCatalogStore,
-    KnowledgeDocumentIngestionService,
-    KnowledgeDocumentSqlStore,
-    KnowledgeMaintenanceDaemon,
-    KnowledgeOnlineSearchGateway,
-    KnowledgeRefreshService,
-    KnowledgeRegistry,
-    KnowledgeSqlCatalogStore,
-    LexicalKnowledgeRetrievalBackend,
-    LocalContentAddressedObjectStore,
-    Neo4jKnowledgeGraph,
-    OpenSearchKnowledgeIndex,
-    S3KnowledgeObjectStore,
-    HybridKnowledgeRetrievalBackend,
-    embedding_provider_from_config,
-    build_langchain_graph_extractor,
-    build_langchain_query_rewriter,
-    reranker_from_config,
-)
-
 from .model_config import LocalModelConfigStore
 from .system_config import LocalSystemConfigStore
+
+if TYPE_CHECKING:
+    from netsec_knowledge_service import (
+        KnowledgeCatalogStore,
+        KnowledgeOnlineSearchGateway,
+        KnowledgeRegistry,
+    )
 
 
 class _AgentLlmLangChainChatModel:
@@ -134,6 +120,27 @@ def build_knowledge_services(
     enable_background_services: bool = False,
 ) -> SimpleNamespace:
     """Assemble the shared knowledge catalog, retrieval and ingestion services."""
+
+    from netsec_knowledge_service import (
+        HybridKnowledgeRetrievalBackend,
+        KnowledgeCatalogStore,
+        KnowledgeDocumentIngestionService,
+        KnowledgeDocumentSqlStore,
+        KnowledgeMaintenanceDaemon,
+        KnowledgeOnlineSearchGateway,
+        KnowledgeRefreshService,
+        KnowledgeRegistry,
+        KnowledgeSqlCatalogStore,
+        LexicalKnowledgeRetrievalBackend,
+        LocalContentAddressedObjectStore,
+        Neo4jKnowledgeGraph,
+        OpenSearchKnowledgeIndex,
+        S3KnowledgeObjectStore,
+        build_langchain_graph_extractor,
+        build_langchain_query_rewriter,
+        embedding_provider_from_config,
+        reranker_from_config,
+    )
 
     online_gateway = knowledge_online_search_gateway or KnowledgeOnlineSearchGateway()
     retrieval_config = getattr(active_settings, "knowledge_retrieval", None)

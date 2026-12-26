@@ -7,7 +7,13 @@ from typing import Any
 from fastapi import Request
 
 from .control_plane_errors import ControlPlaneContractError as ContractViolation
-from .mcp_secrets import MCP_SECRET_SPECS, mirror_secret, mirror_secret_store, unmirror_secret
+from .mcp_secrets import (
+    MCP_SECRET_SPECS,
+    mirror_secret,
+    mirror_secret_store,
+    mcp_response_secret_names,
+    unmirror_secret,
+)
 from .secret_store import normalize_owner
 from .credential_providers import PROVIDERS, provider_rows
 from .provider_checks import check_reachability, check_usability
@@ -20,7 +26,16 @@ def register_secrets_routes(
     active_settings: Any,
     _require_admin: Any,
     _audit_governance: Any,
+    active_mcp_connector_store: Any = None,
 ) -> None:
+    def mcp_allowed_secret_names() -> tuple[str, ...]:
+        if active_mcp_connector_store is None:
+            return ()
+        try:
+            return mcp_response_secret_names(active_mcp_connector_store.response())
+        except Exception:
+            return ()
+
     @app.get("/secrets")
     def list_secrets(request: Request, owner: str = "") -> dict[str, Any]:
         _require_admin(request)
@@ -60,7 +75,15 @@ def register_secrets_routes(
         # A key the operator saved here must reach the process that needs it.
         # The encrypted store is authoritative; the MCP launcher reads its own
         # plaintext dotenv, so mirror it (no-op for non-MCP secret names).
-        mirrored_to_mcp = mirror_secret(name, value) if not scope else False
+        mirrored_to_mcp = (
+            mirror_secret(
+                name,
+                value,
+                allowed_names=mcp_allowed_secret_names(),
+            )
+            if not scope
+            else False
+        )
         _audit_governance(
             "secret.updated",
             {
@@ -82,7 +105,14 @@ def register_secrets_routes(
         _require_admin(http_request)
         scope = normalize_owner(owner)
         deleted = active_secret_store.delete(name, owner=scope)
-        removed_from_mcp = unmirror_secret(name) if not scope else False
+        removed_from_mcp = (
+            unmirror_secret(
+                name,
+                allowed_names=mcp_allowed_secret_names(),
+            )
+            if not scope
+            else False
+        )
         _audit_governance(
             "secret.deleted", {"name": name, "owner": scope, "mcp_dotenv_updated": removed_from_mcp}
         )
@@ -97,7 +127,10 @@ def register_secrets_routes(
         _require_admin(request)
         result = active_secret_store.rotate()
         # Rotation re-encrypts the values; the launcher's dotenv must follow.
-        mirror_summary = mirror_secret_store(active_secret_store)
+        mirror_summary = mirror_secret_store(
+            active_secret_store,
+            allowed_names=mcp_allowed_secret_names(),
+        )
         _audit_governance("secret.rotated", {**result, "mcp_dotenv": mirror_summary})
         return {**result, "mcp_dotenv": mirror_summary}
 

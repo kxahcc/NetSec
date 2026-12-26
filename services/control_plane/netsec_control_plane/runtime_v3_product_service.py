@@ -59,6 +59,9 @@ from .runtime_v3_work_session_views import (
     attach_latest_run,
     hydrate_work_sessions,
 )
+from .runtime_v3_model_policy import (
+    validate_work_session_execution_defaults,
+)
 
 
 class RuntimeV3ProductService(
@@ -81,6 +84,7 @@ class RuntimeV3ProductService(
         admission_service: RuntimeV3AdmissionService | None = None,
         runtime_policy_service: Any | None = None,
         workspace_directory: str | Path | None = None,
+        model_config_store: Any | None = None,
     ) -> None:
         self.runtime_store = runtime_store
         self.product_store = product_store
@@ -91,6 +95,7 @@ class RuntimeV3ProductService(
         self.knowledge_catalog_store = knowledge_catalog_store
         self.project_material_service = project_material_service
         self.runtime_policy_service = runtime_policy_service
+        self.model_config_store = model_config_store
         admission_defaults = load_runtime_v3_defaults().admission
         self.admission_service = admission_service or RuntimeV3AdmissionService(
             runtime_store=runtime_store,
@@ -194,6 +199,12 @@ class RuntimeV3ProductService(
         if request.project_id:
             _project, project_config = self.ensure_project(request.project_id)
             config_snapshot_id = project_config.config_snapshot_id
+            validate_work_session_execution_defaults(
+                request.execution_defaults,
+                project_config=project_config,
+                inventory=self.inventory(),
+                model_store=self.model_config_store,
+            )
         self._validate_delivery_contract(
             request.delivery_contract,
             project_config=project_config,
@@ -263,6 +274,13 @@ class RuntimeV3ProductService(
             self._validate_delivery_contract(
                 effective_contract,
                 project_config=project_config,
+            )
+        if project_config is not None:
+            validate_work_session_execution_defaults(
+                request.execution_defaults or current.execution_defaults,
+                project_config=project_config,
+                inventory=self.inventory(),
+                model_store=self.model_config_store,
             )
         self.product_store.update_work_session(
             work_session_id,

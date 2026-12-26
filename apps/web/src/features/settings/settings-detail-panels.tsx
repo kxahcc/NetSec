@@ -177,6 +177,7 @@ export function McpConnectorList({
             commandJson: "[]",
             url: "",
             riskLevel: "low",
+            credentialEnv: [],
             promptHint: "",
             notes: "",
             approvalStatus: "pending",
@@ -305,6 +306,25 @@ export function McpConnectorFormPanel({
       <AdvancedSection title={t("settings.mcp.advancedScope")} className="compact-advanced">
         <Alert showIcon type="info" title={t("settings.mcp.riskModeHint")} />
         <Form.Item label={t("settings.mcp.risk")}><Select value={mcpConnectorForm.riskLevel} onChange={(value) => setMcpConnectorForm({ ...mcpConnectorForm, riskLevel: value })} options={[{ value: "low", label: t("settings.mcp.low") }, { value: "medium", label: t("settings.mcp.medium") }, { value: "high", label: t("settings.mcp.high") }]} /></Form.Item>
+        {mcpConnectorForm.transport === "stdio" ? (
+          <Form.Item
+            label={t("settings.mcp.credentialEnvTitle")}
+            extra={t("settings.mcp.credentialEnvHint")}
+          >
+            <Select
+              mode="tags"
+              tokenSeparators={[",", " "]}
+              value={mcpConnectorForm.credentialEnv}
+              placeholder={t("settings.mcp.credentialEnvPlaceholder")}
+              onChange={(values) => setMcpConnectorForm({
+                ...mcpConnectorForm,
+                credentialEnv: values
+                  .map((value) => String(value).trim().toUpperCase())
+                  .filter(Boolean),
+              })}
+            />
+          </Form.Item>
+        ) : null}
         <Form.Item label={t("settings.mcp.promptHint")}><Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} value={mcpConnectorForm.promptHint} onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, promptHint: event.target.value })} /></Form.Item>
         <Form.Item label={t("settings.mcp.notes")}><Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} value={mcpConnectorForm.notes} onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, notes: event.target.value })} /></Form.Item>
       </AdvancedSection>

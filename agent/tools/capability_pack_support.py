@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import base64
 import binascii
-import re
 from pathlib import Path
 from typing import Any, Mapping
-from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
@@ -14,81 +12,12 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.kernel.arguments import CapabilityArgumentError
+from agent.runtime.text_safety import bounded_text, safe_url
+from agent.runtime.workspace_safety import workspace_path
 
 
 TEXT_INPUT_LIMIT = 2 * 1024 * 1024
 BINARY_INPUT_LIMIT = 32 * 1024 * 1024
-_SENSITIVE_QUERY_KEY_FRAGMENTS = (
-    "apikey",
-    "accesskey",
-    "privatekey",
-    "secretkey",
-    "authorization",
-    "password",
-    "passwd",
-    "credential",
-    "sessionid",
-    "cookie",
-    "secret",
-    "token",
-)
-_SENSITIVE_QUERY_EXACT_KEYS = frozenset(
-    {"auth", "key", "sig", "signature", "session", "sid"}
-)
-
-
-def bounded_text(value: Any, limit: int = 512) -> str:
-    return str(value or "").strip()[:limit]
-
-
-def _is_sensitive_query_key(name: str) -> bool:
-    decoded = unquote_plus(str(name or "")).strip()
-    normalized = re.sub(r"[^a-z0-9]+", "", decoded.casefold())
-    return normalized in _SENSITIVE_QUERY_EXACT_KEYS or any(
-        fragment in normalized for fragment in _SENSITIVE_QUERY_KEY_FRAGMENTS
-    )
-
-
-def _redact_query(query: str) -> str:
-    if not query:
-        return ""
-    parts: list[str] = []
-    for part in query.split("&"):
-        name, separator, _value = part.partition("=")
-        if separator and _is_sensitive_query_key(name):
-            parts.append(f"{name}=[REDACTED]")
-        else:
-            parts.append(part)
-    return "&".join(parts)
-
-
-def safe_url(
-    value: Any,
-    limit: int = 2048,
-    *,
-    preserve_query: bool = False,
-) -> str:
-    raw = bounded_text(value, limit)
-    if not raw:
-        return ""
-    if "://" in raw:
-        try:
-            parsed = urlsplit(raw)
-            host = parsed.hostname or ""
-            if ":" in host and not host.startswith("["):
-                host = f"[{host}]"
-            port = f":{parsed.port}" if parsed.port else ""
-            query = _redact_query(parsed.query) if preserve_query else ""
-            return urlunsplit(
-                (parsed.scheme, f"{host}{port}", parsed.path, query, "")
-            )[:limit]
-        except ValueError:
-            return "[redacted-url]"
-    if "@" in raw:
-        prefix, _, host = raw.rpartition("@")
-        if ":" in prefix and prefix.casefold() != "git":
-            return f"[redacted]@{host}"[:512]
-    return raw[:512]
 
 
 def descriptor(
@@ -113,32 +42,6 @@ def descriptor(
         provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
         metadata=dict(metadata or {}),
     )
-
-
-def workspace_path(
-    workspace: Path,
-    value: Any,
-    *,
-    required: bool = True,
-) -> Path | None:
-    raw = str(value or "").strip()
-    if not raw:
-        if required:
-            raise CapabilityArgumentError("path is required")
-        return None
-    root = workspace.resolve()
-    normalized = raw.replace("\\", "/")
-    if normalized.startswith("/workspace/"):
-        normalized = normalized.split("/workspace/", 1)[1]
-    candidate = Path(normalized)
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    resolved = candidate.resolve()
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise CapabilityArgumentError("path is outside the task workspace") from exc
-    return resolved
 
 
 def load_text_input(

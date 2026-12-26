@@ -112,7 +112,7 @@ export function OperatorExternalCliToolsPanel() {
         />
       </div>
       {toolsQuery.isError ? (
-        <Alert type="error" showIcon message={L("operatorTools.common.saveFailed")} description={userFacingErrorMessage(toolsQuery.error, L)} />
+        <Alert type="error" showIcon title={L("operatorTools.common.saveFailed")} description={userFacingErrorMessage(toolsQuery.error, L)} />
       ) : null}
       <Table
         rowKey={(row) => row.tool.capability_id}

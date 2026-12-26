@@ -65,7 +65,7 @@ export function ProjectResourcePolicyDrawer({
   return (
     <Drawer
       open={open}
-      width={640}
+      size={640}
       title={L("r3.projects.resourceDrawerTitle")}
       onClose={onClose}
       extra={(
@@ -80,10 +80,10 @@ export function ProjectResourcePolicyDrawer({
       <Alert
         type="info"
         showIcon
-        message={L("r3.projects.resourceHint")}
+        title={L("r3.projects.resourceHint")}
         className="r3-form-alert"
       />
-      {error ? <Alert type="error" showIcon message={error} className="r3-form-alert" /> : null}
+      {error ? <Alert type="error" showIcon title={error} className="r3-form-alert" /> : null}
       {!options ? (
         <Text type="secondary">{L("r3.common.loading")}</Text>
       ) : (

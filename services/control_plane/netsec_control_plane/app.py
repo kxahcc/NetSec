@@ -9,18 +9,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
-from netsec_knowledge_service import (
-    KnowledgeCatalogStore,
-    KnowledgeOnlineSearchGateway,
-    KnowledgeRegistry,
-)
-from netsec_skill_service import SkillRegistry
+if TYPE_CHECKING:
+    from netsec_knowledge_service import (
+        KnowledgeCatalogStore,
+        KnowledgeOnlineSearchGateway,
+        KnowledgeRegistry,
+    )
+    from netsec_skill_service import SkillRegistry
 
 from .app_cache import AppScopedViewCache
 from .app_auth_composition import install_authentication
@@ -188,7 +189,11 @@ def create_app(
         environment_profile_store or EnvironmentProfileStore()
     )
     active_external_tool_store = external_tool_store or ExternalCliToolStore()
-    active_skill_registry = skill_registry or SkillRegistry()
+    if skill_registry is None:
+        from netsec_skill_service import SkillRegistry
+
+        skill_registry = SkillRegistry()
+    active_skill_registry = skill_registry
     knowledge = build_knowledge_services(
         active_settings=active_settings,
         active_system_config_store=active_system_config_store,
@@ -361,6 +366,7 @@ def create_app(
         owner_resolver=tenant_owner,
         product_store=product_store,
         ephemeral_target_manager=ephemeral_target_manager,
+        secret_store=active_secret_store,
     )
     attach_external_tool_provider(
         runtime_surface.manager,
@@ -439,6 +445,7 @@ def create_app(
         active_settings=active_settings,
         _require_admin=require_admin_for_route,
         _audit_governance=audit_governance,
+        active_mcp_connector_store=active_mcp_connector_store,
     )
 
     app.state.settings = active_settings

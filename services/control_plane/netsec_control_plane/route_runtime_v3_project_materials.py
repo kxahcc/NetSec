@@ -8,8 +8,10 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 
 from .runtime_v3_project_material_models import (
     ProjectMaterialArchiveRequest,
+    ProjectMaterialFilePreview,
     ProjectMaterialGitCreateRequest,
     ProjectMaterialListResponse,
+    ProjectMaterialPreviewResponse,
     ProjectMaterialRecord,
 )
 from .runtime_v3_project_materials import MAX_MATERIAL_UPLOAD_BYTES, ProjectMaterialService
@@ -80,6 +82,62 @@ def register_runtime_v3_project_material_routes(
                 actor_id=actor_id.strip() or actor_resolver(http_request),
             )
         except ValueError as exc:
+            try:
+                service.record_upload_failure(
+                    project_id,
+                    filename=str(file.filename or ""),
+                    content=content,
+                    display_name=display_name,
+                    media_type=str(file.content_type or "application/octet-stream"),
+                    error=str(exc),
+                    actor_id=actor_id.strip() or actor_resolver(http_request),
+                )
+            except Exception:  # noqa: BLE001 - preserve the original validation error
+                pass
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    @router.get(
+        "/projects/{project_id}/materials/{material_id}/preview",
+        response_model=ProjectMaterialPreviewResponse,
+    )
+    def preview_project_material(
+        project_id: str,
+        material_id: str,
+        http_request: Request,
+        max_entries: int = Query(default=500, ge=1, le=5000),
+        max_depth: int = Query(default=6, ge=0, le=32),
+    ) -> ProjectMaterialPreviewResponse:
+        project_authorizer(http_request, project_id)
+        service = require_service()
+        try:
+            return service.preview_material(
+                project_id,
+                material_id,
+                max_entries=max_entries,
+                max_depth=max_depth,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="project material not found") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    @router.get(
+        "/projects/{project_id}/materials/{material_id}/preview/file",
+        response_model=ProjectMaterialFilePreview,
+    )
+    def preview_project_material_file(
+        project_id: str,
+        material_id: str,
+        http_request: Request,
+        path: str = Query(min_length=1, max_length=1000),
+    ) -> ProjectMaterialFilePreview:
+        project_authorizer(http_request, project_id)
+        service = require_service()
+        try:
+            return service.preview_material_file(project_id, material_id, path)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="project material not found") from None
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
 
     @router.post(
@@ -102,6 +160,33 @@ def register_runtime_v3_project_material_routes(
         )
         try:
             return service.install_git_repository(project_id, request)
+        except ValueError as exc:
+            try:
+                service.record_git_failure(project_id, request, error=str(exc))
+            except Exception:  # noqa: BLE001 - preserve the original import error
+                pass
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    @router.post(
+        "/projects/{project_id}/materials/{material_id}:retry",
+        response_model=ProjectMaterialRecord,
+    )
+    def retry_project_material(
+        project_id: str,
+        material_id: str,
+        http_request: Request,
+        actor_id: str = Query(default="", max_length=160),
+    ) -> ProjectMaterialRecord:
+        project_authorizer(http_request, project_id)
+        service = require_service()
+        try:
+            return service.retry_failed_git_material(
+                project_id,
+                material_id,
+                actor_id=actor_id.strip() or actor_resolver(http_request),
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="project material not found") from None
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
 

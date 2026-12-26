@@ -182,7 +182,7 @@ export function ResourceCatalogPage({
         <Alert
           type="error"
           showIcon
-          message={L("v44.resources.loadFailed")}
+          title={L("v44.resources.loadFailed")}
           description={userFacingErrorMessage(catalogQuery.error, L)}
           action={<Button size="small" onClick={refresh}>{L("r3.common.retry")}</Button>}
         />

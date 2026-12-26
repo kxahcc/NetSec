@@ -4,6 +4,7 @@ set -euo pipefail
 REPO_DIR="${1:-$(pwd)}"
 HOST="${NETSEC_HOST:-127.0.0.1}"
 PORT="${NETSEC_PORT:-8000}"
+PROFILE="${NETSEC_INSTALL_PROFILE:-full}"
 
 cd "$REPO_DIR"
 
@@ -37,10 +38,29 @@ chmod 700 runtime/secrets
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m pip install -e .
-python -m playwright install chromium \
-  || echo "WARN: playwright chromium browser install failed; run 'python -m playwright install chromium' after bootstrap for browser_verify."
+case "$PROFILE" in
+  core)
+    INSTALL_TARGET="."
+    ;;
+  control-plane)
+    INSTALL_TARGET=".[control-plane]"
+    ;;
+  production)
+    INSTALL_TARGET=".[control-plane,model-litellm,browser,knowledge,capabilities]"
+    ;;
+  full)
+    INSTALL_TARGET=".[control-plane,model-litellm,browser,knowledge,capabilities,dev]"
+    ;;
+  *)
+    echo "Unsupported NETSEC_INSTALL_PROFILE=$PROFILE (expected core, control-plane, production or full)." >&2
+    exit 2
+    ;;
+esac
+python -m pip install -e "$INSTALL_TARGET"
+if [[ "$PROFILE" == "production" || "$PROFILE" == "full" ]]; then
+  python -m playwright install chromium \
+    || echo "WARN: playwright chromium browser install failed; run 'python -m playwright install chromium' after bootstrap for browser_verify."
+fi
 
 if [[ -f "NETSEC_PACKAGE_MANIFEST.json" && -f "apps/web/dist/index.html" ]]; then
   echo "Using verified prebuilt Web artifacts from the package."
@@ -51,11 +71,15 @@ else
 fi
 
 if [[ -d tests/unit ]]; then
-  python -m pytest --basetemp .tmp/pytest-kali-bootstrap \
-    tests/unit/test_runtime_v3_legacy_removal.py \
-    tests/unit/test_runtime_v3_frontend_contract.py \
-    tests/unit/test_runtime_v3_api.py \
-    tests/unit/test_deploy_assets.py
+  if python -c "import pytest" >/dev/null 2>&1; then
+    python -m pytest --basetemp .tmp/pytest-kali-bootstrap \
+      tests/unit/test_runtime_v3_legacy_removal.py \
+      tests/unit/test_runtime_v3_frontend_contract.py \
+      tests/unit/test_runtime_v3_api.py \
+      tests/unit/test_deploy_assets.py
+  else
+    echo "pytest is not installed for profile $PROFILE; skipping source smoke tests."
+  fi
 else
   echo "Release package excludes tests by design; startup relies on the clean release gate bound in NETSEC_PACKAGE_MANIFEST.json."
 fi

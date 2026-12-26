@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import os
 import hashlib
+import json
 import posixpath
 import queue
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -15,7 +17,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -72,18 +74,38 @@ def _inherited_environment() -> dict[str, str]:
     }
 
 
-def _drain_bounded_text(stream, chunks: list[str], output_limit: int) -> None:
-    captured = 0
+@dataclass
+class _BoundedTextCapture:
+    limit: int
+    chunks: list[str] = field(default_factory=list)
+    captured: int = 0
+    truncated: bool = False
+
+    def append(self, chunk: str) -> None:
+        if not chunk:
+            return
+        remaining = max(0, self.limit - self.captured)
+        if remaining <= 0:
+            self.truncated = True
+            return
+        bounded = chunk[:remaining]
+        self.chunks.append(bounded)
+        self.captured += len(bounded)
+        if len(chunk) > len(bounded):
+            self.truncated = True
+
+    @property
+    def text(self) -> str:
+        return "".join(self.chunks)
+
+
+def _drain_bounded_text(stream, capture: _BoundedTextCapture) -> None:
     try:
         while True:
             chunk = stream.read(8192)
             if not chunk:
                 break
-            if captured >= output_limit:
-                continue
-            bounded = chunk[: output_limit - captured]
-            chunks.append(bounded)
-            captured += len(bounded)
+            capture.append(chunk)
     except (OSError, ValueError):
         return
 
@@ -108,6 +130,8 @@ class ProcessResult:
     stdout: str
     stderr: str
     timed_out: bool = False
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
 
 
 class LocalProcessRunner:
@@ -140,17 +164,17 @@ class LocalProcessRunner:
             start_new_session=os.name != "nt",
             creationflags=creationflags,
         )
-        stdout_chunks: list[str] = []
-        stderr_chunks: list[str] = []
+        stdout_capture = _BoundedTextCapture(self.output_limit)
+        stderr_capture = _BoundedTextCapture(self.output_limit)
         readers = [
             threading.Thread(
                 target=_drain_bounded_text,
-                args=(process.stdout, stdout_chunks, self.output_limit),
+                args=(process.stdout, stdout_capture),
                 daemon=True,
             ),
             threading.Thread(
                 target=_drain_bounded_text,
-                args=(process.stderr, stderr_chunks, self.output_limit),
+                args=(process.stderr, stderr_capture),
                 daemon=True,
             ),
         ]
@@ -165,26 +189,37 @@ class LocalProcessRunner:
             writer.start()
         for reader in readers:
             reader.start()
+        timed_out = False
         try:
             process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
+        except subprocess.TimeoutExpired:
+            timed_out = True
             self._kill_tree(process)
             try:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 process.kill()
-            raise ToolTimeoutError("local process timed out") from exc
         finally:
             for reader in readers:
                 reader.join(timeout=2)
             if writer is not None:
                 writer.join(timeout=1)
-        stdout = "".join(stdout_chunks)
-        stderr = "".join(stderr_chunks)
+        stdout = stdout_capture.text
+        stderr = stderr_capture.text
+        if timed_out:
+            raise ToolTimeoutError(
+                "local process timed out",
+                stdout=stdout,
+                stderr=stderr,
+                stdout_truncated=stdout_capture.truncated,
+                stderr_truncated=stderr_capture.truncated,
+            )
         return ProcessResult(
             exit_code=int(process.returncode or 0),
             stdout=stdout,
             stderr=stderr,
+            stdout_truncated=stdout_capture.truncated,
+            stderr_truncated=stderr_capture.truncated,
         )
 
     def open_shell(
@@ -239,11 +274,21 @@ class LocalProcessRunner:
                 pass
 
 
-def _validate_staging_archive(archive_path: Path) -> None:
+def _validate_staging_archive(
+    archive_path: Path,
+    *,
+    max_bytes: int = 512 * 1024 * 1024,
+    max_members: int = 50_000,
+) -> None:
     """Reject archive members that could escape the remote workspace boundary."""
 
+    seen: set[str] = set()
+    total_bytes = 0
     with tarfile.open(archive_path, "r:gz") as archive:
-        for member in archive.getmembers():
+        members = archive.getmembers()
+        if len(members) > max_members:
+            raise ValueError("SSH workspace archive exceeds the member limit")
+        for member in members:
             if member.issym() or member.islnk() or not (
                 member.isfile() or member.isdir()
             ):
@@ -251,6 +296,51 @@ def _validate_staging_archive(archive_path: Path) -> None:
                     "SSH workspace staging archive may contain only regular files "
                     "and directories"
                 )
+            raw_name = str(member.name or "").replace("\\", "/")
+            path = PurePosixPath(raw_name)
+            if (
+                not raw_name
+                or path.is_absolute()
+                or ".." in path.parts
+                or any(ord(character) < 32 for character in raw_name)
+            ):
+                raise ValueError(
+                    "SSH workspace archive contains an unsafe member path"
+                )
+            normalized = path.as_posix().rstrip("/") or "."
+            if normalized in seen:
+                raise ValueError(
+                    "SSH workspace archive contains duplicate member paths"
+                )
+            seen.add(normalized)
+            total_bytes += max(0, int(member.size or 0))
+            if total_bytes > max_bytes:
+                raise ValueError("SSH workspace archive exceeds the size limit")
+
+
+def _extract_staging_archive(archive_path: Path, destination: Path) -> None:
+    """Extract a validated archive without following links or overwriting outside."""
+
+    destination = destination.resolve()
+    with tarfile.open(archive_path, "r:gz") as archive:
+        for member in archive.getmembers():
+            relative = PurePosixPath(str(member.name).replace("\\", "/"))
+            target = (destination / Path(*relative.parts)).resolve()
+            if not target.is_relative_to(destination):
+                raise ValueError("SSH workspace archive extraction escaped")
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = archive.extractfile(member)
+            if source is None:
+                raise ValueError("SSH workspace archive member is unreadable")
+            with target.open("wb") as stream:
+                while True:
+                    chunk = source.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    stream.write(chunk)
 
 
 class SshProcessRunner:
@@ -272,6 +362,7 @@ class SshProcessRunner:
         timeout_seconds: float = 120,
         runner: LocalProcessRunner | None = None,
         isolate_run_workspace: bool = False,
+        workspace_limit_bytes: int = 512 * 1024 * 1024,
     ) -> None:
         if not host.strip():
             raise ValueError("SSH host is required")
@@ -298,6 +389,12 @@ class SshProcessRunner:
         self.proxy_jump = proxy
         self.identities_only = bool(identities_only)
         self.workspace = Path(workspace).resolve() if workspace else None
+        self.workspace_limit_bytes = max(1, int(workspace_limit_bytes))
+        self._baseline_path = (
+            self.workspace.parent / f".{self.workspace.name}.remote-baseline.json"
+            if self.workspace is not None
+            else None
+        )
         remote_root = "/" + str(remote_workspace).strip().strip("/")
         if remote_root == "/":
             raise ValueError("remote workspace must not be root")
@@ -355,6 +452,31 @@ class SshProcessRunner:
             relative.as_posix(),
         )
 
+    def remote_workspace_path(self, path: str | Path) -> str:
+        if self.workspace is None:
+            raise ValueError("SSH workspace path mapping requires a local workspace")
+        candidate = Path(path).resolve()
+        try:
+            relative = candidate.relative_to(self.workspace)
+        except ValueError as exc:
+            raise ValueError("SSH workspace path is outside the task workspace") from exc
+        return posixpath.join(self.remote_workspace, relative.as_posix())
+
+    def workspace_path_exists(self, path: str | Path) -> bool:
+        remote_path = self.remote_workspace_path(path)
+        result = self.run(["test", "-e", remote_path])
+        return int(result.exit_code) == 0
+
+    def workspace_git_repository(self, path: str | Path) -> bool:
+        remote_path = self.remote_workspace_path(path)
+        result = self.run(
+            ["git", "-C", remote_path, "rev-parse", "--is-inside-work-tree"]
+        )
+        return (
+            int(result.exit_code) == 0
+            and str(result.stdout or "").strip() == "true"
+        )
+
     def run(
         self,
         argv: Sequence[str],
@@ -401,6 +523,13 @@ class SshProcessRunner:
                     raise ValueError(
                         "SSH workspace staging may contain only regular files and directories"
                     )
+        local_size = sum(
+            path.stat().st_size
+            for path in self.workspace.rglob("*")
+            if path.is_file() and not path.is_symlink()
+        )
+        if local_size > self.workspace_limit_bytes:
+            raise ValueError("SSH workspace staging exceeds the workspace limit")
         digest = hashlib.sha256()
         with tempfile.TemporaryDirectory(prefix="netsec-workspace-") as temporary:
             archive_path = Path(temporary) / "workspace.tar.gz"
@@ -459,6 +588,257 @@ class SshProcessRunner:
                     "SSH workspace verification/extraction failed: "
                     + (detail or "remote command failed")
                 )
+            self._write_workspace_baseline(
+                self._workspace_file_hashes(self.workspace)
+            )
+
+    @staticmethod
+    def _workspace_file_hashes(root: Path) -> dict[str, str]:
+        hashes: dict[str, str] = {}
+        for current_root, directories, files in os.walk(root, followlinks=False):
+            directories.sort()
+            current = Path(current_root)
+            for name in sorted(files):
+                path = current / name
+                if path.is_symlink() or not path.is_file():
+                    continue
+                relative = path.relative_to(root).as_posix()
+                digest = hashlib.sha256()
+                with path.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                hashes[relative] = digest.hexdigest()
+        return hashes
+
+    @staticmethod
+    def _workspace_tree_digest(hashes: Mapping[str, str]) -> str:
+        return hashlib.sha256(
+            json.dumps(
+                dict(sorted(hashes.items())),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+    def _write_workspace_baseline(self, hashes: Mapping[str, str]) -> None:
+        if self._baseline_path is None:
+            return
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=f".{self._baseline_path.name}.",
+            dir=self._baseline_path.parent,
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(dict(sorted(hashes.items())), stream, sort_keys=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self._baseline_path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+    def _read_workspace_baseline(self) -> dict[str, str]:
+        if self._baseline_path is None or not self._baseline_path.is_file():
+            return {}
+        try:
+            raw = json.loads(self._baseline_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        if not isinstance(raw, Mapping):
+            return {}
+        return {
+            str(key): str(value)
+            for key, value in raw.items()
+            if isinstance(key, str) and isinstance(value, str)
+        }
+
+    def pull_workspace(self, *, timeout_seconds: float = 180.0) -> dict[str, Any]:
+        """Return remote workspace changes with verified local readback."""
+
+        if self.workspace is None or not self.workspace.is_dir():
+            raise ValueError("SSH workspace pull requires a local workspace directory")
+        target = f"{self.user}@{self.host}" if self.user else self.host
+        remote_archive = f"/tmp/netsec-workspace-pull-{uuid.uuid4().hex}.tar.gz"
+        quoted_workspace = shlex.quote(self.remote_workspace)
+        quoted_archive = shlex.quote(remote_archive)
+        limit = int(self.workspace_limit_bytes)
+        remote_command = (
+            "set -e; "
+            f"test -d {quoted_workspace}; "
+            f"size=$(du -sb -- {quoted_workspace} | awk '{{print $1}}'); "
+            f"test \"$size\" -le {limit}; "
+            f"tar -czf {quoted_archive} -C {quoted_workspace} .; "
+            f"chmod 600 {quoted_archive}"
+        )
+        try:
+            archived = self.runner.run(
+                [
+                    "ssh",
+                    "-T",
+                    *self._connection_args(),
+                    "--",
+                    target,
+                    remote_command,
+                ]
+            )
+            if int(archived.exit_code) != 0:
+                detail = str(archived.stderr or archived.stdout or "").strip()[:500]
+                raise RuntimeError(
+                    "SSH workspace pull archive failed: "
+                    + (detail or "remote command failed")
+                )
+            with tempfile.TemporaryDirectory(prefix="netsec-workspace-pull-") as temporary:
+                local_archive = Path(temporary) / "remote-workspace.tar.gz"
+                copied = self.runner.run(
+                    [
+                        "scp",
+                        "-q",
+                        *self._connection_args(scp=True),
+                        f"{target}:{remote_archive}",
+                        str(local_archive),
+                    ]
+                )
+                if int(copied.exit_code) != 0:
+                    detail = str(copied.stderr or copied.stdout or "").strip()[:500]
+                    raise RuntimeError(
+                        "SSH workspace pull transfer failed: "
+                        + (detail or "scp failed")
+                    )
+                _validate_staging_archive(
+                    local_archive,
+                    max_bytes=self.workspace_limit_bytes,
+                )
+                extracted = Path(temporary) / "remote"
+                extracted.mkdir()
+                _extract_staging_archive(local_archive, extracted)
+                summary = self._merge_remote_workspace(extracted)
+                self._write_workspace_baseline(
+                    self._workspace_file_hashes(self.workspace)
+                )
+                return summary
+        finally:
+            try:
+                self.runner.run(
+                    [
+                        "ssh",
+                        "-T",
+                        *self._connection_args(),
+                        "--",
+                        target,
+                        f"rm -f -- {quoted_archive}",
+                    ]
+                )
+            except Exception:
+                pass
+
+    def _merge_remote_workspace(self, remote_root: Path) -> dict[str, Any]:
+        assert self.workspace is not None
+        remote_hashes = self._workspace_file_hashes(remote_root)
+        local_hashes = self._workspace_file_hashes(self.workspace)
+        baseline = self._read_workspace_baseline() or dict(local_hashes)
+        added: list[str] = []
+        modified: list[str] = []
+        deleted: list[str] = []
+        conflicts: list[dict[str, str]] = []
+        backup_root: Path | None = None
+
+        def backup(relative: str) -> str:
+            nonlocal backup_root
+            if backup_root is None:
+                backup_root = (
+                    self.workspace.parent
+                    / f".{self.workspace.name}.sync-conflicts"
+                    / uuid.uuid4().hex
+                )
+            source = self.workspace / Path(*PurePosixPath(relative).parts)
+            destination = backup_root / Path(*PurePosixPath(relative).parts)
+            if source.is_file() and not source.is_symlink():
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+            return str(destination)
+
+        for relative, remote_hash in sorted(remote_hashes.items()):
+            source = remote_root / Path(*PurePosixPath(relative).parts)
+            destination = self.workspace / Path(*PurePosixPath(relative).parts)
+            local_hash = local_hashes.get(relative)
+            baseline_hash = baseline.get(relative)
+            if local_hash != remote_hash:
+                if local_hash is not None and baseline_hash is not None and local_hash != baseline_hash and remote_hash != baseline_hash:
+                    conflicts.append(
+                        {
+                            "path": relative,
+                            "resolution": "remote_applied",
+                            "local_backup": backup(relative),
+                        }
+                    )
+                elif local_hash is None and relative in baseline:
+                    conflicts.append(
+                        {
+                            "path": relative,
+                            "resolution": "remote_restored",
+                            "local_backup": "",
+                        }
+                    )
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+                if local_hash is None:
+                    added.append(relative)
+                else:
+                    modified.append(relative)
+
+        for relative in sorted(set(baseline) - set(remote_hashes)):
+            destination = self.workspace / Path(*PurePosixPath(relative).parts)
+            local_hash = local_hashes.get(relative)
+            if not destination.exists():
+                continue
+            if local_hash == baseline.get(relative):
+                destination.unlink()
+                deleted.append(relative)
+            else:
+                conflicts.append(
+                    {
+                        "path": relative,
+                        "resolution": "remote_deleted",
+                        "local_backup": backup(relative),
+                    }
+                )
+                if destination.exists():
+                    destination.unlink()
+                deleted.append(relative)
+
+        verified_hashes = self._workspace_file_hashes(self.workspace)
+        for relative, remote_hash in remote_hashes.items():
+            if verified_hashes.get(relative) != remote_hash:
+                raise RuntimeError(
+                    "SSH workspace local readback verification failed: " + relative
+                )
+        for relative in set(baseline) - set(remote_hashes):
+            if (self.workspace / Path(*PurePosixPath(relative).parts)).exists():
+                raise RuntimeError(
+                    "SSH workspace deletion readback verification failed: " + relative
+                )
+        return {
+            "schema_version": "netsec.runtime_v3_remote_workspace_sync/1",
+            "status": "completed",
+            "verified": True,
+            "remote_workspace": self.remote_workspace,
+            "local_workspace": str(self.workspace),
+            "baseline_tree_sha256": self._workspace_tree_digest(baseline),
+            "remote_tree_sha256": self._workspace_tree_digest(remote_hashes),
+            "added": added[:200],
+            "modified": modified[:200],
+            "deleted": deleted[:200],
+            "conflicts": conflicts[:200],
+            "counts": {
+                "added": len(added),
+                "modified": len(modified),
+                "deleted": len(deleted),
+                "conflicts": len(conflicts),
+            },
+            "truncated": any(len(values) > 200 for values in (added, modified, deleted, conflicts)),
+            "conflict_backup_directory": str(backup_root) if backup_root else "",
+        }
 
     def open_shell(
         self,
@@ -792,7 +1172,9 @@ class PersistentProcessSession:
         self._process: subprocess.Popen[bytes] | None = None
         self._chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=512)
         self._lock = threading.RLock()
+        self._stream_truncated = False
         self.last_exit_code = 0
+        self.last_output_truncated = False
 
     def start(self) -> PersistentProcessSession:
         if self._process is not None:
@@ -831,6 +1213,7 @@ class PersistentProcessSession:
                 self._chunks.put_nowait(chunk)
                 return
             except queue.Full:
+                self._stream_truncated = True
                 try:
                     self._chunks.get_nowait()
                 except queue.Empty:
@@ -840,6 +1223,8 @@ class PersistentProcessSession:
         if self._process is None or self._process.stdin is None:
             self.start()
         assert self._process is not None and self._process.stdin is not None
+        self._stream_truncated = False
+        self.last_output_truncated = False
         marker = f"__NVS_DONE_{uuid.uuid4().hex}__"
         command = f"{line}\n{self.marker_command(marker)}\n".encode("utf-8")
         with self._lock:
@@ -850,6 +1235,7 @@ class PersistentProcessSession:
             marker_bytes = marker.encode("utf-8")
             pending = bytearray()
             output = bytearray()
+            truncated = False
             while True:
                 try:
                     remaining = timeout - (time.monotonic() - started)
@@ -857,8 +1243,19 @@ class PersistentProcessSession:
                         raise queue.Empty
                     item = self._chunks.get(timeout=remaining)
                 except queue.Empty as exc:
+                    truncated = self._append_bounded(output, pending) or truncated
+                    self.last_output_truncated = bool(
+                        truncated or self._stream_truncated
+                    )
+                    partial = output.decode("utf-8", errors="replace").replace(
+                        "\r\n", "\n"
+                    ).strip("\n")
                     self.close()
-                    raise ToolTimeoutError("persistent process timed out") from exc
+                    raise ToolTimeoutError(
+                        "persistent process timed out",
+                        stdout=partial,
+                        stdout_truncated=self.last_output_truncated,
+                    ) from exc
                 if item is None:
                     raise RuntimeError("persistent process exited")
                 pending.extend(item)
@@ -866,12 +1263,17 @@ class PersistentProcessSession:
                 if marker_index >= 0:
                     newline_index = pending.find(b"\n", marker_index)
                     if newline_index >= 0:
-                        self._append_bounded(output, pending[:marker_index])
+                        truncated = self._append_bounded(
+                            output, pending[:marker_index]
+                        ) or truncated
                         marker_tail = pending[
                             marker_index + len(marker_bytes) : newline_index
                         ].strip()
                         if not marker_tail.startswith(b":"):
                             self.last_exit_code = 0
+                            self.last_output_truncated = bool(
+                                truncated or self._stream_truncated
+                            )
                             break
                         try:
                             self.last_exit_code = int(
@@ -879,11 +1281,16 @@ class PersistentProcessSession:
                             )
                         except (UnicodeDecodeError, ValueError):
                             self.last_exit_code = 1
+                        self.last_output_truncated = bool(
+                            truncated or self._stream_truncated
+                        )
                         break
                 keep = min(len(marker_bytes), len(pending))
                 if len(pending) > self.output_limit + len(marker_bytes) + 4096:
                     flush_end = max(0, len(pending) - keep)
-                    self._append_bounded(output, pending[:flush_end])
+                    truncated = self._append_bounded(
+                        output, pending[:flush_end]
+                    ) or truncated
                     pending = bytearray(pending[flush_end:])
             return (
                 output.decode("utf-8", errors="replace")
@@ -891,11 +1298,15 @@ class PersistentProcessSession:
                 .strip("\n")
             )
 
-    def _append_bounded(self, output: bytearray, chunk: bytes | bytearray) -> None:
+    def _append_bounded(self, output: bytearray, chunk: bytes | bytearray) -> bool:
+        if not chunk:
+            return False
         if len(output) >= self.output_limit:
-            return
+            return True
         remaining = self.output_limit - len(output)
-        output.extend(chunk[:remaining])
+        bounded = chunk[:remaining]
+        output.extend(bounded)
+        return len(chunk) > len(bounded)
 
     def close(self) -> None:
         process = self._process

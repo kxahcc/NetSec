@@ -301,7 +301,7 @@ export function RuntimeDataSettings({
 
   const databaseTab = (
     <div className="runtime-settings-grid">
-      <Card className="settings-card" bordered={false}>
+      <Card className="settings-card" variant="borderless">
         <div className="settings-section-head">
           <div>
             <h3>{L("generated.runtimeDatabase")}</h3>
@@ -355,7 +355,7 @@ export function RuntimeDataSettings({
         {databaseCheck ? <Alert className="settings-result-alert" showIcon type={checkTone(databaseCheck.status)} title={databaseCheck.status === "ok" ? L("generated.databaseCheckPassed") : databaseCheck.status === "failed" ? L("generated.databaseCheckFailed") : L("generated.databaseWorksWithFollowUpRequired")} description={checkDescription(databaseCheck, L)} /> : null}
       </Card>
 
-      <Card className="settings-card compact" bordered={false}>
+      <Card className="settings-card compact" variant="borderless">
         <h3>{L("generated.activeRuntimeState")}</h3>
         <Descriptions column={1} size="small">
           <Descriptions.Item label={L("generated.backend")}>{storageBackendLabel(activeDatabase?.mode, L)}</Descriptions.Item>
@@ -376,7 +376,7 @@ export function RuntimeDataSettings({
 
   const embeddingTab = (
     <div className="runtime-settings-grid">
-      <Card className="settings-card" bordered={false}>
+      <Card className="settings-card" variant="borderless">
         <div className="settings-section-head">
           <div>
             <h3>{L("generated.embeddingRag")}</h3>
@@ -433,7 +433,7 @@ export function RuntimeDataSettings({
         {embeddingCheck ? <Alert className="settings-result-alert" showIcon type={checkTone(embeddingCheck.status)} title={embeddingCheck.status === "ok" ? L("generated.embeddingCheckPassed") : embeddingCheck.status === "failed" ? L("generated.embeddingCheckFailed") : L("generated.embeddingWorksButConfigurationNeedsAdjustment")} description={checkDescription(embeddingCheck, L)} /> : null}
       </Card>
 
-      <Card className="settings-card compact" bordered={false}>
+      <Card className="settings-card compact" variant="borderless">
         <h3>{L("generated.knowledgeIndex")}</h3>
         {activeEmbedding?.index_stale ? (
           <Alert
@@ -466,7 +466,7 @@ export function RuntimeDataSettings({
     <div className="runtime-settings-grid">
       <Card
         className="settings-card"
-        bordered={false}
+        variant="borderless"
         title={L("settings.knowledgeRetrieval.title")}
         extra={<Tag color={retrievalStrategy === "bm25" ? "green" : "blue"}>{retrievalStrategy === "bm25" ? L("settings.knowledgeRetrieval.bm25") : L("settings.knowledgeRetrieval.hybrid")}</Tag>}
       >
@@ -497,7 +497,7 @@ export function RuntimeDataSettings({
           </Button>
         </Space>
       </Card>
-      <Card className="settings-card compact" bordered={false} title={L("generated.activeRuntimeState")}>
+      <Card className="settings-card compact" variant="borderless" title={L("generated.activeRuntimeState")}>
         <Descriptions column={1} size="small">
           <Descriptions.Item label={L("settings.knowledgeRetrieval.strategy")}>
             {activeRetrieval?.strategy === "hybrid"

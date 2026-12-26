@@ -24,6 +24,7 @@ for relative in (
         sys.path.insert(0, path)
 
 from agent.runtime import build_domain_pack_registry  # noqa: E402
+from agent.kernel.errors import ToolTimeoutError  # noqa: E402
 from agent.providers.providers import LocalProcessRunner  # noqa: E402
 from agent.tools.external_cli_pack import build_external_cli_argv  # noqa: E402
 from netsec_control_plane.runtime_v3_environment_profile_store import (  # noqa: E402
@@ -271,6 +272,7 @@ def test_external_cli_managed_argv_mode_is_read_only_and_never_uses_a_shell() ->
         arguments=(),
         domains=("external",),
         effect_class=EffectClass.READ_ONLY,
+        read_only_reviewed=True,
         scope_type="none",
         requires_scope=False,
         output_mode="json",
@@ -296,6 +298,7 @@ def test_external_cli_managed_argv_mode_is_read_only_and_never_uses_a_shell() ->
             scope_type="none",
             requires_scope=False,
             effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+            read_only_reviewed=True,
         )
     with pytest.raises(ValueError, match="target scope"):
         ExternalCliToolSpec(
@@ -305,6 +308,16 @@ def test_external_cli_managed_argv_mode_is_read_only_and_never_uses_a_shell() ->
             command=("tool",),
             scope_type="network",
             requires_scope=True,
+            read_only_reviewed=True,
+        )
+    with pytest.raises(ValueError, match="read-only review"):
+        ExternalCliToolSpec(
+            capability_id="external.fixture.raw-unreviewed",
+            description="Raw argv mode requires an explicit operator review.",
+            invocation_mode="argv",
+            command=("tool",),
+            scope_type="none",
+            requires_scope=False,
         )
 
 
@@ -378,6 +391,7 @@ def test_external_cli_managed_argv_runs_through_real_runner(tmp_path: Path) -> N
             "import json,sys; print(json.dumps(sys.argv[1:]))",
         ),
         effect_class=EffectClass.READ_ONLY,
+        read_only_reviewed=True,
         scope_type="none",
         requires_scope=False,
         output_mode="json",
@@ -412,6 +426,128 @@ def test_external_cli_managed_argv_runs_through_real_runner(tmp_path: Path) -> N
     assert observation.status == "ok"
     assert observation.payload["invocation_mode"] == "argv"
     assert observation.payload["parsed_json"] == ["a;b", "c d", "--flag"]
+
+
+def test_external_cli_side_effect_capability_can_participate_in_cleanup() -> None:
+    tool = _tool().model_copy(
+        update={
+            "effect_class": EffectClass.EXTERNAL_SIDE_EFFECT,
+            "scope_type": "none",
+            "requires_scope": False,
+            "target_argument": "",
+        }
+    )
+    registry = build_domain_pack_registry(
+        workspace=ROOT / "runtime" / "tmp-external-cleanup",
+        process_runner=LocalProcessRunner(timeout_seconds=10),
+        process_provider=CapabilityProviderKind.NATIVE_PROCESS,
+        external_tools=(tool,),
+        allowed_pack_ids=(tool.pack_id,),
+    )
+    capability = next(
+        item
+        for item in registry.capabilities_for_task(
+            TaskSpec(
+                task_id="external-cleanup",
+                objective="Review cleanup classification.",
+                capability_packs=(tool.pack_id,),
+            )
+        )
+        if item.capability_id == tool.capability_id
+    )
+
+    assert capability.supports_cleanup is True
+
+
+def test_external_cli_result_exposes_bounded_output_and_timeout_partial_output() -> None:
+    tool = _tool()
+    workspace = ROOT / "runtime" / "tmp-external-output"
+
+    class TruncatedRunner:
+        timeout_seconds = 30
+        output_limit = 1000
+
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del argv, cwd, env, input_text
+            return SimpleNamespace(
+                exit_code=0,
+                stdout='{"ok": true}\n',
+                stderr="warning",
+                timed_out=False,
+                stdout_truncated=True,
+                stderr_truncated=False,
+            )
+
+    class TimedOutRunner:
+        timeout_seconds = 30
+        output_limit = 1000
+
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del argv, cwd, env, input_text
+            raise ToolTimeoutError(
+                "external process timed out",
+                stdout="partial findings",
+                stderr="partial warning",
+                stdout_truncated=False,
+                stderr_truncated=True,
+            )
+
+    task = TaskSpec(
+        task_id="external-output",
+        objective="Inspect bounded external output.",
+        task_type="recon",
+        capability_packs=(tool.pack_id,),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="runtime-v3-local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+        supports_shell=True,
+        supports_binary_execution=True,
+        limits={"available_providers": ["internal_service", "native_process"]},
+    )
+
+    truncated_registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_runner=TruncatedRunner(),
+        process_provider=CapabilityProviderKind.NATIVE_PROCESS,
+        external_tools=(tool,),
+        allowed_pack_ids=(tool.pack_id,),
+    )
+    truncated = truncated_registry.execute(
+        run_id="run-external-truncated",
+        step=1,
+        task=task,
+        environment=environment,
+        capability_id=tool.capability_id,
+        arguments={"target": "https://target.example"},
+    )
+    assert truncated.status == "ok"
+    assert truncated.payload["stdout_truncated"] is True
+    assert truncated.payload["stderr_truncated"] is False
+
+    timeout_registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_runner=TimedOutRunner(),
+        process_provider=CapabilityProviderKind.NATIVE_PROCESS,
+        external_tools=(tool,),
+        allowed_pack_ids=(tool.pack_id,),
+    )
+    timed_out = timeout_registry.execute(
+        run_id="run-external-timeout",
+        step=2,
+        task=task,
+        environment=environment,
+        capability_id=tool.capability_id,
+        arguments={"target": "https://target.example"},
+    )
+    assert timed_out.status == "error"
+    assert timed_out.error_code is not None
+    assert timed_out.payload["timed_out"] is True
+    assert timed_out.payload["partial_output"] is True
+    assert timed_out.payload["stdout"] == "partial findings"
+    assert timed_out.payload["stderr"] == "partial warning"
+    assert timed_out.payload["stdout_truncated"] is False
+    assert timed_out.payload["stderr_truncated"] is True
 
 
 def test_external_cli_pack_executes_through_selected_runner_and_normalizes_json() -> None:
@@ -660,7 +796,7 @@ def test_environment_profile_operator_overlay_merges_reloads_and_restores(
             network_policy="operator_trusted",
             filesystem_policy="run_workspace",
             supports_shell=True,
-            supports_browser=True,
+            supports_browser=False,
             supports_binary_execution=True,
             supports_long_running_process=True,
             supports_persistent_workspace=True,
@@ -692,6 +828,7 @@ def test_environment_profile_operator_overlay_merges_reloads_and_restores(
     assert remote.limits["remote_shell"]["proxy_jump"] == "operator@bastion.example:2222"
     assert remote.limits["remote_shell"]["certificate_file"] == "/opt/netsec/id_ed25519-cert.pub"
     assert remote.limits["remote_shell"]["identities_only"] is True
+    assert remote.supports_browser is False
     update.profile = update.profile.model_copy(update={"title": "Organizer Remote VM v2"})
     store.upsert("competition-remote-vm", update)
     assert load_runtime_v3_environment_profile("competition-remote-vm").title == "Organizer Remote VM v2"

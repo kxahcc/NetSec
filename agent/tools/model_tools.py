@@ -18,135 +18,12 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.kernel.errors import ModelProtocolError
-from agent.providers.llm.reasoning import (
-    REASONING_EFFORT_LEVELS,
-    normalize_reasoning_effort,
+from agent.kernel.control_tool_registry import (
+    _CONTROL_TOOL_SPECS,
+    model_visible_capabilities,
+    validate_action_registry,
 )
-
-
-_CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
-    ActionKind.OBSERVATION: {
-        "name": "record_observation",
-        "description": (
-            "Record a factual semantic observation supported by prior tool "
-            "results or evidence. A distinct confirmed security issue stated "
-            "here is submitted for independent Judge review as a finding "
-            "candidate. Do not use for speculation."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "observation": {
-                    "type": "string",
-                    "description": "Concise factual observation.",
-                }
-            },
-            "required": ["observation"],
-            "additionalProperties": False,
-        },
-    },
-    ActionKind.REFLECT: {
-        "name": "reflect",
-        "description": (
-            "Record a concise reflection on hypotheses, contradictions and "
-            "the next useful direction."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "reflection": {
-                    "type": "string",
-                    "description": "Concise reflection.",
-                }
-            },
-            "required": ["reflection"],
-            "additionalProperties": False,
-        },
-    },
-    ActionKind.DELEGATE: {
-        "name": "delegate",
-        "description": "Delegate a bounded subtask to an allowed specialist role.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "role": {"type": "string", "description": "Allowed specialist role."},
-                "objective": {
-                    "type": "string",
-                    "description": "Concrete outcome requested from the specialist.",
-                },
-                "context": {
-                    "type": "string",
-                    "description": "Relevant context the specialist should receive.",
-                },
-                "preset": {
-                    "type": "string",
-                    "description": "Optional allowed execution preset for the specialist.",
-                },
-                "reasoning_effort": {
-                    "type": "string",
-                    "enum": list(REASONING_EFFORT_LEVELS),
-                    "description": "Optional reasoning effort within platform limits.",
-                },
-                "max_steps": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 256,
-                    "description": "Optional requested step cap, bounded by platform policy.",
-                },
-            },
-            "required": ["role", "objective"],
-            "additionalProperties": False,
-        },
-    },
-    ActionKind.SUBMIT_SOLUTION: {
-        "name": "submit_solution",
-        "description": "Submit the official flag, solution or proof through the evaluator.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "solution": {
-                    "type": "string",
-                    "description": "Official submission payload.",
-                }
-            },
-            "required": ["solution"],
-            "additionalProperties": False,
-        },
-    },
-    ActionKind.ASK: {
-        "name": "ask",
-        "description": "Pause and ask the operator for required missing input.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "question": {
-                    "type": "string",
-                    "description": "Question for the operator.",
-                }
-            },
-            "required": ["question"],
-            "additionalProperties": False,
-        },
-    },
-    ActionKind.FINISH: {
-        "name": "finish",
-        "description": (
-            "Finish the run with a concise explanation of the achieved result "
-            "and any remaining limitation."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "message": {
-                    "type": "string",
-                    "description": "Natural-language terminal explanation.",
-                }
-            },
-            "required": ["message"],
-            "additionalProperties": False,
-        },
-    },
-}
+from agent.providers.llm.reasoning import normalize_reasoning_effort
 
 
 @dataclass(frozen=True)
@@ -200,7 +77,10 @@ class NativeToolCatalog:
                 "context": str(arguments.get("context") or ""),
                 "preset_id": str(arguments.get("preset") or ""),
                 "reasoning_effort": normalized_effort,
+                "model_route_id": str(arguments.get("model_route_id") or ""),
                 "max_steps": int(arguments.get("max_steps") or 0),
+                "max_tokens": int(arguments["max_tokens"]) if arguments.get("max_tokens") is not None else None,
+                "max_cost_usd": float(arguments["max_cost_usd"]) if arguments.get("max_cost_usd") is not None else None,
             }
         elif kind == ActionKind.SUBMIT_SOLUTION:
             action = {
@@ -265,8 +145,18 @@ class NativeToolCatalog:
                     arguments["reasoning_effort"] = str(
                         action.get("reasoning_effort") or ""
                     )
+                if str(action.get("model_route_id") or "").strip():
+                    arguments["model_route_id"] = str(
+                        action.get("model_route_id") or ""
+                    )
                 if int(action.get("max_steps") or 0) > 0:
                     arguments["max_steps"] = int(action.get("max_steps") or 0)
+                if action.get("max_tokens") is not None:
+                    arguments["max_tokens"] = int(action.get("max_tokens") or 0)
+                if action.get("max_cost_usd") is not None:
+                    arguments["max_cost_usd"] = float(
+                        action.get("max_cost_usd") or 0.0
+                    )
                 return str(spec["name"]), arguments
             if kind == ActionKind.SUBMIT_SOLUTION.value:
                 return str(spec["name"]), {
@@ -423,28 +313,6 @@ def coerce_provider_tool_call(call: object) -> ProviderToolInvocation:
         name=name,
         arguments=arguments,
         call_id=str(raw.get("id") or ""),
-    )
-
-
-def validate_action_registry() -> None:
-    missing = [
-        kind.value
-        for kind in ActionKind
-        if kind != ActionKind.TOOL and kind not in _CONTROL_TOOL_SPECS
-    ]
-    if missing:
-        raise ValueError(
-            "ActionKind is missing a native control tool: " + ",".join(missing)
-        )
-
-
-def model_visible_capabilities(
-    capabilities: Sequence[CapabilityDescriptor],
-) -> tuple[CapabilityDescriptor, ...]:
-    return tuple(
-        item
-        for item in capabilities
-        if item.metadata.get("model_hidden") is not True
     )
 
 

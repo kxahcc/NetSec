@@ -317,7 +317,7 @@ export function OperatorEnvironmentProfilesPanel() {
         </Space>
       </div>
       {query.isError ? (
-        <Alert type="error" showIcon message={L("operatorTools.common.saveFailed")} description={userFacingErrorMessage(query.error, L)} />
+        <Alert type="error" showIcon title={L("operatorTools.common.saveFailed")} description={userFacingErrorMessage(query.error, L)} />
       ) : null}
       <Table
         rowKey="profile_id"
@@ -332,7 +332,7 @@ export function OperatorEnvironmentProfilesPanel() {
       />
       <Drawer
         open={open}
-        width={680}
+        size={680}
         title={editing ? L("operatorTools.env.form.editTitle") : L("operatorTools.env.form.newTitle")}
         destroyOnHidden
         onClose={() => setOpen(false)}

@@ -237,6 +237,7 @@ def register_runtime_v3_product_routes(
             objective=request.objective,
             delivery_contract=request.delivery_contract,
             metadata=request.metadata,
+            execution_defaults=request.execution_defaults,
             created_by=actor_resolver(http_request),
         )
         try:

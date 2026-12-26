@@ -1,3 +1,5 @@
+# Compatibility aggregate bundle for full deployments.
+# Use pyproject.toml optional-dependencies for minimal/core or profile installs.
 PyYAML>=6.0.2
 pydantic==2.12.4
 fastapi==0.139.2

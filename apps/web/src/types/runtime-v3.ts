@@ -22,6 +22,13 @@ export interface RuntimeV3RunSummary {
   environment_profile?: string;
   environment_id?: string;
   environment_kind?: string;
+  model_route_id?: string;
+  reasoning_effort?: string;
+  model_selection_source?: string;
+  reasoning_selection_source?: string;
+  max_cost_usd?: number | null;
+  max_uncached_tokens?: number | null;
+  max_tool_calls?: number | null;
   adapter_id?: string;
   target_lifecycle?: "persistent" | "ephemeral";
   task_package?: string;

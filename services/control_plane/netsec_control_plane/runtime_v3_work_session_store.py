@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Any, Mapping
 from uuid import uuid4
 
 from .runtime_v3_product_models import (
     WorkSessionCreateRequest,
-    WorkSessionDeliveryContract,
     WorkSessionKind,
     WorkSessionRecord,
     WorkSessionRunLink,
@@ -17,8 +15,14 @@ from .runtime_v3_product_models import (
     WorkSessionVersion,
     utc_now,
 )
-from .runtime_v3_product_store_helpers import json_load, parse_dt
+from .runtime_v3_product_store_helpers import parse_dt
 from .runtime_v3_product_utils import canonical_json
+from .runtime_v3_work_session_codec import (
+    insert_work_session_version,
+    link_from_row,
+    session_from_row,
+    version_from_row,
+)
 
 
 WORK_SESSION_SCHEMA = """
@@ -32,6 +36,7 @@ CREATE TABLE IF NOT EXISTS runtime_v3_work_sessions (
     objective TEXT NOT NULL DEFAULT '',
     delivery_contract_json TEXT NOT NULL DEFAULT 'null',
     metadata_json TEXT NOT NULL DEFAULT '{}',
+    execution_defaults_json TEXT NOT NULL DEFAULT '{}',
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -46,6 +51,7 @@ CREATE TABLE IF NOT EXISTS runtime_v3_work_session_versions (
     objective TEXT NOT NULL DEFAULT '',
     delivery_contract_json TEXT NOT NULL DEFAULT 'null',
     metadata_json TEXT NOT NULL DEFAULT '{}',
+    execution_defaults_json TEXT NOT NULL DEFAULT '{}',
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL,
     config_snapshot_id TEXT NOT NULL DEFAULT '',
@@ -75,59 +81,10 @@ class WorkSessionStoreMixin:
     def _connection(self):  # pragma: no cover - provided by composite store
         raise NotImplementedError
 
-    @staticmethod
-    def _session_from_row(row: Mapping[str, Any]) -> WorkSessionRecord:
-        raw_contract = json_load(str(row["delivery_contract_json"]), None)
-        contract = (
-            WorkSessionDeliveryContract.model_validate(raw_contract)
-            if raw_contract is not None
-            else None
-        )
-        return WorkSessionRecord(
-            work_session_id=str(row["work_session_id"]),
-            project_id=str(row["project_id"] or ""),
-            kind=WorkSessionKind(str(row["kind"])),
-            title=str(row["title"]),
-            status=WorkSessionStatus(str(row["status"])),
-            current_version=int(row["current_version"]),
-            objective=str(row["objective"] or ""),
-            delivery_contract=contract,
-            metadata=dict(json_load(str(row["metadata_json"]), {}) or {}),
-            created_by=str(row["created_by"]),
-            created_at=parse_dt(str(row["created_at"])),
-            updated_at=parse_dt(str(row["updated_at"])),
-        )
-
-    @staticmethod
-    def _version_from_row(row: Mapping[str, Any]) -> WorkSessionVersion:
-        raw_contract = json_load(str(row["delivery_contract_json"]), None)
-        contract = (
-            WorkSessionDeliveryContract.model_validate(raw_contract)
-            if raw_contract is not None
-            else None
-        )
-        return WorkSessionVersion(
-            version=int(row["version"]),
-            title=str(row["title"]),
-            objective=str(row["objective"] or ""),
-            delivery_contract=contract,
-            metadata=dict(json_load(str(row["metadata_json"]), {}) or {}),
-            created_by=str(row["created_by"]),
-            created_at=parse_dt(str(row["created_at"])),
-            config_snapshot_id=str(row["config_snapshot_id"] or ""),
-        )
-
-    @staticmethod
-    def _link_from_row(row: Mapping[str, Any]) -> WorkSessionRunLink:
-        return WorkSessionRunLink(
-            work_session_id=str(row["work_session_id"]),
-            run_id=str(row["run_id"]),
-            project_id=str(row["project_id"]),
-            source_kind=str(row["source_kind"]),
-            work_session_version=int(row["work_session_version"]),
-            config_snapshot_id=str(row["config_snapshot_id"] or ""),
-            created_at=parse_dt(str(row["created_at"])),
-        )
+    _session_from_row = staticmethod(session_from_row)
+    _version_from_row = staticmethod(version_from_row)
+    _link_from_row = staticmethod(link_from_row)
+    _insert_work_session_version = staticmethod(insert_work_session_version)
 
     def create_work_session(
         self,
@@ -147,6 +104,7 @@ class WorkSessionStoreMixin:
             objective=request.objective.strip(),
             delivery_contract=request.delivery_contract,
             metadata=dict(request.metadata),
+            execution_defaults=request.execution_defaults,
             created_by=request.created_by,
             created_at=now,
             updated_at=now,
@@ -157,6 +115,7 @@ class WorkSessionStoreMixin:
             objective=record.objective,
             delivery_contract=record.delivery_contract,
             metadata=record.metadata,
+            execution_defaults=record.execution_defaults,
             created_by=request.created_by,
             created_at=now,
             config_snapshot_id=config_snapshot_id,
@@ -169,8 +128,8 @@ class WorkSessionStoreMixin:
                     INSERT INTO runtime_v3_work_sessions
                     (work_session_id, project_id, kind, title, status,
                      current_version, objective, delivery_contract_json,
-                     metadata_json, created_by, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     metadata_json, execution_defaults_json, created_by, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         record.work_session_id,
@@ -182,6 +141,7 @@ class WorkSessionStoreMixin:
                         record.objective,
                         canonical_json(record.delivery_contract),
                         canonical_json(record.metadata),
+                        canonical_json(record.execution_defaults),
                         record.created_by,
                         record.created_at.isoformat(),
                         record.updated_at.isoformat(),
@@ -195,33 +155,6 @@ class WorkSessionStoreMixin:
             except Exception:
                 connection.rollback()
                 raise
-
-    @staticmethod
-    def _insert_work_session_version(
-        connection: sqlite3.Connection,
-        work_session_id: str,
-        version: WorkSessionVersion,
-    ) -> None:
-        connection.execute(
-            """
-            INSERT INTO runtime_v3_work_session_versions
-            (work_session_id, version, title, objective,
-             delivery_contract_json, metadata_json, created_by,
-             created_at, config_snapshot_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                work_session_id,
-                version.version,
-                version.title,
-                version.objective,
-                canonical_json(version.delivery_contract),
-                canonical_json(version.metadata),
-                version.created_by,
-                version.created_at.isoformat(),
-                version.config_snapshot_id,
-            ),
-        )
 
     def get_work_session(self, work_session_id: str) -> WorkSessionRecord:
         with self._connection() as connection:
@@ -298,6 +231,11 @@ class WorkSessionStoreMixin:
             if request.metadata is not None
             else dict(current.metadata)
         )
+        execution_defaults = (
+            request.execution_defaults
+            if request.execution_defaults is not None
+            else current.execution_defaults
+        )
         if current.kind is WorkSessionKind.PROFESSIONAL_TASK:
             if not objective:
                 raise ValueError("professional_task requires an objective")
@@ -313,6 +251,7 @@ class WorkSessionStoreMixin:
                 "objective": objective,
                 "delivery_contract": contract,
                 "metadata": metadata,
+                "execution_defaults": execution_defaults,
                 "current_version": version_number,
                 "updated_at": now,
             }
@@ -323,6 +262,7 @@ class WorkSessionStoreMixin:
             objective=objective,
             delivery_contract=contract,
             metadata=metadata,
+            execution_defaults=execution_defaults,
             created_by=request.actor_id,
             created_at=now,
             config_snapshot_id=config_snapshot_id,
@@ -334,7 +274,8 @@ class WorkSessionStoreMixin:
                     """
                     UPDATE runtime_v3_work_sessions
                     SET title = ?, objective = ?, delivery_contract_json = ?,
-                        metadata_json = ?, current_version = ?, updated_at = ?
+                        metadata_json = ?, execution_defaults_json = ?,
+                        current_version = ?, updated_at = ?
                     WHERE work_session_id = ?
                     """,
                     (
@@ -342,6 +283,7 @@ class WorkSessionStoreMixin:
                         objective,
                         canonical_json(contract),
                         canonical_json(metadata),
+                        canonical_json(execution_defaults),
                         version_number,
                         now.isoformat(),
                         work_session_id,

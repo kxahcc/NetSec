@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from agent.kernel.arguments import CapabilityArgumentError
-from agent.tools.capability_pack_support import workspace_path
+from agent.runtime.workspace_safety import workspace_path
 from agent.verification.evidence_redaction import (
     is_sensitive_key as is_sensitive_key,
     redact_evidence_text as redact_evidence_text,

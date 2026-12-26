@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from agent.providers.llm.reasoning import normalize_reasoning_effort
 from netsec_runtime_v3_contracts import ExecutionEnvironmentSpec, LiveContextPolicy
+from .model_provider_types import ModelProviderRoute
 
 
 class RuntimeV3RunRequest(BaseModel):
@@ -53,6 +55,16 @@ class RuntimeV3RunRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     task_package: str = Field(default="", max_length=160)
     max_steps: int = Field(default=96, ge=1, le=10000)
+    max_cost_usd: float | None = Field(default=None, ge=0.0)
+    max_uncached_tokens: int | None = Field(default=None, ge=1)
+    max_tool_calls: int | None = Field(default=None, ge=1)
+    model_route: ModelProviderRoute | None = None
+    reasoning_effort: str = Field(default="", max_length=32)
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def _validate_reasoning_effort(cls, value: str) -> str:
+        return normalize_reasoning_effort(value)
 
 
 class RuntimeV3ApprovalDecision(BaseModel):

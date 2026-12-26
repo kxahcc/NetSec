@@ -12,6 +12,7 @@ from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
     CapabilityPackDefinition,
     CapabilityProviderKind,
+    EffectClass,
     ExternalCliArgumentSpec,
     ExternalCliResultProjection,
     ExternalCliToolSpec,
@@ -526,6 +527,11 @@ def _external_cli_handler(
                     "invocation_mode": tool.invocation_mode,
                     "exit_code": None,
                     "timed_out": True,
+                    "stdout": exc.stdout,
+                    "stderr": exc.stderr,
+                    "partial_output": bool(exc.stdout or exc.stderr),
+                    "stdout_truncated": exc.stdout_truncated,
+                    "stderr_truncated": exc.stderr_truncated,
                 },
             }
         except (OSError, ValueError) as exc:
@@ -550,6 +556,12 @@ def _external_cli_handler(
             "stdout": result.stdout,
             "stderr": result.stderr,
             "timed_out": bool(getattr(result, "timed_out", False)),
+            "stdout_truncated": bool(
+                getattr(result, "stdout_truncated", False)
+            ),
+            "stderr_truncated": bool(
+                getattr(result, "stderr_truncated", False)
+            ),
             "output_mode": tool.output_mode,
         }
         if tool.output_mode == "json" and result.stdout.strip():
@@ -612,7 +624,7 @@ def _capability_descriptor(tool: ExternalCliToolSpec) -> CapabilityDescriptor:
         effect_class=tool.effect_class,
         requires_scope=tool.requires_scope,
         scope_type=tool.scope_type,
-        supports_cleanup=False,
+        supports_cleanup=(tool.effect_class != EffectClass.READ_ONLY),
         provider_chain=(
             CapabilityProviderKind.CONTAINER_PROCESS,
             CapabilityProviderKind.NATIVE_PROCESS,

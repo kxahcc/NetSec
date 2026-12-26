@@ -64,6 +64,7 @@ export type McpConnectorForm = {
   commandJson: string;
   url: string;
   riskLevel: string;
+  credentialEnv: string[];
   promptHint: string;
   notes: string;
   approvalStatus: string;

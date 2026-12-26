@@ -106,7 +106,7 @@ export function RuntimePolicyNotifications({
         <Alert
           type="info"
           showIcon
-          message={L("r4.policy.notifications.enabledHint")}
+          title={L("r4.policy.notifications.enabledHint")}
         />
       ) : null}
       {items.length === 0 ? (

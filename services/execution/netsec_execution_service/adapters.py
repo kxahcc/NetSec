@@ -34,6 +34,9 @@ def create_process_runner(
     if raw is not None:
         if not isinstance(raw, Mapping):
             raise ValueError("remote_shell environment limit must be an object")
+        reservation = environment.limits.get("resource_reservation")
+        reservation = reservation if isinstance(reservation, Mapping) else {}
+        workspace_mb = float(reservation.get("workspace_mb") or 2048)
         return SshProcessRunner(
             host=str(raw.get("host") or ""),
             user=str(raw.get("user") or ""),
@@ -47,6 +50,7 @@ def create_process_runner(
             remote_workspace=str(raw.get("remote_workspace") or "/workspace"),
             timeout_seconds=float(raw.get("timeout_seconds") or 120),
             isolate_run_workspace=workspace is not None,
+            workspace_limit_bytes=max(1, int(workspace_mb * 1024 * 1024)),
         )
     if environment.kind != ExecutionEnvironmentKind.CONTAINER:
         return None
@@ -126,6 +130,13 @@ def create_browser_driver(
     policy: Any | None = None,
 ) -> PlaywrightBrowserDriver | None:
     if not environment.supports_browser:
+        return None
+    if environment.limits.get("remote_shell") is not None:
+        return None
+    if environment.kind in {
+        ExecutionEnvironmentKind.PLATFORM_SANDBOX,
+        ExecutionEnvironmentKind.REMOTE_MCP,
+    }:
         return None
     if importlib.util.find_spec("playwright") is None:
         return None

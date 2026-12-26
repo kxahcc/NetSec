@@ -29,6 +29,10 @@ from agent.kernel.arguments import (
     schema_properties,
     validate_capability_arguments,
 )
+from agent.kernel.capability_policy import (
+    capabilities_after_preflight,
+    resolve_effect_class,
+)
 from agent.kernel.errors import ToolTimeoutError
 from agent.kernel.execution_limits import operation_deadline, remaining_timeout_seconds
 
@@ -153,81 +157,6 @@ def bind_provider_evidence(
     return observation.model_copy(update={"evidence_refs": tuple(refs)})
 
 
-def resolve_effect_class(
-    capability: CapabilityDescriptor,
-    arguments: Mapping[str, Any],
-) -> EffectClass:
-    """Resolve the platform effect for this exact action.
-
-    A capability may keep a conservative static default while declaring an
-    argument-driven effect policy for operations such as HTTP methods. Invalid
-    policy data fails closed as ``external_side_effect`` so a malformed rule can
-    never downgrade a write to read-only.
-    """
-
-    raw = capability.metadata.get("effect_policy")
-    if raw is None:
-        return capability.effect_class
-    if not isinstance(raw, Mapping):
-        return EffectClass.EXTERNAL_SIDE_EFFECT
-    argument_name = str(raw.get("argument") or "").strip()
-    default_raw = str(raw.get("default_effect") or capability.effect_class.value)
-    try:
-        default = EffectClass(default_raw)
-    except ValueError:
-        return EffectClass.EXTERNAL_SIDE_EFFECT
-    if not argument_name:
-        return default
-    value = arguments.get(argument_name)
-    if (
-        raw.get("argument_mode") == "first_token_basename"
-        and isinstance(value, (list, tuple))
-        and value
-    ):
-        normalized = str(value[0]).replace("\\", "/").rsplit("/", 1)[-1].upper()
-    else:
-        normalized = (
-            str(value).strip().upper()
-            if value is not None
-            else str(raw.get("default_argument") or "").strip().upper()
-        )
-    rules = raw.get("rules")
-    if not isinstance(rules, (list, tuple)):
-        return default
-    for rule in rules:
-        if not isinstance(rule, Mapping):
-            continue
-        values = rule.get("values")
-        if not isinstance(values, (list, tuple, set)):
-            continue
-        normalized_values = {
-            str(item).strip().upper() for item in values if str(item).strip()
-        }
-        if normalized not in normalized_values:
-            continue
-        deny_tokens = rule.get("deny_tokens")
-        if (
-            isinstance(deny_tokens, (list, tuple, set))
-            and isinstance(value, (list, tuple))
-        ):
-            denied = tuple(
-                str(item).strip().upper()
-                for item in deny_tokens
-                if str(item).strip()
-            )
-            if any(
-                str(token).strip().upper().startswith(denied)
-                for token in value[1:]
-                if denied
-            ):
-                continue
-        try:
-            return EffectClass(str(rule.get("effect_class") or ""))
-        except ValueError:
-            return EffectClass.EXTERNAL_SIDE_EFFECT
-    return default
-
-
 def execution_is_concurrency_safe(
     capability: CapabilityDescriptor,
     effect_class: EffectClass,
@@ -289,27 +218,6 @@ def _advertised_providers(environment: ExecutionEnvironmentSpec) -> set[str]:
             }
         )
     return providers
-
-
-def capabilities_after_preflight(
-    capabilities: Sequence[CapabilityDescriptor],
-    preflight: Sequence[CapabilityPreflightItem],
-) -> tuple[CapabilityDescriptor, ...]:
-    """Return only capabilities the model may currently invoke.
-
-    ``unverified`` remains visible because a remote/container provider, rather
-    than the local Host, owns the final dependency check. ``unavailable`` stays
-    in the health projection but never appears as a tool schema or active ID.
-    """
-
-    status_by_id = {
-        item.capability_id: item.status for item in preflight
-    }
-    return tuple(
-        item
-        for item in capabilities
-        if status_by_id.get(item.capability_id, "available") != "unavailable"
-    )
 
 
 def _provider_dependency_details(
@@ -928,6 +836,20 @@ class CapabilityRegistry:
                 )
                 if has_fallback and effect_is_read_only and allow_provider_fallback:
                     continue
+                timeout_payload: dict[str, Any] = {
+                    "provider_attempts": attempts,
+                    "timed_out": True,
+                }
+                if isinstance(exc, ToolTimeoutError):
+                    timeout_payload.update(
+                        {
+                            "stdout": exc.stdout,
+                            "stderr": exc.stderr,
+                            "partial_output": bool(exc.stdout or exc.stderr),
+                            "stdout_truncated": exc.stdout_truncated,
+                            "stderr_truncated": exc.stderr_truncated,
+                        }
+                    )
                 return self._error_observation(
                     run_id,
                     step,
@@ -937,7 +859,7 @@ class CapabilityRegistry:
                 ).model_copy(
                     update={
                         "retryable": True,
-                        "payload": {"provider_attempts": attempts},
+                        "payload": timeout_payload,
                     }
                 )
             except CapabilityArgumentError as exc:

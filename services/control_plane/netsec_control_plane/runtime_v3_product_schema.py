@@ -16,8 +16,10 @@ from .runtime_v3_trigger_store import TRIGGER_SCHEMA
 from .runtime_v3_work_session_store import WORK_SESSION_SCHEMA
 
 
-PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/7"
+PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/9"
 _ADDITIVE_MIGRATIONS = {
+    "netsec.runtime_v3_product_schema/8",
+    "netsec.runtime_v3_product_schema/7",
     "netsec.runtime_v3_product_schema/6",
     "netsec.runtime_v3_product_schema/5",
     "netsec.runtime_v3_product_schema/4",
@@ -54,6 +56,30 @@ def initialize_product_schema(connection: sqlite3.Connection) -> None:
             "runtime_v3_project_snapshots",
             "assessment_focus_json",
             "TEXT NOT NULL DEFAULT '[]'",
+        )
+        _ensure_column(
+            connection,
+            "runtime_v3_project_snapshots",
+            "default_environment_profile",
+            "TEXT NOT NULL DEFAULT ''",
+        )
+        _ensure_column(
+            connection,
+            "runtime_v3_project_snapshots",
+            "model_policy_json",
+            "TEXT NOT NULL DEFAULT '{}'",
+        )
+        _ensure_column(
+            connection,
+            "runtime_v3_work_sessions",
+            "execution_defaults_json",
+            "TEXT NOT NULL DEFAULT '{}'",
+        )
+        _ensure_column(
+            connection,
+            "runtime_v3_work_session_versions",
+            "execution_defaults_json",
+            "TEXT NOT NULL DEFAULT '{}'",
         )
         if row is None:
             connection.execute(

@@ -16,6 +16,61 @@ dependencies = [
 netsec = "netsec_runtime_v3_cli.cli:main"
 netsec-control-plane = "netsec_control_plane.cli:main"
 
+# Core Runtime intentionally stays on pydantic + PyYAML. Everything else is
+# installed only for the product surface or capability profile that needs it.
+[project.optional-dependencies]
+control-plane = [
+  "fastapi==0.139.2",
+  "starlette==1.0.0",
+  "uvicorn[standard]>=0.46.0",
+  "websockets>=15.0.0",
+  "SQLAlchemy>=2.0.0",
+  "httpx>=0.28.0",
+  "filelock>=3.20.0",
+  "msgpack>=1.0.8",
+  "jsonpath-ng>=1.7.0",
+  "jsonschema>=4.25.0",
+  "python-multipart>=0.0.20",
+]
+model-litellm = [
+  "litellm>=1.75.0",
+]
+browser = [
+  "playwright>=1.40,<2",
+]
+knowledge = [
+  "psycopg[binary]>=3.2.0",
+  "pgvector>=0.4.0",
+  "scikit-learn>=1.7.0",
+  "rank-bm25>=0.2.2",
+  "opensearch-py>=3.0.0",
+  "neo4j>=5.28.0",
+  "markitdown[all]>=0.1.3",
+  "pdfplumber>=0.11.0",
+  "pypdf>=5.0.0",
+  "python-docx>=1.1.2",
+  "ftfy>=6.3.1",
+  "langchain-text-splitters>=1.1.0",
+  "langchain-experimental>=0.4.0",
+  "boto3>=1.37.0",
+  "langchain-core==1.5.2",
+  "langgraph==1.1.10",
+  "langgraph-checkpoint-sqlite>=3.0.0",
+  "langgraph-checkpoint-postgres>=3.0.0",
+]
+capabilities = [
+  "tree-sitter-language-pack>=0.10.0",
+  "mcp>=1.27.1",
+  "tenacity>=9.1.2",
+  "ldap3>=2.9,<3",
+  "z3-solver>=4.13",
+  "rich>=13.7.0",
+  "textual>=0.86.0",
+]
+dev = [
+  "pytest>=8.0.0",
+]
+
 [tool.setuptools]
 packages = [
   "agent",

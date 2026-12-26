@@ -6,6 +6,7 @@ __pycache__/
 .pytest-tmp-*/
 .ruff_cache/
 .playwright-cli/
+.browser-acceptance/
 .agent/
 .agents/
 .tmp/

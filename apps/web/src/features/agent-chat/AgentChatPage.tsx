@@ -93,18 +93,14 @@ export function AgentChatPage({
     },
   });
   const runView = runViewQuery.data || null;
-  const runContext = useAgentRunContext({ currentProject, onContextChanged: () => setStartError("") });
+  const runContext = useAgentRunContext({ currentProject, currentSession: sessionRecord, onContextChanged: () => setStartError("") });
 
   useEffect(() => {
     setInspectedRunId("");
     setStartError("");
   }, [currentProjectId]);
 
-  const persistAgentDraft = useAgentChatDraft({
-    currentProjectId,
-    selectedSessionId,
-    objective,
-    setObjective,
+  const persistAgentDraft = useAgentChatDraft({ currentProjectId, selectedSessionId, objective, setObjective,
     onRestore: (draft) => {
       autoSelectedProjectRef.current = currentProjectId || "__all__";
       setPendingObjective(draft.objective);
@@ -156,6 +152,7 @@ export function AgentChatPage({
       text,
       locale,
       requestContext: runContext.requestContext,
+      executionDefaults: runContext.overrideOnly ? undefined : runContext.executionDefaults,
     });
     setSelectedSessionId(sessionId);
     setInspectedRunId(launched.run_id);
@@ -169,7 +166,7 @@ export function AgentChatPage({
     const text = objective.trim();
     if (!text || sending) return;
     if (runContext.blocked) {
-      setStartError(L("r3.agent.competitionAdapterRequired"));
+      setStartError(runContext.blockReason === "no_environment" ? L("r3.taskConfig.noEnvironment") : L("r3.agent.competitionAdapterRequired"));
       return;
     }
     setSending(true);
@@ -186,6 +183,7 @@ export function AgentChatPage({
           kind: "agent_chat",
           title: text.slice(0, 80),
           objective: text,
+          execution_defaults: runContext.overrideOnly ? undefined : runContext.executionDefaults,
         });
         sessionId = created.session.work_session_id;
         setSelectedSessionId(sessionId);
@@ -208,7 +206,7 @@ export function AgentChatPage({
     const sessionId = pendingSessionId || selectedSessionId;
     if (!sessionId || !pendingObjective.trim() || !currentProjectId || sending) return;
     if (runContext.blocked) {
-      setStartError(L("r3.agent.competitionAdapterRequired"));
+      setStartError(runContext.blockReason === "no_environment" ? L("r3.taskConfig.noEnvironment") : L("r3.agent.competitionAdapterRequired"));
       return;
     }
     setSending(true);
@@ -388,7 +386,7 @@ export function AgentChatPage({
               />
             ) : null}
 
-            {startError ? <Alert type="error" showIcon message={L("r3.agent.runStartFailed")} description={startError} /> : null}
+            {startError ? <Alert type="error" showIcon title={L("r3.agent.runStartFailed")} description={startError} /> : null}
 
             {currentProject && !pendingObjective && !objective.trim() && !runs.length ? (
               <AgentQuickStartLauncher

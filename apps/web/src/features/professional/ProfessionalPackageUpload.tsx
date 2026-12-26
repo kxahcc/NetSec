@@ -70,7 +70,7 @@ export function ProfessionalPackageUpload({
         <Alert
           type="error"
           showIcon
-          message={L("runtimeV3.composer.packageUploadFailed")}
+          title={L("runtimeV3.composer.packageUploadFailed")}
           description={userFacingErrorMessage(upload.error, L)}
           className="r3-form-alert"
         />
@@ -79,7 +79,7 @@ export function ProfessionalPackageUpload({
         <Alert
           type="success"
           showIcon
-          message={L("runtimeV3.composer.packageInstalled", { name: upload.data.package_name })}
+          title={L("runtimeV3.composer.packageInstalled", { name: upload.data.package_name })}
           description={L("runtimeV3.composer.packageSummary", {
             files: upload.data.file_count,
             hash: upload.data.sha256.slice(0, 16),
@@ -91,7 +91,7 @@ export function ProfessionalPackageUpload({
         <Alert
           type="success"
           showIcon
-          message={L("runtimeV3.composer.taskManifestInstalled", {
+          title={L("runtimeV3.composer.taskManifestInstalled", {
             name: upload.data.task_manifest_id,
           })}
           description={L("runtimeV3.composer.taskManifestReadyHint")}

@@ -18,6 +18,7 @@ from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.model_config import (  # noqa: E402
     LocalModelConfigStore,
     ModelProviderDefaults,
+    ModelProviderRoute,
     ModelRoleProfileUpdate,
 )
 from netsec_control_plane.runtime_v3_model_roles import (  # noqa: E402
@@ -193,6 +194,46 @@ def test_model_catalog_api_exposes_litellm_metadata(tmp_path: Path) -> None:
     client.close()
 
 
+def test_model_provider_choices_expose_configured_routes_for_tasks(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    store.update_role_profile(
+        "cryptography_analyst",
+        ModelRoleProfileUpdate(
+            inherit_default=False,
+            provider="deepseek_official",
+            backend="litellm",
+            model="deepseek-v4-pro",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            auth_env="DEEPSEEK_API_KEY",
+            reasoning_effort="high",
+            actor_id="operator",
+        ),
+    )
+    client = TestClient(
+        create_app(settings=runtime_v3_settings(tmp_path), model_config_store=store)
+    )
+
+    response = client.get("/model-provider/choices")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["schema_version"] == "netsec.model_provider_choices/1"
+    assert len({item["choice_id"] for item in payload["choices"]}) == len(payload["choices"])
+    default = next(item for item in payload["choices"] if item["is_default"])
+    assert default["choice_id"] == payload["default_choice_id"]
+    custom = next(
+        item for item in payload["choices"] if item["route"]["model"] == "deepseek-v4-pro"
+    )
+    assert custom["configured"] is True
+    assert custom["route"]["model"] == "deepseek-v4-pro"
+    assert "cryptography_analyst" in custom["roles"]
+    assert custom["supports_reasoning"] is True
+    assert "high" in custom["reasoning_effort_options"]
+    client.close()
+
+
 def test_retired_domain_role_overrides_are_rejected(tmp_path: Path) -> None:
     store = _store(tmp_path / "retired-domain-role")
     store.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -288,6 +329,96 @@ def test_v3_execution_binds_domain_judge_verifier_and_delegated_role_models(tmp_
     assert observed[-1]["model"] == "model-crypto"
     manager._model_for_role("web_security_analyst", reasoning_effort="high")
     assert observed[-1]["reasoning_effort"] == "high"
+    manager.store.close()
+
+
+def test_task_model_route_and_reasoning_override_only_change_the_primary_model(
+    tmp_path: Path,
+) -> None:
+    statuses = {
+        "main_agent": _status("provider-main", "model-main"),
+        "web_security_analyst": _status("provider-web", "model-web"),
+        "cryptography_analyst": _status("provider-crypto", "model-crypto"),
+        "evidence_judge": _status("provider-judge", "model-judge"),
+        "objective_verifier": _status("provider-verifier", "model-verifier"),
+    }
+    observed: list[dict[str, object]] = []
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda role: statuses[role],
+        secret_provider=lambda: {},
+        provider_factory=lambda status: observed.append(dict(status)) or SimpleNamespace(),
+    )
+    route = ModelProviderRoute(
+        provider="provider-crypto",
+        backend="litellm",
+        model="model-crypto",
+        base_url="https://models.example.test/v1",
+        api_path="/chat/completions",
+        auth_env="MODEL_KEY",
+    )
+    request = RuntimeV3RunRequest(
+        objective="Override the primary model for this task only.",
+        target="https://target.test",
+        task_type="web",
+        scope_targets=("https://target.test",),
+        model_route=route,
+        reasoning_effort="high",
+    )
+
+    task = manager._task_for("run-model-override", request)
+
+    bindings = task.metadata["model_bindings"]
+    assert bindings["planner"]["provider"] == "provider-crypto"
+    assert bindings["planner"]["model"] == "model-crypto"
+    assert bindings["planner"]["reasoning_effort"] == "high"
+    assert bindings["roles"]["web_security_analyst"]["provider"] == "provider-crypto"
+    assert bindings["roles"]["web_security_analyst"]["reasoning_effort"] == "high"
+    assert bindings["judge"]["model"] == "model-judge"
+    assert bindings["objective_verifier"]["model"] == "model-verifier"
+
+    manager._production_bundle(task, request)
+    assert observed[0]["provider"] == "provider-crypto"
+    assert observed[0]["model"] == "model-crypto"
+    assert observed[0]["reasoning_effort"] == "high"
+    assert observed[1]["model"] == "model-judge"
+    manager.store.close()
+
+
+def test_task_model_route_override_rejects_routes_missing_from_settings(
+    tmp_path: Path,
+) -> None:
+    statuses = {
+        "main_agent": _status("provider-main", "model-main"),
+        "web_security_analyst": _status("provider-web", "model-web"),
+        "cryptography_analyst": _status("provider-crypto", "model-crypto"),
+        "evidence_judge": _status("provider-judge", "model-judge"),
+        "objective_verifier": _status("provider-verifier", "model-verifier"),
+    }
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda role: statuses[role],
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Reject an unconfigured model route.",
+        target="https://target.test",
+        task_type="web",
+        scope_targets=("https://target.test",),
+        model_route=ModelProviderRoute(
+            provider="rogue-provider",
+            backend="litellm",
+            model="rogue-model",
+            auth_env="ROGUE_KEY",
+        ),
+    )
+
+    with pytest.raises(ValueError, match="not configured in model settings"):
+        manager._task_for("run-model-override-denied", request)
     manager.store.close()
 
 

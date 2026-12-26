@@ -33,6 +33,7 @@ export interface MCPConnectorStatus {
   command: string[];
   url?: string | null;
   risk_level: string;
+  credential_env: string[];
   availability: "configured" | "invalid" | string;
   prompt_hint: string;
   notes: string;
@@ -52,6 +53,7 @@ export interface MCPToolSchemaStatus {
   description: string;
   input_schema: Record<string, unknown>;
   output_schema: Record<string, unknown>;
+  annotations: Record<string, unknown>;
   notes: string;
   imported_at: string;
   imported_by: string;

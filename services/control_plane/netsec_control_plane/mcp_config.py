@@ -4,13 +4,14 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal, Sequence
+from typing import Annotated, Any, Literal, Sequence
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 from .credential_providers import ToolCredentialVerdict, tool_credential_verdict
-from .mcp_secrets import configured_secret_names, connector_credential_rows, secret_names_for
+from .mcp_secrets import configured_secret_names, connector_credential_rows, normalize_mcp_credential_env, secret_names_for
+from .mcp_annotations import normalize_mcp_tool_annotations
 
 MCP_CONNECTOR_SCHEMA_VERSION = "netsec.mcp_connectors/3"
 MCP_TRANSPORTS = ("stdio", "http")
@@ -37,6 +38,7 @@ class MCPConnectorDocument(BaseModel):
     command: tuple[str, ...] = Field(default_factory=tuple)
     url: str | None = None
     risk_level: MCPRiskLevel = "low"
+    credential_env: Annotated[tuple[str, ...], BeforeValidator(normalize_mcp_credential_env)] = Field(default_factory=tuple, max_length=32)
     prompt_hint: str = Field(default="", max_length=1000)
     notes: str = Field(default="", max_length=1600)
     approval_status: MCPApprovalStatus = "pending"
@@ -91,6 +93,7 @@ class MCPToolSchemaDocument(BaseModel):
     description: str = Field(default="", max_length=2000)
     input_schema: dict[str, Any] = Field(default_factory=dict)
     output_schema: dict[str, Any] = Field(default_factory=dict)
+    annotations: Annotated[dict[str, Any], BeforeValidator(normalize_mcp_tool_annotations)] = Field(default_factory=dict)
     notes: str = Field(default="", max_length=1600)
     imported_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     imported_by: str = Field(default="operator", min_length=1, max_length=120)
@@ -128,6 +131,7 @@ class MCPConnectorUpdate(BaseModel):
     command: tuple[str, ...] = Field(default_factory=tuple)
     url: str | None = None
     risk_level: MCPRiskLevel = "low"
+    credential_env: Annotated[tuple[str, ...], BeforeValidator(normalize_mcp_credential_env)] = Field(default_factory=tuple, max_length=32)
     prompt_hint: str = Field(default="", max_length=1000)
     notes: str = Field(default="", max_length=1600)
     approval_status: MCPApprovalStatus = "pending"
@@ -152,6 +156,7 @@ class MCPToolSchemaImportRequest(BaseModel):
     description: str = Field(default="", max_length=2000)
     input_schema: dict[str, Any] = Field(default_factory=dict)
     output_schema: dict[str, Any] = Field(default_factory=dict)
+    annotations: Annotated[dict[str, Any], BeforeValidator(normalize_mcp_tool_annotations)] = Field(default_factory=dict)
     notes: str = Field(default="", max_length=1600)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     reason: str = Field(default="import external MCP tool schema", max_length=800)
@@ -438,6 +443,7 @@ class LocalMCPConnectorConfigStore:
                     description=request.description,
                     input_schema=request.input_schema,
                     output_schema=request.output_schema,
+                    annotations=request.annotations,
                     notes=request.notes,
                     imported_by=actor_id,
                 )
@@ -590,6 +596,8 @@ class LocalMCPConnectorConfigStore:
             payload["command"] = list(connector.command)
         if connector.transport == "http":
             payload["url"] = connector.url or ""
+        if connector.credential_env:
+            payload["credential_env"] = list(connector.credential_env)
         return payload
 
     def _tool_schema_to_yaml(self, tool_schema: MCPToolSchemaDocument) -> dict[str, object]:
@@ -600,6 +608,7 @@ class LocalMCPConnectorConfigStore:
             "description": tool_schema.description,
             "input_schema": tool_schema.input_schema,
             "output_schema": tool_schema.output_schema,
+            "annotations": dict(tool_schema.annotations),
             "notes": tool_schema.notes,
             "imported_at": tool_schema.imported_at.isoformat(),
             "imported_by": tool_schema.imported_by,
@@ -624,12 +633,30 @@ class LocalMCPConnectorConfigStore:
             availability = "pending_approval"
         else:
             availability = "configured"
+        required_names: set[str] = set(connector.credential_env)
+        for schema in tool_schemas:
+            if schema.server_id != connector.server_id:
+                continue
+            verdict = tool_credential_verdict(
+                schema.server_id,
+                schema.tool_name,
+                schema.description or "",
+                configured=(),
+            )
+            required_names.update(verdict.required)
         return MCPConnectorStatus(
             **connector.model_dump(mode="python"),
             availability=availability,
             source=source,
             checks=checks,
-            credentials=tuple(dict(row) for row in connector_credential_rows(connector.server_id)),
+            credentials=tuple(
+                dict(row)
+                for row in connector_credential_rows(
+                    connector.server_id,
+                    extra_names=connector.credential_env,
+                    required_names=tuple(sorted(required_names)),
+                )
+            ),
             services=self._service_rows_for(
                 connector.server_id,
                 tool_schemas=tool_schemas,
@@ -804,7 +831,7 @@ def _validate_connector(connector: MCPConnectorDocument) -> tuple[MCPConnectorVa
     # the launcher reads - otherwise "configured in the console" and "used by
     # the process" can drift apart without anybody noticing.  Names only; never
     # the values.
-    required_secrets = secret_names_for(connector.server_id)
+    required_secrets = secret_names_for(connector.server_id, connector.credential_env)
     if required_secrets:
         configured = set(configured_secret_names())
         missing = [name for name in required_secrets if name not in configured]
@@ -946,6 +973,7 @@ def _schema_hash(tool_schema: MCPToolSchemaDocument) -> str:
         "tool_name": tool_schema.tool_name,
         "input_schema": tool_schema.input_schema,
         "output_schema": tool_schema.output_schema,
+        "annotations": tool_schema.annotations,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

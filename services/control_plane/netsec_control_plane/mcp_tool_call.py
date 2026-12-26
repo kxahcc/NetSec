@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import queue
 import subprocess
+from collections.abc import Mapping
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -13,15 +14,19 @@ from .mcp_config import (
     MCPConnectorValidationCheck,
     MCPToolSchemaDocument,
 )
+from .credential_providers import tool_credential_verdict
+from .mcp_secrets import mcp_process_environment
 from .mcp_probe import (
     DEFAULT_MCP_PROTOCOL_VERSION,
     MCPProbeRuntimeError,
+    MCP_STDIO_QUEUE_LIMIT,
     _initialize_params,
     _jsonrpc_notification,
     _jsonrpc_request,
     _post_jsonrpc_exchange,
     _resolve_stdio_command,
     _send_stdio_message,
+    _start_stdio_process,
     _start_line_reader,
     _terminate_process,
     _wait_jsonrpc_result,
@@ -148,6 +153,8 @@ def _call_stdio_jsonrpc(
     request: MCPExternalToolCallRequest,
     method: str,
     params: dict[str, Any],
+    *,
+    env: Mapping[str, str],
 ) -> dict[str, Any]:
     if not connector.command:
         raise MCPProbeRuntimeError(
@@ -156,25 +163,23 @@ def _call_stdio_jsonrpc(
             remediation="Set a reviewed stdio command before calling this MCP connector.",
             blocked=True,
         )
-    stdout_lines: queue.Queue[str] = queue.Queue()
-    stderr_lines: queue.Queue[str] = queue.Queue()
+    stdout_lines: queue.Queue[str] = queue.Queue(maxsize=MCP_STDIO_QUEUE_LIMIT)
+    stderr_lines: queue.Queue[str] = queue.Queue(maxsize=MCP_STDIO_QUEUE_LIMIT)
     process: subprocess.Popen[str] | None = None
     request_id = f"netsec-{method.replace('/', '-')}"
     try:
-        process = subprocess.Popen(
+        process = _start_stdio_process(
             _resolve_stdio_command(connector.command),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
+            env=env,
         )
         assert process.stdout is not None
         assert process.stderr is not None
         _start_line_reader(process.stdout, stdout_lines)
-        _start_line_reader(process.stderr, stderr_lines)
+        _start_line_reader(
+            process.stderr,
+            stderr_lines,
+            drop_when_full=True,
+        )
         _send_stdio_message(
             process,
             _jsonrpc_request(
@@ -257,11 +262,30 @@ def _call_stdio_tool(
     tool_schema: MCPToolSchemaDocument,
     request: MCPExternalToolCallRequest,
 ) -> dict[str, Any]:
+    verdict = tool_credential_verdict(
+        connector.server_id,
+        tool_schema.tool_name,
+        tool_schema.description or "",
+        configured=(),
+    )
+    extra_names = tuple(
+        dict.fromkeys(
+            (
+                *connector.credential_env,
+                *verdict.required,
+                *verdict.optional,
+            )
+        )
+    )
     return _call_stdio_jsonrpc(
         connector,
         request,
         "tools/call",
         {"name": tool_schema.tool_name, "arguments": dict(request.arguments)},
+        env=mcp_process_environment(
+            connector.server_id,
+            extra_names=extra_names,
+        ),
     )
 
 

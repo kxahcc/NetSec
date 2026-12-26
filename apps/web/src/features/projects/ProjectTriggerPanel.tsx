@@ -303,7 +303,7 @@ export function ProjectTriggerPanel({
         <Alert
           type="warning"
           showIcon
-          message={L("r3.state.failedTitle")}
+          title={L("r3.state.failedTitle")}
           action={<Button size="small" onClick={() => void refresh()}>{L("r3.common.retry")}</Button>}
         />
       ) : null}
@@ -312,7 +312,7 @@ export function ProjectTriggerPanel({
           type="error"
           showIcon
           closable
-          message={actionError}
+          title={actionError}
           onClose={() => setActionError("")}
         />
       ) : null}

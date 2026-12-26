@@ -74,12 +74,12 @@ export function ProfessionalTaskTracking({
           <Tag color="gold">{runtimeV3TerminalReasonLabel(L, activeRun.terminal_reason)}</Tag>
         ) : null}
       </div>
-      {error ? <Alert type="error" showIcon message={L("r3.professional.launchFailed")} description={error} className="r3-form-alert" /> : null}
+      {error ? <Alert type="error" showIcon title={L("r3.professional.launchFailed")} description={error} className="r3-form-alert" /> : null}
       {runError ? (
         <Alert
           type="warning"
           showIcon
-          message={L("r3.state.failedTitle")}
+          title={L("r3.state.failedTitle")}
           description={runError}
           action={onRetryRun ? <Button size="small" onClick={onRetryRun}>{L("r3.common.retry")}</Button> : undefined}
         />

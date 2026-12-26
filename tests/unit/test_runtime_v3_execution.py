@@ -52,6 +52,10 @@ from netsec_execution_service import (  # noqa: E402
     process_provider_kind,
 )
 from netsec_control_plane.runtime_v3_bundle import mcp_effect_class  # noqa: E402
+from netsec_control_plane.mcp_config import (  # noqa: E402
+    MCPConnectorStatus,
+    MCPToolSchemaStatus,
+)
 from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
     OpenAICompatibleModelCall,
     parse_json_object as _parse_json_object,
@@ -67,6 +71,7 @@ from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
+    ActionErrorCode,
     AgentAction,
     CapabilityDescriptor,
     CapabilityPreflightItem,
@@ -2649,21 +2654,29 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
         auth_env="PROVIDER_A_KEY",
         backend="openai",
     )
-    connector = SimpleNamespace(
+    connector = MCPConnectorStatus(
         server_id="competition-tools",
         enabled=True,
+        transport="http",
+        url="https://mcp.example.test/mcp",
         approval_status="approved",
         availability="configured",
         risk_level="low",
     )
-    tool = SimpleNamespace(
+    tool = MCPToolSchemaStatus(
         server_id="competition-tools",
         tool_name="inspect_artifact",
         title="Inspect artifact",
         description="Inspect a challenge artifact through the remote tool service.",
-        input_schema={"target": {"type": "string", "required": True}},
-            annotations={"readOnlyHint": True},
+        input_schema={
+            "type": "object",
+            "properties": {"target": {"type": "string"}},
+            "required": ["target"],
+        },
+        annotations={"readOnlyHint": True},
+        schema_hash="fixture-schema-hash",
         availability="available_with_server",
+        callable=True,
     )
     catalog = SimpleNamespace(connectors=(connector,), tool_schemas=(tool,))
 
@@ -2724,6 +2737,9 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
 
     assert task.capability_packs[-1] == "mcp"
     assert capability.provider_chain[0].value == "remote_mcp"
+    assert capability.requires_scope is True
+    assert capability.scope_type == "network"
+    assert capability.metadata["target_argument"] == "target"
     assert observation.status == "ok"
     assert observation.summary == "remote artifact inspected"
     assert observation.payload["content"] == "remote artifact inspected"
@@ -2737,6 +2753,15 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
             "project_id": "proj-mcp",
         }
     ]
+    denied = bundle.tools.runtime.execute(
+        run_id="run-mcp-product",
+        step=2,
+        task=task,
+        capability_id=capability.capability_id,
+        arguments={"target": "https://outside.test/artifact"},
+    )
+    assert denied.error_code is ActionErrorCode.SCOPE_DENIED
+    assert len(calls) == 1
     manager.store.close()
 
 
@@ -2752,6 +2777,22 @@ def test_mcp_effect_is_fail_closed_without_explicit_read_only_hint() -> None:
             SimpleNamespace(annotations={"readOnlyHint": True}), connector
         )
         is EffectClass.READ_ONLY
+    )
+    assert (
+        mcp_effect_class(
+            SimpleNamespace(
+                annotations={"readOnlyHint": True, "destructiveHint": True}
+            ),
+            connector,
+        )
+        is EffectClass.EXTERNAL_SIDE_EFFECT
+    )
+    assert (
+        mcp_effect_class(
+            SimpleNamespace(annotations={"readOnlyHint": "true"}),
+            connector,
+        )
+        is EffectClass.EXTERNAL_SIDE_EFFECT
     )
 
 

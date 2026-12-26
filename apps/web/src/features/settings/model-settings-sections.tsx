@@ -12,6 +12,7 @@ import { providerLabel } from "../../product/model-route";
 import { ModelRouteFields, applyProviderSelection, productProviderOptions } from "./model-route-fields";
 import { configSourceLabel, providerDescriptionKey, providerFamilyLabel, providerRegionKey, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
 import { ModelProviderCheckSummary, RoleProfileSummary, getBackendOptions, getProviderPresetMap } from "./settings-detail-panels";
+import { ConfiguredModelCatalogPanel } from "./ConfiguredModelCatalogPanel";
 import type { SettingsPageProps } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
 
@@ -46,12 +47,18 @@ export function ModelProviderSettings({
   const capability = modelProviderCapabilities?.active_provider;
   const apiPreset = providerPresetById.get(modelForm.provider);
   const currentProviderLabel = apiPreset?.label || providerLabel(modelForm.provider) || modelForm.provider;
-  const currentProviderRegion = providerRegionKey(apiPreset);
-  const descriptionKey = providerDescriptionKey(modelForm.provider);
-  const translatedProviderDescription = t(descriptionKey);
-  const providerDescription = translatedProviderDescription !== descriptionKey
-    ? translatedProviderDescription
-    : apiPreset?.notes || "";
+  const effectiveProvider = modelProvider?.provider || modelForm.provider;
+  const effectivePreset = providerPresetById.get(effectiveProvider) || apiPreset;
+  const effectiveProviderLabel = effectivePreset?.label || providerLabel(effectiveProvider) || effectiveProvider;
+  const effectiveProviderRegion = providerRegionKey(effectivePreset);
+  const effectiveDescriptionKey = providerDescriptionKey(effectiveProvider);
+  const effectiveTranslatedDescription = t(effectiveDescriptionKey);
+  const effectiveProviderDescription = effectiveTranslatedDescription !== effectiveDescriptionKey
+    ? effectiveTranslatedDescription
+    : effectivePreset?.notes || t("settings.model.configHint");
+  const configuredRouteLabel = modelProvider?.configured && modelProvider.model
+    ? `${providerLabel(modelProvider.provider)} · ${modelProvider.model}`
+    : t("settings.model.notConfigured");
   const litellmBackendSelected = (modelProvider?.backend || modelForm.backend) === "litellm";
   const showLiteLLMStatus = Boolean(
     capability
@@ -72,60 +79,28 @@ export function ModelProviderSettings({
   const providerOptions = productProviderOptions(modelProviderCapabilities, modelForm.provider);
 
   return (
-    <Panel id="settings-model" title={t("settings.model.panelTitle")} eyebrow={t("settings.model.panelEyebrow")} span="span-12">
-      <div className="settings-shell model-settings-shell">
-        <section className="settings-card provider-picker-card">
-          <div className="settings-section-head">
-            <div>
-              <p className="eyebrow">{t("settings.model.provider")}</p>
-              <h3>{t("settings.model.chooseDefaultRoute")}</h3>
-            </div>
-            <Badge tone={currentProviderRegion === "cn" ? "ok" : currentProviderRegion === "local" || currentProviderRegion === "custom" ? "neutral" : "warn"}>
-              {providerRegionLabel(currentProviderRegion, t)}
-            </Badge>
+    <section id="settings-model" className="model-settings-shell" aria-label={t("settings.model.panelTitle")}>
+      <section className="settings-card model-route-overview">
+        <div className="model-route-overview-main">
+          <span className="model-route-overview-icon" aria-hidden="true">
+            <ApiOutlined />
+          </span>
+          <div className="model-route-overview-copy">
+            <p className="eyebrow">{t("settings.model.defaultRoute")}</p>
+            <h3>{configuredRouteLabel}</h3>
+            <p>{effectiveProviderDescription}</p>
           </div>
-          <Select
-            className="provider-search-select"
-            size="large"
-            showSearch
-            value={modelForm.provider}
-            optionFilterProp="label"
-            options={providerOptions}
-            onChange={(value) => setModelForm((current) => applyProviderSelection(current, value, providerPresetById.get(value)))}
-          />
-          <div className="provider-selected-summary">
-            <strong>{currentProviderLabel}</strong>
-            <span>{providerDescription}</span>
-            <div className="provider-card-meta">
-              <Badge tone="neutral">{providerFamilyLabel(apiPreset?.family || modelForm.backend, t)}</Badge>
-              <small>{modelForm.model || t("settings.model.noModelSelected")}</small>
-            </div>
-          </div>
-          {capability && litellmBackendSelected && capability.resolved_backend !== "litellm" ? (
-            <Alert
-              type="warning"
-              showIcon
-              title={t("settings.model.notViaLitellm")}
-              description={
-                capability.warnings?.[0]
-                  ? settingsActionLabel(capability.warnings[0], t)
-                  : t("settings.model.litellmFallbackDescription")
-              }
-            />
-          ) : null}
-        </section>
-        <section className="settings-card strong">
-          <div className="settings-section-head">
-            <div>
-              <p className="eyebrow">{t("settings.model.defaultRoute")}</p>
-              <h3>
-                {modelProvider?.model
-                  ? `${providerLabel(modelProvider.provider)} · ${modelProvider.model}`
-                  : currentProviderLabel}
-              </h3>
-            </div>
-            <Badge tone={modelProvider?.configured ? "ok" : "warn"}>{modelProvider?.configured ? t("settings.model.saved") : t("settings.model.notConfigured")}</Badge>
-          </div>
+        </div>
+        <div className="model-route-overview-badges">
+          <Badge tone={modelProvider?.configured ? "ok" : "warn"}>
+            {modelProvider?.configured ? t("settings.model.saved") : t("settings.model.notConfigured")}
+          </Badge>
+          <Badge tone={effectiveProviderRegion === "cn" ? "ok" : effectiveProviderRegion === "local" || effectiveProviderRegion === "custom" ? "neutral" : "warn"}>
+            {providerRegionLabel(effectiveProviderRegion, t)}
+          </Badge>
+        </div>
+        <details className="model-route-rules">
+          <summary>{t("settings.model.effectiveRules")}</summary>
           <div className="settings-contract-strip">
             <span>
               <strong>{t("settings.contract.source")}:</strong>{" "}
@@ -152,13 +127,25 @@ export function ModelProviderSettings({
               {t("settings.contract.modelApplyMode")}
             </span>
           </div>
-          <Form
-            className="settings-antd-form"
-            layout="vertical"
-            size="large"
-            autoComplete="off"
-            onFinish={() => runAction(saveModelProvider, t("settings.model.saveFailed"))}
-          >
+        </details>
+      </section>
+
+      <Form
+        className="settings-antd-form model-provider-form"
+        layout="vertical"
+        size="large"
+        autoComplete="off"
+        onFinish={() => runAction(saveModelProvider, t("settings.model.saveFailed"))}
+      >
+        <div className="model-settings-grid">
+          <section className="settings-card model-config-card">
+            <div className="settings-section-head">
+              <div>
+                <p className="eyebrow">{t("settings.model.panelEyebrow")}</p>
+                <h3>{t("settings.model.configTitle")}</h3>
+              </div>
+              <Badge tone="neutral">{currentProviderLabel}</Badge>
+            </div>
             <ModelRouteFields
               t={t}
               locale={locale}
@@ -168,13 +155,19 @@ export function ModelProviderSettings({
               backendOptions={backendOptions}
               providerPresetById={providerPresetById}
             />
+          </section>
+
+          <section className="settings-card model-budget-card">
             <div className="settings-section-head">
               <div>
                 <p className="eyebrow">{t("settings.model.globalBudget")}</p>
-                <h3>{t("settings.model.globalBudgetHint")}</h3>
+                <h3>{t("settings.model.budgetTitle")}</h3>
               </div>
             </div>
-            <SettingsFormGrid>
+            <p className="settings-field-hint model-section-hint">
+              {t("settings.model.globalBudgetHint")}
+            </p>
+            <SettingsFormGrid columns={1}>
               <Form.Item label={t("settings.model.uncachedTokenBudget")} extra={t("settings.model.uncachedTokenBudgetHint")}>
                 <InputNumber
                   min={0}
@@ -203,53 +196,84 @@ export function ModelProviderSettings({
                 />
               </Form.Item>
             </SettingsFormGrid>
-            <Space className="settings-form-actions" wrap>
-              <Button type="primary" htmlType="submit">{t("settings.model.saveDefault")}</Button>
-              <Button icon={<FileSearchOutlined />} onClick={() => runAction(() => checkModelProvider(false), t("settings.model.checkFailed"))}>
-                {t("settings.model.checkCapability")}
-              </Button>
-              <Button icon={<ApiOutlined />} onClick={() => runAction(() => checkModelProvider(true), t("settings.model.liveProbeFailed"))}>
-                {t("settings.model.liveProbe")}
-              </Button>
-            </Space>
-          </Form>
-          {capability ? (
-            <div className="capability-strip">
-              <span>{t("settings.model.capabilityHints")}</span>
-              <span>
-                {t("settings.model.selectedBackend")}: {providerFamilyLabel(modelProvider?.backend || modelForm.backend, t)}
-              </span>
-              <span>
-                {t("settings.model.resolvedBackend")}: {providerFamilyLabel(capability.resolved_backend, t)}
-              </span>
-              {capability.resolved_backend === "litellm" ? <span>LiteLLM: {capability.litellm_model || "-"}</span> : null}
-              {showLiteLLMStatus ? (
-                <Badge tone={capability.litellm_available ? "ok" : litellmBackendSelected && litellmMissing ? "danger" : "warn"}>
-                  {litellmBadgeText}
+          </section>
+        </div>
+
+        {capability || modelProviderCheck ? (
+          <section className="settings-card model-diagnostics-card">
+            <div className="settings-section-head">
+              <div>
+                <p className="eyebrow">{t("settings.model.diagnosticsEyebrow")}</p>
+                <h3>{t("settings.model.diagnosticsTitle")}</h3>
+              </div>
+            </div>
+            {capability && litellmBackendSelected && capability.resolved_backend !== "litellm" ? (
+              <Alert
+                type="warning"
+                showIcon
+                title={t("settings.model.notViaLitellm")}
+                description={
+                  capability.warnings?.[0]
+                    ? settingsActionLabel(capability.warnings[0], t)
+                    : t("settings.model.litellmFallbackDescription")
+                }
+              />
+            ) : null}
+            {capability ? (
+              <div className="capability-strip">
+                <span>
+                  {t("settings.model.selectedBackend")}: {providerFamilyLabel(modelProvider?.backend || modelForm.backend, t)}
+                </span>
+                <span>
+                  {t("settings.model.resolvedBackend")}: {providerFamilyLabel(capability.resolved_backend, t)}
+                </span>
+                {capability.resolved_backend === "litellm" ? <span>LiteLLM: {capability.litellm_model || "-"}</span> : null}
+                {showLiteLLMStatus ? (
+                  <Badge tone={capability.litellm_available ? "ok" : litellmBackendSelected && litellmMissing ? "danger" : "warn"}>
+                    {litellmBadgeText}
+                  </Badge>
+                ) : null}
+                <Badge tone={capability.supports_tool_calling ? "ok" : "warn"}>
+                  {t("settings.model.toolCalling")} {capability.supports_tool_calling ? "✓" : "—"}
                 </Badge>
-              ) : null}
-              <Badge tone={capability.supports_tool_calling ? "ok" : "warn"}>
-                {t("settings.model.toolCalling")} {capability.supports_tool_calling ? "✓" : "—"}
-              </Badge>
-              <Badge tone={capability.supports_json_mode ? "ok" : "neutral"}>{t("settings.model.structuredOutput")} {capability.supports_json_mode ? "✓" : "—"}</Badge>
-              <Badge tone={capability.supports_streaming ? "ok" : "neutral"}>{t("settings.model.streaming")} {capability.supports_streaming ? "✓" : "—"}</Badge>
-              {capability.context_window_tokens ? (
-                <Badge tone="neutral">{t("settings.model.contextWindow")} {compactTokenCount(capability.context_window_tokens)}</Badge>
-              ) : null}
-              {capability.supports_prompt_cache ? <Badge tone="ok">{t("settings.model.promptCacheSupported")}</Badge> : null}
-              {capability.supports_reasoning ? <Badge tone="ok">{t("settings.model.reasoningSupported")}</Badge> : null}
-            </div>
-          ) : null}
-          {capability?.warnings?.length ? (
-            <div className="soft-result-card">
-              <strong>{t("settings.model.routeNotice")}</strong>
-              {capability.warnings.map((warning) => <p key={warning}>{settingsActionLabel(warning, t)}</p>)}
-            </div>
-          ) : null}
-          {modelProviderCheck ? <ModelProviderCheckSummary t={t} modelProviderCheck={modelProviderCheck} /> : null}
-        </section>
-      </div>
-    </Panel>
+                <Badge tone={capability.supports_json_mode ? "ok" : "neutral"}>{t("settings.model.structuredOutput")} {capability.supports_json_mode ? "✓" : "—"}</Badge>
+                <Badge tone={capability.supports_streaming ? "ok" : "neutral"}>{t("settings.model.streaming")} {capability.supports_streaming ? "✓" : "—"}</Badge>
+                {capability.context_window_tokens ? (
+                  <Badge tone="neutral">{t("settings.model.contextWindow")} {compactTokenCount(capability.context_window_tokens)}</Badge>
+                ) : null}
+                {capability.supports_prompt_cache ? <Badge tone="ok">{t("settings.model.promptCacheSupported")}</Badge> : null}
+                {capability.supports_reasoning ? <Badge tone="ok">{t("settings.model.reasoningSupported")}</Badge> : null}
+              </div>
+            ) : null}
+            {capability?.warnings?.length ? (
+              <div className="soft-result-card">
+                <strong>{t("settings.model.routeNotice")}</strong>
+                {capability.warnings.map((warning) => <p key={warning}>{settingsActionLabel(warning, t)}</p>)}
+              </div>
+            ) : null}
+            {modelProviderCheck ? <ModelProviderCheckSummary t={t} modelProviderCheck={modelProviderCheck} /> : null}
+          </section>
+        ) : null}
+
+        <div className="model-settings-actions">
+          <Space wrap>
+            <Button icon={<FileSearchOutlined />} onClick={() => runAction(() => checkModelProvider(false), t("settings.model.checkFailed"))}>
+              {t("settings.model.checkCapability")}
+            </Button>
+            <Button icon={<ApiOutlined />} onClick={() => runAction(() => checkModelProvider(true), t("settings.model.liveProbeFailed"))}>
+              {t("settings.model.liveProbe")}
+            </Button>
+          </Space>
+          <Button type="primary" htmlType="submit">
+            {t("settings.model.saveDefault")}
+          </Button>
+        </div>
+      </Form>
+
+      <ConfiguredModelCatalogPanel
+        signature={`${modelProvider?.provider || ""}:${modelProvider?.model || ""}:${modelProvider?.configured ? "1" : "0"}`}
+      />
+    </section>
   );
 }
 

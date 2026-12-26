@@ -107,7 +107,7 @@ export function RuntimeV3RunsPanel({
           <Alert
             type="error"
             showIcon
-            message={L("runtimeV3.runs.loadFailed")}
+            title={L("runtimeV3.runs.loadFailed")}
             description={(query.error as Error)?.message}
           />
         ) : (

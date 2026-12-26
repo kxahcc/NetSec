@@ -205,6 +205,22 @@
   line-height: 1.45;
 }
 
+.r3-agent-run-override-mode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding: 0.42rem 0.52rem;
+  border: 1px solid rgba(191, 219, 254, 0.72);
+  border-radius: 11px;
+  background: rgba(239, 246, 255, 0.55);
+}
+
+.r3-agent-run-override-mode .ant-typography {
+  font-size: 0.71rem;
+}
+
 .r3-agent-run-context-fields {
   align-items: flex-end;
 }
@@ -222,6 +238,87 @@
 .r3-agent-run-context-field .ant-select {
   width: 100%;
   min-width: 170px;
+}
+
+.task-config-shell {
+  display: grid;
+  gap: 0.68rem;
+  padding: 0.78rem;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 15px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.94));
+}
+
+.task-config-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.task-config-heading .ant-typography {
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.task-config-model,
+.task-config-scope {
+  display: grid;
+  gap: 0.52rem;
+}
+
+.task-config-budget {
+  display: grid;
+  gap: 0.36rem;
+  padding-top: 0.52rem;
+  border-top: 1px dashed rgba(203, 213, 225, 0.86);
+}
+
+.task-config-budget > .ant-typography {
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.task-config-model-grid,
+.task-config-scope-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.62rem;
+  align-items: start;
+}
+
+.task-config-field {
+  display: grid;
+  gap: 0.28rem;
+  min-width: 0;
+}
+
+.task-config-field > span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.task-config-field .ant-select,
+.task-config-field .ant-input-number {
+  width: 100%;
+  min-width: 0;
+}
+
+.task-config-model-meta,
+.task-config-environment-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.task-config-model-meta .ant-typography,
+.task-config-environment-meta .ant-typography {
+  font-size: 0.71rem;
+  line-height: 1.4;
 }
 
 .g54p-agent-authorization-note {
@@ -452,6 +549,15 @@ pre {
 
   .r3-agent-run-context-field .ant-select {
     min-width: 0;
+  }
+
+  .task-config-shell {
+    padding: 0.62rem;
+  }
+
+  .task-config-model-grid,
+  .task-config-scope-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .g54p-agent-sessions-shelf .r3-session-group {

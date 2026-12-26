@@ -14,21 +14,32 @@ SECRET_FILE="${NETSEC_MCP_SECRET_FILE:-$REPO_DIR/runtime/secrets/mcp-connectors.
 # export it: the only reader becomes the only source of truth for the path.
 export NETSEC_MCP_SECRET_FILE="$SECRET_FILE"
 
-case "$CONNECTOR_ID" in
-  github-security)
-    ALLOWED_SECRET_NAMES=(GITHUB_TOKEN)
-    ;;
-  cve)
-    ALLOWED_SECRET_NAMES=(NVD_API_KEY GITHUB_TOKEN)
-    ;;
-  osint)
-    ALLOWED_SECRET_NAMES=(SHODAN_API_KEY VT_API_KEY ST_API_KEY CENSYS_API_ID CENSYS_API_SECRET)
-    ;;
-  *)
-    echo "Unknown managed MCP connector: $CONNECTOR_ID" >&2
+if [[ -n "${NETSEC_MCP_ALLOWED_SECRETS:-}" ]]; then
+  read -r -a ALLOWED_SECRET_NAMES <<< "$NETSEC_MCP_ALLOWED_SECRETS"
+else
+  case "$CONNECTOR_ID" in
+    github-security)
+      ALLOWED_SECRET_NAMES=(GITHUB_TOKEN)
+      ;;
+    cve)
+      ALLOWED_SECRET_NAMES=(NVD_API_KEY GITHUB_TOKEN)
+      ;;
+    osint)
+      ALLOWED_SECRET_NAMES=(SHODAN_API_KEY VT_API_KEY ST_API_KEY CENSYS_API_ID CENSYS_API_SECRET)
+      ;;
+    *)
+      echo "Unknown managed MCP connector: $CONNECTOR_ID" >&2
+      exit 2
+      ;;
+  esac
+fi
+
+for name in "${ALLOWED_SECRET_NAMES[@]}"; do
+  [[ "$name" =~ ^[A-Z][A-Z0-9_]{2,80}$ ]] || {
+    echo "Invalid MCP credential environment name: $name" >&2
     exit 2
-    ;;
-esac
+  }
+done
 
 is_allowed_secret() {
   local candidate="$1"

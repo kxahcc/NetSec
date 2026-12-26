@@ -280,7 +280,7 @@ def test_product_schema_v4_to_v6_is_additive_and_preserves_old_snapshot(
         )
 
     store = RuntimeV3ProductStore(db_path)
-    assert PRODUCT_SCHEMA_VERSION == "netsec.runtime_v3_product_schema/7"
+    assert PRODUCT_SCHEMA_VERSION == "netsec.runtime_v3_product_schema/9"
     assert store.schema_version() == PRODUCT_SCHEMA_VERSION
     with store._connection() as connection:
         columns = {

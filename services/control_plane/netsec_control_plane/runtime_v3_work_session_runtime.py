@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from .runtime_v3_product_models import (
@@ -9,10 +10,8 @@ from .runtime_v3_product_models import (
     WorkSessionKind,
     WorkSessionRunCreateRequest,
 )
-
-
-def _has_value(value: Any) -> bool:
-    return value not in (None, "", (), [])
+from .runtime_v3_model_policy import validate_work_session_execution_defaults
+from .runtime_v3_work_session_values import versioned_session_value
 
 
 class RuntimeV3WorkSessionRuntimeMixin:
@@ -36,6 +35,13 @@ class RuntimeV3WorkSessionRuntimeMixin:
         _project, config = self.ensure_project(project_id)
         contract = session.delivery_contract
         self._validate_delivery_contract(contract, project_config=config)
+        session_defaults = session.execution_defaults
+        validate_work_session_execution_defaults(
+            session_defaults,
+            project_config=config,
+            inventory=self.inventory(),
+            model_store=getattr(self, "model_config_store", None),
+        )
         session_meta = dict(session.metadata or {})
         contract_meta = dict(contract.metadata) if contract is not None else {}
         if not session.project_id:
@@ -47,29 +53,7 @@ class RuntimeV3WorkSessionRuntimeMixin:
             )
         professional = session.kind is WorkSessionKind.PROFESSIONAL_TASK
 
-        def versioned_value(field: str, requested: Any, stored: Any) -> Any:
-            if (
-                professional
-                and _has_value(requested)
-                and _has_value(stored)
-                and requested != stored
-            ):
-                raise ValueError(
-                    f"professional_task {field} is versioned; "
-                    "update the work session instead"
-                )
-            return requested if _has_value(requested) else stored
-
-        def versioned_packs(
-            requested: tuple[str, ...],
-            stored: tuple[str, ...],
-        ) -> tuple[str, ...]:
-            if professional and requested and stored and set(requested) != set(stored):
-                raise ValueError(
-                    "professional_task capability_packs is versioned; "
-                    "update the work session instead"
-                )
-            return requested or stored
+        versioned_value = partial(versioned_session_value, professional)
 
         if professional:
             if (
@@ -90,33 +74,35 @@ class RuntimeV3WorkSessionRuntimeMixin:
             or contract_meta.get("task_type")
             or "general"
         )
-        capability_packs = versioned_packs(
-            request.capability_packs,
-            contract.capability_packs if contract is not None else (),
+        stored_packs = tuple(
+            session_defaults.capability_packs
+            or (contract.capability_packs if contract is not None else ())
         )
+        capability_packs = tuple(request.capability_packs) or stored_packs
+        if not capability_packs and session_defaults.allowed_capability_packs:
+            capability_packs = tuple(session_defaults.allowed_capability_packs)
+        if (
+            session_defaults.allowed_capability_packs
+            and not set(capability_packs) <= set(
+                session_defaults.allowed_capability_packs
+            )
+        ):
+            raise ValueError(
+                "requested capability_packs exceed the session allowlist"
+            )
         stored_scope_targets = tuple(
             str(item)
             for item in (session_meta.get("resource_scope_targets") or ())
             if str(item).strip()
         )
-        if (
-            professional
-            and request.resource_scope_targets
-            and stored_scope_targets
-            and set(request.resource_scope_targets) != set(stored_scope_targets)
-        ):
-            raise ValueError(
-                "professional_task resource_scope_targets is versioned; "
-                "update the work session instead"
-            )
         max_steps = request.max_steps
         stored_max_steps = int(session_meta.get("max_steps") or 0)
-        if professional and "max_steps" in request.model_fields_set:
+        if "max_steps" not in request.model_fields_set:
             max_steps = int(
-                versioned_value("max_steps", request.max_steps, stored_max_steps or None)
+                session_defaults.max_steps
+                or stored_max_steps
+                or max_steps
             )
-        elif professional and stored_max_steps:
-            max_steps = stored_max_steps
         metadata = {
             **session_meta,
             **contract_meta,
@@ -150,11 +136,30 @@ class RuntimeV3WorkSessionRuntimeMixin:
                 for item in material_manifest.get("materials", [])
                 if isinstance(item, dict) and str(item.get("material_id") or "")
             ]
-        continuity_mode = versioned_value(
-            "continuity_mode",
-            request.continuity_mode,
-            contract.continuity_mode if contract is not None else "",
-        ) or "single_run"
+        continuity_mode = (
+            request.continuity_mode
+            or (contract.continuity_mode if contract is not None else "")
+            or "single_run"
+        )
+        environment_profile = (
+            request.environment_profile
+            or session_defaults.environment_profile
+            or (contract.environment_profile if contract is not None else "")
+        )
+        if (
+            not environment_profile
+            and session_defaults.allowed_environment_profiles
+        ):
+            environment_profile = session_defaults.allowed_environment_profiles[0]
+        if (
+            session_defaults.allowed_environment_profiles
+            and environment_profile
+            and environment_profile
+            not in set(session_defaults.allowed_environment_profiles)
+        ):
+            raise ValueError(
+                "requested environment_profile exceeds the session allowlist"
+            )
         if request.operation_policy is not None and continuity_mode != "sustained":
             raise ValueError(
                 "operation_policy requires continuity_mode=sustained"
@@ -163,11 +168,7 @@ class RuntimeV3WorkSessionRuntimeMixin:
             project_id=project_id,
             objective=objective,
             response_language=request.response_language,
-            target=versioned_value(
-                "target",
-                request.target.strip(),
-                str(session_meta.get("target") or ""),
-            ),
+            target=request.target.strip() or str(session_meta.get("target") or ""),
             task_type=versioned_value(
                 "task_type",
                 request.task_type.strip(),
@@ -178,11 +179,7 @@ class RuntimeV3WorkSessionRuntimeMixin:
                 request.resource_scope_targets or stored_scope_targets
             ),
             capability_packs=tuple(capability_packs or ()),
-            environment_profile=versioned_value(
-                "environment_profile",
-                request.environment_profile,
-                contract.environment_profile if contract is not None else "",
-            ),
+            environment_profile=environment_profile,
             adapter_id=versioned_value(
                 "adapter_id",
                 request.adapter_id,
@@ -203,12 +200,11 @@ class RuntimeV3WorkSessionRuntimeMixin:
                 request.preset_id,
                 contract.preset_id if contract is not None else "",
             ),
-            target_context=versioned_value(
-                "target_context",
-                request.target_context,
-                contract.target_context if contract is not None else "",
-            )
-            or "lab",
+            target_context=(
+                request.target_context
+                or (contract.target_context if contract is not None else "")
+                or "lab"
+            ),
             continuity_mode=continuity_mode,
             operation_policy=request.operation_policy,
             actor_id=request.actor_id,
@@ -221,6 +217,12 @@ class RuntimeV3WorkSessionRuntimeMixin:
                 contract.model_dump(mode="json") if contract is not None else None
             ),
             max_steps=max_steps,
+            model_route=request.model_route,
+            reasoning_effort=request.reasoning_effort,
+            session_execution_defaults=session_defaults,
+            max_cost_usd=request.max_cost_usd,
+            max_uncached_tokens=request.max_uncached_tokens,
+            max_tool_calls=request.max_tool_calls,
         )
         return ProjectRunLaunchResponse(
             project_id=project_id,

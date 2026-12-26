@@ -1,208 +1,151 @@
-"""Runtime V3 kernel package."""
+"""Runtime V3 public facade with lazy, dependency-light exports.
 
-from agent.runtime.event_store import (
-    CheckpointConflict,
-    EventStoreError,
-    IdempotencyConflict,
-    LeaseConflict,
-    RunIdentityConflict,
-    RuntimeV3SQLiteStore,
-    TerminalStateConflict,
-)
-from agent.kernel.errors import DeadlineExceededError
-from agent.kernel.action_contract import (
-    model_visible_capabilities,
-    validate_action_registry,
-)
-from agent.providers.model_runtime import ProviderNativeModelCall
-from agent.tools.model_tools import NativeToolCatalog, native_action_tools
-from agent.tools.capabilities import CapabilityRegistry, CapabilityToolAdapter
-from agent.tools.capability_packs import CapabilityPack, CapabilityPackRegistry
-from agent.runtime.approvals import InMemoryApprovalGate
-from agent.runtime.adapters import (
-    AdapterEvaluator,
-    AdapterRegistry,
-    DeclarativeTaskAdapter,
-    EvaluatorTransport,
-)
-from agent.runtime.artifacts import ArtifactStore
-from agent.harness.context import RuntimeV3ContextBuilder
-from agent.kernel.kernel import AgentKernel
-from agent.kernel.outcomes import outcome_contract_for_task
-from agent.providers.provider import ModelProviderAdapter
-from agent.harness.memory import InMemoryMemoryPort, NullMemoryPort, SQLiteMemoryPort
-from agent.tools.domain_packs import McpToolAdapter, build_domain_pack_registry
-from agent.harness.domain_agents import (
-    DomainAgentSurface,
-    RuntimeV3DomainAgentRegistry,
-    default_runtime_v3_domain_agents,
-    load_runtime_v3_domain_agents,
-)
-from agent.harness.harness_registry import (
-    CORE_MAIN_AGENT_PROFILE_ID,
-    CORE_MAIN_AGENT_ROLE,
-    EffectiveAgentProfileResolution,
-    RuntimeV3HarnessRegistry,
-    RuntimeV3PresetRegistry,
-    default_runtime_v3_harness_registry,
-    load_runtime_v3_harness_registry,
-)
-from agent.harness.prompt_composer import (
-    PLATFORM_INVARIANTS,
-    PromptBundle,
-    PromptComposer,
-    PromptDescriptionRegistry,
-    PromptSection,
-    build_prompt_description_registry,
-)
-from agent.harness.delegation import InProcessDelegationPort
-from agent.harness.agent_instances import (
-    ResolvedChildAgentInstance,
-    RuntimeV3AgentInstanceResolver,
-)
-from agent.harness.agent_instance_events import AgentInstanceEventStore
-from agent.runtime.sustained_operation import (
-    OperationLease,
-    OperationRunRecord,
-    OperationStatus,
-    OperationWait,
-    OperationWaitKind,
-    RuntimeV3OperationStore,
-    SustainedOperationCoordinator,
-    SustainedOperationPolicy,
-    SustainedOperationSnapshot,
-    SustainedOperationSpec,
-    SustainedOperationState,
-)
-from agent.verification.evidence import EvidenceLedger
-from agent.harness.harness_metrics import project_harness_metrics
-from agent.providers.providers import (
-    BrowserAdapter,
-    ContainerProcessRunner,
-    HttpAdapter,
-    InteractiveProcessSession,
-    LocalProcessRunner,
-    McpBridge,
-    PersistentProcessSession,
-    PersistentShellSession,
-    PlaywrightBrowserDriver,
-    SshProcessRunner,
-)
-from agent.verification.reporting import RuntimeReportBuilder
-from agent.verification.viewmodel import RuntimeV3ViewModelProjector
-from agent.kernel.termination import RuntimeTerminationEvaluator
-from agent.runtime.scope import PolicyEngine, ResourceScopeEnvelope, ScopeEnvelope
-from agent.tools.tool_runtime import (
-    TargetExecutionGate,
-    ToolRuntime,
-    ToolRuntimeAdapter,
-)
-from agent.providers.ports import (
-    CheckpointPort,
-    DelegationPort,
-    EvaluatorPort,
-    EventStorePort,
-    JudgePort,
-    MemoryPort,
-    ModelPort,
-    ToolPort,
-    VerifierPort,
-)
+Importing :mod:`agent.runtime` must not eagerly load concrete providers,
+capability packs or the tool runtime. Callers resolve only the names they use.
+"""
 
-__all__ = [
-    "AgentKernel",
-    "model_visible_capabilities",
-    "validate_action_registry",
-    "NativeToolCatalog",
-    "native_action_tools",
-    "ProviderNativeModelCall",
-    "AdapterEvaluator",
-    "AdapterRegistry",
-    "ArtifactStore",
-    "BrowserAdapter",
-    "ContainerProcessRunner",
-    "CapabilityPack",
-    "CapabilityPackRegistry",
-    "CheckpointPort",
-    "CheckpointConflict",
-    "CapabilityRegistry",
-    "CapabilityToolAdapter",
-    "DelegationPort",
-    "EventStoreError",
-    "EvaluatorPort",
-    "EvidenceLedger",
-    "project_harness_metrics",
-    "EventStorePort",
-    "IdempotencyConflict",
-    "DeclarativeTaskAdapter",
-    "EvaluatorTransport",
-    "DeadlineExceededError",
-    "HttpAdapter",
-    "InteractiveProcessSession",
-    "InMemoryApprovalGate",
-    "JudgePort",
-    "MemoryPort",
-    "InMemoryMemoryPort",
-    "NullMemoryPort",
-    "SQLiteMemoryPort",
-    "LeaseConflict",
-    "RunIdentityConflict",
-    "ModelPort",
-    "ModelProviderAdapter",
-    "LocalProcessRunner",
-    "McpBridge",
-    "McpToolAdapter",
-    "PersistentProcessSession",
-    "PersistentShellSession",
-    "PlaywrightBrowserDriver",
-    "SshProcessRunner",
-    "PolicyEngine",
-    "ToolPort",
-    "VerifierPort",
-    "RuntimeV3SQLiteStore",
-    "RuntimeV3ContextBuilder",
-    "RuntimeV3ViewModelProjector",
-    "RuntimeReportBuilder",
-    "RuntimeTerminationEvaluator",
-    "ScopeEnvelope",
-    "ResourceScopeEnvelope",
-    "TerminalStateConflict",
-    "TargetExecutionGate",
-    "ToolRuntime",
-    "ToolRuntimeAdapter",
-    "outcome_contract_for_task",
-    "build_domain_pack_registry",
-    "DomainAgentSurface",
-    "InProcessDelegationPort",
-    "ResolvedChildAgentInstance",
-    "AgentInstanceEventStore",
-    "OperationLease",
-    "OperationRunRecord",
-    "OperationStatus",
-    "OperationWait",
-    "OperationWaitKind",
-    "RuntimeV3OperationStore",
-    "SustainedOperationCoordinator",
-    "SustainedOperationPolicy",
-    "SustainedOperationSnapshot",
-    "SustainedOperationSpec",
-    "SustainedOperationState",
-    "RuntimeV3AgentInstanceResolver",
-    "CORE_MAIN_AGENT_PROFILE_ID",
-    "CORE_MAIN_AGENT_ROLE",
-    "EffectiveAgentProfileResolution",
-    "PromptBundle",
-    "PromptComposer",
-    "PromptDescriptionRegistry",
-    "PromptSection",
-    "PLATFORM_INVARIANTS",
-    "RuntimeV3HarnessRegistry",
-    "RuntimeV3PresetRegistry",
-    "RuntimeV3DomainAgentRegistry",
-    "default_runtime_v3_domain_agents",
-    "load_runtime_v3_domain_agents",
-    "load_runtime_v3_harness_registry",
-    "default_runtime_v3_harness_registry",
-    "build_prompt_description_registry",
-]
+from __future__ import annotations
 
+import importlib
+from typing import Any
+
+
+_EXPORTS: dict[str, tuple[str, ...]] = {
+    "agent.runtime.event_store": (
+        "CheckpointConflict",
+        "EventStoreError",
+        "IdempotencyConflict",
+        "LeaseConflict",
+        "RunIdentityConflict",
+        "RuntimeV3SQLiteStore",
+        "TerminalStateConflict",
+    ),
+    "agent.kernel.errors": ("DeadlineExceededError",),
+    "agent.kernel.action_contract": (
+        "model_visible_capabilities",
+        "validate_action_registry",
+    ),
+    "agent.providers.model_runtime": ("ProviderNativeModelCall",),
+    "agent.tools.model_tools": ("NativeToolCatalog", "native_action_tools"),
+    "agent.tools.capabilities": ("CapabilityRegistry", "CapabilityToolAdapter"),
+    "agent.tools.capability_packs": ("CapabilityPack", "CapabilityPackRegistry"),
+    "agent.runtime.approvals": ("InMemoryApprovalGate",),
+    "agent.runtime.adapters": (
+        "AdapterEvaluator",
+        "AdapterRegistry",
+        "DeclarativeTaskAdapter",
+        "EvaluatorTransport",
+    ),
+    "agent.runtime.artifacts": ("ArtifactStore",),
+    "agent.harness.context": ("RuntimeV3ContextBuilder",),
+    "agent.kernel.kernel": ("AgentKernel",),
+    "agent.kernel.outcomes": ("outcome_contract_for_task",),
+    "agent.providers.provider": ("ModelProviderAdapter",),
+    "agent.harness.memory": (
+        "InMemoryMemoryPort",
+        "NullMemoryPort",
+        "SQLiteMemoryPort",
+    ),
+    "agent.tools.domain_packs": ("McpToolAdapter", "build_domain_pack_registry"),
+    "agent.harness.domain_agents": (
+        "DomainAgentSurface",
+        "RuntimeV3DomainAgentRegistry",
+        "default_runtime_v3_domain_agents",
+        "load_runtime_v3_domain_agents",
+    ),
+    "agent.harness.harness_registry": (
+        "CORE_MAIN_AGENT_PROFILE_ID",
+        "CORE_MAIN_AGENT_ROLE",
+        "EffectiveAgentProfileResolution",
+        "RuntimeV3HarnessRegistry",
+        "RuntimeV3PresetRegistry",
+        "default_runtime_v3_harness_registry",
+        "load_runtime_v3_harness_registry",
+    ),
+    "agent.harness.prompt_composer": (
+        "PLATFORM_INVARIANTS",
+        "PromptBundle",
+        "PromptComposer",
+        "PromptDescriptionRegistry",
+        "PromptSection",
+        "build_prompt_description_registry",
+    ),
+    "agent.harness.delegation": ("InProcessDelegationPort",),
+    "agent.harness.agent_instances": (
+        "ResolvedChildAgentInstance",
+        "RuntimeV3AgentInstanceResolver",
+    ),
+    "agent.harness.agent_instance_events": ("AgentInstanceEventStore",),
+    "agent.runtime.sustained_operation": (
+        "OperationLease",
+        "OperationRunRecord",
+        "OperationStatus",
+        "OperationWait",
+        "OperationWaitKind",
+        "RuntimeV3OperationStore",
+        "SustainedOperationCoordinator",
+        "SustainedOperationPolicy",
+        "SustainedOperationSnapshot",
+        "SustainedOperationSpec",
+        "SustainedOperationState",
+    ),
+    "agent.verification.evidence": ("EvidenceLedger",),
+    "agent.harness.harness_metrics": ("project_harness_metrics",),
+    "agent.providers.providers": (
+        "BrowserAdapter",
+        "ContainerProcessRunner",
+        "HttpAdapter",
+        "InteractiveProcessSession",
+        "LocalProcessRunner",
+        "McpBridge",
+        "PersistentProcessSession",
+        "PersistentShellSession",
+        "PlaywrightBrowserDriver",
+        "SshProcessRunner",
+    ),
+    "agent.verification.reporting": ("RuntimeReportBuilder",),
+    "agent.verification.viewmodel": ("RuntimeV3ViewModelProjector",),
+    "agent.kernel.termination": ("RuntimeTerminationEvaluator",),
+    "agent.runtime.scope": (
+        "PolicyEngine",
+        "ResourceScopeEnvelope",
+        "ScopeEnvelope",
+    ),
+    "agent.tools.tool_runtime": (
+        "TargetExecutionGate",
+        "ToolRuntime",
+        "ToolRuntimeAdapter",
+    ),
+    "agent.providers.ports": (
+        "CheckpointPort",
+        "DelegationPort",
+        "EvaluatorPort",
+        "EventStorePort",
+        "JudgePort",
+        "MemoryPort",
+        "ModelPort",
+        "ToolPort",
+        "VerifierPort",
+    ),
+}
+
+_EXPORT_INDEX: dict[str, str] = {
+    name: module_name
+    for module_name, names in _EXPORTS.items()
+    for name in names
+}
+
+__all__ = sorted(_EXPORT_INDEX)
+
+
+def __getattr__(name: str) -> Any:
+    module_name = _EXPORT_INDEX.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module_name), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

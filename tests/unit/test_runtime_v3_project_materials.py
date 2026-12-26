@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
+import base64
 import sqlite3
 import stat
 import subprocess
@@ -32,6 +34,7 @@ from netsec_control_plane.runtime_v3_project_material_models import (  # noqa: E
 )
 from netsec_control_plane.runtime_v3_project_materials import (  # noqa: E402
     ProjectMaterialService,
+    _ssh_keygen_decrypt_private_key,
     seed_project_materials,
 )
 
@@ -132,6 +135,177 @@ def test_project_material_upload_archive_manifest_and_seed(tmp_path: Path) -> No
     ) == "print('hello')\n"
 
 
+def test_project_material_archive_preview_is_bounded_and_safe(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    service = _service(tmp_path, store)
+    archive_record = service.install_upload(
+        "proj-material",
+        filename="source.zip",
+        content=_zip_bytes(
+            [
+                ("src/main.py", b"print('hello')\n"),
+                ("src/nested/notes.txt", b"notes\n"),
+                ("README.md", b"sample source\n"),
+                ("binary.bin", b"ELF\x00payload"),
+            ]
+        ),
+        display_name="source archive",
+    )
+
+    preview = service.preview_material(
+        "proj-material",
+        archive_record.material_id,
+        max_entries=50,
+        max_depth=4,
+    )
+    paths = {entry.path for entry in preview.entries}
+    assert {"src", "src/main.py", "README.md", "binary.bin"} <= paths
+    assert preview.truncated is False
+
+    text_preview = service.preview_material_file(
+        "proj-material",
+        archive_record.material_id,
+        "src/main.py",
+    )
+    assert text_preview.previewable is True
+    assert text_preview.text == "print('hello')\n"
+    assert text_preview.truncated is False
+
+    binary_preview = service.preview_material_file(
+        "proj-material",
+        archive_record.material_id,
+        "binary.bin",
+    )
+    assert binary_preview.previewable is False
+    assert binary_preview.reason == "binary"
+
+    with pytest.raises(ValueError, match="invalid project material file path"):
+        service.preview_material_file(
+            "proj-material",
+            archive_record.material_id,
+            "../README.md",
+        )
+
+
+def test_project_material_git_https_credential_uses_child_environment_only(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    captured: dict[str, str] = {}
+    commit = "b" * 40
+
+    class _SecretBox:
+        def get_secret(self, name: str) -> str:
+            assert name == "GIT_CREDENTIAL_PRIVATE_REPO"
+            return '{"username":"deploy-bot","password":"token-value"}'
+
+    def credential_runner(argv, _timeout, extra_env):
+        captured.update(extra_env)
+        destination = Path(list(argv)[-1])
+        destination.mkdir(parents=True)
+        (destination / "README.md").write_text("private\n", encoding="utf-8")
+        (destination / ".git").mkdir()
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    def command_runner(argv, _timeout):
+        assert list(argv)[:2] == ["git", "-C"]
+        return subprocess.CompletedProcess(list(argv), 0, commit + "\n", "")
+
+    service = _service(
+        tmp_path,
+        store,
+        command_runner=command_runner,
+        credential_command_runner=credential_runner,
+        secret_store=_SecretBox(),
+    )
+    record = service.install_git_repository(
+        "proj-material",
+        ProjectMaterialGitCreateRequest(
+            repository_url="https://github.com/example/private.git",
+            ref="main",
+            credential_ref="GIT_CREDENTIAL_PRIVATE_REPO",
+            credential_kind="https_token",
+        ),
+    )
+    assert captured["GIT_CONFIG_COUNT"] == "1"
+    assert captured["GIT_CONFIG_KEY_0"] == "http.extraHeader"
+    assert captured["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ")
+    assert "token-value" not in " ".join(captured.values())
+    assert record.metadata["credential_ref"] == "GIT_CREDENTIAL_PRIVATE_REPO"
+    assert "token-value" not in str(record.model_dump(mode="json"))
+
+
+def test_passphrase_protected_git_key_is_unlocked_in_temp_without_exposing_secret(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    captured: dict[str, str] = {}
+    observed_key: list[str] = []
+    commit = "d" * 40
+
+    class _SecretBox:
+        def get_secret(self, name: str) -> str:
+            assert name == "GIT_CREDENTIAL_ENCRYPTED_KEY"
+            return (
+                '{"private_key":"ENCRYPTED-PRIVATE-KEY",'
+                '"passphrase":"unlock-secret"}'
+            )
+
+    def decryptor(key_path: Path, passphrase: str) -> None:
+        assert passphrase == "unlock-secret"
+        observed_key.append(key_path.read_text(encoding="utf-8"))
+        key_path.write_text("DECRYPTED-PRIVATE-KEY\n", encoding="utf-8")
+
+    def credential_runner(argv, _timeout, extra_env):
+        captured.update(extra_env)
+        destination = Path(list(argv)[-1])
+        destination.mkdir(parents=True)
+        (destination / "README.md").write_text("private\n", encoding="utf-8")
+        (destination / ".git").mkdir()
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    def command_runner(argv, _timeout):
+        return subprocess.CompletedProcess(list(argv), 0, commit + "\n", "")
+
+    service = _service(
+        tmp_path,
+        store,
+        command_runner=command_runner,
+        credential_command_runner=credential_runner,
+        secret_store=_SecretBox(),
+        ssh_key_decryptor=decryptor,
+    )
+    record = service.install_git_repository(
+        "proj-material",
+        ProjectMaterialGitCreateRequest(
+            repository_url="git@github.com:example/private.git",
+            credential_ref="GIT_CREDENTIAL_ENCRYPTED_KEY",
+            credential_kind="ssh_key",
+        ),
+    )
+    assert observed_key == ["ENCRYPTED-PRIVATE-KEY\n"]
+    assert "GIT_SSH_COMMAND" in captured
+    assert "unlock-secret" not in " ".join(captured.values())
+    assert "unlock-secret" not in str(record.model_dump(mode="json"))
+    assert record.status is ProjectMaterialStatus.READY
+
+
+def test_ssh_keygen_unlocks_passphrase_protected_key_when_available(tmp_path: Path) -> None:
+    if shutil.which("ssh-keygen") is None:
+        pytest.skip("ssh-keygen is not installed")
+    key_path = tmp_path / "id_ed25519"
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "test-passphrase", "-f", str(key_path)],
+        check=True,
+    )
+    encoded = "".join(key_path.read_text(encoding="utf-8").splitlines()[1:-1])
+    assert b"bcrypt" in base64.b64decode(encoded)
+    _ssh_keygen_decrypt_private_key(key_path, "test-passphrase")
+    decrypted = "".join(key_path.read_text(encoding="utf-8").splitlines()[1:-1])
+    assert b"bcrypt" not in base64.b64decode(decrypted)
+    subprocess.run(
+        ["ssh-keygen", "-y", "-P", "", "-f", str(key_path)],
+        check=True,
+        capture_output=True,
+    )
+
+
 def test_project_material_upload_rejects_archive_path_escape(tmp_path: Path) -> None:
     store = _store(tmp_path)
     service = _service(tmp_path, store)
@@ -143,6 +317,69 @@ def test_project_material_upload_rejects_archive_path_escape(tmp_path: Path) -> 
             content=_zip_bytes([("../escape.txt", b"x")]),
         )
     assert service.list_materials("proj-material") == ()
+
+
+def test_failed_upload_is_persisted_without_payload_and_excluded_from_manifest(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    service = _service(tmp_path, store)
+
+    failed = service.record_upload_failure(
+        "proj-material",
+        filename="broken.zip",
+        content=b"not-a-valid-archive",
+        display_name="broken archive",
+        error="project material archive is invalid",
+    )
+    listed = service.list_materials("proj-material")
+    assert [item.material_id for item in listed] == [failed.material_id]
+    assert failed.status is ProjectMaterialStatus.FAILED
+    assert failed.kind is ProjectMaterialKind.ARCHIVE
+    assert failed.error == "project material archive is invalid"
+    assert failed.metadata["retry_requires_upload"] is True
+    assert service.build_manifest("proj-material")["materials"] == []
+    with pytest.raises(ValueError, match="only ready project materials can be previewed"):
+        service.preview_material("proj-material", failed.material_id)
+
+
+def test_failed_git_import_can_be_retried_and_failure_is_archived(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    commit = "c" * 40
+
+    def command_runner(argv, _timeout):
+        args = list(argv)
+        if args[:2] == ["git", "clone"]:
+            destination = Path(args[-1])
+            destination.mkdir(parents=True)
+            (destination / "README.md").write_text("retried\n", encoding="utf-8")
+            (destination / ".git").mkdir()
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess(args, 0, commit + "\n", "")
+
+    service = _service(tmp_path, store, command_runner=command_runner)
+    request = ProjectMaterialGitCreateRequest(
+        name="private repo",
+        repository_url="https://github.com/example/private.git",
+        ref="main",
+    )
+    failed = service.record_git_failure(
+        "proj-material",
+        request,
+        error="Git clone failed: network unavailable",
+    )
+    assert failed.status is ProjectMaterialStatus.FAILED
+    assert failed.repository_url == "https://github.com/example/private.git"
+
+    installed = service.retry_failed_git_material(
+        "proj-material",
+        failed.material_id,
+    )
+    assert installed.status is ProjectMaterialStatus.READY
+    assert installed.resolved_commit == commit
+    archived = store.get_project_material("proj-material", failed.material_id)
+    assert archived.status is ProjectMaterialStatus.ARCHIVED
+    assert [item.material_id for item in service.list_materials("proj-material")] == [
+        installed.material_id
+    ]
 
 
 def test_project_material_archive_preserves_safe_executable_bit(tmp_path: Path) -> None:
@@ -307,7 +544,7 @@ def test_product_schema_three_migrates_additively_and_creates_material_table(
         connection.commit()
 
     store = RuntimeV3ProductStore(path)
-    assert store.schema_version() == "netsec.runtime_v3_product_schema/7"
+    assert store.schema_version() == "netsec.runtime_v3_product_schema/9"
     with store._connection() as connection:
         table = connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='runtime_v3_project_materials'"

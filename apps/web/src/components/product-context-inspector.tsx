@@ -17,7 +17,7 @@ const { Text } = Typography;
 export function ProductContextInspector({ view }: { view: RuntimeV3RunViewModel | null }) {
   const { L } = useI18n();
   if (!view) {
-    return <Alert type="info" showIcon message={L("r3.agent.contextNoRun")} />;
+    return <Alert type="info" showIcon title={L("r3.agent.contextNoRun")} />;
   }
   const summary = view.summary;
   const metrics = view.harness_metrics;

@@ -39,3 +39,13 @@ def test_project_exposes_headless_netsec_entrypoint_and_container_asset() -> Non
     assert dockerfile.is_file()
     assert "netsec run --task" in dockerfile.read_text(encoding="utf-8")
     assert (ROOT / "tests" / "fixtures" / "runtime_v3_headless_container.yaml").is_file()
+
+
+def test_control_plane_bootstrap_supports_explicit_dependency_profiles() -> None:
+    script = (ROOT / "deploy" / "scripts" / "kali" / "bootstrap-control-plane.sh").read_text(
+        encoding="utf-8"
+    )
+    assert 'PROFILE="${NETSEC_INSTALL_PROFILE:-full}"' in script
+    for profile in ("core", "control-plane", "production", "full"):
+        assert f"  {profile})" in script
+    assert 'python -m pip install -e "$INSTALL_TARGET"' in script

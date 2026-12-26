@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import CapabilityRegistry  # noqa: E402
+from agent.kernel.errors import ToolTimeoutError  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
     CapabilityDescriptor,
@@ -176,6 +177,53 @@ def test_capability_descriptor_timeout_is_enforced_by_platform() -> None:
     )
 
     assert observation.error_code == ActionErrorCode.TIMEOUT
+
+
+def test_capability_timeout_preserves_partial_provider_output() -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.partial-timeout",
+        domains=("fixture",),
+        description="A provider that times out after producing partial evidence.",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        requires_scope=False,
+        scope_type="none",
+        timeout_seconds=1,
+    )
+
+    def partial_handler(arguments, task, provider):
+        del arguments, task, provider
+        raise ToolTimeoutError(
+            "fixture timed out",
+            stdout="partial stdout evidence",
+            stderr="partial stderr warning",
+            stdout_truncated=True,
+            stderr_truncated=False,
+        )
+
+    registry = CapabilityRegistry(
+        (capability,),
+        {CapabilityProviderKind.PYTHON_RUNTIME: partial_handler},
+    )
+    observation = registry.execute(
+        run_id="run-partial-timeout",
+        step=0,
+        task=_task(capability_packs=("fixture",)),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local-partial-timeout",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            limits={"available_providers": ["python_runtime"]},
+        ),
+        capability_id="fixture.partial-timeout",
+        arguments={},
+    )
+
+    assert observation.error_code is ActionErrorCode.TIMEOUT
+    assert observation.payload["timed_out"] is True
+    assert observation.payload["partial_output"] is True
+    assert observation.payload["stdout"] == "partial stdout evidence"
+    assert observation.payload["stderr"] == "partial stderr warning"
+    assert observation.payload["stdout_truncated"] is True
+    assert observation.payload["stderr_truncated"] is False
 
 
 def test_preflight_filters_missing_binary_and_preserves_remote_uncertainty() -> None:

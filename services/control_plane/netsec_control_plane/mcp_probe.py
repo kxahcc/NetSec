@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import queue
+import signal
 import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 from urllib import error as urllib_error
@@ -20,10 +22,23 @@ from .mcp_config import (
     MCPConnectorDocument,
     MCPConnectorValidationCheck,
     MCPToolSchemaDocument,
+    normalize_mcp_tool_annotations,
+)
+from .mcp_secrets import mcp_process_environment
+from .mcp_probe_errors import MCPProbeRuntimeError
+from .mcp_tool_discovery import (
+    collect_http_tools as _collect_http_tools,
+    collect_stdio_tools as _collect_stdio_tools,
+    extract_tools_result as _extract_tools_result,
 )
 
 MCP_PROBE_SCHEMA_VERSION = "netsec.mcp_connector_probe/2"
 DEFAULT_MCP_PROTOCOL_VERSION = "2025-11-25"
+MCP_HTTP_RESPONSE_LIMIT_BYTES = 8 * 1024 * 1024
+MCP_STDIO_LINE_LIMIT_CHARS = 2 * 1024 * 1024
+MCP_STDIO_QUEUE_LIMIT = 256
+MCP_STDIO_MAX_SKIPPED_LINES = 2_048
+MCP_STDIO_LINE_LIMIT_SENTINEL = "__NETSEC_MCP_STDIO_LINE_LIMIT__"
 
 MCPProbeStatus = Literal["ok", "blocked", "failed"]
 MCPProbeImportStatus = Literal[
@@ -62,6 +77,7 @@ class MCPDiscoveredToolSchema(BaseModel):
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict)
     output_schema: dict[str, Any] = Field(default_factory=dict)
+    annotations: dict[str, Any] = Field(default_factory=dict)
     schema_hash: str
     import_status: MCPProbeImportStatus
     checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
@@ -192,24 +208,6 @@ class DefaultMCPConnectorProber:
         )
 
 
-class MCPProbeRuntimeError(RuntimeError):
-    def __init__(
-        self,
-        summary: str,
-        *,
-        check_id: str = "runtime_probe",
-        remediation: str = "Verify the connector command/URL and retry the read-only probe.",
-        initialized: bool = False,
-        blocked: bool = False,
-    ) -> None:
-        super().__init__(summary)
-        self.summary = summary
-        self.check_id = check_id
-        self.remediation = remediation
-        self.initialized = initialized
-        self.blocked = blocked
-
-
 @dataclass(frozen=True)
 class _JsonRpcExchange:
     initialized: bool
@@ -330,25 +328,26 @@ def _probe_stdio_connector(
     request: MCPConnectorProbeRequest,
 ) -> _JsonRpcExchange:
     assert connector.command
-    stderr_lines: queue.Queue[str] = queue.Queue()
-    stdout_lines: queue.Queue[str] = queue.Queue()
+    stderr_lines: queue.Queue[str] = queue.Queue(maxsize=MCP_STDIO_QUEUE_LIMIT)
+    stdout_lines: queue.Queue[str] = queue.Queue(maxsize=MCP_STDIO_QUEUE_LIMIT)
     process: subprocess.Popen[str] | None = None
     try:
-        process = subprocess.Popen(
+        process = _start_stdio_process(
             _resolve_stdio_command(connector.command),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
+            env=mcp_process_environment(
+                connector.server_id,
+                extra_names=connector.credential_env,
+            ),
         )
         assert process.stdout is not None
         assert process.stderr is not None
         assert process.stdin is not None
         _start_line_reader(process.stdout, stdout_lines)
-        _start_line_reader(process.stderr, stderr_lines)
+        _start_line_reader(
+            process.stderr,
+            stderr_lines,
+            drop_when_full=True,
+        )
 
         init_id = "netsec-probe-initialize"
         _send_stdio_message(process, _jsonrpc_request(init_id, "initialize", _initialize_params(request)))
@@ -356,9 +355,14 @@ def _probe_stdio_connector(
         _send_stdio_message(process, _jsonrpc_notification("notifications/initialized", {}))
         tools_result: dict[str, Any] = {}
         if request.discover_tools:
-            tools_id = "netsec-probe-tools-list"
-            _send_stdio_message(process, _jsonrpc_request(tools_id, "tools/list", {}))
-            tools_result = _wait_jsonrpc_result(stdout_lines, tools_id, timeout_seconds=request.timeout_seconds)
+            tools_result = _collect_stdio_tools(
+                process,
+                stdout_lines,
+                timeout_seconds=request.timeout_seconds,
+                send_message=_send_stdio_message,
+                jsonrpc_request=_jsonrpc_request,
+                wait_result=_wait_jsonrpc_result,
+            )
         return _JsonRpcExchange(initialized=True, initialize_result=initialize_result, tools_result=tools_result)
     except FileNotFoundError as exc:
         raise MCPProbeRuntimeError(
@@ -413,13 +417,14 @@ def _probe_http_connector(
         )
         tools_result: dict[str, Any] = {}
         if request.discover_tools:
-            tools_result = _post_jsonrpc_exchange(
-                connector.url,
-                _jsonrpc_request("netsec-probe-tools-list", "tools/list", {}),
-                timeout_seconds=request.timeout_seconds,
+            tools_result = _collect_http_tools(
+                url=connector.url,
                 protocol_version=accepted,
                 session_id=initialize_exchange.session_id,
-            ).result
+                timeout_seconds=request.timeout_seconds,
+                post_exchange=_post_jsonrpc_exchange,
+                jsonrpc_request=_jsonrpc_request,
+            )
         return _JsonRpcExchange(initialized=True, initialize_result=initialize_result, tools_result=tools_result)
     except MCPProbeRuntimeError:
         raise
@@ -484,10 +489,21 @@ def _post_jsonrpc_exchange(
     )
     try:
         with urllib_request.urlopen(req, timeout=timeout_seconds) as response:
-            text = response.read().decode("utf-8", errors="replace")
+            raw = response.read(MCP_HTTP_RESPONSE_LIMIT_BYTES + 1)
+            if len(raw) > MCP_HTTP_RESPONSE_LIMIT_BYTES:
+                raise MCPProbeRuntimeError(
+                    "HTTP MCP response exceeded the bounded response limit.",
+                    check_id="http_response_limit",
+                    remediation="Reduce the response size or paginate the MCP operation.",
+                    blocked=True,
+                )
+            text = raw.decode("utf-8", errors="replace")
             response_session_id = response.headers.get("Mcp-Session-Id", "") or response.headers.get("mcp-session-id", "")
     except urllib_error.HTTPError as exc:
-        text = exc.read().decode("utf-8", errors="replace")
+        raw = exc.read(MCP_HTTP_RESPONSE_LIMIT_BYTES + 1)
+        if len(raw) > MCP_HTTP_RESPONSE_LIMIT_BYTES:
+            raw = raw[:MCP_HTTP_RESPONSE_LIMIT_BYTES]
+        text = raw.decode("utf-8", errors="replace")
         raise MCPProbeRuntimeError(
             f"http MCP endpoint returned HTTP {exc.code}: {text[:300]}",
             check_id="http_status",
@@ -551,6 +567,29 @@ def _send_stdio_message(process: subprocess.Popen[str], payload: dict[str, Any])
     process.stdin.flush()
 
 
+def _start_stdio_process(
+    command: list[str],
+    *,
+    env: Mapping[str, str],
+) -> subprocess.Popen[str]:
+    creationflags = (
+        subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    )
+    return subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=dict(env),
+        start_new_session=os.name != "nt",
+        creationflags=creationflags,
+    )
+
+
 def _resolve_stdio_command(command: tuple[str, ...]) -> list[str]:
     """Resolve the executable without invoking a shell.
 
@@ -566,11 +605,32 @@ def _resolve_stdio_command(command: tuple[str, ...]) -> list[str]:
     return [executable, *command[1:]]
 
 
-def _start_line_reader(stream: Any, destination: queue.Queue[str]) -> None:
+def _start_line_reader(
+    stream: Any,
+    destination: queue.Queue[str],
+    *,
+    drop_when_full: bool = False,
+) -> None:
+    def emit(line: str) -> None:
+        if drop_when_full:
+            try:
+                destination.put_nowait(line)
+            except queue.Full:
+                return
+            return
+        destination.put(line)
+
     def read_lines() -> None:
         try:
-            for line in stream:
-                destination.put(str(line).rstrip("\r\n"))
+            while True:
+                line = stream.readline(MCP_STDIO_LINE_LIMIT_CHARS + 1)
+                if not line:
+                    break
+                text = str(line)
+                if len(text) > MCP_STDIO_LINE_LIMIT_CHARS:
+                    emit(MCP_STDIO_LINE_LIMIT_SENTINEL)
+                    return
+                emit(text.rstrip("\r\n"))
         finally:
             try:
                 stream.close()
@@ -596,10 +656,24 @@ def _wait_jsonrpc_result(
             continue
         if not line.strip():
             continue
+        if line == MCP_STDIO_LINE_LIMIT_SENTINEL:
+            raise MCPProbeRuntimeError(
+                "MCP stdio message exceeded the bounded line limit.",
+                check_id="stdio_output_limit",
+                remediation="Reduce the MCP response size or paginate the operation.",
+                blocked=True,
+            )
         try:
             payload = json.loads(line)
         except json.JSONDecodeError:
             skipped += 1
+            if skipped > MCP_STDIO_MAX_SKIPPED_LINES:
+                raise MCPProbeRuntimeError(
+                    "MCP stdio produced too many non-response lines before the expected result.",
+                    check_id="stdio_output_limit",
+                    remediation="Inspect the MCP server logs and reduce unsolicited output.",
+                    blocked=True,
+                )
             continue
         if not isinstance(payload, dict) or payload.get("id") != message_id:
             continue
@@ -629,13 +703,37 @@ def _terminate_process(process: subprocess.Popen[str]) -> None:
     if process.poll() is not None:
         return
     try:
-        process.terminate()
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True,
+                check=False,
+            )
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
         process.wait(timeout=2.0)
     except Exception:
         try:
-            process.kill()
+            if os.name == "nt":
+                process.kill()
+            else:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         except Exception:  # noqa: BLE001 - best-effort kill after probe timeout.
             pass
+    finally:
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is None:
+                continue
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001 - best-effort descriptor cleanup.
+                pass
 
 
 def _drain_queue_preview(lines: queue.Queue[str], *, limit: int = 4) -> str:
@@ -648,24 +746,22 @@ def _drain_queue_preview(lines: queue.Queue[str], *, limit: int = 4) -> str:
     return " | ".join(item[:200] for item in preview if item)
 
 
-def _extract_tools_result(tools_result: dict[str, Any]) -> tuple[dict[str, Any], ...]:
-    raw_tools = tools_result.get("tools", ())
-    if not isinstance(raw_tools, list):
-        raise MCPProbeRuntimeError(
-            "MCP tools/list result did not contain a tools array.",
-            check_id="tools_list_shape",
-            remediation="Verify the external MCP server implements tools/list.",
-        )
-    return tuple(item for item in raw_tools if isinstance(item, dict))
-
-
 def _normalize_discovered_tools(
     *,
     server_id: str,
     raw_tools: tuple[dict[str, Any], ...],
     existing_tool_schemas: tuple[MCPToolSchemaDocument, ...],
 ) -> tuple[MCPDiscoveredToolSchema, ...]:
-    existing_hashes = {tool.tool_name: _schema_hash(server_id, tool.tool_name, tool.input_schema, tool.output_schema) for tool in existing_tool_schemas}
+    existing_hashes = {
+        tool.tool_name: _schema_hash(
+            server_id,
+            tool.tool_name,
+            tool.input_schema,
+            tool.output_schema,
+            tool.annotations,
+        )
+        for tool in existing_tool_schemas
+    }
     normalized: list[MCPDiscoveredToolSchema] = []
     seen: set[str] = set()
     for index, raw_tool in enumerate(raw_tools):
@@ -675,12 +771,19 @@ def _normalize_discovered_tools(
         description = str(raw_tool.get("description") or "")
         input_schema = raw_tool.get("inputSchema", raw_tool.get("input_schema", {}))
         output_schema = raw_tool.get("outputSchema", raw_tool.get("output_schema", {}))
+        annotations = normalize_mcp_tool_annotations(raw_tool.get("annotations"))
         if not isinstance(input_schema, dict):
             input_schema = {"type": "object", "properties": {}, "x-netsec-invalid-original": repr(input_schema)[:500]}
         if not isinstance(output_schema, dict):
             output_schema = {}
         checks = list(_discovered_tool_checks(tool_name, input_schema, duplicate=tool_name in seen))
-        schema_hash = _schema_hash(server_id, tool_name, input_schema, output_schema)
+        schema_hash = _schema_hash(
+            server_id,
+            tool_name,
+            input_schema,
+            output_schema,
+            annotations,
+        )
         if any(check.status == "blocked" for check in checks):
             import_status: MCPProbeImportStatus = "invalid"
         elif tool_name in existing_hashes:
@@ -695,6 +798,7 @@ def _normalize_discovered_tools(
                 description=description,
                 input_schema=input_schema,
                 output_schema=output_schema,
+                annotations=annotations,
                 schema_hash=schema_hash,
                 import_status=import_status,
                 checks=tuple(checks),
@@ -740,12 +844,19 @@ def _discovered_tool_checks(
     return tuple(checks)
 
 
-def _schema_hash(server_id: str, tool_name: str, input_schema: dict[str, Any], output_schema: dict[str, Any]) -> str:
+def _schema_hash(
+    server_id: str,
+    tool_name: str,
+    input_schema: dict[str, Any],
+    output_schema: dict[str, Any],
+    annotations: dict[str, Any] | None = None,
+) -> str:
     payload = {
         "server_id": server_id,
         "tool_name": tool_name,
         "input_schema": input_schema,
         "output_schema": output_schema,
+        "annotations": normalize_mcp_tool_annotations(annotations),
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

@@ -86,6 +86,7 @@ function buildMcpConnectorUpdateRequest(form: McpConnectorForm) {
     risk_level: form.riskLevel === "high" || form.riskLevel === "medium"
       ? form.riskLevel
       : "low",
+    credential_env: form.credentialEnv || [],
     prompt_hint: form.promptHint,
     notes: form.notes,
     approval_status: approval,
@@ -102,6 +103,7 @@ const emptyMcpForm: McpConnectorForm = {
   commandJson: "[]",
   url: "",
   riskLevel: "low",
+  credentialEnv: [],
   promptHint: "",
   notes: "",
   approvalStatus: "pending",
@@ -305,6 +307,7 @@ export function useSettingsController({
       commandJson: JSON.stringify(selectedMcpConnector.command || [], null, 2),
       url: selectedMcpConnector.url || "",
       riskLevel: selectedMcpConnector.risk_level,
+      credentialEnv: selectedMcpConnector.credential_env || [],
       promptHint: selectedMcpConnector.prompt_hint || "",
       notes: selectedMcpConnector.notes || "",
       approvalStatus: selectedMcpConnector.approval_status,

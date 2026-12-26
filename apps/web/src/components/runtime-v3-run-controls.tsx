@@ -69,7 +69,7 @@ export function RuntimeV3RunControls({
         </Popconfirm>
       </div>
       {control.isError ? (
-        <Alert type="error" showIcon message={(control.error as Error).message} />
+        <Alert type="error" showIcon title={(control.error as Error).message} />
       ) : null}
     </>
   );

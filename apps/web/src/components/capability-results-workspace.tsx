@@ -194,7 +194,7 @@ export function CapabilityResultsWorkspace({
       <Alert
         type="warning"
         showIcon
-        message={L("r3.state.failedTitle")}
+        title={L("r3.state.failedTitle")}
         description={userFacingErrorMessage(query.error, L)}
         action={<Button size="small" onClick={() => void query.refetch()}>{L("r3.common.retry")}</Button>}
       />
@@ -281,7 +281,7 @@ export function CapabilityResultsWorkspace({
         <Alert
           type="warning"
           showIcon
-          message={L("g54c.result.truncatedHint", {
+          title={L("g54c.result.truncatedHint", {
             count: results.length,
             total: query.data?.total || results.length,
           })}
@@ -313,7 +313,7 @@ export function CapabilityResultsWorkspace({
       )}
       <Drawer
         open={Boolean(selected)}
-        width="min(720px, 96vw)"
+        size="min(720px, 96vw)"
         title={L("g54c.result.detailTitle")}
         onClose={() => setSelected(null)}
         destroyOnHidden

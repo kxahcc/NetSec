@@ -39,7 +39,7 @@ export function EvidenceDrawer({
     <Drawer
       open={open}
       title={L("v43.reports.evidence.title")}
-      width={560}
+      size={560}
       destroyOnHidden
       onClose={onClose}
     >

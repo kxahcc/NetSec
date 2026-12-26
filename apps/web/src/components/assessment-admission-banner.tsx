@@ -46,7 +46,7 @@ export function AssessmentAdmissionBanner({
         className="r4-admission-alert"
         type="warning"
         showIcon
-        message={L("r4.overview.admissionBlocked", { scope })}
+        title={L("r4.overview.admissionBlocked", { scope })}
         description={resources?.available
           ? L("r4.overview.admissionHeadroom", {
             cpu: resourceValue(headroom.cpu_cores, ""),

@@ -15,14 +15,14 @@ function actionKindLabel(key: string, L: (key: string, params?: Record<string, s
 
 export function ProductDecisionPanel({ view }: { view: RuntimeV3RunViewModel | null }) {
   const { L } = useI18n();
-  if (!view) return <Alert type="info" showIcon message={L("r3.agent.contextNoRun")} />;
+  if (!view) return <Alert type="info" showIcon title={L("r3.agent.contextNoRun")} />;
   const actions = [...view.actions].slice(-8).reverse();
   const decisionEvents = view.timeline
     .filter((event) => ["model.decision", "action.accepted", "action.rejected", "context.compacted", "run.paused", "run.resumed", "run.finished"].includes(event.event_type))
     .slice(-10)
     .reverse();
   if (!actions.length && !decisionEvents.length) {
-    return <Alert type="info" showIcon message={L("r3.agent.decisionNoData")} />;
+    return <Alert type="info" showIcon title={L("r3.agent.decisionNoData")} />;
   }
   return (
     <div className="r3-decision-panel">

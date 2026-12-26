@@ -239,7 +239,7 @@ export function ProjectTasksPage({
             <Alert
               type="error"
               showIcon
-              message={L("r3.state.failedTitle")}
+              title={L("r3.state.failedTitle")}
               description={userFacingErrorMessage(tasksQuery.error, L)}
               action={<Button size="small" onClick={() => void tasksQuery.refetch()}>{L("r3.common.retry")}</Button>}
             />

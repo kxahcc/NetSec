@@ -34,10 +34,12 @@ import type { WorkspaceId } from "../../product/workspaces";
 import type { ProductResourcePolicy, ProductView } from "../../types/product-v3";
 import { ProjectFormDrawer, type ProjectFormSubmission } from "./ProjectFormDrawer";
 import { ProjectMaterialsPanel } from "./ProjectMaterialsPanel";
+import { ProjectMaterialFailureNotice } from "./ProjectMaterialFailureNotice";
 import { ProjectOverviewPanel } from "./ProjectOverviewPanel";
 import { ProjectResourceMatrixPanel } from "./ProjectResourceMatrixPanel";
 import { ProjectResourcePolicyDrawer } from "./ProjectResourcePolicyDrawer";
 import { configReasonLabel } from "./project-config-reasons";
+import { installPendingProjectMaterials, type MaterialInstallFailure } from "./project-material-install";
 
 const { Text, Paragraph } = Typography;
 
@@ -65,6 +67,12 @@ export function ProjectManagementPage({
   const [policyOpen, setPolicyOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
+  const [materialProgress, setMaterialProgress] = useState<{
+    current: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const [materialFailures, setMaterialFailures] = useState<MaterialInstallFailure[]>([]);
 
   const readModelQuery = useQuery({
     queryKey: productQueryKeys.readModel(currentProjectId),
@@ -102,12 +110,15 @@ export function ProjectManagementPage({
       queryClient.invalidateQueries({ queryKey: productQueryKeys.projectResourceMatrix(projectId) }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.resourceCatalog }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.configSnapshots(projectId) }),
+      queryClient.invalidateQueries({ queryKey: ["netsec", "projects", projectId, "materials"] }),
     ]);
   };
 
   const handleCreate = async (values: ProjectFormSubmission) => {
     setSaving(true);
     setFormError("");
+    setMaterialProgress(null);
+    setMaterialFailures([]);
     try {
       const created = await productApi.createProject({
         project_id: values.projectId || undefined,
@@ -116,18 +127,34 @@ export function ProjectManagementPage({
         risk_mode: values.riskMode,
         default_target_context: values.defaultTargetContext,
         default_continuity_mode: values.defaultContinuityMode,
+        default_environment_profile: values.defaultEnvironmentProfile,
+        model_policy: values.modelPolicy,
         objectives: values.objectives,
         roe_notes: values.roeNotes,
         quotas: values.quotas,
       });
+      const materialResult = await installPendingProjectMaterials({
+        projectId: created.project_id,
+        files: values.pendingFiles,
+        repositories: values.pendingGitRepositories,
+        onProgress: (current, total, label) => setMaterialProgress({ current, total, label }),
+      });
       await invalidateProject(created.project_id);
       onSelectProject(created.project_id);
       setCreateOpen(false);
-      message.success(L("r3.projects.created"));
+      if (materialResult.failures.length) {
+        setMaterialFailures(materialResult.failures);
+        message.warning(L("r3.projects.createdWithMaterialFailures", {
+          count: materialResult.failures.length,
+        }));
+      } else {
+        message.success(L("r3.projects.created"));
+      }
     } catch (error) {
       setFormError(userFacingErrorMessage(error, L));
     } finally {
       setSaving(false);
+      setMaterialProgress(null);
     }
   };
 
@@ -141,6 +168,8 @@ export function ProjectManagementPage({
         risk_mode: values.riskMode,
         default_target_context: values.defaultTargetContext,
         default_continuity_mode: values.defaultContinuityMode,
+        default_environment_profile: values.defaultEnvironmentProfile,
+        model_policy: values.modelPolicy,
         quotas: values.quotas,
         roe_notes: values.roeNotes,
         objectives: values.objectives,
@@ -175,6 +204,8 @@ export function ProjectManagementPage({
 
   const readModel = readModelQuery.data;
   const roots = selected?.config_snapshot.scope_snapshot.allowed_roots || [];
+  const defaultModel = selected?.config_snapshot.model_policy.default_model_route;
+  const defaultEnvironment = selected?.config_snapshot.default_environment_profile;
   const recentRuns = readModel?.runs.slice(0, 3) || [];
 
   return (
@@ -300,6 +331,8 @@ export function ProjectManagementPage({
                       <Tag color="blue">{L("r3.context.version", { version: selected.config_snapshot.version })}</Tag>
                       <Tag><SafetyCertificateOutlined /> {L(`r3.risk.${selected.config_snapshot.scope_snapshot.risk_mode}`)}</Tag>
                       <Tag>{L("r3.projects.defaultRunContext")}: {runtimeV3TargetContextLabel(L, selected.config_snapshot.scope_snapshot.default_target_context)} · {runtimeV3ContinuityModeLabel(L, selected.config_snapshot.scope_snapshot.default_continuity_mode)}</Tag>
+                      <Tag>{L("r3.projects.defaultModelTag")}: {defaultModel ? `${defaultModel.provider} · ${defaultModel.model}` : L("r3.projects.inheritDefault")}</Tag>
+                      <Tag>{L("r3.projects.defaultEnvironmentTag")}: {defaultEnvironment || L("r3.projects.inheritDefault")}</Tag>
                     </Space>
                     <Text type="secondary">{L("r3.projects.scopeRoots")}</Text>
                     <div className="r3-tag-list">
@@ -329,6 +362,15 @@ export function ProjectManagementPage({
                   }}
                 />
 
+                <ProjectMaterialFailureNotice
+                  failures={materialFailures}
+                  onDismiss={() => setMaterialFailures([])}
+                  onResolved={async (failure) => {
+                    setMaterialFailures((current) => current.filter((item) => item !== failure));
+                    await invalidateProject(selected.project_id);
+                    message.success(L("r3.projects.materials.retrySucceeded", { name: failure.name }));
+                  }}
+                />
                 <ProjectMaterialsPanel projectId={selected.project_id} />
 
                 <section className="panel r3-project-overview-card">
@@ -344,7 +386,7 @@ export function ProjectManagementPage({
                     <Alert
                       type="warning"
                       showIcon
-                      message={L("r3.projects.overviewFailed")}
+                      title={L("r3.projects.overviewFailed")}
                       description={userFacingErrorMessage(readModelQuery.error, L)}
                       action={<Button size="small" onClick={() => void readModelQuery.refetch()}>{L("r3.common.retry")}</Button>}
                     />
@@ -379,7 +421,7 @@ export function ProjectManagementPage({
                       <Alert
                         type="warning"
                         showIcon
-                        message={L("r3.projects.configLoadFailed")}
+                        title={L("r3.projects.configLoadFailed")}
                         action={<Button size="small" onClick={() => void snapshotsQuery.refetch()}>{L("r3.common.retry")}</Button>}
                       />
                     ) : null}
@@ -402,6 +444,7 @@ export function ProjectManagementPage({
         open={createOpen}
         mode="create"
         submitting={saving}
+        materialProgress={materialProgress || undefined}
         error={formError}
         onClose={() => setCreateOpen(false)}
         onSubmit={handleCreate}

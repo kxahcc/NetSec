@@ -41,7 +41,7 @@ export function AgentMissionDeck({
         sending={sending}
         onSubmit={onSubmit}
         variant="hero"
-        submitDisabled={runContext.targetContext === "competition" && !runContext.adapterId}
+        submitDisabled={Boolean(runContext.blocked)}
       />
       {currentProject && !objective.trim() ? (
         <AgentQuickStartLauncher project={currentProject} onLaunched={onOpenTasks} />

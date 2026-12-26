@@ -170,6 +170,22 @@ def build_workspace_git_handlers(
     if process_runner is None or process_provider is None:
         return {}
 
+    remote_repository_check = getattr(
+        process_runner,
+        "workspace_git_repository",
+        None,
+    )
+    remote_path_exists = getattr(
+        process_runner,
+        "workspace_path_exists",
+        None,
+    )
+
+    def is_repository(path: Path) -> bool:
+        if callable(remote_repository_check):
+            return bool(remote_repository_check(path))
+        return _git_repository_root(path, workspace) is not None
+
     def run_git(
         argv: Sequence[str],
         *,
@@ -191,7 +207,11 @@ def build_workspace_git_handlers(
 
     def non_repository(kind: str, path: Path) -> Mapping[str, Any]:
         status = "ok" if kind == "workspace.git.status" else "error"
-        exists = path.exists()
+        exists = (
+            bool(remote_path_exists(path))
+            if callable(remote_path_exists)
+            else path.exists()
+        )
         return {
             "kind": kind,
             "status": status,
@@ -213,21 +233,21 @@ def build_workspace_git_handlers(
 
     def status(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
         cwd = repository(arguments)
-        if _git_repository_root(cwd, workspace) is None:
+        if not is_repository(cwd):
             return non_repository("workspace.git.status", cwd)
         return run_git(("git", "status", "--short", "--branch"), cwd=cwd, kind="workspace.git.status")
 
     def log(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
         limit = max(1, min(int(arguments.get("limit") or 10), _MAX_LOG_LIMIT))
         cwd = repository(arguments)
-        if _git_repository_root(cwd, workspace) is None:
+        if not is_repository(cwd):
             return non_repository("workspace.git.log", cwd)
         return run_git(("git", "log", f"-n{limit}", "--oneline", "--decorate"), cwd=cwd, kind="workspace.git.log")
 
     def show(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
         revision = _safe_revision(arguments.get("revision"))
         cwd = repository(arguments)
-        if _git_repository_root(cwd, workspace) is None:
+        if not is_repository(cwd):
             return non_repository("workspace.git.show", cwd)
         return run_git(("git", "show", "--stat", "--oneline", "--no-renames", revision), cwd=cwd, kind="workspace.git.show")
 
@@ -238,7 +258,7 @@ def build_workspace_git_handlers(
             argv.append("--cached")
         argv.extend(["--", file_path])
         cwd = repository(arguments)
-        if _git_repository_root(cwd, workspace) is None:
+        if not is_repository(cwd):
             return non_repository("workspace.git.diff", cwd)
         return run_git(tuple(argv), cwd=cwd, kind="workspace.git.diff")
 
@@ -247,7 +267,12 @@ def build_workspace_git_handlers(
         destination = workspace_path(workspace, arguments.get("destination"), required=True)
         assert destination is not None
         workspace_root = workspace.resolve()
-        if destination == workspace_root or destination.exists():
+        destination_exists = (
+            bool(remote_path_exists(destination))
+            if callable(remote_path_exists)
+            else destination.exists()
+        )
+        if destination == workspace_root or destination_exists:
             raise ValueError("Git clone destination must be a new workspace directory")
         destination_relative = destination.relative_to(workspace_root).as_posix()
         depth = max(1, min(int(arguments.get("depth") or 1), 10))
@@ -259,7 +284,7 @@ def build_workspace_git_handlers(
 
     def pull(arguments: Mapping[str, Any], _task: Any, _provider: CapabilityProviderKind):
         cwd = repository(arguments)
-        if _git_repository_root(cwd, workspace) is None:
+        if not is_repository(cwd):
             return non_repository("workspace.git.pull", cwd)
         return run_git(("git", "pull", "--ff-only"), cwd=cwd, kind="workspace.git.pull")
 

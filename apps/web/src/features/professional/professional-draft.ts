@@ -30,6 +30,11 @@ export function draftFromFormValues(
     adapter_id: String(values.adapter_id || ""),
     task_package: String(values.task_package || ""),
     max_steps: Number(values.max_steps || catalog.default_max_steps || 96),
+    max_cost_usd: typeof values.max_cost_usd === "number" ? values.max_cost_usd : null,
+    max_uncached_tokens: typeof values.max_uncached_tokens === "number" ? values.max_uncached_tokens : null,
+    max_tool_calls: typeof values.max_tool_calls === "number" ? values.max_tool_calls : null,
+    model_choice_id: String(values.model_choice_id || ""),
+    reasoning_effort: String(values.reasoning_effort || ""),
     target: String(values.target || ""),
     resource_scope_targets: lines(values.resource_scope_targets),
   };
@@ -59,6 +64,11 @@ export function draftFromAssessmentTemplate(
     adapter_id: contract?.adapter_id || "",
     task_package: contract?.task_package || "",
     max_steps: 96,
+    max_cost_usd: null,
+    max_uncached_tokens: null,
+    max_tool_calls: null,
+    model_choice_id: "",
+    reasoning_effort: "",
     target: roots[0] || "",
     resource_scope_targets: [],
   };

@@ -116,6 +116,33 @@ def test_run_selection_is_strictly_narrowed_inside_project_policy() -> None:
         )
 
 
+def test_project_default_environment_wins_over_global_default() -> None:
+    inventory = _inventory()
+    policy = _policy(environments=("competition-sandbox", "kali-full"))
+
+    resolved = resolve_run_resources(
+        policy,
+        inventory,
+        project_default_environment_profile="competition-sandbox",
+    )
+    assert resolved.environment_profile == "competition-sandbox"
+
+    explicit = resolve_run_resources(
+        policy,
+        inventory,
+        project_default_environment_profile="competition-sandbox",
+        requested_environment_profile="kali-full",
+    )
+    assert explicit.environment_profile == "kali-full"
+
+    with pytest.raises(ValueError, match="project default environment"):
+        resolve_run_resources(
+            _policy(environments=("kali-full",)),
+            inventory,
+            project_default_environment_profile="competition-sandbox",
+        )
+
+
 def test_policy_all_installed_core_selection_uses_only_global_catalog() -> None:
     policy = ProjectResourcePolicy(
         capability_packs=ResourceSelection(mode=ResourceSelectionMode.ALL_INSTALLED),

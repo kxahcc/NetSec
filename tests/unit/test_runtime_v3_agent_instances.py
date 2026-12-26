@@ -742,3 +742,108 @@ def test_child_lifecycle_event_projects_agent_tree_metadata(
     assert started.payload["max_steps"] == 6
     assert started.payload["reasoning_effort"] == "medium"
     store.close()
+
+
+def test_child_agent_receives_bounded_model_assignment_and_narrows_descendants() -> None:
+    registry = default_runtime_v3_harness_registry()
+    route_a = {
+        "role": "planner",
+        "configured": True,
+        "provider": "deepseek_official",
+        "model": "model-a",
+        "backend": "litellm",
+        "base_url": "http://127.0.0.1:9/v1",
+        "api_path": "/chat/completions",
+        "auth_env": "DEEPSEEK_API_KEY",
+        "route_id": "model-a-id",
+    }
+    route_b = {
+        **route_a,
+        "provider": "openai",
+        "model": "model-b",
+        "base_url": "http://127.0.0.1:10/v1",
+        "auth_env": "OPENAI_API_KEY",
+        "route_id": "model-b-id",
+    }
+    parent = _parent_task(registry).model_copy(
+        update={
+            "metadata": {
+                "model_bindings": {
+                    "primary_role": "web_security_analyst",
+                    "planner": route_a,
+                    "roles": {"web_security_analyst": route_a},
+                },
+                "allowed_model_bindings": {
+                    "model-a-id": route_a,
+                    "model-b-id": route_b,
+                },
+                "available_model_routes": [
+                    {
+                        "route_id": "model-a-id",
+                        "label": "model-a",
+                        "provider": "deepseek_official",
+                        "model": "model-a",
+                    },
+                    {
+                        "route_id": "model-b-id",
+                        "label": "model-b",
+                        "provider": "openai",
+                        "model": "model-b",
+                    },
+                ],
+            }
+        }
+    )
+    resolver = RuntimeV3AgentInstanceResolver(registry)
+    resolved = resolver.resolve_child(
+        parent_task=parent,
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Analyze assigned crypto material.",
+            model_route_id="model-b-id",
+            reasoning_effort="high",
+            max_steps=8,
+            max_tokens=500,
+            max_cost_usd=0.2,
+        ),
+        run_id="run-model-assignment",
+        step=1,
+        depth=1,
+        budget=DelegationBudget(
+            max_steps=10,
+            remaining_parent_steps=6,
+            model_route_id="model-b-id",
+            max_tokens=800,
+            max_cost_usd=0.5,
+        ),
+        parent_instance_id="run-model-assignment-root",
+    )
+    assert resolved.spec.model_route_id == "model-b-id"
+    assert resolved.spec.model_identity == "model-b"
+    assert resolved.spec.provider_identity == "openai"
+    assert resolved.spec.reasoning_effort == "high"
+    assert resolved.budget.max_tokens == 500
+    assert resolved.budget.max_cost_usd == 0.2
+    assert set(resolved.task.metadata["allowed_model_bindings"]) == {"model-b-id"}
+    assert (
+        resolved.task.metadata["model_bindings"]["roles"][
+            "cryptography_analyst"
+        ]["route_id"]
+        == "model-b-id"
+    )
+    assert [item["route_id"] for item in resolved.task.metadata["available_model_routes"]] == ["model-b-id"]
+
+    with pytest.raises(ValueError, match="outside the Run model boundary"):
+        resolver.resolve_child(
+            parent_task=parent,
+            request=DelegationRequest(
+                role="cryptography_analyst",
+                objective="Try an unapproved model.",
+                model_route_id="model-outside",
+            ),
+            run_id="run-model-assignment",
+            step=2,
+            depth=1,
+            budget=DelegationBudget(max_steps=8, remaining_parent_steps=4),
+            parent_instance_id="run-model-assignment-root",
+        )

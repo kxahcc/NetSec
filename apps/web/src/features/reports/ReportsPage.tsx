@@ -230,7 +230,7 @@ export function ReportsPage({
           type="error"
           showIcon
           closable
-          message={actionError}
+          title={actionError}
           onClose={() => setActionError("")}
         />
       ) : null}
@@ -239,7 +239,7 @@ export function ReportsPage({
           className="span-12"
           type="error"
           showIcon
-          message={L("v43.reports.evidence.downloadFailed")}
+          title={L("v43.reports.evidence.downloadFailed")}
           description={userFacingErrorMessage(artifactDownload.error, L)}
         />
       ) : null}
@@ -265,7 +265,7 @@ export function ReportsPage({
           className="span-12"
           type="error"
           showIcon
-          message={L("v43.reports.loadFailed")}
+          title={L("v43.reports.loadFailed")}
           description={userFacingErrorMessage(dossierQuery.error, L)}
           action={<Button size="small" onClick={() => void dossierQuery.refetch()}>{L("r3.common.retry")}</Button>}
         />
@@ -504,7 +504,7 @@ function RunReportWorkspace({
           <Alert
             type="error"
             showIcon
-            message={L("v43.reports.loadFailed")}
+            title={L("v43.reports.loadFailed")}
             description={reportError}
             action={<Button size="small" onClick={retry}>{L("r3.common.retry")}</Button>}
           />

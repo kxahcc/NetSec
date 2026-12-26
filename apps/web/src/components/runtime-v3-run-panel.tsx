@@ -150,7 +150,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         <Alert
           type="warning"
           showIcon
-          message={L("runtimeV3.run.unavailable")}
+          title={L("runtimeV3.run.unavailable")}
           description={L("runtimeV3.run.unavailableHint")}
         />
       </section>
@@ -581,8 +581,8 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         <RuntimeV3RunControls runId={runId} status={summary.status} />
       </div>
 
-      {approval.isError ? <Alert type="error" showIcon message={(approval.error as Error).message} /> : null}
-      {artifactDownload.isError ? <Alert type="error" showIcon message={(artifactDownload.error as Error).message} /> : null}
+      {approval.isError ? <Alert type="error" showIcon title={(approval.error as Error).message} /> : null}
+      {artifactDownload.isError ? <Alert type="error" showIcon title={(artifactDownload.error as Error).message} /> : null}
 
       <div className="runtime-v3-kpi-grid">
         {metricRows.map((row) => (

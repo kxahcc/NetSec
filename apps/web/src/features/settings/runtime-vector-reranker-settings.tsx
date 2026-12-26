@@ -233,7 +233,7 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
     onError: (error) => message.error(userFacingErrorMessage(error, L)),
   });
 
-  if (!runtimeConfig) return <Card loading className="settings-card" bordered={false} />;
+  if (!runtimeConfig) return <Card loading className="settings-card" variant="borderless" />;
   const algorithm = Form.useWatch("algorithm", vectorForm) || runtimeConfig.saved.vector_index.algorithm;
   const rerankerProvider = Form.useWatch("provider", rerankerForm) || runtimeConfig.saved.reranker.provider;
   const activeVector = runtimeConfig.active.vector_index;
@@ -242,7 +242,7 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
     <div className="runtime-settings-grid">
       <Card
         className="settings-card"
-        bordered={false}
+        variant="borderless"
         title={L("settings.knowledgeBackends.vectorTitle")}
         extra={runtimeConfig.pending_sections.includes("vector_index") ? <Tag color="gold">{L("settings.knowledgeBackends.pendingRestart")}</Tag> : null}
       >
@@ -282,7 +282,7 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
 
       <Card
         className="settings-card"
-        bordered={false}
+        variant="borderless"
         title={L("settings.knowledgeBackends.rerankerTitle")}
         extra={runtimeConfig.pending_sections.includes("reranker") ? <Tag color="gold">{L("settings.knowledgeBackends.pendingRestart")}</Tag> : null}
       >

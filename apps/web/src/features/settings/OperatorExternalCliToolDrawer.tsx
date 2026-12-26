@@ -119,7 +119,7 @@ export function OperatorExternalCliToolDrawer({
   return (
     <Drawer
       open={open}
-      width={760}
+      size={760}
       title={editing ? L("operatorTools.cli.form.editTitle") : L("operatorTools.cli.form.newTitle")}
       destroyOnHidden
       onClose={onClose}
@@ -265,7 +265,7 @@ export function OperatorExternalCliToolDrawer({
             <Alert
               type={probeResult.available ? "success" : "warning"}
               showIcon
-              message={probeResult.available ? L("operatorTools.cli.probe.available") : L("operatorTools.cli.probe.unavailable")}
+              title={probeResult.available ? L("operatorTools.cli.probe.available") : L("operatorTools.cli.probe.unavailable")}
               description={probeResult.detail}
             />
           ) : null}

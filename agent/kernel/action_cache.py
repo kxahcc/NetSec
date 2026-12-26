@@ -17,7 +17,7 @@ from netsec_runtime_v3_contracts import (
     RunEventType,
 )
 
-from agent.tools.capabilities import resolve_effect_class
+from agent.kernel.capability_policy import resolve_effect_class
 
 
 def tool_action_signature(action: AgentAction) -> str:

@@ -9,6 +9,8 @@ import {
   runtimeV3EnvironmentProfileLabel,
   runtimeV3ContinuityModeLabel,
   runtimeV3PackLabel,
+  runtimeV3ConfigurationSourceLabel,
+  runtimeV3ReasoningEffortLabel,
   runtimeV3PresetLabel,
   runtimeV3RoleLabel,
   runtimeV3TargetContextLabel,
@@ -85,6 +87,32 @@ export function ProductRunProvenance({ summary }: { summary: RuntimeV3RunSummary
           </Field>
           <Field label={L("runtimeV3.run.model")}>
             {summary.model_identity || L("runtimeV3.run.notAvailable")}
+          </Field>
+          <Field label={L("runtimeV3.run.reasoningEffort")}>
+            {summary.reasoning_effort
+              ? runtimeV3ReasoningEffortLabel(L, summary.reasoning_effort)
+              : L("runtimeV3.run.notAvailable")}
+          </Field>
+          <Field label={L("runtimeV3.run.modelSource")}>
+            {runtimeV3ConfigurationSourceLabel(L, summary.model_selection_source)}
+          </Field>
+          <Field label={L("runtimeV3.run.reasoningSource")}>
+            {runtimeV3ConfigurationSourceLabel(L, summary.reasoning_selection_source)}
+          </Field>
+          <Field label={L("runtimeV3.run.budgetPolicy")}>
+            {summary.max_cost_usd != null || summary.max_uncached_tokens != null || summary.max_tool_calls != null
+              ? [
+                  summary.max_cost_usd != null
+                    ? L("runtimeV3.run.budgetCost", { value: summary.max_cost_usd })
+                    : "",
+                  summary.max_uncached_tokens != null
+                    ? L("runtimeV3.run.budgetUncached", { value: summary.max_uncached_tokens })
+                    : "",
+                  summary.max_tool_calls != null
+                    ? L("runtimeV3.run.budgetTools", { value: summary.max_tool_calls })
+                    : "",
+                ].filter(Boolean).join(" · ")
+              : L("runtimeV3.run.notAvailable")}
           </Field>
         </div>
       </section>

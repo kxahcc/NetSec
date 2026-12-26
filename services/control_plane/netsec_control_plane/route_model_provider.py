@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from contextlib import contextmanager
 from typing import Any
@@ -10,6 +11,7 @@ from agent.providers.llm.config import LLMConfig
 from agent.providers.llm.base import usage_from_result
 from agent.providers.llm.factory import build_provider
 from agent.providers.llm.fallback import llm_route_metadata
+from agent.providers.llm.reasoning import REASONING_EFFORT_LEVELS
 from .control_plane_errors import ControlPlaneContractError as ContractViolation
 from .route_health import ROUTE_HEALTH_REGISTRY
 from .provider_capabilities import probe_provider_capabilities
@@ -19,6 +21,7 @@ from .model_config import (
     ModelProviderCapabilityCatalog,
     ModelProviderCheckRequest,
     ModelProviderCheckResponse,
+    ModelProviderRoute,
     ModelProviderStatus,
     ModelProviderUpdate,
     RoleModelProviderStatus,
@@ -50,6 +53,140 @@ class ModelRoleProfileStatusResponse(BaseModel):
     model_provider: ModelProviderStatus
     role_profile: RoleModelProviderStatus
     role_profiles: tuple[RoleModelProviderStatus, ...] = Field(default_factory=tuple)
+
+
+class ModelProviderChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    choice_id: str
+    label: str
+    route: ModelProviderRoute
+    configured: bool
+    is_default: bool = False
+    roles: tuple[str, ...] = Field(default_factory=tuple)
+    sources: tuple[str, ...] = Field(default_factory=tuple)
+    supports_reasoning: bool = False
+    reasoning_effort_options: tuple[str, ...] = Field(default_factory=tuple)
+    default_reasoning_effort: str = ""
+    context_window_tokens: int | None = None
+    max_output_tokens: int | None = None
+
+
+class ModelProviderChoicesResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = "netsec.model_provider_choices/1"
+    default_choice_id: str = ""
+    choices: tuple[ModelProviderChoice, ...] = Field(default_factory=tuple)
+    reasoning_effort_options: tuple[str, ...] = REASONING_EFFORT_LEVELS
+
+
+def _model_choice_identity(status: Any) -> tuple[str, ...]:
+    def value(key: str) -> str:
+        raw = getattr(status, key, "")
+        return str(raw or "").strip()
+
+    return (
+        value("provider"),
+        value("backend") or "auto",
+        value("model"),
+        value("base_url"),
+        value("api_path"),
+        value("auth_env"),
+    )
+
+
+def _model_choice_id(identity: tuple[str, ...]) -> str:
+    digest = hashlib.sha256("|".join(identity).encode("utf-8")).hexdigest()[:16]
+    return f"model-{digest}"
+
+
+def _model_provider_choices(
+    status: ModelProviderStatus,
+    role_statuses: tuple[RoleModelProviderStatus, ...],
+    configured_statuses: tuple[RoleModelProviderStatus, ...] = (),
+) -> ModelProviderChoicesResponse:
+    entries: list[tuple[str, str, Any]] = [("default", "", status)]
+    for index, configured in enumerate(configured_statuses, start=1):
+        entries.append((f"configured:{index}", "", configured))
+    for role_status in role_statuses:
+        entries.append(("role", role_status.role, role_status))
+        for index, fallback in enumerate(role_status.fallback_chain or (), start=1):
+            entries.append((f"fallback:{role_status.role}:{index}", role_status.role, fallback))
+
+    default_status = next(
+        (item for item in role_statuses if item.role == "main_agent"),
+        status,
+    )
+    default_choice_id = _model_choice_id(_model_choice_identity(default_status))
+    merged: dict[str, dict[str, Any]] = {}
+    for source, role, item in entries:
+        identity = _model_choice_identity(item)
+        choice_id = _model_choice_id(identity)
+        capability = model_provider_capability(item)
+        supports_reasoning = bool(capability.supports_reasoning)
+        options = tuple(capability.reasoning_effort_options or ())
+        if supports_reasoning and not options:
+            options = REASONING_EFFORT_LEVELS
+        reasoning_default = str(getattr(item, "reasoning_effort", "") or "").strip()
+        context_window = (
+            getattr(item, "context_window_tokens", None)
+            or capability.context_window_tokens
+        )
+        max_output = getattr(item, "max_output_tokens", None) or capability.max_output_tokens
+        label = f"{getattr(item, 'provider', '')} · {getattr(item, 'model', '')}"
+        current = merged.get(choice_id)
+        if current is None:
+            merged[choice_id] = {
+                "choice_id": choice_id,
+                "label": label,
+                "route": ModelProviderRoute(
+                    provider=str(getattr(item, "provider", "") or ""),
+                    backend=str(getattr(item, "backend", "") or "auto"),
+                    model=str(getattr(item, "model", "") or ""),
+                    base_url=getattr(item, "base_url", None),
+                    api_path=getattr(item, "api_path", None),
+                    auth_env=getattr(item, "auth_env", None),
+                    label=label,
+                    reason=source,
+                ),
+                "configured": bool(getattr(item, "configured", False)),
+                "is_default": choice_id == default_choice_id,
+                "roles": (role,) if role else (),
+                "sources": (source,),
+                "supports_reasoning": supports_reasoning,
+                "reasoning_effort_options": options,
+                "default_reasoning_effort": reasoning_default,
+                "context_window_tokens": context_window,
+                "max_output_tokens": max_output,
+            }
+            continue
+        current["configured"] = bool(current["configured"] and getattr(item, "configured", False))
+        current["is_default"] = bool(current["is_default"] or choice_id == default_choice_id)
+        current["roles"] = tuple(sorted(set((*current["roles"], *((role,) if role else ())))))
+        current["sources"] = tuple(sorted(set((*current["sources"], source))))
+        if not current["default_reasoning_effort"] and reasoning_default:
+            current["default_reasoning_effort"] = reasoning_default
+        if current["context_window_tokens"] is None and context_window is not None:
+            current["context_window_tokens"] = context_window
+        if current["max_output_tokens"] is None and max_output is not None:
+            current["max_output_tokens"] = max_output
+
+    choices = tuple(
+        ModelProviderChoice(**item)
+        for item in sorted(
+            merged.values(),
+            key=lambda item: (
+                not bool(item["is_default"]),
+                not bool(item["configured"]),
+                str(item["label"]).casefold(),
+            ),
+        )
+    )
+    return ModelProviderChoicesResponse(
+        default_choice_id=default_choice_id,
+        choices=choices,
+    )
 
 
 @contextmanager
@@ -122,6 +259,33 @@ def register_model_provider_routes(
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         return model_provider_capability_catalog(status, role_profiles)
+
+    @app.get("/model-provider/choices", response_model=ModelProviderChoicesResponse)
+    def model_provider_choices(
+        request: Request,
+        owner_user_id: str | None = Query(default=None, max_length=120),
+    ) -> ModelProviderChoicesResponse:
+        owner = _resolve_model_owner(request, owner_user_id)
+        try:
+            status = active_model_config_store.get_status(owner=owner)
+            role_profiles = active_model_config_store.list_role_statuses(owner=owner)
+            configured_statuses = tuple(
+                active_model_config_store.get_route_status(
+                    route,
+                    "main_agent",
+                    owner=owner,
+                )
+                for route in active_model_config_store.list_configured_routes(
+                    owner=owner
+                )
+            )
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return _model_provider_choices(
+            status,
+            role_profiles,
+            configured_statuses,
+        )
 
     @app.get("/model-provider/models", response_model=ModelCatalogResponse)
     def model_provider_models(

@@ -236,7 +236,7 @@ export function RuntimePolicySettings({
         <Alert
           type="error"
           showIcon
-          message={L("r4.policy.loadFailed")}
+          title={L("r4.policy.loadFailed")}
           description={
             policyErrorText(policyQuery.error, L, "load")
           }
@@ -435,7 +435,7 @@ export function RuntimePolicySettings({
             <Alert
               type="info"
               showIcon
-              message={L("r4.policy.triggers.perRuleNotice")}
+              title={L("r4.policy.triggers.perRuleNotice")}
             />
             <div className="runtime-policy-live-grid">
               <MetricTile

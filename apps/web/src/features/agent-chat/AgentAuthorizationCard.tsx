@@ -59,7 +59,7 @@ export function AgentAuthorizationCard({
         <Alert
           type="info"
           showIcon
-          message={L("r3.agent.noProjectTitle")}
+          title={L("r3.agent.noProjectTitle")}
           description={L("r3.agent.noProjectHint")}
         />
       )}

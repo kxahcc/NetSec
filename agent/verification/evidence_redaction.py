@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from agent.tools.capability_pack_support import safe_url
+from agent.runtime.text_safety import safe_url
 
 
 _SECRET_KEY_FRAGMENT = (

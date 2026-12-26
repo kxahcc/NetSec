@@ -441,6 +441,7 @@ export const api = {
     }),
   modelProvider: () => requestJson("/model-provider"),
   modelProviderCapabilities: () => requestJson("/model-provider/capabilities"),
+  modelProviderChoices: () => requestJson("/model-provider/choices"),
   modelProviderModels: (options: { provider?: string; query?: string; limit?: number } = {}) => {
     const params = new URLSearchParams();
     if (options.provider) params.set("provider", options.provider);
@@ -474,6 +475,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  retryProjectMaterial: (projectId: string, materialId: string) =>
+    requestJson(`/runtime-v3/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}:retry`, {
+      method: "POST",
+    }),
+  projectMaterialPreview: (projectId: string, materialId: string) =>
+    requestJson(`/runtime-v3/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}/preview`),
+  projectMaterialFilePreview: (projectId: string, materialId: string, path: string) => {
+    const params = new URLSearchParams({ path });
+    return requestJson(`/runtime-v3/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}/preview/file?${params.toString()}`);
+  },
   archiveProjectMaterial: (projectId: string, materialId: string, actorId = "operator", reason = "project material archived") => {
     const params = new URLSearchParams({ actor_id: actorId, reason });
     return requestJson(`/runtime-v3/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}?${params.toString()}`, {
@@ -538,6 +549,8 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ value }),
     }),
+  deleteSecret: (name: string) =>
+    requestJson(`/secrets/${encodeURIComponent(name)}`, { method: "DELETE" }),
   credentialProviders: () => requestJson("/credential-providers"),
   checkCredentialProvider: (providerId: string, kind: "reachable" | "usable") =>
     requestJson(`/credential-providers/${encodeURIComponent(providerId)}:check?kind=${kind}`, { method: "POST" }),

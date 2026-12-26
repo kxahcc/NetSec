@@ -193,7 +193,7 @@ export function AssessmentQuickStartDrawer({
     <Drawer
       open={open}
       title={L("r4.quickStart.title")}
-      width={580}
+      size={580}
       destroyOnHidden
       onClose={() => { if (!submitting) onClose(); }}
       extra={(
@@ -225,17 +225,17 @@ export function AssessmentQuickStartDrawer({
           <Alert
             type="warning"
             showIcon
-            message={L("r4.quickStart.blocked")}
+            title={L("r4.quickStart.blocked")}
             description={template?.blocked_reason_key ? L(template.blocked_reason_key) : L("r4.quickStart.failed")}
           />
         ) : null}
-        {error ? <Alert type="error" showIcon message={error} /> : null}
-        {savedPendingLaunch ? <Alert type="info" showIcon message={L("r4.quickStart.savedPendingLaunch")} /> : null}
+        {error ? <Alert type="error" showIcon title={error} /> : null}
+        {savedPendingLaunch ? <Alert type="info" showIcon title={L("r4.quickStart.savedPendingLaunch")} /> : null}
         {capacityBlocked ? (
           <Alert
             type="warning"
             showIcon
-            message={L("r4.overview.admissionBlocked", { scope: blockedScope })}
+            title={L("r4.overview.admissionBlocked", { scope: blockedScope })}
             description={L("r4.workItem.capacityBlocked")}
           />
         ) : null}

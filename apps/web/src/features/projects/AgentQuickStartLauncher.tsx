@@ -41,7 +41,7 @@ export function AgentQuickStartLauncher({
       <Alert
         type="warning"
         showIcon
-        message={L("r4.agentQuickStart.unavailable")}
+        title={L("r4.agentQuickStart.unavailable")}
         description={userFacingErrorMessage(templatesQuery.error, L)}
       />
     );

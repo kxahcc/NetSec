@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+import copy
 from typing import Any
 
 from agent.kernel.execution_budget import (
@@ -107,6 +108,51 @@ def freeze_execution_budget_manifest(
     }
 
 
+def apply_run_budget_policy(
+    manifest: Mapping[str, Any],
+    policy: Any,
+) -> dict[str, Any]:
+    """Tighten a frozen budget manifest by project/session/Run ceilings."""
+
+    result = copy.deepcopy(dict(manifest))
+    if not isinstance(policy, Mapping):
+        return result
+    run_limits = result.get("run_limits")
+    if not isinstance(run_limits, dict):
+        run_limits = {}
+        result["run_limits"] = run_limits
+    for key, parser in (
+        ("max_cost_usd", float),
+        ("max_uncached_tokens", int),
+        ("max_tool_calls", int),
+    ):
+        raw = policy.get(key)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            cap = parser(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if cap <= 0:
+            continue
+        existing = run_limits.get(key)
+        try:
+            existing_value = parser(existing) if existing is not None else 0
+        except (TypeError, ValueError, OverflowError):
+            existing_value = 0
+        run_limits[key] = (
+            min(existing_value, cap)
+            if existing_value and existing_value > 0
+            else cap
+        )
+    source = result.get("source")
+    if isinstance(source, dict):
+        source["run_budget_policy"] = dict(policy)
+    else:
+        result["source"] = {"run_budget_policy": dict(policy)}
+    return result
+
+
 def budget_limits_for_role(
     manifest: Mapping[str, Any] | None,
     role: str,
@@ -142,6 +188,7 @@ def build_execution_budget_ledger(
 
 
 __all__ = [
+    "apply_run_budget_policy",
     "CORE_BUDGET_ROLES",
     "budget_limits_for_role",
     "build_execution_budget_ledger",

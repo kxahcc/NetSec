@@ -1,11 +1,17 @@
 import { Col, Collapse, Form, Input, Row, Select, Space, Tag, Typography } from "antd";
 
 import { useI18n } from "../../i18n";
-import { runtimeV3EnvironmentKindLabel, runtimeV3EnvironmentProfileLabel, runtimeV3PackLabel } from "../../components/runtime-v3-format";
+import {
+  runtimeV3EnvironmentKindLabel,
+  runtimeV3EnvironmentProfileLabel,
+  runtimeV3PackLabel,
+} from "../../components/runtime-v3-format";
 import type { RuntimeV3CatalogEnvironment, RuntimeV3CatalogResponse } from "../../types/runtime-v3";
+import type { ModelProviderChoicesResponse } from "../../types/system";
 import { ProfessionalAdapterPreflight } from "./ProfessionalAdapterPreflight";
 import { ProfessionalExecutionTargetFields, type ProfessionalTargetAdapter } from "./ProfessionalExecutionTargetFields";
 import { ProfessionalPackageUpload } from "./ProfessionalPackageUpload";
+import { ProfessionalTaskRunConfiguration } from "./ProfessionalTaskRunConfiguration";
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -19,6 +25,9 @@ export function ProfessionalAdvancedTaskFields({
   environmentOptions,
   packOptions,
   selectedPacks,
+  modelCatalog,
+  modelLoading,
+  modelError,
 }: {
   projectId: string;
   catalog: RuntimeV3CatalogResponse;
@@ -28,6 +37,9 @@ export function ProfessionalAdvancedTaskFields({
   environmentOptions: RuntimeV3CatalogEnvironment[];
   packOptions: Array<{ value: string; label: string }>;
   selectedPacks: string[];
+  modelCatalog?: ModelProviderChoicesResponse;
+  modelLoading?: boolean;
+  modelError?: Error | null;
 }) {
   const { L } = useI18n();
   const form = Form.useFormInstance();
@@ -47,23 +59,17 @@ export function ProfessionalAdvancedTaskFields({
         ),
         children: (
           <>
-            <Row gutter={16}>
-              <Col xs={24} lg={12}>
-                <Form.Item name="environment_profile" label={L("r3.professional.fieldEnvironment")} rules={[{ required: true }]}>
-                  <Select
-                    options={environmentOptions.map((item) => ({
-                      value: item.profile_id,
-                      label: `${runtimeV3EnvironmentProfileLabel(L, item.profile_id)} · ${runtimeV3EnvironmentKindLabel(L, item.kind)}`,
-                    }))}
-                  />
-                </Form.Item>
-              </Col>
-              <Col xs={24} lg={12}>
-                <Form.Item name="capability_packs" label={L("r3.professional.fieldPacks")}>
-                  <Select mode="multiple" allowClear maxTagCount="responsive" options={packOptions} />
-                </Form.Item>
-              </Col>
-            </Row>
+            <ProfessionalTaskRunConfiguration
+              environments={environmentOptions}
+              environmentOptions={environmentOptions.map((item) => ({
+                value: item.profile_id,
+                label: `${runtimeV3EnvironmentProfileLabel(L, item.profile_id)} · ${runtimeV3EnvironmentKindLabel(L, item.kind)}`,
+              }))}
+              packOptions={packOptions}
+              modelCatalog={modelCatalog}
+              modelLoading={modelLoading}
+              modelError={modelError}
+            />
             <Row gutter={16}>
               <Col xs={24} lg={12}>
                 <Form.Item name="adapter_id" label={L("r3.professional.fieldAdapter")}>

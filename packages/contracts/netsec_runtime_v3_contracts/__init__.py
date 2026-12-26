@@ -16,6 +16,7 @@ from .models import (
     AgentInstanceSpec,
     AgentProfileSpec,
     AgentRoleSummary,
+    AvailableModelRoute,
     ApprovalView,
     ArtifactRef,
     ArtifactView,

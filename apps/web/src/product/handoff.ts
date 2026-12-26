@@ -20,6 +20,11 @@ export type ProfessionalDraft = {
   adapter_id?: string;
   task_package?: string;
   max_steps?: number;
+  max_cost_usd?: number | null;
+  max_uncached_tokens?: number | null;
+  max_tool_calls?: number | null;
+  model_choice_id?: string;
+  reasoning_effort?: string;
   target?: string;
   resource_scope_targets?: string[];
 };
@@ -128,7 +133,9 @@ export function readProfessionalDraft(scope?: DraftScope): ProfessionalDraft | n
     if (scoped) {
       const projectId = String(scoped.projectId || "").trim();
       const objective = String(scoped.objective || "").trim();
-      return projectId || objective ? { projectId, objective } : null;
+      return projectId || objective || scoped.title
+        ? { ...scoped, projectId, objective }
+        : null;
     }
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<ProfessionalDraft>;

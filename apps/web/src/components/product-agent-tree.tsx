@@ -35,7 +35,7 @@ export function ProductAgentTree({ runId }: { runId: string }) {
       <Alert
         type="error"
         showIcon
-        message={L("r3.tasks.treeLoadFailed")}
+        title={L("r3.tasks.treeLoadFailed")}
         description={userFacingErrorMessage(query.error, L)}
         action={<Button size="small" onClick={() => void query.refetch()}>{L("r3.common.retry")}</Button>}
       />

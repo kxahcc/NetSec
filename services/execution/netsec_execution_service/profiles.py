@@ -34,11 +34,18 @@ def _kind_defaults(kind: ExecutionEnvironmentKind) -> dict[str, bool]:
     if kind in {
         ExecutionEnvironmentKind.LOCAL_VM,
         ExecutionEnvironmentKind.CONTAINER,
-        ExecutionEnvironmentKind.HYBRID,
     }:
         return {
             "supports_shell": True,
             "supports_browser": True,
+            "supports_binary_execution": True,
+            "supports_long_running_process": True,
+            "supports_persistent_workspace": True,
+        }
+    if kind is ExecutionEnvironmentKind.HYBRID:
+        return {
+            "supports_shell": True,
+            "supports_browser": False,
             "supports_binary_execution": True,
             "supports_long_running_process": True,
             "supports_persistent_workspace": True,
@@ -117,6 +124,11 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
         remote_workspace = str(remote_shell.get("remote_workspace") or "/workspace").strip()
         if not remote_workspace.startswith("/") or remote_workspace.rstrip("/") == "":
             raise ValueError("remote_shell.remote_workspace must be a non-root absolute path")
+        if bool(raw.get("supports_browser", False)):
+            raise ValueError(
+                "remote_shell environments cannot advertise host browser support; "
+                "use a remote_mcp profile or declare an actual remote browser provider"
+            )
         timeout = float(remote_shell.get("timeout_seconds") or 120)
         if timeout <= 0:
             raise ValueError("remote_shell.timeout_seconds must be positive")

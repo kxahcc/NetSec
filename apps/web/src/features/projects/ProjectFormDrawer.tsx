@@ -1,5 +1,24 @@
-import { Alert, Button, Collapse, Drawer, Form, Input, InputNumber, Select, Space, Switch, Typography } from "antd";
-import { useEffect } from "react";
+import { Alert, Button, Drawer, Form, Space, Typography } from "antd";
+import { useEffect, useState } from "react";
+
+import { useI18n } from "../../i18n";
+import type { ProductView } from "../../types/product-v3";
+import { ProjectAuthorizationFields } from "./ProjectAuthorizationFields";
+import { ProjectDefaultEnvironmentField } from "./ProjectDefaultEnvironmentField";
+import { ProjectIdentityFields } from "./ProjectIdentityFields";
+import { ProjectMaterialIntake } from "./ProjectMaterialIntake";
+import { ProjectModelPolicyFields } from "./ProjectModelPolicyFields";
+import { ProjectQuotaFields } from "./ProjectQuotaFields";
+import { ProjectRunContextDefaults } from "./ProjectRunContextDefaults";
+import type {
+  PendingProjectFile,
+  PendingProjectGitRepository,
+  ProjectFormSubmission,
+} from "./project-form-types";
+
+export type { ProjectFormSubmission } from "./project-form-types";
+
+const { Text } = Typography;
 
 const DEFAULT_PROJECT_QUOTAS = {
   passive_candidates: 10000,
@@ -8,26 +27,6 @@ const DEFAULT_PROJECT_QUOTAS = {
   port_scan: 100,
   deep_test_targets: 5,
   auto_approve_candidates: true,
-};
-import { useI18n } from "../../i18n";
-import type { ScopeQuotas } from "../../types/system";
-import type { ProductView } from "../../types/product-v3";
-import { ProjectRunContextDefaults } from "./ProjectRunContextDefaults";
-
-const { TextArea } = Input;
-const { Text } = Typography;
-
-export type ProjectFormSubmission = {
-  title: string;
-  targets: string[];
-  newTargets: string[];
-  projectId: string;
-  riskMode: string;
-  defaultTargetContext: "lab" | "live" | "competition";
-  defaultContinuityMode: "single_run" | "sustained";
-  objectives: string;
-  roeNotes: string;
-  quotas: ScopeQuotas;
 };
 
 function lines(value: string | string[] | undefined): string[] {
@@ -40,6 +39,7 @@ export function ProjectFormDrawer({
   mode,
   project,
   submitting,
+  materialProgress,
   error,
   onClose,
   onSubmit,
@@ -48,23 +48,29 @@ export function ProjectFormDrawer({
   mode: "create" | "edit";
   project?: ProductView | null;
   submitting?: boolean;
+  materialProgress?: { current: number; total: number; label: string };
   error?: string;
   onClose: () => void;
   onSubmit: (values: ProjectFormSubmission) => void | Promise<void>;
 }) {
   const { L } = useI18n();
   const [form] = Form.useForm();
+  const [pendingFiles, setPendingFiles] = useState<PendingProjectFile[]>([]);
+  const [pendingRepositories, setPendingRepositories] = useState<PendingProjectGitRepository[]>([]);
   const projectId = project?.project_id || "";
   const projectVersion = project?.config_snapshot.version || 0;
 
   useEffect(() => {
     if (!open) return;
+    setPendingFiles([]);
+    setPendingRepositories([]);
     if (mode === "edit" && project) {
       form.setFieldsValue({
         title: project.title,
         risk_mode: project.config_snapshot.scope_snapshot.risk_mode || "manual_review",
         default_target_context: project.config_snapshot.scope_snapshot.default_target_context || "lab",
         default_continuity_mode: project.config_snapshot.scope_snapshot.default_continuity_mode || "single_run",
+        default_environment_profile: project.config_snapshot.default_environment_profile || "",
         objectives: project.config_snapshot.scope_snapshot.objectives || "",
         roe_notes: project.config_snapshot.scope_snapshot.roe_notes || "",
         new_targets: "",
@@ -76,21 +82,19 @@ export function ProjectFormDrawer({
         risk_mode: "manual_review",
         default_target_context: "lab",
         default_continuity_mode: "single_run",
+        default_environment_profile: "",
         quotas: DEFAULT_PROJECT_QUOTAS,
       });
     }
-  }, [form, mode, open, projectId, projectVersion]);
+  }, [form, mode, open, project, projectId, projectVersion]);
 
   const roots = project?.config_snapshot.scope_snapshot.allowed_roots || [];
-  const riskOptions = ["safe_mode", "manual_review", "open_mode"].map((value) => ({
-    value,
-    label: L(`r3.risk.${value}`),
-  }));
 
   return (
     <Drawer
       open={open}
-      width={620}
+      size={760}
+      className="r3-project-drawer"
       title={L(mode === "create" ? "r3.projects.createTitle" : "r3.projects.editTitle")}
       onClose={onClose}
       extra={(
@@ -117,6 +121,7 @@ export function ProjectFormDrawer({
             riskMode: String(values.risk_mode || "manual_review"),
             defaultTargetContext: (values.default_target_context || "lab") as ProjectFormSubmission["defaultTargetContext"],
             defaultContinuityMode: (values.default_continuity_mode || "single_run") as ProjectFormSubmission["defaultContinuityMode"],
+            defaultEnvironmentProfile: String(values.default_environment_profile || ""),
             objectives: String(values.objectives || "").trim(),
             roeNotes: String(values.roe_notes || "").trim(),
             quotas: {
@@ -127,109 +132,94 @@ export function ProjectFormDrawer({
               deep_test_targets: Number(quotas.deep_test_targets ?? DEFAULT_PROJECT_QUOTAS.deep_test_targets),
               auto_approve_candidates: Boolean(quotas.auto_approve_candidates ?? DEFAULT_PROJECT_QUOTAS.auto_approve_candidates),
             },
+            modelPolicy: values.model_policy || {
+              allowed_model_routes: [],
+              default_model_route: null,
+              default_reasoning_effort: "",
+              max_cost_usd: null,
+              max_uncached_tokens: null,
+              max_tool_calls: null,
+            },
+            pendingFiles: mode === "create" ? pendingFiles : [],
+            pendingGitRepositories: mode === "create" ? pendingRepositories : [],
           });
         }}
       >
-        {error ? <Alert type="error" showIcon message={error} className="r3-form-alert" /> : null}
-        <Form.Item
-          name="title"
-          label={L("r3.projects.fieldTitle")}
-          rules={[{ required: true, whitespace: true, message: L("r3.projects.fieldTitle") }]}
-        >
-          <Input placeholder={L("r3.projects.fieldTitlePlaceholder")} maxLength={200} />
-        </Form.Item>
-
-        {mode === "create" ? (
-          <>
-            <Form.Item
-              name="targets"
-              label={L("r3.projects.fieldTargets")}
-              extra={L("r3.projects.fieldTargetsHint")}
-              rules={[{ required: true, message: L("r3.projects.fieldTargets") }]}
-            >
-              <TextArea
-                rows={4}
-                placeholder={L("r3.projects.fieldTargetsPlaceholder")}
-                aria-label={L("r3.projects.fieldTargets")}
-              />
-            </Form.Item>
-            <Collapse
-              ghost
-              items={[{
-                key: "advanced",
-                forceRender: true,
-                label: (
-                  <span>
-                    <strong>{L("r3.projects.advancedTitle")}</strong>
-                    <Text type="secondary"> · {L("r3.projects.advancedHint")}</Text>
-                  </span>
-                ),
-                children: (
-                  <>
-                    <Form.Item name="project_id" label={L("r3.projects.fieldProjectId")}>
-                      <Input placeholder={L("r3.projects.fieldProjectIdPlaceholder")} maxLength={200} />
-                    </Form.Item>
-                    <ProjectAuthorizationFields L={L} riskOptions={riskOptions} />
-                  </>
-                ),
-              }]}
-            />
-          </>
-        ) : (
-          <>
-            <div className="r3-current-roots">
-              <Text type="secondary">{L("r3.projects.scopeRoots")}</Text>
-              <div>{roots.length ? roots.join(" · ") : L("r3.common.notAvailable")}</div>
+        {error ? <Alert type="error" showIcon title={error} className="r3-form-alert" /> : null}
+        {materialProgress && materialProgress.total > 0 ? (
+          <Alert
+            type="info"
+            showIcon
+            title={L("r3.projects.materialProgress", {
+              current: materialProgress.current,
+              total: materialProgress.total,
+            })}
+            description={materialProgress.label}
+            className="r3-form-alert"
+          />
+        ) : null}
+        <div className="r3-project-form-sections">
+          <FormSection index="01" title={L("r3.projects.sectionIdentity")} hint={L("r3.projects.sectionIdentityHint")}>
+            <ProjectIdentityFields mode={mode} roots={roots} />
+          </FormSection>
+          <FormSection index="02" title={L("r3.projects.sectionAuthorization")} hint={L("r3.projects.sectionAuthorizationHint")}>
+            <ProjectAuthorizationFields />
+          </FormSection>
+          <FormSection index="03" title={L("r3.projects.sectionRuntimeDefaults")} hint={L("r3.projects.sectionRuntimeDefaultsHint")}>
+            <div className="r3-project-form-grid">
+              <ProjectRunContextDefaults />
+              <ProjectDefaultEnvironmentField resourcePolicy={mode === "edit" ? project?.config_snapshot.resource_policy : undefined} />
             </div>
-            <Form.Item
-              name="new_targets"
-              label={L("r3.projects.expandScopeTitle")}
-              extra={L("r3.projects.fieldTargetsHint")}
-            >
-              <TextArea rows={3} placeholder={L("r3.projects.expandScopePlaceholder")} />
-            </Form.Item>
-            <ProjectAuthorizationFields L={L} riskOptions={riskOptions} />
-          </>
-        )}
+          </FormSection>
+          <FormSection index="04" title={L("r3.projects.sectionModels")} hint={L("r3.projects.sectionModelsHint")}>
+            <ProjectModelPolicyFields initialPolicy={mode === "edit" ? project?.config_snapshot.model_policy : undefined} />
+          </FormSection>
+          <FormSection index="05" title={L("r3.projects.sectionQuota")} hint={L("r3.projects.sectionQuotaHint")}>
+            <ProjectQuotaFields />
+          </FormSection>
+          {mode === "create" ? (
+            <FormSection index="06" title={L("r3.projects.sectionMaterials")} hint={L("r3.projects.sectionMaterialsHint")}>
+              <ProjectMaterialIntake
+                files={pendingFiles}
+                repositories={pendingRepositories}
+                onFilesChange={setPendingFiles}
+                onRepositoriesChange={setPendingRepositories}
+              />
+            </FormSection>
+          ) : null}
+          <Alert
+            type="info"
+            showIcon
+            title={L("r3.projects.createBoundaryHint")}
+            className="r3-project-create-boundary"
+          />
+        </div>
       </Form>
     </Drawer>
   );
 }
 
-function ProjectAuthorizationFields({
-  L,
-  riskOptions,
+function FormSection({
+  index,
+  title,
+  hint,
+  children,
 }: {
-  L: (key: string, params?: Record<string, string | number | boolean>) => string;
-  riskOptions: Array<{ value: string; label: string }>;
+  index: string;
+  title: string;
+  hint: string;
+  children: React.ReactNode;
 }) {
   return (
-    <>
-      <Form.Item name="risk_mode" label={L("r3.projects.fieldRiskMode")}>
-        <Select options={riskOptions} />
-      </Form.Item>
-      <ProjectRunContextDefaults />
-      <Form.Item name="objectives" label={L("r3.projects.fieldObjectives")}>
-        <TextArea rows={2} placeholder={L("r3.projects.fieldObjectivesPlaceholder")} maxLength={4000} />
-      </Form.Item>
-      <Form.Item name="roe_notes" label={L("r3.projects.fieldRoe")}>
-        <TextArea rows={3} placeholder={L("r3.projects.fieldRoePlaceholder")} maxLength={4000} />
-      </Form.Item>
-      <div className="r3-quota-grid">
-        {(["passive_candidates", "dns_verification", "http_probe", "port_scan", "deep_test_targets"] as const).map((key) => (
-          <Form.Item key={key} name={["quotas", key]} label={L(`r3.projects.quota.${key}`)}>
-            <InputNumber min={0} precision={0} style={{ width: "100%" }} />
-          </Form.Item>
-        ))}
-      </div>
-      <Form.Item
-        name={["quotas", "auto_approve_candidates"]}
-        label={L("r3.projects.quotaAutoApprove")}
-        extra={L("r3.projects.quotaAutoApproveHint")}
-        valuePropName="checked"
-      >
-        <Switch aria-label={L("r3.projects.quotaAutoApprove")} />
-      </Form.Item>
-    </>
+    <section className="r3-project-form-section">
+      <header>
+        <span className="r3-project-form-index">{index}</span>
+        <div>
+          <strong>{title}</strong>
+          <Text type="secondary">{hint}</Text>
+        </div>
+      </header>
+      <div className="r3-project-form-section-body">{children}</div>
+    </section>
   );
 }

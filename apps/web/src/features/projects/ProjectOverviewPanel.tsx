@@ -258,13 +258,13 @@ export function ProjectOverviewPanel({
         <Alert
           type="warning"
           showIcon
-          message={L("r3.state.failedTitle")}
+          title={L("r3.state.failedTitle")}
           description={userFacingErrorMessage(overviewQuery.error, L)}
           action={<Button size="small" onClick={() => void overviewQuery.refetch()}>{L("r3.common.retry")}</Button>}
         />
       ) : null}
       {overviewQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
-      {actionError ? <Alert type="error" showIcon closable message={actionError} onClose={() => setActionError("")} /> : null}
+      {actionError ? <Alert type="error" showIcon closable title={actionError} onClose={() => setActionError("")} /> : null}
       {overview ? (
         <>
           <div className="r4-metric-strip">
@@ -479,7 +479,7 @@ export function ProjectOverviewPanel({
       <Drawer
         open={focusOpen}
         title={L("r4.focus.drawerTitle")}
-        width={460}
+        size={460}
         destroyOnHidden
         onClose={() => { if (!savingFocus) setFocusOpen(false); }}
         extra={(

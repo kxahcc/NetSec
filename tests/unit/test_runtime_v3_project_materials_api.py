@@ -73,6 +73,15 @@ def test_project_material_upload_list_archive_and_git_validation_api(
     )
     assert bad_git.status_code == 400
     assert "Git repository URL" in bad_git.json()["detail"]
+    failed_materials = [
+        item
+        for item in client.get("/runtime-v3/projects/proj-material-api/materials").json()["materials"]
+        if item["status"] == "failed"
+    ]
+    assert len(failed_materials) == 1
+    failed_material = failed_materials[0]
+    assert "Git repository URL" in failed_material["error"]
+    assert failed_material["repository_url"] == ""
 
     session = client.post(
         "/runtime-v3/projects/proj-material-api/work-sessions",
@@ -104,5 +113,14 @@ def test_project_material_upload_list_archive_and_git_validation_api(
     )
     assert archived.status_code == 200, archived.text
     assert archived.json()["status"] == "archived"
+    assert [
+        item["material_id"]
+        for item in client.get("/runtime-v3/projects/proj-material-api/materials").json()["materials"]
+    ] == [failed_material["material_id"]]
+    archived_failed = client.delete(
+        f"/runtime-v3/projects/proj-material-api/materials/{failed_material['material_id']}",
+        params={"actor_id": "operator", "reason": "test failed-material archive"},
+    )
+    assert archived_failed.status_code == 200, archived_failed.text
     assert client.get("/runtime-v3/projects/proj-material-api/materials").json()["materials"] == []
     client.close()

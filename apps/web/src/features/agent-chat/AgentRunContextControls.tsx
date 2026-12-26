@@ -1,8 +1,9 @@
-import { Select, Space, Typography } from "antd";
+import { Alert, Select, Space, Switch, Typography } from "antd";
 
 import { runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import type { RuntimeV3CatalogAdapter } from "../../types/runtime-v3";
+import { TaskRunConfigurationFields, type TaskRunConfigurationFieldsProps } from "../task-config/TaskRunConfigurationFields";
 
 const { Text } = Typography;
 
@@ -15,6 +16,11 @@ export interface AgentRunContextControlsProps {
   adapterId: string;
   adapters: RuntimeV3CatalogAdapter[];
   loadingAdapters?: boolean;
+  blocked?: boolean;
+  hasProject?: boolean;
+  overrideOnly?: boolean;
+  onOverrideOnlyChange?: (checked: boolean) => void;
+  taskConfig?: TaskRunConfigurationFieldsProps;
   onTargetContextChange: (value: AgentTargetContext) => void;
   onContinuityModeChange: (value: AgentContinuityMode) => void;
   onAdapterChange: (value: string) => void;
@@ -26,6 +32,10 @@ export function AgentRunContextControls({
   adapterId,
   adapters,
   loadingAdapters = false,
+  hasProject = false,
+  overrideOnly = false,
+  onOverrideOnlyChange,
+  taskConfig,
   onTargetContextChange,
   onContinuityModeChange,
   onAdapterChange,
@@ -36,6 +46,21 @@ export function AgentRunContextControls({
       <div className="r3-agent-run-context-copy">
         <strong>{L("r3.agent.runContextLabel")}</strong>
         <Text type="secondary">{L("r3.agent.runContextHint")}</Text>
+      </div>
+      <div className="r3-agent-run-override-mode">
+        <Space size={8}>
+          <Switch
+            size="small"
+            checked={overrideOnly}
+            disabled={!hasProject}
+            aria-label={L("r3.agent.overrideOnly")}
+            onChange={(checked) => onOverrideOnlyChange?.(checked)}
+          />
+          <Text strong>{L("r3.agent.overrideOnly")}</Text>
+        </Space>
+        <Text type="secondary">
+          {overrideOnly ? L("r3.agent.overrideHint") : L("r3.agent.sessionDefaultHint")}
+        </Text>
       </div>
       <Space wrap size={[12, 8]} className="r3-agent-run-context-fields">
         <div className="r3-agent-run-context-field">
@@ -79,6 +104,10 @@ export function AgentRunContextControls({
           </div>
         ) : null}
       </Space>
+      {taskConfig ? <TaskRunConfigurationFields {...taskConfig} /> : null}
+      {hasProject && taskConfig && !taskConfig.loading && !taskConfig.environments.length ? (
+        <Alert type="warning" showIcon title={L("r3.taskConfig.noEnvironment")} />
+      ) : null}
       {targetContext === "live" ? (
         <Text type="warning">{L("r3.agent.liveContextHint")}</Text>
       ) : null}

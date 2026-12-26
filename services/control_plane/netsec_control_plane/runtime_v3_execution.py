@@ -100,13 +100,13 @@ from .runtime_v3_bundle import (
     mcp_capability_id as _mcp_capability_id,
     mcp_effect_class as _mcp_effect_class,
     mcp_scope_type as _mcp_scope_type,
+    mcp_target_argument as _mcp_target_argument,
     default_capability_packs as _default_capability_packs,
     spec_safe as _spec_safe,
     validate_adapter_task_contract as _validate_adapter_task_contract,
 )
 from .runtime_v3_model_runtime import OpenAICompatibleModelCall
 from .runtime_v3_model_bindings import (
-    binding_effective_context_window as _binding_effective_context_window,
     freeze_model_binding as _freeze_model_binding,
     freeze_role_bindings as _freeze_role_bindings,
     optional_float as _optional_float,
@@ -115,6 +115,7 @@ from .runtime_v3_model_bindings import (
     role_status as _role_status,
     status_value as _status_value,
 )
+from .runtime_v3_model_runtime_policy import resolve_frozen_run_model_runtime
 from .runtime_v3_skill_registry import RuntimeV3SkillRegistryAdapter
 from .runtime_v3_task_admission import (
     adapter_catalog_rows as _adapter_catalog_rows,
@@ -126,10 +127,13 @@ from .runtime_v3_task_admission import (
 )
 from .runtime_v3_task_manifests import TASK_MANIFEST_FILENAME
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
+from .runtime_v3_workspace_sync import (
+    build_terminal_cleanup_with_workspace_sync as _build_terminal_cleanup_with_workspace_sync,
+    workspace_runtime_is_local as _workspace_runtime_is_local,
+)
 from .runtime_v3_budget_policy import (
     budget_limits_for_role,
     build_execution_budget_ledger,
-    freeze_execution_budget_manifest,
 )
 
 
@@ -218,6 +222,7 @@ class RuntimeV3RunManager:
         package_directory: str | Path | None = None,
         project_materials_directory: str | Path | None = None,
         model_status_provider: Callable[[str], Any],
+        model_route_status_provider: Callable[[Any, str], Any] | None = None,
         secret_provider: Callable[[], Mapping[str, str]],
         provider_factory: Callable[[Any], Any] | None = None,
         default_environment: ExecutionEnvironmentSpec | None = None,
@@ -249,6 +254,7 @@ class RuntimeV3RunManager:
             Path(materials_value) if materials_value else None
         )
         self.model_status_provider = model_status_provider
+        self.model_route_status_provider = model_route_status_provider
         self.secret_provider = secret_provider
         self.provider_factory = provider_factory
         self.default_environment = default_environment
@@ -342,6 +348,7 @@ class RuntimeV3RunManager:
                 if skill_adapter is not None
                 else None
             ),
+            workspace_runtime_local=_workspace_runtime_is_local(environment),
         )
         try:
             task = TaskSpec(
@@ -1177,6 +1184,8 @@ class RuntimeV3RunManager:
             if runtime is not None:
                 with self._lock:
                     self._runtimes[spec.run_id] = runtime
+            terminal_cleanup = _build_terminal_cleanup_with_workspace_sync(base_cleanup=self.target_lifecycle.cleanup_before_terminal,
+                workspace_sync=bundle.workspace_sync, store=self.store, runtime=runtime)
             kernel = AgentKernel(
                 model=bundle.model,
                 tools=bundle.tools,
@@ -1193,7 +1202,7 @@ class RuntimeV3RunManager:
                 context_builder=self._effective_context_builder(),
                 lease=self._leases.get(spec.run_id),
                 execution_budget=execution_budget,
-                terminal_cleanup=self.target_lifecycle.cleanup_before_terminal,
+                terminal_cleanup=terminal_cleanup,
             )
             with self._lock:
                 self._kernels[spec.run_id] = kernel
@@ -1442,23 +1451,13 @@ class RuntimeV3RunManager:
                 )
             )
         )
-        model_bindings = _freeze_role_bindings(
-            self.model_status_provider,
-            primary_role=_primary_model_role(task),
-            roles=registered_model_roles,
-        )
-        planner_binding = model_bindings.get("planner")
-        effective_context_window = _binding_effective_context_window(
-            planner_binding
-        )
         root_instance_id = str(task.agent_instance_id or f"{run_id}-root")
-        execution_budget = freeze_execution_budget_manifest(
-            status_provider=self.model_status_provider,
-            primary_role=_primary_model_role(task),
-            roles=self.domain_agent_registry.role_names,
-            run_id=run_id,
-            root_instance_id=root_instance_id,
-        )
+        model_runtime = resolve_frozen_run_model_runtime(task=task, request=request, registered_roles=registered_model_roles,
+            model_status_provider=self.model_status_provider, route_status_provider=self.model_route_status_provider,
+            root_instance_id=root_instance_id, run_id=run_id, domain_role_names=self.domain_agent_registry.role_names)
+        model_bindings = model_runtime.model_bindings
+        effective_context_window = model_runtime.context_window_tokens
+        execution_budget = model_runtime.execution_budget
         environment = self._environment_for_task(task=task, request=request)
         if task.environment_id:
             if (
@@ -1768,6 +1767,7 @@ class RuntimeV3RunManager:
                 workspace=workspace,
                 task=task,
             )
+        workspace_sync = (lambda: process_runner.pull_workspace()) if callable(getattr(process_runner, "pull_workspace", None)) else None
         stored_scope_targets = task.metadata.get("scope_targets") or ()
         scope_targets = tuple(
             dict.fromkeys(
@@ -1830,6 +1830,7 @@ class RuntimeV3RunManager:
                 if task_skill_adapter is not None
                 else None
             ),
+            workspace_runtime_local=_workspace_runtime_is_local(environment),
         )
         approval_gate = InMemoryApprovalGate(
             auto_approve=str(
@@ -1933,6 +1934,7 @@ class RuntimeV3RunManager:
             ),
             delegation_port=delegation_port,
             execution_budget=execution_budget,
+            workspace_sync=workspace_sync,
         )
 
     @staticmethod
@@ -2376,6 +2378,7 @@ class RuntimeV3RunManager:
                     "payload": payload,
                 }
 
+            input_schema = dict(getattr(tool, "input_schema", {}) or {})
             adapters.append(
                 McpToolAdapter(
                     capability_id=capability_id,
@@ -2385,13 +2388,12 @@ class RuntimeV3RunManager:
                         or getattr(tool, "title", "")
                         or capability_id
                     )[:2000],
-                    input_schema=dict(getattr(tool, "input_schema", {}) or {}),
+                    input_schema=input_schema,
                     invoke=invoke,
                     risk=str(getattr(connector, "risk_level", "medium")),
-                    scope_type=_mcp_scope_type(
-                        dict(getattr(tool, "input_schema", {}) or {})
-                    ),
+                    scope_type=_mcp_scope_type(input_schema),
                     effect_class=_mcp_effect_class(tool, connector),
+                    target_argument=_mcp_target_argument(input_schema),
                 )
             )
         return tuple(adapters)

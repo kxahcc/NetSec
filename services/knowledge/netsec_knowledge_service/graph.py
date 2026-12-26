@@ -10,7 +10,6 @@ from typing import Any, Iterable, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .llm_json import NetSecPydanticOutputParser
 from .models import (
     KnowledgeChunk,
     KnowledgeGraphCandidateStatus,
@@ -333,6 +332,7 @@ def build_langchain_graph_extractor(chat_model: Any, *, batch_mode: bool = False
     """Build a structured graph-candidate extractor using LangChain tool/schema output."""
 
     from langchain_core.prompts import ChatPromptTemplate
+    from .llm_json import NetSecPydanticOutputParser
 
     if batch_mode:
         prompt = ChatPromptTemplate.from_messages(

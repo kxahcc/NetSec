@@ -124,7 +124,7 @@ export function SustainedOperationPanel({
         <Alert
           type="warning"
           showIcon
-          message={L("r3.operation.notFound")}
+          title={L("r3.operation.notFound")}
           description={query.isError ? userFacingErrorMessage(query.error, L) : undefined}
           action={<Button size="small" onClick={() => void query.refetch()}>{L("r3.common.retry")}</Button>}
         />
@@ -222,7 +222,7 @@ export function SustainedOperationPanel({
       <Alert
         type={hasCleanupIssue ? "warning" : "info"}
         showIcon
-        message={L("r3.operation.cleanupTitle")}
+        title={L("r3.operation.cleanupTitle")}
         description={hasCleanupIssue ? (
           <Space direction="vertical" size={2}>
             {operation.cleanup.pending_run_ids.length ? (

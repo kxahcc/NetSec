@@ -105,4 +105,7 @@ def validate_work_session_delivery_contract(
             inventory,
             requested_capability_packs=contract.capability_packs,
             requested_environment_profile=contract.environment_profile,
+            project_default_environment_profile=(
+                project_config.default_environment_profile
+            ),
         )

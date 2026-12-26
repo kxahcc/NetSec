@@ -44,7 +44,7 @@ export function ProfessionalAdapterPreflight({
         <Alert
           type="error"
           showIcon
-          message={L("runtimeV3.preflight.actionFailed")}
+          title={L("runtimeV3.preflight.actionFailed")}
           description={userFacingErrorMessage(preflight.error, L)}
           className="r3-form-alert"
         />
@@ -53,7 +53,7 @@ export function ProfessionalAdapterPreflight({
         <Alert
           type={preflight.data.passed ? "success" : "error"}
           showIcon
-          message={
+          title={
             preflight.data.passed
               ? L("runtimeV3.preflight.ready")
               : L("runtimeV3.preflight.notReady")

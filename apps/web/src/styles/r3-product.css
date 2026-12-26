@@ -337,6 +337,12 @@
   overflow-wrap: anywhere;
 }
 
+.r3-material-error {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-weight: 700;
+}
+
 .r3-material-git-form {
   display: grid;
   gap: 0.75rem;
@@ -1165,6 +1171,332 @@
   overflow-wrap: anywhere;
 }
 
+.r3-project-form-sections {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.r3-project-form-section {
+  display: grid;
+  gap: 0.72rem;
+  padding: 0.9rem 0.95rem 0.78rem;
+  border: 1px solid rgba(203, 213, 225, 0.72);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.9));
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.035);
+}
+
+.r3-project-form-section > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+
+.r3-project-form-section > header > div {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.r3-project-form-section > header strong {
+  color: var(--ink);
+  font-size: 0.92rem;
+}
+
+.r3-project-form-section > header .ant-typography {
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.r3-project-form-index {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  place-items: center;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #2563eb;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.r3-project-form-section-body {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.r3-project-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.15rem 0.85rem;
+  align-items: start;
+}
+
+.r3-project-environment-preview {
+  display: grid;
+  gap: 0.34rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(191, 219, 254, 0.8);
+  border-radius: 12px;
+  background: rgba(239, 246, 255, 0.58);
+}
+
+.r3-project-environment-preview .ant-typography {
+  font-size: 0.73rem;
+  line-height: 1.45;
+}
+
+.r3-project-material-intake {
+  display: grid;
+  gap: 0.68rem;
+}
+
+.r3-project-material-dragger.ant-upload-wrapper .ant-upload-drag {
+  border-color: rgba(96, 165, 250, 0.62);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(239, 246, 255, 0.84), rgba(248, 250, 252, 0.94));
+}
+
+.r3-project-material-dragger .ant-upload-drag-icon .anticon {
+  color: #2563eb;
+}
+
+.r3-project-material-dragger .ant-upload-text {
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.r3-project-material-dragger .ant-upload-hint {
+  max-width: 56ch;
+  margin-inline: auto;
+  color: var(--muted);
+  font-size: 0.73rem;
+}
+
+.r3-material-intake-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.73rem;
+}
+
+.r3-material-intake-summary span {
+  padding: 0.22rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(241, 245, 249, 0.95);
+}
+
+.r3-material-intake-list {
+  display: grid;
+  gap: 0.42rem;
+}
+
+.r3-material-intake-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.54rem 0.62rem;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.r3-material-intake-row > div:first-child {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.r3-material-intake-row strong,
+.r3-material-intake-row .ant-typography {
+  overflow-wrap: anywhere;
+}
+
+.r3-material-intake-row .ant-typography {
+  font-size: 0.72rem;
+}
+
+.r3-material-git-intake {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.66rem;
+  border: 1px solid rgba(226, 232, 240, 0.88);
+  border-radius: 13px;
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.r3-material-intake-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.r3-material-intake-subhead .ant-typography {
+  font-size: 0.72rem;
+}
+
+.r3-material-git-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(110px, 0.65fr) minmax(120px, 0.85fr) auto;
+  gap: 0.42rem;
+  align-items: center;
+}
+
+.r3-material-panel-dragger {
+  margin-top: 0.75rem;
+}
+
+.r3-git-credential-fields {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.62rem;
+  border: 1px solid rgba(191, 219, 254, 0.72);
+  border-radius: 12px;
+  background: rgba(239, 246, 255, 0.46);
+}
+
+.r3-git-credential-fields label {
+  display: grid;
+  gap: 0.28rem;
+}
+
+.r3-git-credential-fields label > span {
+  color: #475467;
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.r3-git-credential-fields > .ant-typography {
+  font-size: 0.71rem;
+  line-height: 1.45;
+}
+
+.r3-material-preview-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.15fr);
+  gap: 0.75rem;
+  min-height: 480px;
+}
+
+.r3-material-tree,
+.r3-material-file-preview {
+  min-width: 0;
+  max-height: 68vh;
+  overflow: auto;
+  border: 1px solid rgba(203, 213, 225, 0.78);
+  border-radius: 14px;
+  background: rgba(248, 250, 252, 0.82);
+}
+
+.r3-material-tree {
+  padding: 0.45rem;
+}
+
+.r3-material-tree-row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.36rem 0.45rem;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.r3-material-tree-row:hover:not(:disabled),
+.r3-material-tree-row.is-selected {
+  background: rgba(219, 234, 254, 0.82);
+}
+
+.r3-material-tree-row.is-directory {
+  color: #475467;
+  font-weight: 650;
+  cursor: default;
+}
+
+.r3-material-tree-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.r3-material-tree-row small {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.r3-material-file-preview {
+  padding: 0.72rem;
+}
+
+.r3-material-file-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  margin-bottom: 0.55rem;
+}
+
+.r3-material-file-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #1f2937;
+  font-size: 0.74rem;
+  line-height: 1.55;
+}
+
+.r3-material-failure-list {
+  display: grid;
+  gap: 0.45rem;
+  min-width: min(620px, 68vw);
+}
+
+.r3-material-failure-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid rgba(253, 230, 138, 0.9);
+  border-radius: 10px;
+  background: rgba(255, 251, 235, 0.9);
+}
+
+.r3-material-failure-row > div {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.r3-material-failure-row strong,
+.r3-material-failure-row .ant-typography {
+  overflow-wrap: anywhere;
+}
+
+.r3-material-failure-row .ant-typography {
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+@media (max-width: 760px) {
+  .r3-material-preview-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 980px) {
   .r3-operation-budget-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1184,5 +1516,10 @@
 
   .r3-operation-run-row > span:first-child {
     display: none;
+  }
+
+  .r3-project-form-grid,
+  .r3-material-git-fields {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

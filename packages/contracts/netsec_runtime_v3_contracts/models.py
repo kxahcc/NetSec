@@ -258,6 +258,8 @@ class RunEventType(StrEnum):
     CONTEXT_COMPACTED = "context.compacted"
     TARGET_PROVISIONED = "target.provisioned"
     TARGET_DISPOSED = "target.disposed"
+    WORKSPACE_SYNCED = "workspace.synced"
+    WORKSPACE_SYNC_FAILED = "workspace.sync_failed"
     RUN_PAUSED = "run.paused"
     RUN_RESUMED = "run.resumed"
     RUN_CANCELLED = "run.cancelled"
@@ -614,6 +616,7 @@ class DelegationBudget(V3Model):
     max_steps: int = Field(ge=1, le=256)
     remaining_parent_steps: int = Field(default=0, ge=0)
     reasoning_effort: str = Field(default="", max_length=32)
+    model_route_id: str = Field(default="", max_length=80)
     max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
     max_cost_usd: float | None = Field(default=None, ge=0.0)
 
@@ -624,6 +627,7 @@ class DelegationRequest(V3Model):
     context: str = Field(default="", max_length=8000)
     preset_id: str = Field(default="", max_length=160)
     reasoning_effort: str = Field(default="", max_length=32)
+    model_route_id: str = Field(default="", max_length=80)
     max_steps: int | None = Field(default=None, ge=1, le=256)
     max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
     max_cost_usd: float | None = Field(default=None, ge=0.0)
@@ -657,6 +661,7 @@ class DelegationResult(V3Model):
     completion_tokens: int = Field(default=0, ge=0)
     parent_budget_remaining_steps: int = Field(default=0, ge=0)
     model_identity: str = ""
+    model_route_id: str = ""
 
 
 class AgentInstanceSpec(V3Model):
@@ -677,6 +682,7 @@ class AgentInstanceSpec(V3Model):
     task_type: str = Field(default="general", max_length=80)
     max_steps: int = Field(default=12, ge=1, le=256)
     reasoning_effort: str = Field(default="", max_length=32)
+    model_route_id: str = Field(default="", max_length=80)
     max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
     max_cost_usd: float | None = Field(default=None, ge=0.0)
     model_identity: str = Field(default="", max_length=240)
@@ -832,6 +838,19 @@ class AgentRoleSummary(V3Model):
     task_types: tuple[str, ...] = Field(default_factory=tuple)
     summary: str = Field(default="", max_length=600)
     skills: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AvailableModelRoute(V3Model):
+    """Model route identity exposed to the model for bounded delegation."""
+
+    route_id: str = Field(min_length=1, max_length=80)
+    label: str = Field(min_length=1, max_length=240)
+    provider: str = Field(min_length=1, max_length=120)
+    model: str = Field(min_length=1, max_length=200)
+    supports_reasoning: bool = False
+    reasoning_effort_options: tuple[str, ...] = Field(default_factory=tuple)
+    context_window_tokens: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, ge=1)
 
 
 class TaskSpec(V3Model):
@@ -1519,7 +1538,10 @@ class AgentAction(V3Model):
     context: str = Field(default="", max_length=8000)
     preset_id: str = Field(default="", max_length=160)
     reasoning_effort: str = Field(default="", max_length=32)
+    model_route_id: str = Field(default="", max_length=80)
     max_steps: int = Field(default=0, ge=0, le=256)
+    max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
+    max_cost_usd: float | None = Field(default=None, ge=0.0)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     solution: str = ""
     finish_reason: str = ""
@@ -1656,6 +1678,9 @@ class ModelVisibleContext(V3Model):
     skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
     dynamic_skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
     available_roles: tuple[AgentRoleSummary, ...] = Field(default_factory=tuple)
+    available_model_routes: tuple[AvailableModelRoute, ...] = Field(
+        default_factory=tuple
+    )
     allowed_actions: tuple[ActionKind, ...] = Field(
         default_factory=lambda: default_allowed_actions("general")
     )
@@ -1753,6 +1778,13 @@ class RunSummary(V3Model):
     environment_profile: str = ""
     environment_id: str = ""
     environment_kind: str = ""
+    model_route_id: str = ""
+    reasoning_effort: str = ""
+    model_selection_source: str = ""
+    reasoning_selection_source: str = ""
+    max_cost_usd: float | None = None
+    max_uncached_tokens: int | None = None
+    max_tool_calls: int | None = None
     adapter_id: str = ""
     target_lifecycle: str = TargetLifecycleMode.PERSISTENT.value
     task_package: str = ""

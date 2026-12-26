@@ -139,15 +139,6 @@ from .reranking import (
     TeiReranker,
     reranker_from_config,
 )
-from .rag_pipeline import (
-    EnsembleKnowledgeRetriever,
-    KnowledgeBaseRetriever,
-    KnowledgeRerankCompressor,
-    KnowledgeRerankRetriever,
-    build_knowledge_rag_retriever,
-    knowledge_document_from_hit,
-)
-from .rag_graph import build_knowledge_rag_graph
 from .refresh import (
     KnowledgeConditionalFetchResult,
     KnowledgeConditionalHttpFetcher,
@@ -167,6 +158,28 @@ from .sql_schema import (
     migrate_pgvector_schema,
     pgvector_embedding_column_sql,
 )
+
+
+_LAZY_EXPORTS = {
+    "EnsembleKnowledgeRetriever": "rag_pipeline",
+    "KnowledgeBaseRetriever": "rag_pipeline",
+    "KnowledgeRerankCompressor": "rag_pipeline",
+    "KnowledgeRerankRetriever": "rag_pipeline",
+    "build_knowledge_rag_retriever": "rag_pipeline",
+    "knowledge_document_from_hit": "rag_pipeline",
+    "build_knowledge_rag_graph": "rag_graph",
+}
+
+
+def __getattr__(name: str):
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+
+    value = getattr(importlib.import_module(f"{__name__}.{module_name}"), name)
+    globals()[name] = value
+    return value
 
 __all__ = [
     "HybridKnowledgeRetrievalBackend",

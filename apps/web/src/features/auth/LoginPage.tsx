@@ -45,7 +45,7 @@ export function LoginPage({
           <Typography.Text type="secondary" style={{ display: "block", textAlign: "center" }}>
             {mode === "login" ? L("auth.signInSubtitle") : L("auth.createAccountSubtitle")}
           </Typography.Text>
-          {error ? <Alert type="error" message={error} showIcon /> : null}
+          {error ? <Alert type="error" title={error} showIcon /> : null}
           <Form layout="vertical" onFinish={submit} disabled={submitting}>
             <Form.Item name="username" rules={[{ required: true, min: 2, max: 64, message: L("auth.usernameRequired") }]}>
               <Input prefix={<UserOutlined />} placeholder={L("auth.username")} autoComplete="username" />

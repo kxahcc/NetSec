@@ -127,6 +127,28 @@ export interface ModelProviderRoute {
   reason: string;
 }
 
+export interface ModelProviderChoice {
+  choice_id: string;
+  label: string;
+  route: ModelProviderRoute;
+  configured: boolean;
+  is_default: boolean;
+  roles: string[];
+  sources: string[];
+  supports_reasoning: boolean;
+  reasoning_effort_options: string[];
+  default_reasoning_effort: string;
+  context_window_tokens: number | null;
+  max_output_tokens: number | null;
+}
+
+export interface ModelProviderChoicesResponse {
+  schema_version: string;
+  default_choice_id: string;
+  choices: ModelProviderChoice[];
+  reasoning_effort_options: string[];
+}
+
 export interface RoleModelProviderStatus extends ModelProviderStatus {
   role: string;
   inherit_default: boolean;

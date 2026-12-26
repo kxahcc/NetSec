@@ -45,7 +45,7 @@ export function ProfessionalSessionList({
         <Alert
           type="error"
           showIcon
-          message={L("r3.state.failedTitle")}
+          title={L("r3.state.failedTitle")}
           description={userFacingErrorMessage(error, L)}
           action={<Button size="small" onClick={onRetry}>{L("r3.common.retry")}</Button>}
         />

@@ -29,6 +29,7 @@ class RuntimeV3ExecutionBundle:
     evaluator: Any = None
     delegation_port: Any = None
     execution_budget: Any = None
+    workspace_sync: Any = None
 
 
 def default_capability_packs() -> tuple[str, ...]:
@@ -50,9 +51,7 @@ def mcp_capability_id(server_id: str, tool_name: str) -> str:
 
 
 def mcp_scope_type(input_schema: Mapping[str, Any]) -> str:
-    properties = input_schema.get("properties")
-    fields = properties if isinstance(properties, Mapping) else input_schema
-    keys = {str(key).casefold() for key in fields}
+    keys = set(_mcp_input_fields(input_schema))
     if keys & {"url", "uri", "target", "host", "endpoint"}:
         return "network"
     if keys & {"path", "file", "workspace"}:
@@ -60,18 +59,54 @@ def mcp_scope_type(input_schema: Mapping[str, Any]) -> str:
     return "none"
 
 
+def _mcp_input_fields(input_schema: Mapping[str, Any]) -> dict[str, str]:
+    properties = input_schema.get("properties")
+    fields = properties if isinstance(properties, Mapping) else input_schema
+    return {
+        str(key).casefold(): str(key)
+        for key in fields
+        if isinstance(key, str) and key
+    }
+
+
+def mcp_target_argument(input_schema: Mapping[str, Any]) -> str:
+    """Bind one unambiguous top-level target field for MCP Scope checks."""
+
+    fields = _mcp_input_fields(input_schema)
+    network = bool(fields.keys() & {"target", "url", "uri", "endpoint", "host"})
+    workspace = bool(fields.keys() & {"path", "file", "workspace"})
+    if network == workspace:
+        return ""
+    ordered_keys = (
+        ("target", "url", "uri", "endpoint", "host")
+        if network
+        else ("path", "file", "workspace")
+    )
+    names = [fields[key] for key in ordered_keys if key in fields]
+    required_raw = input_schema.get("required")
+    required = {
+        str(item).casefold()
+        for item in required_raw
+        if isinstance(item, str)
+    } if isinstance(required_raw, (list, tuple)) else set()
+    required_names = [name for name in names if name.casefold() in required]
+    if len(required_names) == 1:
+        return required_names[0]
+    if required_names:
+        return ""
+    return names[0] if len(names) == 1 else ""
+
+
 def mcp_effect_class(tool: Any, connector: Any):
     from netsec_runtime_v3_contracts import EffectClass
 
     annotations = getattr(tool, "annotations", None)
     if isinstance(annotations, Mapping):
-        if bool(annotations.get("readOnlyHint", False)):
-            return EffectClass.READ_ONLY
-        if bool(
-            annotations.get("destructiveHint", False)
-            or annotations.get("openWorldHint", False)
+        if (
+            annotations.get("readOnlyHint") is True
+            and annotations.get("destructiveHint") is not True
         ):
-            return EffectClass.EXTERNAL_SIDE_EFFECT
+            return EffectClass.READ_ONLY
     # Missing MCP annotations are unknown, not read-only. Treating unknown
     # tools as read-only let medium/low-risk connectors bypass approval,
     # mutation tracking and cleanup. Only an explicit readOnlyHint may downgrade

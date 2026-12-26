@@ -269,7 +269,7 @@ export function TriggerRuleDrawer({
     <Drawer
       open={open}
       title={L(editing ? "r4.trigger.drawerEdit" : "r4.trigger.drawerCreate")}
-      width={620}
+      size={620}
       destroyOnHidden
       onClose={() => { if (!saving) onClose(); }}
       extra={(
@@ -289,13 +289,13 @@ export function TriggerRuleDrawer({
     >
       <div className="r4-trigger-form">
         <Paragraph type="secondary">{L("r4.trigger.drawerHint")}</Paragraph>
-        <Alert type="info" showIcon message={L("r4.trigger.safetyHint")} />
-        {error ? <Alert type="error" showIcon message={error} /> : null}
+        <Alert type="info" showIcon title={L("r4.trigger.safetyHint")} />
+        {error ? <Alert type="error" showIcon title={error} /> : null}
         {automaticDeliveryBlocked ? (
-          <Alert type="warning" showIcon message={L("r4.trigger.automaticReadOnly")} />
+          <Alert type="warning" showIcon title={L("r4.trigger.automaticReadOnly")} />
         ) : null}
         {templateBlocked ? (
-          <Alert type="warning" showIcon message={L("r4.quickStart.blocked")} />
+          <Alert type="warning" showIcon title={L("r4.quickStart.blocked")} />
         ) : null}
 
         <label>

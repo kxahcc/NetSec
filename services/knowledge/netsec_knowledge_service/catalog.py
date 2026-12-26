@@ -11,7 +11,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import yaml
@@ -50,9 +50,8 @@ from .registry import KnowledgeRegistry, _split_frontmatter, default_runtime_kno
 from .sql_store import KnowledgeSqlCatalogStore
 from .reranking import KnowledgeReranker
 from .retrieval import HybridKnowledgeRetrievalBackend, LexicalKnowledgeRetrievalBackend
-from .query_rewrite import QueryRewriteRunnable, rewrite_knowledge_query
-from .rag_graph import build_knowledge_rag_graph
-from .rag_pipeline import KnowledgeBaseRetriever, KnowledgeRerankCompressor, build_knowledge_rag_retriever
+if TYPE_CHECKING:
+    from .query_rewrite import QueryRewriteRunnable
 
 
 KNOWLEDGE_CATALOG_CACHE_SCHEMA = "netsec.knowledge_catalog_cache/1"
@@ -360,6 +359,8 @@ class KnowledgeCatalogStore:
         second search engine.
         """
 
+        from .rag_pipeline import build_knowledge_rag_retriever
+
         return build_knowledge_rag_retriever(
             search=self.search,
             reranker=reranker,
@@ -427,6 +428,9 @@ class KnowledgeCatalogStore:
         )
         rag_graph = self._rag_graph_cache.get(graph_key)
         if rag_graph is None:
+            from .rag_graph import build_knowledge_rag_graph
+            from .rag_pipeline import KnowledgeBaseRetriever, KnowledgeRerankCompressor
+
             base_retriever = KnowledgeBaseRetriever(search=search_for_rag, k=max(16, resolved_top_n * 2))
             compressor = (
                 KnowledgeRerankCompressor(reranker=reranker, top_n=resolved_top_n)
@@ -1294,6 +1298,8 @@ def _bounded_query_rewrite(
     """
 
     def _rewrite() -> KnowledgeQuery:
+        from .query_rewrite import rewrite_knowledge_query
+
         return rewrite_knowledge_query(
             query,
             runnable=store.query_rewriter,

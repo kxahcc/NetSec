@@ -9,6 +9,13 @@ write-only secrets under `runtime/secrets/`, and runtime state under
 | File | Purpose |
 | --- | --- |
 | `scripts/kali/bootstrap-control-plane.sh` | Create the Python environment, install dependencies, build the React Web app, run focused smoke checks and print the `/app/` URL |
+
+The control-plane bootstrap defaults to the `full` profile for compatibility.
+Set `NETSEC_INSTALL_PROFILE` to `core`, `control-plane`, `production` or `full`
+to install only the dependency layer required by the target host. `core` starts
+the Agent Runtime with Pydantic/PyYAML; `control-plane` adds FastAPI/SQLAlchemy
+without Knowledge, LLM, browser or heavy capability packages; `production` adds
+those runtime profiles without the development test dependency.
 | `scripts/kali/bootstrap-kali-product.sh` | Run the control-plane, Knowledge stack and pinned MCP preparation in the required order |
 | `compose/knowledge-stack.yaml` | Loopback-only PostgreSQL/pgvector, OpenSearch, Neo4j and TEI services |
 | `scripts/kali/bootstrap-knowledge-stack.sh` | Generate local service secrets, start/inspect/stop the Knowledge stack, persist connection settings and apply the idempotent pgvector/HNSW migration |

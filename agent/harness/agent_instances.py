@@ -47,15 +47,31 @@ def _child_model_bindings(
     parent_bindings: object,
     *,
     role: str,
+    requested_model_route_id: str = "",
+    allowed_bindings: object = None,
 ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
     if not isinstance(parent_bindings, Mapping):
         return None, None
+    requested = str(requested_model_route_id or "").strip()
+    if requested:
+        if not isinstance(allowed_bindings, Mapping):
+            raise ValueError(
+                "delegation model assignment is unavailable for this Run"
+            )
+        template = allowed_bindings.get(requested)
+        if not isinstance(template, Mapping):
+            raise ValueError(
+                "delegated model_route_id is outside the Run model boundary"
+            )
+        selected = dict(template)
+    else:
+        roles = parent_bindings.get("roles")
+        selected = roles.get(role) if isinstance(roles, Mapping) else None
+        if not isinstance(selected, Mapping):
+            selected = parent_bindings.get(role)
+        if not isinstance(selected, Mapping):
+            selected = parent_bindings.get("planner")
     roles = parent_bindings.get("roles")
-    selected = roles.get(role) if isinstance(roles, Mapping) else None
-    if not isinstance(selected, Mapping):
-        selected = parent_bindings.get(role)
-    if not isinstance(selected, Mapping):
-        selected = parent_bindings.get("planner")
     if not isinstance(selected, Mapping):
         return None, None
     frozen_roles = (
@@ -66,6 +82,7 @@ def _child_model_bindings(
         if isinstance(roles, Mapping)
         else {}
     )
+    frozen_roles[role] = {**selected, "role": role}
     child_bindings = {
         **parent_bindings,
         "primary_role": role,
@@ -111,6 +128,16 @@ class RuntimeV3AgentInstanceResolver:
             if isinstance(model_binding, dict)
             else ""
         )
+        model_route_id = (
+            str(model_binding.get("route_id") or "")
+            if isinstance(model_binding, Mapping)
+            else ""
+        )
+        reasoning_effort = (
+            str(model_binding.get("reasoning_effort") or "")
+            if isinstance(model_binding, Mapping)
+            else ""
+        )
         execution_budget = task.metadata.get("execution_budget")
         role_limits = (
             execution_budget.get("agent_limits_by_role", {}).get(profile.role, {})
@@ -142,6 +169,8 @@ class RuntimeV3AgentInstanceResolver:
             objective=task.objective,
             task_type=task.task_type,
             max_steps=max(1, int(max_steps)),
+            reasoning_effort=reasoning_effort,
+            model_route_id=model_route_id,
             max_tokens=max_tokens if max_tokens > 0 else None,
             model_identity=model_identity,
             metadata={
@@ -232,6 +261,9 @@ class RuntimeV3AgentInstanceResolver:
         reasoning_effort = normalize_reasoning_effort(
             request.reasoning_effort or budget.reasoning_effort
         )
+        requested_model_route_id = str(
+            request.model_route_id or budget.model_route_id or ""
+        ).strip()
 
         child_objective = request.objective.strip()
         if request.context.strip():
@@ -268,9 +300,48 @@ class RuntimeV3AgentInstanceResolver:
         child_bindings, child_role_binding = _child_model_bindings(
             parent_task.metadata.get("model_bindings"),
             role=resolution.profile.role,
+            requested_model_route_id=requested_model_route_id,
+            allowed_bindings=parent_task.metadata.get(
+                "allowed_model_bindings"
+            ),
         )
         if child_bindings is not None:
             inherited_scope_metadata["model_bindings"] = child_bindings
+        parent_allowed_bindings = parent_task.metadata.get(
+            "allowed_model_bindings"
+        )
+        if isinstance(parent_allowed_bindings, Mapping):
+            selected_route_id = str(
+                (child_role_binding or {}).get("route_id") or ""
+            )
+            if requested_model_route_id:
+                inherited_scope_metadata["allowed_model_bindings"] = {
+                    selected_route_id: parent_allowed_bindings[selected_route_id]
+                }
+            else:
+                inherited_scope_metadata["allowed_model_bindings"] = dict(
+                    parent_allowed_bindings
+                )
+        parent_available_models = parent_task.metadata.get(
+            "available_model_routes"
+        )
+        if isinstance(parent_available_models, (list, tuple)):
+            selected_route_id = str(
+                (child_role_binding or {}).get("route_id") or ""
+            )
+            if requested_model_route_id:
+                inherited_scope_metadata["available_model_routes"] = [
+                    dict(item)
+                    for item in parent_available_models
+                    if isinstance(item, Mapping)
+                    and str(item.get("route_id") or "") == selected_route_id
+                ]
+            else:
+                inherited_scope_metadata["available_model_routes"] = [
+                    dict(item)
+                    for item in parent_available_models
+                    if isinstance(item, Mapping)
+                ]
         if child_role_binding is not None:
             max_context_tokens = _optional_positive_int(
                 child_role_binding,
@@ -325,6 +396,9 @@ class RuntimeV3AgentInstanceResolver:
             max_steps=effective_steps,
             remaining_parent_steps=max(0, int(budget.remaining_parent_steps)),
             reasoning_effort=reasoning_effort,
+            model_route_id=str(
+                (child_role_binding or {}).get("route_id") or ""
+            ),
             max_tokens=int(max_tokens) if max_tokens is not None else None,
             max_cost_usd=float(max_cost) if max_cost is not None else None,
         )
@@ -345,6 +419,9 @@ class RuntimeV3AgentInstanceResolver:
             task_type=resolution.task_type,
             max_steps=effective_steps,
             reasoning_effort=reasoning_effort,
+            model_route_id=str(
+                (child_role_binding or {}).get("route_id") or ""
+            ),
             max_tokens=effective_budget.max_tokens,
             max_cost_usd=effective_budget.max_cost_usd,
             model_identity=str(

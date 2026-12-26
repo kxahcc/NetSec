@@ -82,7 +82,7 @@ export function ProjectResourceMatrixPanel({
         <Alert
           type="warning"
           showIcon
-          message={L("v44.matrix.loadFailed")}
+          title={L("v44.matrix.loadFailed")}
           description={userFacingErrorMessage(matrixQuery.error, L)}
           action={<Button size="small" onClick={() => void matrixQuery.refetch()}>{L("r3.common.retry")}</Button>}
         />

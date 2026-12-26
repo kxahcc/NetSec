@@ -94,6 +94,7 @@ def register_mcp_connectors_routes(
                             description=discovered.description,
                             input_schema=discovered.input_schema,
                             output_schema=discovered.output_schema,
+                            annotations=discovered.annotations,
                             notes=(
                                 "Discovered by read-only MCP initialize/tools-list probe. "
                                 f"Schema hash {discovered.schema_hash}. Trust inherits from the parent MCP server."

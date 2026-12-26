@@ -140,6 +140,7 @@ export interface ExternalCliTool {
   title: string;
   description: string;
   invocation_mode: ExternalCliInvocationMode;
+  read_only_reviewed: boolean;
   command: string[];
   arguments: ExternalCliArgument[];
   domains: string[];

@@ -154,7 +154,7 @@ def test_product_schema_v7_adds_policy_and_notification_tables(tmp_path: Path) -
     connection.close()
 
     store = RuntimeV3ProductStore(path)
-    assert store.schema_version() == "netsec.runtime_v3_product_schema/7"
+    assert store.schema_version() == "netsec.runtime_v3_product_schema/9"
     with sqlite3.connect(path) as check:
         tables = {
             row[0]

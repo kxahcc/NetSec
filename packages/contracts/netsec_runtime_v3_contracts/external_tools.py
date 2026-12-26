@@ -282,6 +282,7 @@ class ExternalCliToolSpec(V3Model):
     title: str = Field(default="", max_length=240)
     description: str = Field(min_length=1, max_length=2000)
     invocation_mode: ExternalCliInvocationMode = "typed"
+    read_only_reviewed: bool = False
     command: tuple[str, ...] = Field(min_length=1, max_length=32)
     arguments: tuple[ExternalCliArgumentSpec, ...] = Field(default_factory=tuple, max_length=64)
     domains: tuple[str, ...] = ("external",)
@@ -362,6 +363,10 @@ class ExternalCliToolSpec(V3Model):
         if len(flags) != len(set(flags)):
             raise ValueError("external tool argument flags must be unique")
         if self.invocation_mode == "argv":
+            if not self.read_only_reviewed:
+                raise ValueError(
+                    "argv invocation mode requires explicit operator read-only review"
+                )
             if self.arguments:
                 raise ValueError("argv invocation mode cannot also declare mapped arguments")
             if self.effect_class != EffectClass.READ_ONLY:

@@ -48,6 +48,7 @@ def test_local_process_runner_bounds_output_while_streaming() -> None:
 
     assert result.exit_code == 0
     assert len(result.stdout) <= 64
+    assert result.stdout_truncated is True
 
 
 def test_platform_deadline_caps_provider_timeout() -> None:
@@ -85,6 +86,48 @@ def test_local_process_runner_honors_timeout() -> None:
         LocalProcessRunner(timeout_seconds=0.1).run(
             [sys.executable, "-c", "import time; time.sleep(2)"]
         )
+
+
+def test_local_process_runner_preserves_partial_output_on_timeout() -> None:
+    with pytest.raises(ToolTimeoutError) as raised:
+        LocalProcessRunner(timeout_seconds=0.8, output_limit=128).run(
+            [
+                sys.executable,
+                "-u",
+                "-c",
+                "import time; print('before-timeout', flush=True); time.sleep(5)",
+            ]
+        )
+
+    assert raised.value.stdout == "before-timeout\n"
+    assert raised.value.stderr == ""
+    assert raised.value.stdout_truncated is False
+    assert raised.value.stderr_truncated is False
+
+
+def test_persistent_process_marks_bounded_output_truncated() -> None:
+    script = (
+        "import sys\n"
+        "for line in sys.stdin:\n"
+        "    text = line.strip()\n"
+        "    if text.startswith('__NVS_DONE_'):\n"
+        "        print(text, flush=True)\n"
+        "    else:\n"
+        "        print('x' * 500, flush=True)\n"
+    )
+    session = PersistentProcessSession(
+        [sys.executable, "-u", "-c", script],
+        output_limit=64,
+        timeout_seconds=5,
+    ).start()
+    try:
+        output = session.run_line("go")
+        truncated = session.last_output_truncated
+    finally:
+        session.close()
+
+    assert output == "x" * 64
+    assert truncated is True
 
 
 def test_container_process_runner_applies_a_least_privilege_boundary(

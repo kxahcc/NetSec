@@ -12,8 +12,6 @@ from netsec_runtime_v3_contracts import (
     ArtifactRef,
     CapabilityDescriptor,
     CapabilityPreflightItem,
-    DelegationBudget,
-    DelegationRequest,
     DelegationResult,
     EffectClass,
     EvidenceRef,
@@ -57,7 +55,7 @@ from agent.harness.context_compaction import (
     restore_memory_context_compaction_state,
     restore_context_compaction_state,
 )
-from agent.tools.capabilities import capabilities_after_preflight
+from agent.kernel.capability_policy import capabilities_after_preflight
 from agent.kernel.action_cache import (
     action_effect_class,
     cached_tool_result,
@@ -94,6 +92,7 @@ from agent.kernel.execution_budget import (
     record_model_context_usage,
     record_budget_model_usage,
 )
+from agent.kernel.delegation_launch import build_delegation_launch
 from agent.kernel.lifecycle_state import effective_mutation_state, mutation_state
 from agent.kernel.terminal_lifecycle import (
     TerminalCleanup,
@@ -2133,21 +2132,14 @@ class AgentKernel:
             )
             return
 
-        budget = DelegationBudget(
-            max_steps=policy.max_steps_per_delegation,
-            remaining_parent_steps=max(0, self.max_steps - step - 1),
-        )
-        request = DelegationRequest(
-            role=action.role,
-            objective=action.objective,
-            context=action.context,
-            preset_id=action.preset_id,
-            reasoning_effort=action.reasoning_effort,
-            max_steps=(
-                min(action.max_steps, policy.max_steps_per_delegation)
-                if action.max_steps > 0
-                else None
-            ),
+        request, budget = build_delegation_launch(
+            action=action,
+            task=task,
+            run_id=run_id,
+            step=step,
+            max_steps=self.max_steps,
+            policy=policy,
+            execution_budget=self.execution_budget,
         )
         try:
             raw = self.delegation_port.delegate(

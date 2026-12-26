@@ -348,7 +348,7 @@ export function AssetsPage({
         <Alert
           type="warning"
           showIcon
-          message={L("r3.state.failedTitle")}
+          title={L("r3.state.failedTitle")}
           description={userFacingErrorMessage(overviewQuery.error || readModelQuery.error, L)}
           action={<Button size="small" onClick={() => { void overviewQuery.refetch(); void readModelQuery.refetch(); }}>{L("r3.common.retry")}</Button>}
         />
@@ -357,7 +357,7 @@ export function AssetsPage({
         <Alert
           type="warning"
           showIcon
-          message={L("r4.assets.relationsUnavailable")}
+          title={L("r4.assets.relationsUnavailable")}
           description={userFacingErrorMessage(relationsQuery.error, L)}
           action={<Button size="small" onClick={() => void relationsQuery.refetch()}>{L("r3.common.retry")}</Button>}
         />
@@ -366,7 +366,7 @@ export function AssetsPage({
         <Alert
           type="warning"
           showIcon
-          message={L("r4.assets.perspectiveGapTitle")}
+          title={L("r4.assets.perspectiveGapTitle")}
           description={activePerspective.missing_capabilities.length
             ? L("r4.perspective.missingCapabilities", { value: activePerspective.missing_capabilities.join("、") })
             : L(activePerspective.reason_key || "assessment.perspective.reason.missingCapability")}
@@ -700,7 +700,7 @@ export function AssetsPage({
 
       <Drawer
         open={Boolean(selectedAsset)}
-        width={480}
+        size={480}
         className="r4-asset-provenance-drawer"
         title={L("r4.assets.provenanceTitle")}
         onClose={() => setSelectedAsset(null)}
@@ -769,7 +769,7 @@ export function AssetsPage({
               <Alert
                 type="warning"
                 showIcon
-                message={L("r3.state.failedTitle")}
+                title={L("r3.state.failedTitle")}
                 description={userFacingErrorMessage(selectedAssetResultsQuery.error, L)}
                 action={<Button size="small" onClick={() => void selectedAssetResultsQuery.refetch()}>{L("r3.common.retry")}</Button>}
               />
@@ -805,7 +805,7 @@ export function AssetsPage({
 
       <Drawer
         open={Boolean(selectedRelation)}
-        width={520}
+        size={520}
         title={L("r4.assets.provenanceTitle")}
         onClose={() => setSelectedRelation(null)}
       >

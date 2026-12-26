@@ -15,6 +15,7 @@ from .runtime_v3_assessment_registry import validate_assessment_focus
 from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
     ProjectCreateRequest,
+    ProjectModelPolicy,
     ProjectQuotas,
     ProjectRecord,
     ProjectResourcePolicyUpdateRequest,
@@ -39,6 +40,7 @@ from .runtime_v3_run_resource_resolution import (
     ResolvedRunResources,
     resolve_run_resources,
 )
+from .runtime_v3_model_policy import resolve_run_model_policy
 
 
 class RuntimeV3ProjectOperationsMixin:
@@ -109,7 +111,26 @@ class RuntimeV3ProjectOperationsMixin:
         assessment_focus = validate_assessment_focus(
             request.assessment_focus
         )
+        model_policy = self._validated_project_model_policy(
+            request.model_policy
+        )
         project_id = request.project_id.strip() or f"proj_{uuid4().hex}"
+        inventory = self.inventory()
+        resource_policy = default_project_resource_policy(inventory)
+        requested_default_environment = str(
+            request.default_environment_profile or ""
+        ).strip()
+        default_environment_profile = (
+            requested_default_environment
+            or inventory.default_environment_profile
+            or (sorted(inventory.environment_profiles)[0]
+                if inventory.environment_profiles else "")
+        )
+        default_environment_profile = self._validated_default_environment(
+            default_environment_profile,
+            resource_policy,
+            inventory,
+        )
         scope_snapshot = ProjectScopeSnapshot(
             snapshot_id=f"scope_{uuid4().hex}",
             project_id=project_id,
@@ -127,8 +148,10 @@ class RuntimeV3ProjectOperationsMixin:
                 project_id,
                 scope_snapshot,
                 owner_user_id=owner_user_id,
-                resource_policy=default_project_resource_policy(self.inventory()),
+                resource_policy=resource_policy,
                 assessment_focus=assessment_focus,
+                default_environment_profile=default_environment_profile,
+                model_policy=model_policy,
             )
         except ValueError as exc:
             message = str(exc)
@@ -186,6 +209,21 @@ class RuntimeV3ProjectOperationsMixin:
             if request.assessment_focus is None
             else validate_assessment_focus(request.assessment_focus)
         )
+        requested_default_environment = (
+            str(request.default_environment_profile or "").strip()
+            if request.default_environment_profile is not None
+            else config.default_environment_profile
+        )
+        effective_default_environment = self._validated_default_environment(
+            requested_default_environment,
+            config.resource_policy,
+            self.inventory(),
+        )
+        effective_model_policy = self._validated_project_model_policy(
+            request.model_policy
+            if request.model_policy is not None
+            else config.model_policy
+        )
         scope_changed = not (
             title == scope.title
             and risk_mode == scope.risk_mode
@@ -197,7 +235,17 @@ class RuntimeV3ProjectOperationsMixin:
             and allowed_roots == scope.allowed_roots
         )
         focus_changed = effective_focus != config.assessment_focus
-        if not scope_changed and not focus_changed:
+        default_environment_changed = (
+            effective_default_environment
+            != config.default_environment_profile
+        )
+        model_policy_changed = effective_model_policy != config.model_policy
+        if (
+            not scope_changed
+            and not focus_changed
+            and not default_environment_changed
+            and not model_policy_changed
+        ):
             return self.project_view(project_id)
         reason = request.reason or "project authorization updated"
         if not scope_changed:
@@ -206,6 +254,8 @@ class RuntimeV3ProjectOperationsMixin:
                 scope,
                 config.resource_policy,
                 assessment_focus=effective_focus,
+                default_environment_profile=effective_default_environment,
+                model_policy=effective_model_policy,
                 actor_id=actor_id,
                 reason=reason,
             )
@@ -227,6 +277,8 @@ class RuntimeV3ProjectOperationsMixin:
             project_id,
             updated_scope,
             assessment_focus=effective_focus,
+            default_environment_profile=effective_default_environment,
+            model_policy=effective_model_policy,
             actor_id=actor_id,
             reason=reason,
         )
@@ -258,7 +310,10 @@ class RuntimeV3ProjectOperationsMixin:
                 knowledge_collections=inventory.knowledge_collections,
             ),
             default_capability_packs=inventory.default_capability_packs,
-            default_environment_profile=inventory.default_environment_profile,
+            default_environment_profile=(
+                config.default_environment_profile
+                or inventory.default_environment_profile
+            ),
         )
 
     def update_resource_policy(
@@ -266,8 +321,14 @@ class RuntimeV3ProjectOperationsMixin:
         project_id: str,
         request: ProjectResourcePolicyUpdateRequest,
     ) -> ProjectView:
-        project, _config = self.ensure_project(project_id)
-        validate_project_resource_policy(request.policy, self.inventory())
+        project, config = self.ensure_project(project_id)
+        inventory = self.inventory()
+        validate_project_resource_policy(request.policy, inventory)
+        self._validated_default_environment(
+            config.default_environment_profile,
+            request.policy,
+            inventory,
+        )
         self.product_store.append_config_snapshot(
             project_id,
             project.scope_snapshot,
@@ -344,8 +405,131 @@ class RuntimeV3ProjectOperationsMixin:
             self.inventory(),
             requested_capability_packs=requested_capability_packs,
             requested_environment_profile=environment_profile,
+            project_default_environment_profile=(
+                config.default_environment_profile
+            ),
         )
         return project, config, resolved
+
+    def resolve_run_model(
+        self,
+        project_id: str,
+        *,
+        requested_model_route: Any | None = None,
+        requested_reasoning_effort: str = "",
+        session_defaults: Any | None = None,
+        requested_max_cost_usd: float | None = None,
+        requested_max_uncached_tokens: int | None = None,
+        requested_max_tool_calls: int | None = None,
+    ):
+        _project, config = self.ensure_project(project_id)
+        return resolve_run_model_policy(
+            project_config=config,
+            model_store=getattr(self, "model_config_store", None),
+            requested_model_route=requested_model_route,
+            requested_reasoning_effort=requested_reasoning_effort,
+            session_defaults=session_defaults,
+            requested_max_cost_usd=requested_max_cost_usd,
+            requested_max_uncached_tokens=requested_max_uncached_tokens,
+            requested_max_tool_calls=requested_max_tool_calls,
+        )
+
+    @staticmethod
+    def _validated_default_environment(
+        profile_id: str,
+        policy: Any,
+        inventory: Any,
+    ) -> str:
+        profile = str(profile_id or "").strip()
+        if not profile:
+            return ""
+        if profile not in set(inventory.environment_profiles):
+            raise ValueError(
+                "default_environment_profile is not installed: " + profile
+            )
+        selection = policy.environment_profiles
+        if selection.mode is ResourceSelectionMode.NONE:
+            raise ValueError(
+                "project resource policy enables no execution environment"
+            )
+        if (
+            selection.mode is ResourceSelectionMode.ALLOWLIST
+            and profile not in set(selection.ids)
+        ):
+            raise ValueError(
+                "default_environment_profile is not enabled by the project "
+                "resource policy: " + profile
+            )
+        return profile
+
+    def _validated_project_model_policy(
+        self,
+        policy: ProjectModelPolicy | None,
+    ) -> ProjectModelPolicy:
+        model_policy = ProjectModelPolicy.model_validate(policy or {})
+        model_store = getattr(self, "model_config_store", None)
+        if model_store is None:
+            if model_policy.allowed_model_routes or model_policy.default_model_route:
+                raise ValueError(
+                    "model configuration catalog is unavailable"
+                )
+            return model_policy
+
+        configured_routes = tuple(model_store.list_configured_routes())
+        configured_by_identity = {
+            self._route_identity(route): route
+            for route in configured_routes
+            if bool(model_store.get_route_status(route, "main_agent").configured)
+        }
+        for route in (
+            *model_policy.allowed_model_routes,
+            *((model_policy.default_model_route,) if model_policy.default_model_route else ()),
+        ):
+            identity = self._route_identity(route)
+            if identity not in configured_by_identity:
+                raise ValueError(
+                    "model route is not configured or available: "
+                    + f"{route.provider}/{route.model}"
+                )
+
+        status = model_store.get_status()
+        if (
+            model_policy.max_cost_usd is not None
+            and status.global_cost_budget_usd > 0
+            and model_policy.max_cost_usd > status.global_cost_budget_usd
+        ):
+            raise ValueError(
+                "project max_cost_usd exceeds the global budget ceiling"
+            )
+        if (
+            model_policy.max_uncached_tokens is not None
+            and status.global_uncached_token_budget > 0
+            and model_policy.max_uncached_tokens
+            > status.global_uncached_token_budget
+        ):
+            raise ValueError(
+                "project max_uncached_tokens exceeds the global budget ceiling"
+            )
+        if (
+            model_policy.max_tool_calls is not None
+            and status.global_tool_call_budget > 0
+            and model_policy.max_tool_calls > status.global_tool_call_budget
+        ):
+            raise ValueError(
+                "project max_tool_calls exceeds the global budget ceiling"
+            )
+        return model_policy
+
+    @staticmethod
+    def _route_identity(route: Any) -> tuple[str, str, str, str, str, str]:
+        return (
+            str(getattr(route, "provider", "") or "").strip(),
+            (str(getattr(route, "backend", "") or "auto").strip() or "auto"),
+            str(getattr(route, "model", "") or "").strip(),
+            str(getattr(route, "base_url", "") or "").strip(),
+            str(getattr(route, "api_path", "") or "").strip(),
+            str(getattr(route, "auth_env", "") or "").strip(),
+        )
 
     def _matching_profile_for_environment(
         self,

@@ -400,7 +400,7 @@ export function RuntimeV3AnalyticsPage({
           className="span-12"
           type="warning"
           showIcon
-          message={L("analytics.loadFailed")}
+          title={L("analytics.loadFailed")}
           description={userFacingErrorMessage(analyticsQuery.error, L)}
           action={<Button size="small" onClick={() => void analyticsQuery.refetch()}>{L("r3.common.retry")}</Button>}
         />
@@ -468,7 +468,7 @@ export function RuntimeV3AnalyticsPage({
             <Alert
               type="error"
               showIcon
-              message={L("analytics.loadFailed")}
+              title={L("analytics.loadFailed")}
               description={userFacingErrorMessage(runsQuery.error, L)}
             />
           ) : filteredRuns.length ? (
@@ -530,7 +530,7 @@ export function RuntimeV3AnalyticsPage({
             <Alert
               type="warning"
               showIcon
-              message={L("analytics.detailFailed")}
+              title={L("analytics.detailFailed")}
               description={L("analytics.detailFailedHint")}
             />
           ) : (

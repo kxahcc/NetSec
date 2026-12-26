@@ -92,6 +92,17 @@ export function runtimeV3ReasoningEffortLabel(
   return label === key ? L("runtimeV3.reasoningEffort.unknown", { value: raw }) : label;
 }
 
+export function runtimeV3ConfigurationSourceLabel(
+  L: Localizer,
+  source: string | null | undefined,
+): string {
+  const raw = String(source || "").trim().toLowerCase();
+  if (!raw) return L("runtimeV3.run.notAvailable");
+  const key = `runtimeV3.configSource.${raw}`;
+  const label = L(key);
+  return label === key ? raw : label;
+}
+
 export function runtimeV3TerminalReasonLabel(
   L: Localizer,
   reason: string | null | undefined,

@@ -60,9 +60,9 @@ export function ProfessionalExecutionTargetFields({
         ) : null}
       </Row>
       {mode === "none" ? (
-        <Alert type="info" showIcon message={workspaceOnlyMessage} className="r3-form-alert" />
+        <Alert type="info" showIcon title={workspaceOnlyMessage} className="r3-form-alert" />
       ) : ephemeral ? (
-        <Alert type="info" showIcon message={ephemeralMessage} className="r3-form-alert" />
+        <Alert type="info" showIcon title={ephemeralMessage} className="r3-form-alert" />
       ) : null}
     </>
   );

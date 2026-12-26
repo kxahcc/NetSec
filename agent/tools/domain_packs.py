@@ -82,12 +82,9 @@ from agent.runtime.web_session import (
 
 
 PROCESS_READ_ONLY_BINARIES = (
-    "amass",
     "arp-scan",
-    "binwalk",
     "cat",
     "dnsx",
-    "exiftool",
     "feroxbuster",
     "file",
     "fping",
@@ -95,14 +92,12 @@ PROCESS_READ_ONLY_BINARIES = (
     "grep",
     "head",
     "httpx",
-    "john",
     "jq",
     "katana",
     "masscan",
     "naabu",
     "nmap",
     "objdump",
-    "openssl",
     "readelf",
     "rg",
     "rustscan",
@@ -116,7 +111,6 @@ PROCESS_READ_ONLY_BINARIES = (
     "wafw00f",
     "whatweb",
     "xxd",
-    "yq",
 )
 
 PROCESS_EFFECT_POLICY = {
@@ -125,10 +119,107 @@ PROCESS_EFFECT_POLICY = {
     "default_effect": "external_side_effect",
     "rules": [
         {
-            "values": list(PROCESS_READ_ONLY_BINARIES),
+            "values": [
+                "arp-scan",
+                "cat",
+                "fping",
+                "grep",
+                "head",
+                "jq",
+                "readelf",
+                "sha1sum",
+                "sha256sum",
+                "strings",
+                "wc",
+                "xxd",
+            ],
             "effect_class": "read_only",
-            "deny_tokens": ["--SCRIPT", "-SC"],
-        }
+        },
+        {
+            "values": ["rg"],
+            "effect_class": "read_only",
+            "deny_tokens": ["--pre"],
+        },
+        {
+            "values": ["file"],
+            "effect_class": "read_only",
+            "deny_tokens": ["-c"],
+        },
+        {
+            "values": ["objdump"],
+            "effect_class": "read_only",
+            "deny_tokens": ["--plugin"],
+        },
+        {
+            "values": ["nmap"],
+            "effect_class": "read_only",
+            "deny_tokens": [
+                "-o",
+                "--output",
+                "--script",
+                "-sc",
+                "-ss",
+                "--datadir",
+                "--servicedb",
+                "--versiondb",
+                "--stylesheet",
+                "--resume",
+            ],
+        },
+        {
+            "values": ["masscan"],
+            "effect_class": "read_only",
+            "deny_tokens": [
+                "-o",
+                "--output",
+                "--resume",
+                "--conf",
+                "--readscan",
+                "--script",
+            ],
+        },
+        {
+            "values": ["dnsx", "httpx", "naabu", "subfinder", "tlsx"],
+            "effect_class": "read_only",
+            "deny_tokens": [
+                "-o",
+                "--output",
+                "-resume",
+                "--resume",
+                "-store-response",
+                "-store-chain",
+                "-srd",
+                "-sr",
+                "-headless",
+                "-nmap",
+            ],
+        },
+        {
+            "values": ["feroxbuster", "gobuster", "katana", "whatweb", "wafw00f"],
+            "effect_class": "read_only",
+            "deny_tokens": [
+                "-o",
+                "--output",
+                "--output",
+                "--log",
+                "--resume-from",
+                "--store-response",
+                "--store-chain",
+                "-srd",
+                "-headless",
+            ],
+        },
+        {
+            "values": ["rustscan", "searchsploit"],
+            "effect_class": "read_only",
+            "deny_tokens": [
+                "--output",
+                "-o",
+                "--update",
+                "-u",
+                "--config",
+            ],
+        },
     ],
 }
 
@@ -282,7 +373,24 @@ def _process_handler(
         resolved = workspace_path(workspace, cwd or ".")
         assert resolved is not None
         cwd = str(resolved)
-    result = active_runner.run(argv, cwd=cwd)
+    try:
+        result = active_runner.run(argv, cwd=cwd)
+    except ToolTimeoutError as exc:
+        return {
+            "kind": "process_error",
+            "status": "error",
+            "error_code": "timeout",
+            "retryable": True,
+            "summary": str(exc),
+            "payload": {
+                "stdout": exc.stdout,
+                "stderr": exc.stderr,
+                "timed_out": True,
+                "partial_output": bool(exc.stdout or exc.stderr),
+                "stdout_truncated": exc.stdout_truncated,
+                "stderr_truncated": exc.stderr_truncated,
+            },
+        }
     summary = f"process exited {result.exit_code}"
     if result.exit_code == 127:
         command = Path(str(argv[0])).name if argv else ""
@@ -295,7 +403,17 @@ def _process_handler(
         "kind": "process_result",
         "status": "ok" if result.exit_code == 0 else "error",
         "summary": summary,
-        "payload": {"stdout": result.stdout, "stderr": result.stderr},
+        "payload": {
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "timed_out": bool(getattr(result, "timed_out", False)),
+            "stdout_truncated": bool(
+                getattr(result, "stdout_truncated", False)
+            ),
+            "stderr_truncated": bool(
+                getattr(result, "stderr_truncated", False)
+            ),
+        },
     }
 
 
@@ -361,6 +479,7 @@ class McpToolAdapter:
     risk: str = "medium"
     scope_type: str = "none"
     effect_class: EffectClass = EffectClass.READ_ONLY
+    target_argument: str = ""
 
 
 class _RunnerShellSession:
@@ -371,6 +490,9 @@ class _RunnerShellSession:
         self.cwd = cwd
         self.timeout_seconds = timeout_seconds
         self.last_exit_code = 0
+        self.last_output_truncated = False
+        self.last_stdout_truncated = False
+        self.last_stderr_truncated = False
 
     def run_line(self, line: str) -> str:
         result = self.runner.run(
@@ -378,6 +500,15 @@ class _RunnerShellSession:
             cwd=str(self.cwd),
         )
         self.last_exit_code = int(result.exit_code)
+        self.last_stdout_truncated = bool(
+            getattr(result, "stdout_truncated", False)
+        )
+        self.last_stderr_truncated = bool(
+            getattr(result, "stderr_truncated", False)
+        )
+        self.last_output_truncated = bool(
+            self.last_stdout_truncated or self.last_stderr_truncated
+        )
         return "\n".join(
             item
             for item in (str(result.stdout).rstrip(), str(result.stderr).rstrip())
@@ -438,6 +569,7 @@ def build_domain_pack_registry(
     allowed_pack_ids: tuple[str, ...] | None = None,
     skill_search_handler=None,
     dns_resolver=None,
+    workspace_runtime_local: bool = True,
 ) -> CapabilityPackRegistry:
     web_http_adapter = HttpAdapter(transport=http_transport)
     browser = _browser_handler(browser_driver)
@@ -695,6 +827,14 @@ def build_domain_pack_registry(
                 "error_code": "timeout",
                 "retryable": True,
                 "summary": str(exc),
+                "payload": {
+                    "stdout": exc.stdout,
+                    "stderr": exc.stderr,
+                    "timed_out": True,
+                    "partial_output": bool(exc.stdout or exc.stderr),
+                    "stdout_truncated": exc.stdout_truncated,
+                    "stderr_truncated": exc.stderr_truncated,
+                },
             }
         return {
             "kind": "quickjs_result",
@@ -704,6 +844,12 @@ def build_domain_pack_registry(
                 "exit_code": result.exit_code,
                 "stdout": result.stdout,
                 "stderr": result.stderr,
+                "stdout_truncated": bool(
+                    getattr(result, "stdout_truncated", False)
+                ),
+                "stderr_truncated": bool(
+                    getattr(result, "stderr_truncated", False)
+                ),
             },
         }
 
@@ -722,6 +868,14 @@ def build_domain_pack_registry(
                 "error_code": "timeout",
                 "retryable": True,
                 "summary": str(exc),
+                "payload": {
+                    "stdout": exc.stdout,
+                    "stderr": exc.stderr,
+                    "timed_out": True,
+                    "partial_output": bool(exc.stdout or exc.stderr),
+                    "stdout_truncated": exc.stdout_truncated,
+                    "stderr_truncated": exc.stderr_truncated,
+                },
             }
         return {
             "kind": "python_result",
@@ -735,6 +889,12 @@ def build_domain_pack_registry(
                 "exit_code": result.exit_code,
                 "stdout": result.stdout,
                 "stderr": result.stderr,
+                "stdout_truncated": bool(
+                    getattr(result, "stdout_truncated", False)
+                ),
+                "stderr_truncated": bool(
+                    getattr(result, "stderr_truncated", False)
+                ),
             },
         }
     external_handlers = (
@@ -771,7 +931,24 @@ def build_domain_pack_registry(
                     timeout_seconds=float(arguments.get("timeout") or 300),
                 )
                 process_sessions[key] = session
-        output = session.run_line(str(arguments["command"]))
+        try:
+            output = session.run_line(str(arguments["command"]))
+        except ToolTimeoutError as exc:
+            return {
+                "kind": "shell_error",
+                "status": "error",
+                "error_code": "timeout",
+                "retryable": True,
+                "summary": str(exc),
+                "payload": {
+                    "stdout": exc.stdout,
+                    "stderr": exc.stderr,
+                    "timed_out": True,
+                    "partial_output": bool(exc.stdout or exc.stderr),
+                    "stdout_truncated": exc.stdout_truncated,
+                    "stderr_truncated": exc.stderr_truncated,
+                },
+            }
         exit_code = int(getattr(session, "last_exit_code", 0))
         failed_summary = (
             "shell exited 127: command not found\n"
@@ -784,7 +961,18 @@ def build_domain_pack_registry(
             "kind": "shell_result",
             "status": "ok" if exit_code == 0 else "error",
             "summary": (output[:500] if exit_code == 0 else failed_summary + output[:420]),
-            "payload": {"stdout": output, "exit_code": exit_code},
+            "payload": {
+                "stdout": output,
+                "stderr": str(getattr(session, "last_stderr", "") or ""),
+                "exit_code": exit_code,
+                "stdout_truncated": bool(
+                    getattr(session, "last_output_truncated", False)
+                    or getattr(session, "last_stdout_truncated", False)
+                ),
+                "stderr_truncated": bool(
+                    getattr(session, "last_stderr_truncated", False)
+                ),
+            },
         }
 
     web_caps = (
@@ -1242,12 +1430,18 @@ def build_domain_pack_registry(
                                 description=tool.description,
                                 input_schema=dict(tool.input_schema),
                                 scope_type=tool.scope_type,
+                                requires_scope=(tool.scope_type != "none"),
                                 effect_class=tool.effect_class,
                                 supports_cleanup=(
                                     tool.effect_class != EffectClass.READ_ONLY
                                 ),
                                 risk=tool.risk,
                                 provider_chain=(CapabilityProviderKind.REMOTE_MCP,),
+                                metadata=(
+                                    {"target_argument": tool.target_argument}
+                                    if tool.target_argument
+                                    else {}
+                                ),
                             )
                             for tool in mcp_tools
                         ),
@@ -1389,6 +1583,35 @@ def build_domain_pack_registry(
     )
     packs.extend(extra_packs)
     packs = [apply_capability_output_kinds(pack) for pack in packs]
+    if not workspace_runtime_local:
+        remote_safe_packs: list[CapabilityPack] = []
+        for pack in packs:
+            explicit_handlers = dict(pack.capability_handlers)
+            changed = False
+            for capability in pack.definition.capabilities:
+                if capability.scope_type != "workspace":
+                    continue
+                effective = {
+                    **pack.handlers,
+                    **explicit_handlers.get(capability.capability_id, {}),
+                }
+                if CapabilityProviderKind.PYTHON_RUNTIME in effective:
+                    explicit_handlers[capability.capability_id] = {
+                        **explicit_handlers.get(capability.capability_id, {}),
+                        CapabilityProviderKind.PYTHON_RUNTIME: None,
+                    }
+                    changed = True
+            remote_safe_packs.append(
+                CapabilityPack(
+                    definition=pack.definition,
+                    handlers=pack.handlers,
+                    capability_handlers=explicit_handlers,
+                    cleanup=pack.cleanup,
+                )
+                if changed
+                else pack
+            )
+        packs = remote_safe_packs
     return CapabilityPackRegistry(
         packs,
         resident_capability_ids=tuple(sorted(RESIDENT_BASE_CAPABILITY_IDS)),

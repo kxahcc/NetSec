@@ -140,6 +140,7 @@ def install_runtime_v3_product_surface(
     owner_resolver: Callable[[Request], tuple[str | None, bool]],
     product_store: Any | None = None,
     ephemeral_target_manager: Any | None = None,
+    secret_store: Any | None = None,
 ) -> RuntimeV3ProductSurface:
     store_holder: dict[str, Any] = {}
     service_holder: dict[str, Any] = {}
@@ -265,6 +266,12 @@ def install_runtime_v3_product_surface(
         source_kind: str = "",
         delivery_contract: Mapping[str, Any] | None = None,
         max_steps: int = 96,
+        model_route: Any | None = None,
+        reasoning_effort: str = "",
+        session_execution_defaults: Any | None = None,
+        max_cost_usd: float | None = None,
+        max_uncached_tokens: int | None = None,
+        max_tool_calls: int | None = None,
     ) -> dict[str, Any]:
         from .runtime_v3_execution import RuntimeV3RunRequest
         from .runtime_v3_task_admission import adapter_spec_for_id
@@ -340,6 +347,17 @@ def install_runtime_v3_product_surface(
         environment = None
         environment_profile = resolved_resources.environment_profile
         capability_packs = resolved_resources.capability_packs
+        resolved_model = service.resolve_run_model(
+            project_id,
+            requested_model_route=model_route,
+            requested_reasoning_effort=reasoning_effort,
+            session_defaults=session_execution_defaults,
+            requested_max_cost_usd=max_cost_usd,
+            requested_max_uncached_tokens=max_uncached_tokens,
+            requested_max_tool_calls=max_tool_calls,
+        )
+        model_route = resolved_model.model_route
+        reasoning_effort = resolved_model.reasoning_effort
         requested_target = str(target or "").strip()
         requested_scope_targets = tuple(
             str(item).strip() for item in (scope_targets or ()) if str(item).strip()
@@ -443,6 +461,25 @@ def install_runtime_v3_product_surface(
                 "project_resource_policy": config.resource_policy.model_dump(
                     mode="json"
                 ),
+                "project_model_policy": config.model_policy.model_dump(
+                    mode="json"
+                ),
+                "allowed_model_routes": [
+                    item.model_dump(mode="json")
+                    for item in resolved_model.allowed_model_routes
+                ],
+                "allowed_model_bindings": resolved_model.allowed_model_bindings,
+                "available_model_routes": list(
+                    resolved_model.available_models
+                ),
+                "model_selection_source": resolved_model.selection_source,
+                "reasoning_selection_source": resolved_model.reasoning_source,
+                "run_budget_policy": {
+                    "max_cost_usd": resolved_model.max_cost_usd,
+                    "max_uncached_tokens": resolved_model.max_uncached_tokens,
+                    "max_tool_calls": resolved_model.max_tool_calls,
+                    "sources": resolved_model.budget_sources,
+                },
                 "project_allowed_pack_ids": list(
                     resolved_resources.allowed_capability_packs
                 ),
@@ -462,6 +499,11 @@ def install_runtime_v3_product_surface(
             },
             task_package=task_package,
             max_steps=max_steps,
+            max_cost_usd=resolved_model.max_cost_usd,
+            max_uncached_tokens=resolved_model.max_uncached_tokens,
+            max_tool_calls=resolved_model.max_tool_calls,
+            model_route=model_route,
+            reasoning_effort=reasoning_effort,
         )
         manager.validate_request(run_id, run_request)
         with service.admission_service.hold_start():
@@ -615,6 +657,7 @@ def install_runtime_v3_product_surface(
     project_material_service = ProjectMaterialService(
         product_store=product_store,
         material_directory=active_settings.runtime_v3_project_materials_directory,
+        secret_store=secret_store,
     )
     product_service = RuntimeV3ProductService(
         runtime_store=manager.store,
@@ -627,6 +670,7 @@ def install_runtime_v3_product_surface(
         project_material_service=project_material_service,
         runtime_policy_service=runtime_policy_service,
         workspace_directory=active_settings.runtime_v3_workspace_directory,
+        model_config_store=model_config_store,
     )
     service_holder["service"] = product_service
     manager.attach_admission_service(product_service.admission_service)

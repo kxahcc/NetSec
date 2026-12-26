@@ -298,7 +298,10 @@ class InProcessDelegationPort:
                 0,
                 resolved.budget.remaining_parent_steps - steps_used,
             ),
-            model_identity=str(usage.get("model") or ""),
+            model_identity=str(
+                usage.get("model") or child_spec.model_identity or ""
+            ),
+            model_route_id=str(child_spec.model_route_id or ""),
         )
 
     def delegate_many(

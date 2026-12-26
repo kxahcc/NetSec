@@ -1,4 +1,4 @@
-import type { ScopeQuotas, ScopeSnapshotSummary } from "./system";
+import type { ModelProviderRoute, ScopeQuotas, ScopeSnapshotSummary } from "./system";
 import type {
   RuntimeV3Artifact,
   RuntimeV3Claim,
@@ -24,6 +24,29 @@ export interface ProductResourcePolicy {
   skills: ProductResourceSelection;
   mcp_connectors: ProductResourceSelection;
   knowledge_collections: ProductResourceSelection;
+}
+
+export interface ProductModelPolicy {
+  allowed_model_routes: ModelProviderRoute[];
+  default_model_route: ModelProviderRoute | null;
+  default_reasoning_effort: string;
+  max_cost_usd: number | null;
+  max_uncached_tokens: number | null;
+  max_tool_calls: number | null;
+}
+
+export interface WorkSessionExecutionDefaults {
+  model_route: ModelProviderRoute | null;
+  reasoning_effort: string;
+  environment_profile: string;
+  capability_packs: string[];
+  max_steps: number | null;
+  max_cost_usd: number | null;
+  max_uncached_tokens: number | null;
+  max_tool_calls: number | null;
+  allowed_model_routes: ModelProviderRoute[];
+  allowed_environment_profiles: string[];
+  allowed_capability_packs: string[];
 }
 
 export type ProjectMaterialKind = "file" | "archive" | "git_repository";
@@ -59,6 +82,34 @@ export interface ProjectMaterialListResponse {
   materials: ProjectMaterialRecord[];
 }
 
+export interface ProjectMaterialTreeEntry {
+  path: string;
+  kind: "file" | "directory";
+  size_bytes: number;
+  depth: number;
+}
+
+export interface ProjectMaterialPreviewResponse {
+  schema_version: string;
+  project_id: string;
+  material_id: string;
+  entries: ProjectMaterialTreeEntry[];
+  truncated: boolean;
+  max_entries: number;
+  max_depth: number;
+}
+
+export interface ProjectMaterialFilePreview {
+  project_id: string;
+  material_id: string;
+  path: string;
+  size_bytes: number;
+  previewable: boolean;
+  text: string;
+  truncated: boolean;
+  reason: string;
+}
+
 export interface ProductResourceOptionSet {
   capability_packs: string[];
   environment_profiles: string[];
@@ -84,6 +135,8 @@ export interface ProductConfigSnapshot {
   scope_snapshot: ScopeSnapshotSummary;
   resource_policy: ProductResourcePolicy;
   assessment_focus: AssessmentPerspectiveId[];
+  default_environment_profile: string;
+  model_policy: ProductModelPolicy;
   policy_sha256: string;
   config_sha256: string;
   previous_config_snapshot_id: string;
@@ -116,6 +169,8 @@ export interface ProductCreateRequest {
   roe_notes?: string;
   objectives?: string;
   assessment_focus?: AssessmentPerspectiveId[];
+  default_environment_profile?: string;
+  model_policy?: ProductModelPolicy;
 }
 
 export type WorkSessionKind = "agent_chat" | "professional_task";
@@ -145,6 +200,7 @@ export interface WorkSessionRecord {
   current_version: number;
   objective: string;
   delivery_contract: WorkSessionDeliveryContract | null;
+  execution_defaults: WorkSessionExecutionDefaults;
   metadata: Record<string, unknown>;
   created_by: string;
   created_at: string;
@@ -159,6 +215,7 @@ export interface WorkSessionVersion {
   title: string;
   objective: string;
   delivery_contract: WorkSessionDeliveryContract | null;
+  execution_defaults: WorkSessionExecutionDefaults;
   metadata: Record<string, unknown>;
   created_by: string;
   created_at: string;
@@ -215,6 +272,7 @@ export interface WorkSessionCreateRequest {
   title: string;
   objective?: string;
   delivery_contract?: WorkSessionDeliveryContract | null;
+  execution_defaults?: WorkSessionExecutionDefaults;
   metadata?: Record<string, unknown>;
 }
 
@@ -237,6 +295,11 @@ export interface WorkSessionRunCreateRequest {
   title?: string;
   metadata?: Record<string, unknown>;
   max_steps?: number;
+  max_cost_usd?: number | null;
+  max_uncached_tokens?: number | null;
+  max_tool_calls?: number | null;
+  model_route?: ModelProviderRoute | null;
+  reasoning_effort?: string;
 }
 
 export interface ProjectRunLaunchResponse {

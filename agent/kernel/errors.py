@@ -24,6 +24,21 @@ class ModelBudgetExhaustedError(RuntimeV3Error):
 class ToolTimeoutError(RuntimeV3Error):
     """A tool exceeded its execution deadline."""
 
+    def __init__(
+        self,
+        message: str = "tool timed out",
+        *,
+        stdout: str = "",
+        stderr: str = "",
+        stdout_truncated: bool = False,
+        stderr_truncated: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.stdout = str(stdout or "")
+        self.stderr = str(stderr or "")
+        self.stdout_truncated = bool(stdout_truncated)
+        self.stderr_truncated = bool(stderr_truncated)
+
 
 class PolicyBlockedError(RuntimeV3Error):
     """Platform policy rejected the proposed action."""

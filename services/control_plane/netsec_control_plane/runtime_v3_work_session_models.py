@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import Field, field_validator, model_validator
 
 from .runtime_v3_product_base import ProductModel, utc_now
+from .runtime_v3_work_session_execution_models import WorkSessionExecutionDefaults
 
 
 WORK_SESSION_SCHEMA_VERSION = "netsec.runtime_v3_work_session/1"
@@ -71,6 +72,9 @@ class WorkSessionCreateRequest(ProductModel):
     objective: str = Field(default="", max_length=10000)
     delivery_contract: WorkSessionDeliveryContract | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    execution_defaults: WorkSessionExecutionDefaults = Field(
+        default_factory=WorkSessionExecutionDefaults
+    )
     created_by: str = Field(default="operator", min_length=1, max_length=160)
 
     @model_validator(mode="after")
@@ -101,6 +105,9 @@ class ProjectWorkSessionCreateRequest(ProductModel):
     objective: str = Field(default="", max_length=10000)
     delivery_contract: WorkSessionDeliveryContract | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    execution_defaults: WorkSessionExecutionDefaults = Field(
+        default_factory=WorkSessionExecutionDefaults
+    )
 
     @model_validator(mode="after")
     def validate_kind_requirements(self) -> ProjectWorkSessionCreateRequest:
@@ -127,6 +134,7 @@ class WorkSessionUpdateRequest(ProductModel):
     objective: str | None = Field(default=None, max_length=10000)
     delivery_contract: WorkSessionDeliveryContract | None = None
     metadata: dict[str, Any] | None = None
+    execution_defaults: WorkSessionExecutionDefaults | None = None
     actor_id: str = Field(default="operator", min_length=1, max_length=160)
 
     @field_validator("title", mode="before")
@@ -146,6 +154,9 @@ class WorkSessionVersion(ProductModel):
     objective: str = ""
     delivery_contract: WorkSessionDeliveryContract | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    execution_defaults: WorkSessionExecutionDefaults = Field(
+        default_factory=WorkSessionExecutionDefaults
+    )
     created_by: str = "operator"
     created_at: datetime = Field(default_factory=utc_now)
     config_snapshot_id: str = ""
@@ -164,6 +175,9 @@ class WorkSessionRecord(ProductModel):
     objective: str = ""
     delivery_contract: WorkSessionDeliveryContract | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    execution_defaults: WorkSessionExecutionDefaults = Field(
+        default_factory=WorkSessionExecutionDefaults
+    )
     created_by: str = "operator"
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)

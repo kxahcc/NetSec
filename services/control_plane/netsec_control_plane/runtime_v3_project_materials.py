@@ -8,9 +8,11 @@ agent never receives direct write access to the project-owned source tree.
 from __future__ import annotations
 
 import hashlib
+import base64
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -25,11 +27,14 @@ from .runtime_v3_archive import extract_safe_archive
 from .runtime_v3_product_store import RuntimeV3ProductStore
 from .runtime_v3_project_material_models import (
     ProjectMaterialArchiveRequest,
+    ProjectMaterialFilePreview,
     ProjectMaterialGitCreateRequest,
     ProjectMaterialKind,
     ProjectMaterialRecord,
     ProjectMaterialSourceKind,
     ProjectMaterialStatus,
+    ProjectMaterialTreeEntry,
+    ProjectMaterialPreviewResponse,
 )
 
 
@@ -40,6 +45,8 @@ MAX_PROJECT_MATERIAL_BYTES = 2 * 1024 * 1024 * 1024
 MAX_GIT_REPOSITORY_BYTES = 1 * 1024 * 1024 * 1024
 MAX_GIT_REPOSITORY_FILES = 50_000
 MAX_GIT_CLONE_TIMEOUT_SECONDS = 180
+MATERIAL_PREVIEW_MAX_BYTES = 256 * 1024
+MATERIAL_PREVIEW_TEXT_CHARS = 4000
 
 _ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz")
 _NON_PORTABLE_NAME_CHARS = frozenset('<>:"|?*')
@@ -215,10 +222,16 @@ def _ensure_material_destination_tree(root: Path) -> None:
                 )
 
 
-def _run_git_command(argv: Sequence[str], timeout_seconds: int) -> subprocess.CompletedProcess[str]:
+def _run_git_command(
+    argv: Sequence[str],
+    timeout_seconds: int,
+    extra_env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.setdefault("LC_ALL", "C")
+    if extra_env:
+        env.update({str(key): str(value) for key, value in extra_env.items()})
     return subprocess.run(
         [str(item) for item in argv],
         capture_output=True,
@@ -227,6 +240,49 @@ def _run_git_command(argv: Sequence[str], timeout_seconds: int) -> subprocess.Co
         check=False,
         env=env,
     )
+
+
+def _ssh_keygen_decrypt_private_key(key_path: Path, passphrase: str) -> None:
+    """Temporarily unlock a private key without placing the secret in argv."""
+
+    if os.name == "nt":
+        askpass = key_path.parent / "netsec-ssh-askpass.cmd"
+        ask_content = "@echo off\r\necho %NETSEC_GIT_SSH_PASSPHRASE%\r\n"
+    else:
+        askpass = key_path.parent / "netsec-ssh-askpass.sh"
+        ask_content = "#!/bin/sh\nprintf '%s\\n' \"$NETSEC_GIT_SSH_PASSPHRASE\"\n"
+    askpass.write_text(ask_content, encoding="utf-8")
+    try:
+        askpass.chmod(0o700)
+    except OSError:
+        pass
+    env = os.environ.copy()
+    env.update(
+        {
+            "SSH_ASKPASS": str(askpass),
+            "SSH_ASKPASS_REQUIRE": "force",
+            "DISPLAY": env.get("DISPLAY") or "netsec",
+            "NETSEC_GIT_SSH_PASSPHRASE": passphrase,
+        }
+    )
+    try:
+        completed = subprocess.run(
+            ["ssh-keygen", "-p", "-N", "", "-f", str(key_path)],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except OSError as exc:
+        raise ValueError(
+            "ssh-keygen is required to unlock passphrase-protected SSH keys"
+        ) from exc
+    finally:
+        askpass.unlink(missing_ok=True)
+    if completed.returncode != 0:
+        raise ValueError("failed to unlock passphrase-protected SSH private key")
 
 
 class ProjectMaterialService:
@@ -238,11 +294,93 @@ class ProjectMaterialService:
         product_store: RuntimeV3ProductStore,
         material_directory: str | Path,
         command_runner: Callable[[Sequence[str], int], subprocess.CompletedProcess[str]] | None = None,
+        credential_command_runner: Callable[[Sequence[str], int, Mapping[str, str]], subprocess.CompletedProcess[str]] | None = None,
+        secret_store: Any | None = None,
+        ssh_key_decryptor: Callable[[Path, str], None] | None = None,
     ) -> None:
         self.product_store = product_store
         self.root = Path(material_directory).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.command_runner = command_runner or _run_git_command
+        self._default_command_runner = command_runner is None
+        self.credential_command_runner = credential_command_runner
+        self.secret_store = secret_store
+        self.ssh_key_decryptor = ssh_key_decryptor or _ssh_keygen_decrypt_private_key
+
+    def _git_credential_environment(
+        self,
+        request: ProjectMaterialGitCreateRequest,
+        repository_url: str,
+        temporary: Path,
+    ) -> dict[str, str]:
+        credential_ref = request.credential_ref.strip()
+        if not credential_ref:
+            return {}
+        if self.secret_store is None:
+            raise ValueError("Git credential store is unavailable")
+        try:
+            document = self.secret_store.get_secret(credential_ref)
+        except KeyError:
+            raise ValueError(
+                "Git credential reference is not configured"
+            ) from None
+        try:
+            payload = json.loads(str(document))
+        except (TypeError, ValueError):
+            raise ValueError("Git credential document is invalid") from None
+        if not isinstance(payload, Mapping):
+            raise ValueError("Git credential document must be an object")
+
+        is_scp = bool(_SCP_GIT_URL_PATTERN.fullmatch(repository_url))
+        scheme = "ssh" if is_scp else urlsplit(repository_url).scheme.lower()
+        if request.credential_kind == "https_token":
+            if scheme not in {"http", "https"}:
+                raise ValueError(
+                    "https_token credentials require an HTTP(S) repository URL"
+                )
+            username = str(payload.get("username") or "x-access-token").strip()
+            password = str(payload.get("password") or "").strip()
+            if not username or not password:
+                raise ValueError(
+                    "https_token credential requires username and password/token"
+                )
+            encoded = base64.b64encode(
+                f"{username}:{password}".encode("utf-8")
+            ).decode("ascii")
+            return {
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "http.extraHeader",
+                "GIT_CONFIG_VALUE_0": f"Authorization: Basic {encoded}",
+            }
+        if scheme != "ssh":
+            raise ValueError(
+                "ssh_key credentials require an SSH or git@ repository URL"
+            )
+        private_key = str(payload.get("private_key") or "")
+        if not private_key.strip():
+            raise ValueError("ssh_key credential requires private_key")
+        passphrase = str(payload.get("passphrase") or "")
+        key_path = temporary / "git-ssh-key"
+        key_path.write_text(private_key.rstrip() + "\n", encoding="utf-8")
+        try:
+            key_path.chmod(0o600)
+        except OSError:
+            pass
+        if passphrase:
+            try:
+                self.ssh_key_decryptor(key_path, passphrase)
+            except ValueError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - never echo key secrets
+                raise ValueError(
+                    "failed to unlock passphrase-protected SSH private key"
+                ) from exc
+        return {
+            "GIT_SSH_COMMAND": (
+                f"ssh -i {shlex.quote(str(key_path))} -o IdentitiesOnly=yes "
+                "-o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+            ),
+        }
 
     def list_materials(
         self,
@@ -257,6 +395,142 @@ class ProjectMaterialService:
 
     def get_material(self, project_id: str, material_id: str) -> ProjectMaterialRecord:
         return self.product_store.get_project_material(project_id, material_id)
+
+    def _material_content_root(
+        self,
+        project_id: str,
+        material_id: str,
+    ) -> tuple[ProjectMaterialRecord, Path]:
+        record = self.get_material(project_id, material_id)
+        if record.status is not ProjectMaterialStatus.READY:
+            raise ValueError("only ready project materials can be previewed")
+        root = (
+            self.root
+            / record.root_relpath
+            / record.content_relpath
+        ).resolve()
+        if not root.is_relative_to(self.root) or not root.is_dir():
+            raise ValueError("project material content root is unavailable")
+        return record, root
+
+    def preview_material(
+        self,
+        project_id: str,
+        material_id: str,
+        *,
+        max_entries: int = 500,
+        max_depth: int = 6,
+    ) -> ProjectMaterialPreviewResponse:
+        limit = max(1, min(int(max_entries), 5000))
+        depth_limit = max(0, min(int(max_depth), 32))
+        _record, root = self._material_content_root(project_id, material_id)
+        entries: list[ProjectMaterialTreeEntry] = []
+        truncated = False
+        stack: list[tuple[Path, str, int]] = [(root, "", 0)]
+        while stack and not truncated:
+            current, relative, depth = stack.pop()
+            try:
+                children = sorted(current.iterdir(), key=lambda item: item.name.casefold())
+            except OSError:
+                continue
+            nested: list[tuple[Path, str, int]] = []
+            for child in children:
+                if child.is_symlink():
+                    continue
+                child_relative = (
+                    f"{relative}/{child.name}" if relative else child.name
+                ).replace("\\", "/")
+                child_depth = depth + 1
+                if len(entries) >= limit:
+                    truncated = True
+                    break
+                if child.is_dir():
+                    entries.append(
+                        ProjectMaterialTreeEntry(
+                            path=child_relative,
+                            kind="directory",
+                            depth=child_depth,
+                        )
+                    )
+                    if child_depth < depth_limit:
+                        nested.append((child, child_relative, child_depth))
+                elif child.is_file():
+                    entries.append(
+                        ProjectMaterialTreeEntry(
+                            path=child_relative,
+                            kind="file",
+                            size_bytes=child.stat().st_size,
+                            depth=child_depth,
+                        )
+                    )
+            stack.extend(reversed(nested))
+        return ProjectMaterialPreviewResponse(
+            project_id=project_id,
+            material_id=material_id,
+            entries=tuple(entries),
+            truncated=truncated,
+            max_entries=limit,
+            max_depth=depth_limit,
+        )
+
+    def preview_material_file(
+        self,
+        project_id: str,
+        material_id: str,
+        relative_path: str,
+    ) -> ProjectMaterialFilePreview:
+        requested = str(relative_path or "").replace("\\", "/").strip()
+        path = PurePosixPath(requested)
+        if (
+            not requested
+            or path.is_absolute()
+            or ".." in path.parts
+            or any(ord(character) < 32 for character in requested)
+        ):
+            raise ValueError("invalid project material file path")
+        _record, root = self._material_content_root(project_id, material_id)
+        candidate = (root / Path(*path.parts)).resolve()
+        if (
+            not candidate.is_relative_to(root)
+            or candidate.is_symlink()
+            or not candidate.is_file()
+        ):
+            raise ValueError("project material file is outside the preview root")
+        size_bytes = candidate.stat().st_size
+        with candidate.open("rb") as stream:
+            sample = stream.read(MATERIAL_PREVIEW_MAX_BYTES + 1)
+        truncated = len(sample) > MATERIAL_PREVIEW_MAX_BYTES
+        sample = sample[:MATERIAL_PREVIEW_MAX_BYTES]
+        if b"\x00" in sample:
+            return ProjectMaterialFilePreview(
+                project_id=project_id,
+                material_id=material_id,
+                path=path.as_posix(),
+                size_bytes=size_bytes,
+                previewable=False,
+                reason="binary",
+            )
+        try:
+            decoded = sample.decode("utf-8")
+        except UnicodeDecodeError:
+            return ProjectMaterialFilePreview(
+                project_id=project_id,
+                material_id=material_id,
+                path=path.as_posix(),
+                size_bytes=size_bytes,
+                previewable=False,
+                reason="not_utf8",
+            )
+        text = decoded[:MATERIAL_PREVIEW_TEXT_CHARS]
+        return ProjectMaterialFilePreview(
+            project_id=project_id,
+            material_id=material_id,
+            path=path.as_posix(),
+            size_bytes=size_bytes,
+            previewable=True,
+            text=text,
+            truncated=truncated or len(decoded) > len(text),
+        )
 
     def install_upload(
         self,
@@ -379,6 +653,11 @@ class ProjectMaterialService:
         temporary = Path(tempfile.mkdtemp(prefix=f".{material_id}-", dir=bucket_root))
         try:
             content_dir = temporary / "content"
+            credential_env = self._git_credential_environment(
+                request,
+                repository_url,
+                temporary,
+            )
             argv = [
                 "git", "clone", "--depth", "1", "--no-tags", "--single-branch",
                 "--no-recurse-submodules",
@@ -386,7 +665,28 @@ class ProjectMaterialService:
             if requested_ref:
                 argv.extend(["--branch", requested_ref])
             argv.extend(["--", repository_url, str(content_dir)])
-            completed = self.command_runner(argv, MAX_GIT_CLONE_TIMEOUT_SECONDS)
+            if credential_env:
+                if self.credential_command_runner is not None:
+                    completed = self.credential_command_runner(
+                        argv,
+                        MAX_GIT_CLONE_TIMEOUT_SECONDS,
+                        credential_env,
+                    )
+                elif self._default_command_runner:
+                    completed = _run_git_command(
+                        argv,
+                        MAX_GIT_CLONE_TIMEOUT_SECONDS,
+                        credential_env,
+                    )
+                else:
+                    raise ValueError(
+                        "credential-aware Git command runner is unavailable"
+                    )
+            else:
+                completed = self.command_runner(
+                    argv,
+                    MAX_GIT_CLONE_TIMEOUT_SECONDS,
+                )
             if int(getattr(completed, "returncode", 1)) != 0 or not content_dir.is_dir():
                 detail = str(getattr(completed, "stderr", "") or getattr(completed, "stdout", "") or "")
                 detail = re.sub(r"https?://[^@\s]+@", "https://", detail)
@@ -431,6 +731,12 @@ class ProjectMaterialService:
                     "shallow": True,
                     "submodules": False,
                     "requested_ref": requested_ref,
+                    "credential_ref": request.credential_ref,
+                    "credential_kind": (
+                        request.credential_kind
+                        if request.credential_ref
+                        else ""
+                    ),
                 },
             )
             if final_dir.exists():
@@ -446,6 +752,152 @@ class ProjectMaterialService:
         finally:
             if temporary.exists():
                 shutil.rmtree(temporary, ignore_errors=True)
+
+    def record_upload_failure(
+        self,
+        project_id: str,
+        *,
+        filename: str,
+        content: bytes,
+        display_name: str = "",
+        media_type: str = "application/octet-stream",
+        error: str = "",
+        actor_id: str = "operator",
+    ) -> ProjectMaterialRecord:
+        """Persist a failed upload attempt without retaining the payload."""
+
+        safe_filename = _safe_leaf_name(filename, fallback="material.bin")
+        kind = (
+            ProjectMaterialKind.ARCHIVE
+            if safe_filename.casefold().endswith(_ARCHIVE_SUFFIXES)
+            else ProjectMaterialKind.FILE
+        )
+        safe_name = _safe_leaf_name(display_name, fallback=safe_filename)
+        payload = bytes(content)
+        now = _utc_now()
+        record = ProjectMaterialRecord(
+            material_id=f"mat_{uuid4().hex}",
+            project_id=project_id,
+            name=safe_name,
+            kind=kind,
+            source_kind=ProjectMaterialSourceKind.UPLOAD,
+            media_type=str(media_type or "application/octet-stream")[:200],
+            filename=safe_filename,
+            content_sha256=(
+                hashlib.sha256(payload).hexdigest()
+                if len(payload) <= MAX_MATERIAL_UPLOAD_BYTES
+                else ""
+            ),
+            size_bytes=0,
+            file_count=0,
+            status=ProjectMaterialStatus.FAILED,
+            error=str(error or "project material upload failed")[:1200],
+            created_by=str(actor_id or "operator")[:160],
+            created_at=now,
+            updated_at=now,
+            metadata={
+                "upload_bytes": len(payload),
+                "retry_requires_upload": True,
+            },
+        )
+        return self.product_store.create_project_material(record)
+
+    def record_git_failure(
+        self,
+        project_id: str,
+        request: ProjectMaterialGitCreateRequest,
+        *,
+        error: str = "",
+    ) -> ProjectMaterialRecord:
+        """Persist a failed Git import with retryable, non-secret metadata."""
+
+        try:
+            repository_url = _validate_git_url(request.repository_url)
+        except ValueError:
+            repository_url = ""
+        try:
+            requested_ref = _validate_git_ref(request.ref)
+        except ValueError:
+            requested_ref = ""
+        derived_name = (
+            urlsplit(repository_url).path.rstrip("/").rsplit("/", 1)[-1]
+            if repository_url
+            else ""
+        )
+        name = _safe_leaf_name(
+            request.name or derived_name.removesuffix(".git") or "repository",
+            fallback="repository",
+        )
+        now = _utc_now()
+        record = ProjectMaterialRecord(
+            material_id=f"mat_{uuid4().hex}",
+            project_id=project_id,
+            name=name,
+            kind=ProjectMaterialKind.GIT_REPOSITORY,
+            source_kind=ProjectMaterialSourceKind.GIT,
+            media_type="application/x-git-repository",
+            filename=name,
+            status=ProjectMaterialStatus.FAILED,
+            repository_url=repository_url,
+            source_ref=requested_ref,
+            error=str(error or "Git repository import failed")[:1200],
+            created_by=str(request.actor_id or "operator")[:160],
+            created_at=now,
+            updated_at=now,
+            metadata={
+                "requested_ref": requested_ref,
+                "retry_requires_input": not bool(repository_url),
+                "credential_ref": request.credential_ref,
+                "credential_kind": (
+                    request.credential_kind if request.credential_ref else ""
+                ),
+            },
+        )
+        return self.product_store.create_project_material(record)
+
+    def retry_failed_git_material(
+        self,
+        project_id: str,
+        material_id: str,
+        *,
+        actor_id: str = "operator",
+    ) -> ProjectMaterialRecord:
+        record = self.get_material(project_id, material_id)
+        if record.status is not ProjectMaterialStatus.FAILED:
+            raise ValueError("only failed project materials can be retried")
+        if (
+            record.kind is not ProjectMaterialKind.GIT_REPOSITORY
+            or not record.repository_url
+        ):
+            raise ValueError(
+                "this failed material has no retained import source; "
+                "re-select or re-enter the material to retry"
+            )
+        metadata = dict(record.metadata)
+        request = ProjectMaterialGitCreateRequest(
+            name=record.name,
+            repository_url=record.repository_url,
+            ref=record.source_ref,
+            credential_ref=str(metadata.get("credential_ref") or ""),
+            credential_kind=str(metadata.get("credential_kind") or "https_token"),
+            actor_id=actor_id,
+        )
+        try:
+            installed = self.install_git_repository(project_id, request)
+        except ValueError as exc:
+            self.product_store.update_project_material(
+                record,
+                status=ProjectMaterialStatus.FAILED,
+                error=str(exc),
+            )
+            raise
+        self.product_store.archive_project_material(
+            project_id,
+            material_id,
+            actor_id=actor_id,
+            reason="retried successfully",
+        )
+        return installed
 
     def archive_material(
         self,

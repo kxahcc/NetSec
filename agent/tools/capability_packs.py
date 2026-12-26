@@ -23,7 +23,7 @@ class CapabilityPack:
     definition: CapabilityPackDefinition
     handlers: Mapping[CapabilityProviderKind, CapabilityHandler]
     capability_handlers: Mapping[
-        str, Mapping[CapabilityProviderKind, CapabilityHandler]
+        str, Mapping[CapabilityProviderKind, CapabilityHandler | None]
     ] = field(default_factory=dict)
     cleanup: Callable[[], None] | None = None
 
@@ -218,10 +218,15 @@ class CapabilityPackRegistry(CapabilityRegistry):
             if pack.cleanup is not None:
                 self.register_cleanup(pack.cleanup)
             for capability in pack.definition.capabilities:
-                handlers = {
-                    **pack.handlers,
-                    **pack.capability_handlers.get(capability.capability_id, {}),
-                }
+                handlers = dict(pack.handlers)
+                for provider, handler in pack.capability_handlers.get(
+                    capability.capability_id,
+                    {},
+                ).items():
+                    if handler is None:
+                        handlers.pop(provider, None)
+                    else:
+                        handlers[provider] = handler
                 for provider, handler in handlers.items():
                     self.register_handler(
                         capability.capability_id,

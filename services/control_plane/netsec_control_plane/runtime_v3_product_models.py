@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from agent.providers.llm.reasoning import normalize_reasoning_effort
 from agent.runtime import SustainedOperationPolicy
 from netsec_runtime_v3_contracts import (
     CAPABILITY_RESULT_SCHEMA_VERSION as CAPABILITY_RESULT_SCHEMA_VERSION,
@@ -30,12 +31,14 @@ from .runtime_v3_product_resource_models import (
     ResourceSelection as ResourceSelection,
     ResourceSelectionMode as ResourceSelectionMode,
 )
+from .model_provider_types import ModelProviderRoute
 from .runtime_v3_work_session_models import (
     WORK_SESSION_RUN_LINK_SCHEMA_VERSION as WORK_SESSION_RUN_LINK_SCHEMA_VERSION,
     WORK_SESSION_SCHEMA_VERSION as WORK_SESSION_SCHEMA_VERSION,
     ProjectWorkSessionCreateRequest as ProjectWorkSessionCreateRequest,
     WorkSessionCreateRequest as WorkSessionCreateRequest,
     WorkSessionDeliveryContract as WorkSessionDeliveryContract,
+    WorkSessionExecutionDefaults as WorkSessionExecutionDefaults,
     WorkSessionKind as WorkSessionKind,
     WorkSessionRecord as WorkSessionRecord,
     WorkSessionRunLink as WorkSessionRunLink,
@@ -110,6 +113,63 @@ class ProjectRecord(ProductModel):
         return self
 
 
+def _model_route_identity(route: ModelProviderRoute) -> tuple[str, str, str, str, str, str]:
+    return (
+        route.provider.strip(),
+        (route.backend or "auto").strip() or "auto",
+        route.model.strip(),
+        (route.base_url or "").strip(),
+        (route.api_path or "").strip(),
+        (route.auth_env or "").strip(),
+    )
+
+
+class ProjectModelPolicy(ProductModel):
+    """Long-lived model boundary and defaults owned by one project."""
+
+    allowed_model_routes: tuple[ModelProviderRoute, ...] = Field(
+        default_factory=tuple
+    )
+    default_model_route: ModelProviderRoute | None = None
+    default_reasoning_effort: str = Field(default="", max_length=32)
+    max_cost_usd: float | None = Field(default=None, ge=0.0)
+    max_uncached_tokens: int | None = Field(default=None, ge=1)
+    max_tool_calls: int | None = Field(default=None, ge=1)
+
+    @field_validator("allowed_model_routes", mode="before")
+    @classmethod
+    def normalize_allowed_routes(cls, value: Any) -> tuple[ModelProviderRoute, ...]:
+        if value is None:
+            return ()
+        routes = tuple(ModelProviderRoute.model_validate(item) for item in value)
+        deduplicated: dict[tuple[str, str, str, str, str, str], ModelProviderRoute] = {}
+        for route in routes:
+            deduplicated.setdefault(_model_route_identity(route), route)
+        return tuple(deduplicated.values())
+
+    @field_validator("default_reasoning_effort")
+    @classmethod
+    def normalize_default_reasoning(cls, value: str) -> str:
+        return normalize_reasoning_effort(value)
+
+    @model_validator(mode="after")
+    def validate_default_within_boundary(self) -> ProjectModelPolicy:
+        if self.allowed_model_routes and self.default_model_route is None:
+            raise ValueError(
+                "project model allowlist requires a default_model_route"
+            )
+        if self.default_model_route is not None and self.allowed_model_routes:
+            allowed = {
+                _model_route_identity(item)
+                for item in self.allowed_model_routes
+            }
+            if _model_route_identity(self.default_model_route) not in allowed:
+                raise ValueError(
+                    "default_model_route must be inside allowed_model_routes"
+                )
+        return self
+
+
 class ProjectConfigSnapshot(ProductModel):
     schema_version: Literal[
         "netsec.runtime_v3_project_config_snapshot/1"
@@ -120,6 +180,8 @@ class ProjectConfigSnapshot(ProductModel):
     scope_snapshot: ProjectScopeSnapshot
     resource_policy: ProjectResourcePolicy
     assessment_focus: tuple[str, ...] = Field(default_factory=tuple)
+    default_environment_profile: str = Field(default="", max_length=200)
+    model_policy: ProjectModelPolicy = Field(default_factory=ProjectModelPolicy)
     policy_sha256: str = Field(min_length=64, max_length=64)
     config_sha256: str = Field(min_length=64, max_length=64)
     previous_config_snapshot_id: str = ""
@@ -160,6 +222,8 @@ class ProjectCreateRequest(ProductModel):
     roe_notes: str = Field(default="", max_length=4000)
     objectives: str = Field(default="", max_length=4000)
     assessment_focus: tuple[str, ...] = Field(default_factory=tuple)
+    default_environment_profile: str = Field(default="", max_length=200)
+    model_policy: ProjectModelPolicy = Field(default_factory=ProjectModelPolicy)
 
     @field_validator("targets", mode="before")
     @classmethod
@@ -208,6 +272,8 @@ class ProjectUpdateRequest(ProductModel):
     objectives: str | None = Field(default=None, max_length=4000)
     new_roots: tuple[str, ...] = Field(default_factory=tuple)
     assessment_focus: tuple[str, ...] | None = None
+    default_environment_profile: str | None = Field(default=None, max_length=200)
+    model_policy: ProjectModelPolicy | None = None
     reason: str = Field(default="project updated", max_length=1000)
 
     @field_validator("title", mode="before")
@@ -491,7 +557,17 @@ class WorkSessionRunCreateRequest(ProductModel):
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)
     max_steps: int = Field(default=96, ge=1, le=10000)
+    max_cost_usd: float | None = Field(default=None, ge=0.0)
+    max_uncached_tokens: int | None = Field(default=None, ge=1)
+    max_tool_calls: int | None = Field(default=None, ge=1)
     material_ids: tuple[str, ...] | None = None
+    model_route: ModelProviderRoute | None = None
+    reasoning_effort: str = Field(default="", max_length=32)
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def _validate_reasoning_effort(cls, value: str) -> str:
+        return normalize_reasoning_effort(value)
 
 
 class ProjectRunLaunchResponse(ProductModel):
