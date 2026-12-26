@@ -25,7 +25,7 @@ from agent.runtime import (  # noqa: E402
     ToolRuntime,
     build_domain_pack_registry,
 )
-from agent.tools.capabilities import CapabilityRegistry  # noqa: E402
+from agent.runtime.capabilities import CapabilityRegistry  # noqa: E402
 from netsec_control_plane.runtime_v3_capability_results import normalize_observation  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,

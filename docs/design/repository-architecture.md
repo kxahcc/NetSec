@@ -13,9 +13,9 @@ and historical evidence remain in Git history on their retired branch.
 agent/                       # the only Agent Runtime V3 core and Harness
   kernel/                    # model loop, action contract, lifecycle, termination, settlement
   harness/                   # context, prompts, memory, compaction, delegation, disclosure, metrics
-  runtime/                   # events, checkpoints, recovery, approvals, scope, operation coordination
+  runtime/                   # events, checkpoints, recovery, approvals, scope, coordination, ToolRuntime and capability registry
   providers/                 # model/tool provider abstractions, LiteLLM catalog/reasoning/token accounting and low-level adapters
-  tools/                     # tool runtime, capability registry and domain capability packs
+  tools/                     # declarative capability-pack registry, built-in packs and provider handlers
   verification/              # evidence, Judge/verifier ports, ViewModel and report projections
 
 services/                    # platform business logic and peripheral services
@@ -60,13 +60,15 @@ The implementation is split so "where do I change the Harness?" has one answer:
 - **Harness**: `agent/harness/` - context and compaction, prompts, memory,
   delegation, agent instances, domain roles, harness registry and metrics.
 - **Runtime state and coordination**: `agent/runtime/` - event store, artifacts,
-  approvals, scope, session scope, operations, recovery, adapters and web sessions.
+  approvals, scope, session scope, operations, recovery, adapters, web sessions,
+  `ToolRuntime`, the environment-aware `CapabilityRegistry` and provider contracts.
 - **Providers**: `agent/providers/` - model provider ports/implementations and
   low-level process, HTTP, browser and MCP provider adapters. `llm/catalog.py`,
   `llm/reasoning.py` and `llm/token_count.py` own model metadata, normalized
   reasoning effort and token accounting; LiteLLM is the canonical transport.
-- **Tools and capabilities**: `agent/tools/` - tool runtime, capability registry,
-  capability packs and security-domain handlers.
+- **Capability packs**: `agent/tools/` - declarative pack registry, built-in
+  security-domain handlers and provider adapters. Packs depend on runtime public
+  contracts; the core runtime never imports `agent.tools`.
 - **Verification**: `agent/verification/` - evidence bindings, verifier/Judge
   projections, canonical ViewModel and reporting projection.
 
@@ -114,7 +116,8 @@ runtime without introducing a second workflow engine.
 2. **Context, memory, compaction, prompts, delegation or disclosure** -> `agent/harness/`.
 3. **Events, recovery, approvals, scope or operation coordination** -> `agent/runtime/`.
 4. **Model provider or low-level execution provider** -> `agent/providers/`.
-5. **Tool capability or security-domain pack** -> `agent/tools/` with its contract test.
+5. **ToolRuntime, Capability Registry or environment preflight** -> `agent/runtime/`;
+   **capability or security-domain pack** -> `agent/tools/` with its contract test.
 6. **Evidence, verdict, report or ViewModel projection** -> `agent/verification/`.
 7. **Project, WorkSession, authorization, settings or product API** ->
    `services/control_plane/netsec_control_plane/` and `apps/web/`; never special-case
@@ -160,7 +163,9 @@ The root `pyproject.toml` is the development/all-in-one compatibility package;
 release builds use the eight projects under `packages/`. `runtime-core` owns
 only `agent/{kernel,harness,runtime,providers,verification}` plus
 `netsec_runtime_v3_contracts` and keeps dependencies to Pydantic and PyYAML.
-`agent.tools` belongs to the separate capabilities unit. Control-plane, CLI,
+Its `agent.runtime` includes the standard ToolRuntime and environment-aware
+Capability Registry without concrete domain packs. `agent.tools` belongs to
+the separate capabilities unit. Control-plane, CLI,
 Knowledge, execution and intelligence services declare downward dependencies
 only; none may become an import dependency of the core. The complete dependency
 graph and build command are in `packages/README.md`.

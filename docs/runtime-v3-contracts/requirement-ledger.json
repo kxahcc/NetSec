@@ -682,7 +682,7 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "agent/tools/capabilities.py",
+        "agent/runtime/capabilities.py",
         "configs/runtime-v3/environment-profiles.yaml"
       ],
       "blocking": true,
@@ -701,7 +701,7 @@
         "tests/unit/test_runtime_v3_agent_surface.py"
       ],
       "evidence": [
-        "agent/tools/capabilities.py",
+        "agent/runtime/capabilities.py",
         "agent/harness/context.py",
         "agent/kernel/kernel.py"
       ],
@@ -719,7 +719,7 @@
         "tests/unit/test_runtime_v3_capabilities.py"
       ],
       "evidence": [
-        "agent/tools/capabilities.py"
+        "agent/runtime/capabilities.py"
       ],
       "blocking": true,
       "notes": "Read-only timeout/transport fallback is environment-controlled; mutation/external-effect failures never fall back after a possible effect, and provider attempts remain observable.",
@@ -983,7 +983,7 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "agent/tools/capabilities.py"
+        "agent/runtime/capabilities.py"
       ],
       "blocking": true,
       "notes": "An extracted bundle runs a SQLite/artifact-only CLI challenge and executes platform-sandbox/remote-MCP capability mode without the repository, Web UI or Kali toolchain.",
@@ -2241,7 +2241,7 @@
       "status": "verified",
       "design_section": "04-capability-and-environment; action-scoped effect policy",
       "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
-      "evidence": ["agent/tools/capabilities.py"],
+      "evidence": ["agent/runtime/capabilities.py"],
       "blocking": true,
       "notes": "HTTP effects resolve from the actual method; GET/HEAD/OPTIONS are read-only, while write and unknown methods are external side effects.",
       "verification_scope": "kernel"
@@ -2277,7 +2277,7 @@
       "status": "verified",
       "design_section": "13-phase-2-tool-runtime; ordered mutation cleanup proof",
       "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
-      "evidence": ["agent/tools/tool_runtime.py"],
+      "evidence": ["agent/runtime/tool_runtime.py"],
       "blocking": true,
       "notes": "mutation.verify_cleanup requires distinct, ordered, same-target baseline, mutation, compensating-action and post-cleanup readback observations; cleanup_for prevents nested mutation debt.",
       "verification_scope": "kernel"
@@ -2406,7 +2406,7 @@
       ],
       "evidence": [
         "agent/tools/capability_packs.py",
-        "agent/tools/tool_runtime.py"
+        "agent/runtime/tool_runtime.py"
       ],
       "blocking": true,
       "notes": "Truncated output remains in artifacts and is readable through the model-visible artifact.read capability with offset/limit paging.",
@@ -2556,7 +2556,7 @@
       "evidence": [
         "configs/runtime-v3/defaults.yaml",
         "configs/runtime-v3/environment-profiles.yaml",
-        "agent/tools/tool_runtime.py"
+        "agent/runtime/tool_runtime.py"
       ],
       "blocking": true,
       "notes": "Raw shell/process capabilities fail closed unless the environment declares operator, container or platform trust. The declared local trust mode remains distinct from competition/platform isolation.",
@@ -2667,7 +2667,7 @@
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
         "agent/runtime/scope.py",
-        "agent/tools/tool_runtime.py",
+        "agent/runtime/tool_runtime.py",
         "services/control_plane/netsec_control_plane/runtime_v3_app_integration.py"
       ],
       "blocking": true,
@@ -3141,7 +3141,7 @@
       ],
       "evidence": [
         "agent/kernel/arguments.py",
-        "agent/tools/tool_runtime.py",
+        "agent/runtime/tool_runtime.py",
         "agent/runtime/scope.py",
         "docs/runtime-v3-contracts/04-capability-and-environment.md"
       ],
@@ -3162,7 +3162,7 @@
         "tests/unit/test_runtime_v3_phase1_termination.py"
       ],
       "evidence": [
-        "agent/tools/tool_runtime.py",
+        "agent/runtime/tool_runtime.py",
         "agent/kernel/kernel.py",
         "agent/kernel/termination.py",
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
@@ -3184,7 +3184,7 @@
       "evidence": [
         "agent/kernel/execution_limits.py",
         "agent/providers/providers.py",
-        "agent/tools/capabilities.py",
+        "agent/runtime/capabilities.py",
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
       ],
       "blocking": true,
@@ -3204,7 +3204,7 @@
       "evidence": [
         "agent/harness/context.py",
         "agent/providers/providers.py",
-        "agent/tools/tool_runtime.py",
+        "agent/runtime/tool_runtime.py",
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,
@@ -3668,9 +3668,9 @@
         "agent/tools/api_transport_pack.py",
         "agent/tools/crypto_analysis_pack.py",
         "agent/tools/host_ad_protocol_pack.py",
-        "agent/tools/tool_runtime.py",
+        "agent/runtime/tool_runtime.py",
         "agent/tools/domain_packs.py",
-        "agent/tools/capabilities.py",
+        "agent/runtime/capabilities.py",
         "services/web_intel/netsec_web_intel_service/recon_registry_results.py",
         "services/web_intel/netsec_web_intel_service/osint_registry_results.py",
         "services/web_intel/netsec_web_intel_service/web_transport_results.py",
@@ -3714,7 +3714,7 @@
         "agent/tools/supply_chain_graph_pack.py",
         "agent/tools/extended_security_packs.py",
         "agent/tools/dependency_lock_pack.py",
-        "agent/tools/capabilities.py",
+        "agent/runtime/capabilities.py",
         "services/control_plane/netsec_control_plane/runtime_v3_capability_results_cloud_supply.py",
         "services/control_plane/netsec_control_plane/runtime_v3_capability_results_host.py",
         "services/control_plane/netsec_control_plane/runtime_v3_capability_results_source.py",

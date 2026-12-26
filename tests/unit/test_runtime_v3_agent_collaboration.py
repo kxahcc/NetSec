@@ -17,7 +17,7 @@ from agent.runtime import (  # noqa: E402
     build_domain_pack_registry,
     default_runtime_v3_harness_registry,
 )
-from agent.tools.capabilities import (  # noqa: E402
+from agent.runtime.capabilities import (  # noqa: E402
     execution_is_concurrency_safe,
 )
 from agent.runtime.session_scope import (  # noqa: E402

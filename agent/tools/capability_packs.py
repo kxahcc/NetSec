@@ -15,7 +15,7 @@ from netsec_runtime_v3_contracts import (
     is_resident_base_capability,
 )
 
-from agent.tools.capabilities import CapabilityHandler, CapabilityRegistry
+from agent.runtime.capabilities import CapabilityHandler, CapabilityRegistry
 
 
 @dataclass(frozen=True)

@@ -71,7 +71,7 @@ preflight 为不可用，不引入 control-plane 依赖。
 ## 5. 模块归属
 
 - `capability_packs.py`：Capability catalog 操作、Pack 激活/停用、未知 gap、observation 恢复；
-- `tool_runtime.py`：Capability search 的 Provider preflight 摘要注入；
+- `agent/runtime/tool_runtime.py`：Capability search 的 Provider preflight 摘要注入；
 - `domain_packs.py`：向生产 registry 注入可选 `skill.search` handler；
 - `runtime_v3_skill_registry.py`：Skill metadata 搜索、closest gap、manifest 激活与目录 handler；
 - `context.py` / `model_runtime.py`：动态 Skill 的 durable 重建与动态尾部投影；

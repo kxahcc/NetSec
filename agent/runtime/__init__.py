@@ -27,7 +27,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "agent.providers.model_runtime": ("ProviderNativeModelCall",),
     "agent.tools.model_tools": ("NativeToolCatalog", "native_action_tools"),
-    "agent.tools.capabilities": ("CapabilityRegistry", "CapabilityToolAdapter"),
+    "agent.runtime.capabilities": ("CapabilityRegistry", "CapabilityToolAdapter"),
     "agent.tools.capability_packs": ("CapabilityPack", "CapabilityPackRegistry"),
     "agent.runtime.approvals": ("InMemoryApprovalGate",),
     "agent.runtime.adapters": (
@@ -111,7 +111,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "ResourceScopeEnvelope",
         "ScopeEnvelope",
     ),
-    "agent.tools.tool_runtime": (
+    "agent.runtime.tool_runtime": (
         "TargetExecutionGate",
         "ToolRuntime",
         "ToolRuntimeAdapter",

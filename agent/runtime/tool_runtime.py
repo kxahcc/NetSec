@@ -38,7 +38,7 @@ from agent.kernel.arguments import (
 from agent.runtime.approvals import ApprovalDecision, InMemoryApprovalGate
 from agent.kernel.action_contract import model_visible_capabilities
 from agent.runtime.artifacts import ArtifactStore
-from agent.tools.capabilities import (
+from agent.runtime.capabilities import (
     CapabilityRegistry,
     bind_provider_evidence,
     execution_is_concurrency_safe,

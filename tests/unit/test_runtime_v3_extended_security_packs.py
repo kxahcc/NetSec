@@ -15,7 +15,7 @@ from agent.runtime.approvals import InMemoryApprovalGate  # noqa: E402
 from agent.tools.domain_packs import build_domain_pack_registry  # noqa: E402
 from agent.providers.providers import ProcessResult  # noqa: E402
 from agent.runtime.scope import PolicyEngine, ScopeEnvelope  # noqa: E402
-from agent.tools.tool_runtime import ToolRuntime  # noqa: E402
+from agent.runtime.tool_runtime import ToolRuntime  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityDescriptor,
     ActionErrorCode,

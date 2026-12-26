@@ -248,7 +248,7 @@ def test_phase8_and_architecture_map_use_scoped_release_evidence() -> None:
         "agent/harness/memory.py",
         "agent/runtime/event_store.py",
         "agent/providers/providers.py",
-        "agent/tools/tool_runtime.py",
+            "agent/runtime/tool_runtime.py",
         "agent/verification/viewmodel.py",
         "services/control_plane/netsec_control_plane/runtime_v3_defaults.py",
         "services/execution/netsec_execution_service/profiles.py",

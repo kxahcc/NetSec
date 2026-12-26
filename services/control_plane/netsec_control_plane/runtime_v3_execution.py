@@ -74,8 +74,6 @@ from netsec_execution_service import (
     ephemeral_execution_boundary_reason,
     load_execution_environment,
     load_runtime_v3_environment_profiles,
-    process_provider_kind,
-    remote_python_runtime_binary,
 )
 from .runtime_v3_target_lifecycle import RuntimeV3TargetLifecycle, resolve_inventory_environment, resolve_task_environment
 from .runtime_v3_run_validation import (
@@ -130,8 +128,8 @@ from .runtime_v3_task_manifests import TASK_MANIFEST_FILENAME
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
 from .runtime_v3_workspace_sync import (
     build_terminal_cleanup_with_workspace_sync as _build_terminal_cleanup_with_workspace_sync,
-    workspace_runtime_is_local as _workspace_runtime_is_local,
 )
+from .runtime_v3_environment_registry import build_runtime_v3_environment_registry
 from .runtime_v3_budget_policy import (
     budget_limits_for_role,
     build_execution_budget_ledger,
@@ -337,10 +335,10 @@ class RuntimeV3RunManager:
         skill_adapter = self._skill_adapter_for_metadata(
             {"project_id": "catalog"}
         )
-        registry = build_domain_pack_registry(
+        registry = build_runtime_v3_environment_registry(
             workspace=workspace,
             process_runner=process_runner,
-            process_provider=process_provider_kind(environment),
+            environment=environment,
             browser_driver=browser_driver,
             external_tools=tuple(provider(None)) if (provider := getattr(self, "_external_tool_provider", None)) else (),
             extra_packs=extra_packs,
@@ -349,8 +347,6 @@ class RuntimeV3RunManager:
                 if skill_adapter is not None
                 else None
             ),
-            workspace_runtime_local=_workspace_runtime_is_local(environment),
-            remote_python_binary=remote_python_runtime_binary(environment),
         )
         try:
             task = TaskSpec(
@@ -1807,7 +1803,7 @@ class RuntimeV3RunManager:
             if self._extra_pack_factory is not None
             else ()
         )
-        registry = build_domain_pack_registry(
+        registry = build_runtime_v3_environment_registry(
             workspace=workspace,
             mcp_tools=self._mcp_tools(
                 allowed_server_ids=allowed_mcp_servers,
@@ -1819,7 +1815,7 @@ class RuntimeV3RunManager:
                 ),
             ),
             process_runner=process_runner,
-            process_provider=process_provider_kind(environment),
+            environment=environment,
             browser_driver=create_browser_driver(
                 environment,
                 policy=policy,
@@ -1832,8 +1828,6 @@ class RuntimeV3RunManager:
                 if task_skill_adapter is not None
                 else None
             ),
-            workspace_runtime_local=_workspace_runtime_is_local(environment),
-            remote_python_binary=remote_python_runtime_binary(environment),
         )
         approval_gate = InMemoryApprovalGate(
             auto_approve=str(

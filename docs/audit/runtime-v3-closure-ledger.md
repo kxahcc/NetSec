@@ -1513,6 +1513,26 @@ Kernel/Harness/Judge/终态归属，也不把 benchmark 或领域流程写进控
   30 秒超时；失败发生在目标生命周期探测阶段，未启动模型 live，也不计为 holdout 通过。
   该执行条件仍独立于上述代码能力验证，待 Docker 执行通道恢复后重试。
 
+### V3.1 W0 仓库生命周期收口
+
+状态：**VERIFIED**。
+
+- 新增 `docs/guides/repository-lifecycle.md`，明确源码、配置、durable 状态、生成物、缓存、
+  归档与发布包的 Git 归属和清理时点；路线图登记 W0–W4 及退出条件。
+- `scripts/cleanup_dev_tmp.py` 新增显式 `--runtime-generated` 模式，仅允许清理
+  `runtime/{gates,tmp,diagnostics,ui-audit,ui-audit-*}`，不触碰
+  `runtime/{config,secrets,state,logs,reports,evidence}`、`skills/`、`knowledge/`、
+  `output/` 和 `artifacts/`。
+- dry-run 审核后清理本机历史 runtime 生成物 294,627,844 bytes；清理后 durable 目录均保留。
+  回归覆盖默认保护、显式开关和时间阈值。
+
+### V3.1 W1 架构边界（进行中）
+
+已将平台级 `CapabilityRegistry` 与 `ToolRuntime` 从 `agent/tools` 迁入 `agent/runtime`，
+使 core wheel 自带标准工具执行框架，能力包目录只保留 pack 定义与具体实现；同时抽取
+`runtime_v3_environment_registry.py`，避免 Run manager 重新膨胀。W1 尚未收口，继续完成
+Provider/环境 readiness、远端浏览器 provider 和 pack 扩展合同。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

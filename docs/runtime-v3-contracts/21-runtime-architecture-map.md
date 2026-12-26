@@ -58,8 +58,8 @@ reverse.
 | `agent/runtime/sustained_operation.py` | Operation coordination and lease-bound durable continuation | A second agent runtime |
 | `agent/providers/provider.py` | Model provider port and adaptation | Kernel termination rules |
 | `agent/providers/providers.py` | Low-level local/container/SSH/browser/HTTP process and provider adapters | Control-plane environment selection or resource policy |
-| `agent/tools/tool_runtime.py` | Capability invocation, scope/effect/evidence junction and observation normalization | Model-generated payload-specific workflows |
-| `agent/tools/capabilities.py` | Capability registry, provider chains and model-visible capability projection | Domain task branching |
+| `agent/runtime/tool_runtime.py` | Capability invocation, scope/effect/evidence junction and observation normalization | Model-generated payload-specific workflows |
+| `agent/runtime/capabilities.py` | Capability registry, provider chains, environment preflight and model-visible capability projection | Domain task branching |
 | `agent/tools/capability_packs.py` | Pack registry and progressive capability disclosure | Global resource enablement policy |
 | `agent/verification/evidence.py` | Evidence ledger and canonical binding | Tool execution |
 | `agent/verification/viewmodel.py` | Deterministic read-only Run ViewModel projection | Mutating execution truth |

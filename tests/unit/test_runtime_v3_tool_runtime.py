@@ -21,7 +21,7 @@ from agent.runtime import (  # noqa: E402
     ToolRuntimeAdapter,
     build_domain_pack_registry,
 )
-from agent.tools.capabilities import (  # noqa: E402
+from agent.runtime.capabilities import (  # noqa: E402
     resolve_effect_class,
 )
 from agent.kernel.errors import ToolTimeoutError  # noqa: E402

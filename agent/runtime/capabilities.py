@@ -1,3 +1,5 @@
+"""Environment-aware capability registry and provider execution contract."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -30,6 +32,7 @@ from agent.kernel.arguments import (
     validate_capability_arguments,
 )
 from agent.kernel.capability_policy import (
+    capabilities_after_preflight as capabilities_after_preflight,
     resolve_effect_class,
 )
 from agent.kernel.errors import ToolTimeoutError

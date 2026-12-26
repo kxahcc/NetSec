@@ -27,8 +27,11 @@ netsec-runtime-v3-core
 ```
 
 `netsec-runtime-v3-core` contains only `agent/{kernel,harness,runtime,providers,verification}`
-and the shared V3 contracts; its runtime dependencies remain Pydantic and PyYAML.
-`agent/tools` is built by the capabilities project. Platform services are split by
+and the shared V3 contracts; its runtime dependencies remain Pydantic and PyYAML. It
+includes the environment-aware Capability Registry and standard ToolRuntime, so a
+core-only install can execute declared providers without domain packs. `agent/tools`
+contains the declarative pack registry and concrete security packs and is built by the
+capabilities project. Platform services are split by
 responsibility and never become reverse dependencies of the core.
 
 ## Building release wheels

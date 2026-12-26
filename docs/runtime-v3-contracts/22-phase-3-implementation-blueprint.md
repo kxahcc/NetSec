@@ -649,7 +649,7 @@ compiled from an adapter.
 | --- | --- | --- |
 | contracts | `packages/contracts/netsec_runtime_v3_contracts` | manifest/session/retention fields only if contracts require them |
 | kernel | `agent/kernel/kernel.py` | no domain logic; consume capability/observation ports |
-| tool runtime | `agent/tools/tool_runtime.py` | provider-neutral execution; scope/effect/cleanup |
+| tool runtime | `agent/runtime/tool_runtime.py` | provider-neutral execution; scope/effect/cleanup |
 | capability packs | `agent/tools/capability_packs.py` | manifest validation, activation, provenance |
 | domain handlers | `agent/tools/domain_packs.py`, `external_domain_tools.py` | domain blocks only |
 | provider adapters | `agent/providers/providers.py` | local/container/platform/MCP/Python/QuickJS |

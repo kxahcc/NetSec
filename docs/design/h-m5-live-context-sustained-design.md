@@ -173,7 +173,7 @@ and `ToolRuntime` enforce the policy.
   immutable policy and model-visible projection.
 - `agent/kernel/live_context.py`: default policy, task resolution, effect decision
   and target/method/auth/score/raw-execution evaluation.
-- `agent/tools/tool_runtime.py`: calls the evaluator, enforces approval/cleanup outcomes and
+- `agent/runtime/tool_runtime.py`: calls the evaluator, enforces approval/cleanup outcomes and
   records live policy provenance in observations.
 - `agent/runtime/approvals.py`: adds `operator_required` so environment auto-approval cannot
   override live RoE approval.

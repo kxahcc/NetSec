@@ -67,10 +67,22 @@ def test_runtime_facade_is_lazy_and_core_exports_need_no_optional_stack() -> Non
 import sys
 import agent.runtime as runtime
 assert not any(name == "agent.tools" or name.startswith("agent.tools.") for name in sys.modules), "runtime facade eagerly imported agent.tools"
-from agent.runtime import AgentKernel, RuntimeV3ContextBuilder, EvidenceLedger
+from agent.runtime import (
+    AgentKernel,
+    CapabilityRegistry,
+    EvidenceLedger,
+    RuntimeV3ContextBuilder,
+    ToolRuntime,
+)
 blocked = ("agent.tools", "fastapi", "litellm", "playwright", "langgraph", "markitdown")
 assert not any(any(name == item or name.startswith(item + ".") for item in blocked) for name in sys.modules)
-assert AgentKernel is not None and RuntimeV3ContextBuilder is not None and EvidenceLedger is not None
+assert (
+    AgentKernel is not None
+    and RuntimeV3ContextBuilder is not None
+    and EvidenceLedger is not None
+    and ToolRuntime is not None
+    and CapabilityRegistry is not None
+)
 """
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join(

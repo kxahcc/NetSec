@@ -19,7 +19,7 @@ from agent.runtime import (  # noqa: E402
     build_domain_pack_registry,
     native_action_tools,
 )
-from agent.tools.capabilities import (  # noqa: E402
+from agent.runtime.capabilities import (  # noqa: E402
     capabilities_after_preflight,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
