@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netsec-runtime-v3-execution"
+version = "0.1.0"
+description = "Runtime V3 execution-environment profiles and adapter selection"
+requires-python = ">=3.13"
+dependencies = [
+  "netsec-runtime-v3-core==0.1.0",
+  "PyYAML>=6",
+]
+
+[tool.setuptools]
+packages = ["netsec_execution_service"]
+
+[tool.setuptools.package-dir]
+"netsec_execution_service" = "../../services/execution/netsec_execution_service"

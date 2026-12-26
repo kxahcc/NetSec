@@ -43,6 +43,8 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 
 ## 验收入口
 
+- 独立分发构建：`python scripts/build_runtime_v3_distributions.py --output .tmp/wheels`（8 个独立 wheel；依赖图见 `packages/README.md`）
+
 - 离线完整回归：`python tests/gates/release_regression_gate.py --output artifacts/release-regression-gate.json`
 - Holdout 与反过拟合门：`python tests/gates/holdout_gate.py --output artifacts/release-holdout-gate.json`
 - V3 运行后证据采集：`python tests/tools/runtime_v3_acceptance_report.py --database <sqlite> --run-id <run_id> --output-dir <dir> --required-model deepseek-flash`
@@ -55,6 +57,7 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 - [Runtime V3 合同索引](docs/runtime-v3-contracts/README.md)
 - [Runtime V3 ADR](docs/runtime-v3-contracts/29-runtime-v3-adr.md)
 - [Runtime 架构图](docs/runtime-v3-contracts/21-runtime-architecture-map.md)
+- [独立分发单元与依赖图](packages/README.md)
 - [能力与环境边界](docs/runtime-v3-contracts/04-capability-and-environment.md)
 - [R4 模型网关与项目输入基础设计](docs/design/r4.0-model-and-project-input-foundation.md)
 - [测试与发布门](docs/runtime-v3-contracts/08-testing-and-release-gates.md)

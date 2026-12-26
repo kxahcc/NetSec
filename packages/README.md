@@ -1,0 +1,51 @@
+# Runtime V3 Distribution Units
+
+Runtime V3 is developed in one repository but built as independently versioned
+distribution units. The root `pyproject.toml` remains the development and
+all-in-one compatibility package; release builds use the subprojects here so
+that the minimal Runtime core does not acquire control-plane, capability-pack,
+browser, knowledge or CLI dependencies.
+
+## Dependency graph
+
+```text
+netsec-runtime-v3-core
+├── netsec-runtime-v3-capabilities
+├── netsec-runtime-v3-execution
+├── netsec-web-intel-service
+├── netsec-skill-service
+├── netsec-knowledge-service
+├── netsec-control-plane
+│   ├── capabilities
+│   ├── execution
+│   ├── web-intel
+│   ├── skill
+│   └── knowledge
+└── netsec-runtime-v3-cli
+    ├── capabilities
+    └── execution
+```
+
+`netsec-runtime-v3-core` contains only `agent/{kernel,harness,runtime,providers,verification}`
+and the shared V3 contracts; its runtime dependencies remain Pydantic and PyYAML.
+`agent/tools` is built by the capabilities project. Platform services are split by
+responsibility and never become reverse dependencies of the core.
+
+## Building release wheels
+
+Build all units into one directory, then install the selected units and their
+behavioural extras from that directory:
+
+```bash
+python scripts/build_runtime_v3_distributions.py --output .tmp/wheels
+python -m pip install --no-index --find-links .tmp/wheels \
+  'netsec-control-plane[browser,model-litellm]'
+python -m pip install --no-index --find-links .tmp/wheels \
+  'netsec-runtime-v3-capabilities[parsers,solvers,external]'
+```
+
+The build script uses only standard setuptools build metadata and `pip wheel`;
+it does not implement a custom wheel format. The core-only deployment installs
+`netsec-runtime-v3-core` without any of the other units or optional extras.
+The root repository package remains supported for local source development and
+compatibility tests.

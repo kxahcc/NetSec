@@ -27,6 +27,14 @@ services/                    # platform business logic and peripheral services
   cli/                       # headless, competition and portable Runtime V3 CLI
 
 packages/contracts/          # cross-process typed contracts (Runtime V3 only)
+packages/runtime-core/       # independent core distribution project (contracts + kernel/harness/runtime/verification)
+packages/capabilities/       # independent agent.tools capability-pack distribution
+packages/execution/          # execution profiles/adapters distribution
+packages/web-intel/          # domain-intelligence service distribution
+packages/skills/             # Skill catalog service distribution
+packages/knowledge/          # Knowledge service distribution
+packages/control-plane/      # FastAPI/product control-plane distribution
+packages/cli/                # headless/competition/portable CLI distribution
 apps/web/                    # React operator console over product APIs and Run ViewModels
 skills/                      # external V3 Skill corpus and vendor integrations
 knowledge/                   # V3 knowledge source manifests and data
@@ -146,6 +154,16 @@ agent/runtime facade -> agent/{kernel,harness,runtime,providers,tools,verificati
 `agent/` must not import FastAPI, control-plane stores, service modules, web
 routes or frontend code. Contracts flow downward. Platform services depend on
 the Agent public API, never the reverse.
+
+The repository is one maintenance tree with independent distribution units.
+The root `pyproject.toml` is the development/all-in-one compatibility package;
+release builds use the eight projects under `packages/`. `runtime-core` owns
+only `agent/{kernel,harness,runtime,providers,verification}` plus
+`netsec_runtime_v3_contracts` and keeps dependencies to Pydantic and PyYAML.
+`agent.tools` belongs to the separate capabilities unit. Control-plane, CLI,
+Knowledge, execution and intelligence services declare downward dependencies
+only; none may become an import dependency of the core. The complete dependency
+graph and build command are in `packages/README.md`.
 
 ### Core Runtime dependency boundary
 

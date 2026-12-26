@@ -1,6 +1,6 @@
 # Runtime V3 Core Dependency Boundary Audit
 
-Status: **PARTIAL — core and minimal control-plane startup boundary verified; full physical distribution split remains open**
+Status: **VERIFIED — core, optional capability, service and product distributions are physically separable and build independently**
 
 ## Completed in this pass
 
@@ -30,6 +30,21 @@ Status: **PARTIAL — core and minimal control-plane startup boundary verified; 
 - Frontend role-model wording now states that project/session/Run and parent
   agent selections override role defaults, and AntD deprecated props were
   removed across TSX components.
+- Eight independent setuptools projects now build from the same monorepo source
+  without moving ownership out of the canonical repository map:
+  `runtime-core`, `capabilities`, `execution`, `web-intel`, `skills`,
+  `knowledge`, `control-plane` and `cli`. Their declared dependency graph is
+  acyclic and package ownership is non-overlapping.
+- `scripts/build_runtime_v3_distributions.py` built all eight wheels from a clean
+  source tree. The core wheel contains only the contracts, Kernel, Harness,
+  Runtime facade, environment/provider ports and verification layer with
+  Pydantic/PyYAML dependencies; it contains no `agent.tools`, FastAPI,
+  SQLAlchemy, Playwright, LiteLLM, Knowledge or CLI modules.
+- An isolated virtual environment installed only the core wheel (with Pydantic/
+  PyYAML supplied from the test environment) successfully imported
+  `agent.kernel`, `agent.harness`, `agent.verification` and
+  `netsec_runtime_v3_contracts`; `importlib.util.find_spec("agent.tools")`
+  returned `None`.
 
 ## Evidence
 
@@ -39,12 +54,14 @@ Status: **PARTIAL — core and minimal control-plane startup boundary verified; 
 - Frontend production build passed after the latest i18n/UI changes.
 - Combined project-material/API/knowledge/remote-workspace/core-guard/
   architecture/frontend-contract run: 180 passed.
+- `tests/unit/test_runtime_v3_distribution_boundaries.py` and
+  `tests/guard/test_core_dependency_boundaries.py`: 8 passed.
+- `scripts/build_runtime_v3_distributions.py`: 8 wheels built successfully.
 
-## Still open before final dependency closure
+## Distribution boundary
 
-- Capability-pack code remains in the `agent.tools` package inside the same
-  source distribution even though its optional dependencies are now separable.
-  Physical package/distribution separation is still required for a fully
-  independent capability-pack release process.
-- `requirements.txt` remains the compatibility aggregate bundle for legacy
-  callers; the deployment bootstrap now resolves explicit optional profiles.
+`packages/README.md` records the release-unit dependency graph and build order.
+The root `pyproject.toml` remains the developer/all-in-one compatibility package,
+while release tooling builds the eight independent wheels under `packages/`.
+`requirements.txt` remains an aggregate convenience file for legacy local
+setups; it is not the core installation or release truth.

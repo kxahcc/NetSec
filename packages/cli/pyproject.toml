@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netsec-runtime-v3-cli"
+version = "0.1.0"
+description = "Runtime V3 headless, competition and portable CLI"
+requires-python = ">=3.13"
+dependencies = [
+  "netsec-runtime-v3-core==0.1.0",
+  "netsec-runtime-v3-capabilities==0.1.0",
+  "netsec-runtime-v3-execution==0.1.0",
+]
+
+[project.scripts]
+netsec = "netsec_runtime_v3_cli.cli:main"
+
+[tool.setuptools]
+packages = ["netsec_runtime_v3_cli"]
+
+[tool.setuptools.package-dir]
+"netsec_runtime_v3_cli" = "../../services/cli/netsec_runtime_v3_cli"

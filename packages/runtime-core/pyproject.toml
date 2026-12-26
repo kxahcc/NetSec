@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netsec-runtime-v3-core"
+version = "0.1.0"
+description = "NetSec Runtime V3 core contracts, Kernel, Harness and environment-neutral ports"
+requires-python = ">=3.13"
+dependencies = [
+  "pydantic>=2",
+  "PyYAML>=6",
+]
+
+[tool.setuptools]
+packages = [
+  "agent",
+  "agent.kernel",
+  "agent.harness",
+  "agent.runtime",
+  "agent.providers",
+  "agent.providers.llm",
+  "agent.verification",
+  "netsec_runtime_v3_contracts",
+]
+
+[tool.setuptools.package-dir]
+"agent" = "../../agent"
+"agent.kernel" = "../../agent/kernel"
+"agent.harness" = "../../agent/harness"
+"agent.runtime" = "../../agent/runtime"
+"agent.providers" = "../../agent/providers"
+"agent.providers.llm" = "../../agent/providers/llm"
+"agent.verification" = "../../agent/verification"
+"netsec_runtime_v3_contracts" = "../../packages/contracts/netsec_runtime_v3_contracts"

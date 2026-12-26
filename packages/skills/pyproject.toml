@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netsec-skill-service"
+version = "0.1.0"
+description = "Runtime V3 external Skill catalog and availability service"
+requires-python = ">=3.13"
+dependencies = [
+  "pydantic>=2",
+  "PyYAML>=6",
+]
+
+[tool.setuptools]
+packages = ["netsec_skill_service"]
+
+[tool.setuptools.package-dir]
+"netsec_skill_service" = "../../services/skills/netsec_skill_service"
