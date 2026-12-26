@@ -22,6 +22,10 @@ from netsec_runtime_v3_contracts import (
 from agent.tools.base_tools import browser_base_capabilities, python_base_capability
 from agent.runtime.session_scope import session_scope_id
 from agent.tools.capability_packs import CapabilityPack, CapabilityPackRegistry
+from agent.tools.capability_pack_plugins import (
+    load_installed_capability_packs,
+    plugin_context,
+)
 from agent.tools.capability_outputs import apply_capability_output_kinds
 from agent.tools.capability_pack_support import workspace_path
 from agent.kernel.arguments import CapabilityArgumentError
@@ -572,6 +576,7 @@ def build_domain_pack_registry(
     dns_resolver=None,
     workspace_runtime_local: bool = True,
     remote_python_binary: str = "",
+    load_capability_plugins: bool = True,
 ) -> CapabilityPackRegistry:
     web_http_adapter = HttpAdapter(transport=http_transport)
     browser = _browser_handler(browser_driver)
@@ -1581,6 +1586,19 @@ def build_domain_pack_registry(
             external_tools,
             runner=active_process_runner,
             workspace=workspace,
+        )
+    )
+    packs.extend(
+        load_installed_capability_packs(
+            plugin_context(
+                workspace=workspace,
+                http_transport=http_transport,
+                browser_driver=browser_driver,
+                process_runner=active_process_runner,
+                process_provider=active_process_provider,
+                workspace_runtime_local=workspace_runtime_local,
+            ),
+            enabled=load_capability_plugins,
         )
     )
     packs.extend(extra_packs)

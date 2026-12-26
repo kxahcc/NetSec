@@ -1189,7 +1189,7 @@ def test_quickjs_runtime_provider_executes_through_the_domain_pack(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from agent.tools import capabilities as capability_module
+    from agent.runtime import capabilities as capability_module
 
     monkeypatch.setattr(
         capability_module.shutil,

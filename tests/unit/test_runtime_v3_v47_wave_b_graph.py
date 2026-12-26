@@ -674,7 +674,7 @@ def test_cloud_cli_preflight_and_quickjs_route_are_truthful(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from agent.tools import capabilities as capability_module
+    from agent.runtime import capabilities as capability_module
 
     class _Runner:
         def run(self, argv, *, cwd=None, env=None, input_text=None):

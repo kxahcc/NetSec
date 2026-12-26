@@ -34,6 +34,10 @@ contains the declarative pack registry and concrete security packs and is built 
 capabilities project. Platform services are split by
 responsibility and never become reverse dependencies of the core.
 
+Third-party capability distributions can register through
+`netsec.runtime_v3.capability_packs`; see
+`docs/design/capability-pack-sdk.md` for the stable factory contract.
+
 ## Building release wheels
 
 Build all units into one directory, then install the selected units and their

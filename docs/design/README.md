@@ -71,6 +71,8 @@ This directory contains maintained design documents that support the root
   graph expansion and Knowledge settings/API behavior.
 - `repository-architecture.md`: canonical repository layout, module ownership
   and dependency direction for Runtime V3.
+- `capability-pack-sdk.md`: external Capability Pack entry-point contract,
+  provider context, failure semantics and extension rules.
 - `v4.6-wave-a-capability-design.md`: V4.6 Wave A capability design for
   Recon/OSINT, Web/API transports, Cryptography, Host/AD protocols and
   CTF/Benchmark adapter/result coverage.
