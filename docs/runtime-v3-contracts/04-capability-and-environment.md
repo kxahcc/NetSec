@@ -241,7 +241,8 @@ active capability. Preflight verifies:
 
 - the selected provider is advertised by the environment;
 - a handler exists for that provider;
-- a required local binary is discoverable through `PATH`.
+- a required local binary is discoverable through `PATH`, unless the capability
+  runs behind an explicitly configured remote capability worker.
 
 Providers whose filesystem/runtime is not the Host filesystem (container,
 platform API, remote MCP and QuickJS runtime) return `unverified` for
@@ -257,6 +258,19 @@ Remote SSH execution maps the local task workspace to
 absolute Host paths inside the task workspace become remote-relative paths;
 paths outside the mapped workspace fail closed. The model never needs to learn a
 runner-specific path convention.
+
+Remote-shell environments do not execute workspace-scoped `python_runtime`
+handlers on the Host by default. Setting `remote_shell.capability_worker: true`
+explicitly declares that the selected remote VM has the same Runtime V3 package
+installed under `remote_shell.python_binary` (default `python3`). The provider
+then invokes `python -m agent.tools.remote_capability_worker` over encrypted SSH
+stdin, with the selected remote workspace as cwd, and returns one typed
+observation envelope. Missing remote packages, interpreter failures, malformed
+results and capability errors are returned as structured blocked/error
+observations; they never fall back to the control-plane Host or to a different
+provider. Without this explicit opt-in, workspace-scoped Python capabilities
+remain unavailable in remote-shell environments while generic `python.execute`,
+shell and external CLI execution continue through the selected runner.
 
 Declarative task packages are copied only from one direct child of the configured
 package root. Symbolic links, special files, path escape and packages above the

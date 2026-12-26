@@ -5,6 +5,8 @@ from .adapters import (
     create_process_runner,
     ephemeral_execution_boundary_reason,
     process_provider_kind,
+    remote_python_runtime_binary,
+    workspace_runtime_is_local,
 )
 from .profiles import (
     DEFAULT_CONFIG,
@@ -41,6 +43,8 @@ __all__ = [
     "load_runtime_v3_environment_profile",
     "load_runtime_v3_environment_profiles",
     "process_provider_kind",
+    "remote_python_runtime_binary",
+    "workspace_runtime_is_local",
     "resolve_execution_environment",
     "runtime_v3_environment_operator_profiles_path",
     "validate_runtime_v3_environment_profile",

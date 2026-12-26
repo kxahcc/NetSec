@@ -22,6 +22,18 @@ export function OperatorEnvironmentRemoteSshFields() {
         <Col xs={24} md={12}><Form.Item name="remote_certificate" label={L("operatorTools.env.form.remoteCertificate")} extra={L("operatorTools.env.form.remoteCertificateHint")}><Input placeholder="/home/kali/.ssh/id_ed25519-cert.pub" /></Form.Item></Col>
       </Row>
       <Form.Item name="remote_identities_only" label={L("operatorTools.env.form.remoteIdentitiesOnly")} valuePropName="checked"><Switch /></Form.Item>
+      <Row gutter={16}>
+        <Col xs={24} md={10}>
+          <Form.Item name="remote_capability_worker" label={L("operatorTools.env.form.remoteCapabilityWorker")} valuePropName="checked" extra={L("operatorTools.env.form.remoteCapabilityWorkerHint")}>
+            <Switch />
+          </Form.Item>
+        </Col>
+        <Col xs={24} md={14}>
+          <Form.Item name="remote_python_binary" label={L("operatorTools.env.form.remotePythonBinary")} extra={L("operatorTools.env.form.remotePythonBinaryHint")}>
+            <Input placeholder="/home/kali/netsec/.venv/bin/python" />
+          </Form.Item>
+        </Col>
+      </Row>
     </>
   );
 }

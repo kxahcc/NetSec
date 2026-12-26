@@ -25,6 +25,27 @@ from netsec_runtime_v3_contracts import (
 ProcessRunner = SshProcessRunner | ContainerProcessRunner | LocalProcessRunner
 
 
+def remote_python_runtime_binary(environment: ExecutionEnvironmentSpec) -> str:
+    """Return the remote capability-worker interpreter when explicitly enabled."""
+
+    raw = environment.limits.get("remote_shell")
+    if not isinstance(raw, Mapping) or raw.get("capability_worker") is not True:
+        return ""
+    return str(raw.get("python_binary") or "python3").strip()
+
+
+def workspace_runtime_is_local(environment: ExecutionEnvironmentSpec) -> bool:
+    """Return whether workspace-scoped Python handlers may run in this process."""
+
+    if environment.limits.get("remote_shell") is not None:
+        return False
+    if environment.kind == ExecutionEnvironmentKind.CONTAINER:
+        raw = environment.limits.get("container")
+        if isinstance(raw, Mapping):
+            return str(raw.get("mode") or "current").strip().lower() != "docker"
+    return True
+
+
 def create_process_runner(
     environment: ExecutionEnvironmentSpec,
     *,

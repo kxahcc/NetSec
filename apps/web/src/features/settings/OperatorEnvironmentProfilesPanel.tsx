@@ -83,6 +83,8 @@ type EnvironmentFormValues = {
   remote_proxy_jump: string;
   remote_identities_only: boolean;
   remote_workspace: string;
+  remote_capability_worker: boolean;
+  remote_python_binary: string;
 };
 
 
@@ -132,6 +134,8 @@ export function OperatorEnvironmentProfilesPanel() {
           proxy_jump: values.remote_proxy_jump.trim(),
           identities_only: Boolean(values.remote_identities_only),
           remote_workspace: values.remote_workspace.trim() || "/workspace",
+          capability_worker: Boolean(values.remote_capability_worker),
+          python_binary: values.remote_python_binary.trim() || "python3",
         };
       }
       return api.upsertOperatorEnvironmentProfile(values.profile_id.trim(), {
@@ -201,6 +205,8 @@ export function OperatorEnvironmentProfilesPanel() {
       remote_certificate: "",
       remote_proxy_jump: "",
       remote_identities_only: false,
+      remote_capability_worker: false,
+      remote_python_binary: "python3",
     });
     setOpen(true);
   };
@@ -234,6 +240,8 @@ export function OperatorEnvironmentProfilesPanel() {
       remote_proxy_jump: String(remote.proxy_jump || ""),
       remote_identities_only: Boolean(remote.identities_only),
       remote_workspace: String(remote.remote_workspace || "/workspace"),
+      remote_capability_worker: Boolean(remote.capability_worker),
+      remote_python_binary: String(remote.python_binary || "python3"),
     });
     setOpen(true);
   };

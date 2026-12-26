@@ -70,6 +70,7 @@ from agent.providers.providers import (
 from agent.tools.source_graph_pack import build_source_graph_pack
 from agent.tools.sqlite_forensics_pack import build_sqlite_forensics_pack
 from agent.tools.repair_project_pack import build_repair_project_pack
+from agent.tools.remote_python_runtime import RemotePythonRuntimeProvider
 from agent.tools.workspace_git import (
     build_workspace_git_handlers,
     workspace_git_capabilities,
@@ -570,6 +571,7 @@ def build_domain_pack_registry(
     skill_search_handler=None,
     dns_resolver=None,
     workspace_runtime_local: bool = True,
+    remote_python_binary: str = "",
 ) -> CapabilityPackRegistry:
     web_http_adapter = HttpAdapter(transport=http_transport)
     browser = _browser_handler(browser_driver)
@@ -1596,9 +1598,19 @@ def build_domain_pack_registry(
                     **explicit_handlers.get(capability.capability_id, {}),
                 }
                 if CapabilityProviderKind.PYTHON_RUNTIME in effective:
+                    remote_handler = (
+                        RemotePythonRuntimeProvider(
+                            runner=active_process_runner,
+                            workspace=workspace,
+                            python_binary=remote_python_binary,
+                            capability_id=capability.capability_id,
+                        )
+                        if remote_python_binary and active_process_runner is not None
+                        else None
+                    )
                     explicit_handlers[capability.capability_id] = {
                         **explicit_handlers.get(capability.capability_id, {}),
-                        CapabilityProviderKind.PYTHON_RUNTIME: None,
+                        CapabilityProviderKind.PYTHON_RUNTIME: remote_handler,
                     }
                     changed = True
             remote_safe_packs.append(

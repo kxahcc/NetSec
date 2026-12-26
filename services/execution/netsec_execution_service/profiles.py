@@ -87,6 +87,8 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
             "identities_only",
             "remote_workspace",
             "timeout_seconds",
+            "capability_worker",
+            "python_binary",
         }
         unknown = sorted(str(key) for key in remote_shell if key not in allowed_keys)
         if unknown:
@@ -132,6 +134,16 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
         timeout = float(remote_shell.get("timeout_seconds") or 120)
         if timeout <= 0:
             raise ValueError("remote_shell.timeout_seconds must be positive")
+        capability_worker = remote_shell.get("capability_worker", False)
+        if not isinstance(capability_worker, bool):
+            raise ValueError("remote_shell.capability_worker must be boolean")
+        python_binary = str(remote_shell.get("python_binary") or "python3").strip()
+        if (
+            not python_binary
+            or python_binary.startswith("-")
+            or any(char in python_binary for char in "\x00\r\n")
+        ):
+            raise ValueError("remote_shell.python_binary must be a non-empty argv executable")
     container = limits.get("container")
     if isinstance(container, Mapping):
         normalized_container = dict(container)

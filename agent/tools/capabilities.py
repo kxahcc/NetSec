@@ -30,7 +30,6 @@ from agent.kernel.arguments import (
     validate_capability_arguments,
 )
 from agent.kernel.capability_policy import (
-    capabilities_after_preflight,
     resolve_effect_class,
 )
 from agent.kernel.errors import ToolTimeoutError
@@ -248,6 +247,13 @@ def _provider_dependency_details(
     dependencies: list[CapabilityDependencyStatus] = []
 
     def optional_dependency_checks() -> None:
+        remote_python_worker = (
+            provider is CapabilityProviderKind.PYTHON_RUNTIME
+            and capability.scope_type == "workspace"
+            and environment is not None
+            and isinstance(environment.limits.get("remote_shell"), Mapping)
+            and environment.limits["remote_shell"].get("capability_worker") is True
+        )
         for name in optional_names:
             if provider is CapabilityProviderKind.NATIVE_PROCESS and isinstance(
                 environment.limits.get("remote_shell")
@@ -263,6 +269,17 @@ def _provider_dependency_details(
                         status="unverified",
                         optional=True,
                         detail="optional binary availability is owned by the remote provider",
+                    )
+                )
+            elif remote_python_worker:
+                dependencies.append(
+                    CapabilityDependencyStatus(
+                        provider=provider,
+                        kind="binary",
+                        name=name,
+                        status="unverified",
+                        optional=True,
+                        detail="optional binary availability is checked by the remote capability worker",
                     )
                 )
             elif provider in {
@@ -291,6 +308,47 @@ def _provider_dependency_details(
         if environment is not None
         else None
     )
+    if (
+        provider is CapabilityProviderKind.PYTHON_RUNTIME
+        and capability.scope_type == "workspace"
+        and isinstance(remote_shell, Mapping)
+        and remote_shell.get("capability_worker") is True
+    ):
+        raw_modules = capability.metadata.get("python_modules") or ()
+        if isinstance(raw_modules, str):
+            raw_modules = (raw_modules,)
+        modules = (
+            tuple(str(item).strip() for item in raw_modules if str(item).strip())
+            if isinstance(raw_modules, (list, tuple, set, frozenset))
+            else ()
+        )
+        for module in modules:
+            dependencies.append(
+                CapabilityDependencyStatus(
+                    provider=provider,
+                    kind="python_module",
+                    name=module,
+                    status="unverified",
+                    detail="Python module availability is checked by the remote capability worker",
+                )
+            )
+        if binary:
+            dependencies.append(
+                CapabilityDependencyStatus(
+                    provider=provider,
+                    kind="binary",
+                    name=binary,
+                    status="unverified",
+                    detail="binary availability is checked by the remote capability worker",
+                )
+            )
+        optional_dependency_checks()
+        return (
+            True,
+            "dependency availability is verified by the remote capability worker",
+            binary,
+            tuple(dependencies),
+        )
     if (
         provider is CapabilityProviderKind.NATIVE_PROCESS
         and isinstance(remote_shell, Mapping)
@@ -500,6 +558,45 @@ class CapabilityRegistry:
                 hook()
             except Exception:  # noqa: BLE001 - cleanup must close every resource
                 continue
+
+    def invoke_provider_handler(
+        self,
+        *,
+        capability_id: str,
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Observation | Mapping[str, Any]:
+        """Invoke one declared provider handler for an out-of-process worker.
+
+        Platform policy, scope, approval, evidence and terminal authority stay
+        with the caller's ToolRuntime. This method only re-validates the
+        capability contract at the data-plane process boundary before calling
+        the registered provider handler.
+        """
+
+        capability = self._capabilities.get(capability_id)
+        if capability is None:
+            raise CapabilityArgumentError(f"capability is not installed: {capability_id}")
+        enabled = {item.capability_id for item in self.capabilities_for_task(task)}
+        if capability_id not in enabled:
+            raise CapabilityArgumentError(
+                f"capability is not enabled for this task: {capability_id}"
+            )
+        if provider not in capability.provider_chain:
+            raise CapabilityArgumentError(
+                f"provider {provider.value} is not declared for capability {capability_id}"
+            )
+        validate_capability_arguments(capability, arguments)
+        resolve_declared_target_argument(capability, arguments)
+        handler = self._capability_handlers.get(
+            (capability_id, provider)
+        ) or self._handlers.get(provider)
+        if handler is None:
+            raise CapabilityArgumentError(
+                f"no handler is registered for {capability_id} on {provider.value}"
+            )
+        return handler(arguments, task, provider)
 
     def preflight(
         self,

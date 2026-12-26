@@ -75,6 +75,7 @@ from netsec_execution_service import (
     load_execution_environment,
     load_runtime_v3_environment_profiles,
     process_provider_kind,
+    remote_python_runtime_binary,
 )
 from .runtime_v3_target_lifecycle import RuntimeV3TargetLifecycle, resolve_inventory_environment, resolve_task_environment
 from .runtime_v3_run_validation import (
@@ -349,6 +350,7 @@ class RuntimeV3RunManager:
                 else None
             ),
             workspace_runtime_local=_workspace_runtime_is_local(environment),
+            remote_python_binary=remote_python_runtime_binary(environment),
         )
         try:
             task = TaskSpec(
@@ -1831,6 +1833,7 @@ class RuntimeV3RunManager:
                 else None
             ),
             workspace_runtime_local=_workspace_runtime_is_local(environment),
+            remote_python_binary=remote_python_runtime_binary(environment),
         )
         approval_gate = InMemoryApprovalGate(
             auto_approve=str(

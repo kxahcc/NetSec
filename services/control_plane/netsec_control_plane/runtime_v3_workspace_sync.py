@@ -8,17 +8,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from netsec_runtime_v3_contracts import ExecutionEnvironmentKind, ExecutionEnvironmentSpec, RunEventType
-
-
-def workspace_runtime_is_local(environment: ExecutionEnvironmentSpec) -> bool:
-    if environment.limits.get("remote_shell") is not None:
-        return False
-    if environment.kind is ExecutionEnvironmentKind.CONTAINER:
-        raw = environment.limits.get("container")
-        if isinstance(raw, Mapping):
-            return str(raw.get("mode") or "current").strip().lower() != "docker"
-    return True
+from netsec_execution_service import workspace_runtime_is_local
+from netsec_runtime_v3_contracts import RunEventType
 
 
 def build_terminal_cleanup_with_workspace_sync(

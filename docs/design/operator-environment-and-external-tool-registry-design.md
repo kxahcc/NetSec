@@ -62,16 +62,23 @@ profiles:
         known_hosts_file: /home/kali/.ssh/organizer_known_hosts
         identity_file: /home/kali/.ssh/organizer_ed25519
         remote_workspace: /home/competitor/netsec
+        capability_worker: true
+        python_binary: /home/competitor/netsec/.venv/bin/python
 ```
 
 约束：
 
 - `remote_shell` 只允许 `kind: hybrid`，防止平台沙箱被错误地投影成 SSH 主机；
-- 只接受白名单字段：host、user、port、known hosts path、identity path、远端目录、timeout；
+- 只接受白名单字段：host、user、port、known hosts path、identity path、远端目录、
+  timeout、`capability_worker` 与 `python_binary`；
 - 不接收 inline password/token/私钥内容，密钥只引用本机受控文件路径；
 - `host`/`user` 拒绝空白与控制字符，端口与 timeout 有边界，`remote_workspace` 必须是
   非根绝对路径；`known_hosts_file` 必填，SSH 使用 `StrictHostKeyChecking=yes`；
 - 模型工作区与远端工作区由 `SshProcessRunner` 显式映射，路径不能逃出工作区；
+- 工作区 `python_runtime` 能力默认在远端禁用；只有操作员显式开启
+  `capability_worker`，并确认远端安装了同版本 NetSec 包与可选依赖后，才通过
+  `python -m agent.tools.remote_capability_worker` 在远端 cwd 执行。worker 不可用或失败时
+  返回结构化错误，绝不回退控制面本机；
 - 操作员只能选择项目资源策略允许的环境 profile；目录投影不暴露密钥文件内容。
 
 平台不把远端 VM 上的二进制是否存在误报为本机 PATH 结果：对带 `remote_shell` 的

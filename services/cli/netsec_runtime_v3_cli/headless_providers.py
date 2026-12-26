@@ -59,6 +59,8 @@ from netsec_execution_service import (  # noqa: E402
     create_process_runner,
     ephemeral_execution_boundary_reason,
     process_provider_kind,
+    remote_python_runtime_binary,
+    workspace_runtime_is_local,
 )
 
 
@@ -296,6 +298,8 @@ def _openai_compatible_bundle(
             if isinstance(environment.limits.get("allowed_packs"), (list, tuple))
             else None
         ),
+        workspace_runtime_local=workspace_runtime_is_local(environment),
+        remote_python_binary=remote_python_runtime_binary(environment),
     )
     runtime = ToolRuntime(
         registry=registry,
