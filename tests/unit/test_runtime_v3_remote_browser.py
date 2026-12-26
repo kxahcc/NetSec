@@ -155,6 +155,15 @@ def test_remote_browser_profile_requires_explicit_worker_and_never_uses_host_bro
     assert driver.scope_targets is None
     driver.close_all()
 
+    invalid_local = {
+        **_remote_raw(browser_worker=False),
+        "kind": "local_vm",
+        "supports_browser": True,
+        "limits": {"browser_executable": "-malicious-option"},
+    }
+    with pytest.raises(ValueError, match="plain executable path"):
+        validate_runtime_v3_environment_profile(invalid_local)
+
 
 def test_remote_browser_driver_reuses_one_worker_and_round_trips_binary_results() -> None:
     class Channel:
@@ -461,3 +470,26 @@ def test_environment_readiness_blocks_when_required_browser_is_missing(
     assert browser.status == "unavailable"
     assert browser.required is True
     assert response.status == "blocked"
+
+
+def test_local_vm_readiness_uses_implicit_local_process_runner() -> None:
+    environment = validate_runtime_v3_environment_profile(
+        {
+            "kind": "local_vm",
+            "environment_id": "readiness-local",
+            "supports_shell": True,
+            "supports_browser": False,
+            "supports_binary_execution": True,
+        }
+    )
+    response = build_environment_readiness(
+        profile_id="local-readiness",
+        environment=environment,
+        runner_factory=lambda _environment: None,
+        browser_factory=lambda _environment, **_kwargs: None,
+    )
+
+    process = next(item for item in response.checks if item.category == "process")
+    assert process.status == "available"
+    assert process.provider == "local_process"
+    assert response.status == "ready"

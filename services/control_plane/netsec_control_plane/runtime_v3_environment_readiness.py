@@ -366,6 +366,16 @@ def build_environment_readiness(
         runner = runner_factory(environment)
     except Exception as exc:  # noqa: BLE001 - readiness must return structured status
         process_error = f"{type(exc).__name__}: {exc}"
+    if (
+        runner is None
+        and not process_error
+        and environment.kind.value in {"local_vm", "hybrid"}
+        and not isinstance(environment.limits.get("remote_shell"), Mapping)
+        and not isinstance(environment.limits.get("container"), Mapping)
+    ):
+        runner = LocalProcessRunner(
+            timeout_seconds=float(environment.limits.get("timeout_seconds") or 120)
+        )
     checks: list[EnvironmentReadinessCheck] = []
     process_check = _process_check(environment, runner, probe=probe)
     if process_error and process_check.status != "disabled":

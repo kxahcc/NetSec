@@ -165,6 +165,14 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
             or any(char in python_binary for char in "\x00\r\n")
         ):
             raise ValueError("remote_shell.python_binary must be a non-empty argv executable")
+    local_browser_executable = str(limits.get("browser_executable") or "").strip()
+    if local_browser_executable and (
+        local_browser_executable.startswith("-")
+        or any(char in local_browser_executable for char in "\x00\r\n")
+    ):
+        raise ValueError("browser_executable must be a plain executable path")
+    if local_browser_executable:
+        limits["browser_executable"] = local_browser_executable
     container = limits.get("container")
     if isinstance(container, Mapping):
         normalized_container = dict(container)
