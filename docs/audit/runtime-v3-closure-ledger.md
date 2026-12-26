@@ -1611,6 +1611,46 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - Kali 隔离临时 home 实测通过：`serve --check`、`worker --once`、local/SSH/Docker/remote_mcp
   四类 profile 保存与 readback、MCP connector add/list/remove 回读；验证后临时 home 已清理。
 
+### V3.1 W3 能力域深度与真实工具链
+
+状态：**VERIFIED**。实现提交为 `a67176124`，真实 Kali 执行修复为 `c24f50c9b`，权威文档与
+闭包基线更新为 `6382639aa`，默认能力/Role 覆盖补齐为 `0fea35c7d`。完整证据见
+[w3-domain-depth-live-audit.md](w3-domain-depth-live-audit.md)。
+
+- 新增并默认启用 `reverse-depth`、`vulnerability-active`、`adversarial-live`、`network-pivot`；
+  producer 为 Ghidra headless、JADX、libc/readelf、Semgrep、AFL++、增量 JSONL/Unix-socket
+  遥测、一次性 loopback callback 与可逆 SSH local-forward。每个 capability 都有 canonical
+  normalizer、项目资产/覆盖/信号/关系投影、中英文标签与关系图节点样式。
+- 生产 registry 从 47/110/114/111 更新为 **51 packs / 119 pack-declared / 123 unique /
+  120 output-kind mappings**；resident base 16 与 builtin descriptor 17 不变。四个 pack 同时
+  接入默认能力清单和对应 Role supporting packs，保留“已安装 pack 必须有 Role 归属”的检查。
+  门禁基线变化只反映新增真实 pack/capability/output-kind，没有删除或放宽安全/证据/清理断言。
+- 有界输出优先持久化到任务工作区 `.netsec-output/`：Ghidra 导出、JADX 源码归档、Semgrep
+  原始 JSON，以及 AFL++ stats/crash/hang/queue 归档；Ghidra 项目本身使用无隐藏路径元素的
+  临时目录，成功探测后清理。增量遥测在非完整行处不前移 cursor；callback 不执行接收内容；
+  SSH forward 要求 network scope、workspace known-hosts/identity、严格主机校验和失败退出。
+- 真实 Kali 同步与执行通过：W3 相关测试 `38 passed`；Ghidra 对真实 ELF 返回函数与伪代码，
+  JADX 对真实 JAR 返回 source/class/method，libc 识别 glibc 2.42 / Build ID / 19 个符号，
+  Semgrep 1.190 返回真实 taint result，AFL++ 12 秒完成 43,992 次执行并保存 2 个 crash，
+  文件/Unix socket 遥测、21-byte callback 哈希、npm/pnpm/TypeScript/Maven/Gradle 项目图及
+  经真实 sshd 的 HTTP local-forward 与 stop 后关闭回读全部成功。临时 SSH 测试公钥和测试
+  tunnel 进程均已清理，无残留。
+- 实测修复了三个跨场景根因：Ghidra 隐藏路径拒绝与 stdout 诊断丢失；AFL 裸相对目标路径与
+  LLVM 插件 ABI 不匹配；POSIX `PersistentProcessSession`/`InteractiveProcessSession` 未建立
+  独立进程组导致 callback/tunnel/子进程清理孤儿化。修复后 Linux 进程组清理有独立回归测试。
+- clean `0fea35c7d` 上执行 `runtime_v3_fast_gate.py --full` 全通过：unit `1589 passed,
+  5 skipped`、guard `48 passed`、R1 gate `358 passed`、frontend typecheck/contracts/Vite build
+  与 bundle budget 通过。Kali 控制面重启后 `/health` 为 `ok / build_revision=0fea35c7d`；
+  9 个 W3 capability 在 `/tool-inventory` 均 `callable=true` 且必需依赖 available；
+  `readiness?probe=true` 为 `122 available / 0 unverified / 1 unavailable`，唯一不可用项仍为
+  缺少 SageMath 的 `crypto.sage.factor`。
+- W3 收口前执行仓库清理 dry-run/apply：本机 `.tmp` 释放约 8.85 MB；Kali repo `.tmp` 与
+  `runtime/tmp` 释放 16,391,414 bytes，并清理约 3.6 GB 安装包/apt/Go 临时缓存，保留 durable
+  config/secrets/state、已安装工具与审计证据。
+- Reverse/Pwn、Vulnerability Discovery、Adversarial、Pentesting/E2E 矩阵继续保持 `partial`：
+  自动 heap exploitation、whole-program taint、自动 fuzz harness 生成、完整第三方 C2 框架、
+  多主机/多跳攻击链与官方外部拓扑仍由 `post_R5_extension` / `G5.4B` 明确拥有。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
