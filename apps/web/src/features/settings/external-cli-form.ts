@@ -238,14 +238,19 @@ function portablePart(value: string, fallback: string): string {
 }
 
 
-export function draftToolFromExecutable(executable: string, profileId: string): ExternalCliTool {
+export function draftToolFromExecutable(
+  executable: string,
+  profileId: string,
+  description?: string,
+): ExternalCliTool {
   const executablePart = portablePart(executable, "tool");
   const profilePart = portablePart(profileId, "environment");
   return {
     capability_id: `external.${profilePart}.${executablePart}`.slice(0, 160),
     pack_id: `external-${profilePart}`.slice(0, 160),
     title: executable,
-    description: `Read-only CLI ${executable} provided by execution environment ${profileId}. Review its arguments, risk and output mode before saving.`,
+    description: description
+      || `Read-only CLI ${executable} provided by execution environment ${profileId}. Review its arguments, risk and output mode before saving.`,
     invocation_mode: "argv",
     command: [executable],
     arguments: [],

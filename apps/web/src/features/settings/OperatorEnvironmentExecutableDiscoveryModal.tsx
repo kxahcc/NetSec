@@ -64,9 +64,17 @@ export function OperatorEnvironmentExecutableDiscoveryModal({
     const existing = registeredId
       ? existingTools.find((tool) => tool.capability_id === registeredId)
       : undefined;
+    const environment = query.data?.environment_profile || profileId;
     onChoose(
       existing
-      || draftToolFromExecutable(candidate.executable, query.data?.environment_profile || profileId),
+      || draftToolFromExecutable(
+        candidate.executable,
+        environment,
+        L("operatorTools.cli.discover.draftDescription", {
+          executable: candidate.executable,
+          environment,
+        }),
+      ),
     );
     onClose();
   };
