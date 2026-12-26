@@ -65,7 +65,8 @@ The implementation is split so "where do I change the Harness?" has one answer:
 - **Providers**: `agent/providers/` - model provider ports/implementations and
   low-level process, HTTP, browser and MCP provider adapters. `llm/catalog.py`,
   `llm/reasoning.py` and `llm/token_count.py` own model metadata, normalized
-  reasoning effort and token accounting; LiteLLM is the canonical transport.
+  reasoning effort and token accounting; `model_tools.py` owns provider-native
+  tool schemas and model action coercion; LiteLLM is the canonical transport.
 - **Capability packs**: `agent/tools/` - declarative pack registry, built-in
   security-domain handlers and provider adapters. Packs depend on runtime public
   contracts; the core runtime never imports `agent.tools`.

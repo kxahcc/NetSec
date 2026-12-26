@@ -26,7 +26,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "validate_action_registry",
     ),
     "agent.providers.model_runtime": ("ProviderNativeModelCall",),
-    "agent.tools.model_tools": ("NativeToolCatalog", "native_action_tools"),
+    "agent.providers.model_tools": ("NativeToolCatalog", "native_action_tools"),
     "agent.runtime.capabilities": ("CapabilityRegistry", "CapabilityToolAdapter"),
     "agent.tools.capability_packs": ("CapabilityPack", "CapabilityPackRegistry"),
     "agent.runtime.approvals": ("InMemoryApprovalGate",),

@@ -1,3 +1,5 @@
+"""Provider-native model tool catalog and action-call coercion."""
+
 from __future__ import annotations
 
 import hashlib
@@ -20,8 +22,8 @@ from netsec_runtime_v3_contracts import (
 from agent.kernel.errors import ModelProtocolError
 from agent.kernel.control_tool_registry import (
     _CONTROL_TOOL_SPECS,
-    model_visible_capabilities,
-    validate_action_registry,
+    model_visible_capabilities as model_visible_capabilities,
+    validate_action_registry as validate_action_registry,
 )
 from agent.providers.llm.reasoning import normalize_reasoning_effort
 

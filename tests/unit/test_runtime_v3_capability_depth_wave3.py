@@ -26,7 +26,7 @@ from agent.runtime import (  # noqa: E402
     build_domain_pack_registry,
 )
 from agent.tools import capability_pack_support  # noqa: E402
-from agent.tools.model_tools import provider_tool_parameters  # noqa: E402
+from agent.providers.model_tools import provider_tool_parameters  # noqa: E402
 from agent.kernel.arguments import (  # noqa: E402
     CapabilityArgumentError,
 )

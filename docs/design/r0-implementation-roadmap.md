@@ -40,7 +40,7 @@ clean gate、Kali 同步和审计账本；在上一波退出条件满足前不�
 | 波次 | 当前状态 | 任务范围 | 退出条件 |
 | --- | --- | --- | --- |
 | W0 | VERIFIED | 仓库生命周期规则、运行时生成物清理边界、文档归属与基线门禁 | `runtime` durable/generated 归属明确；清理工具只删除显式允许目录；仓库卫生与文档门禁通过 |
-| W1 | IN_PROGRESS | ToolRuntime/Capability Registry 与领域 pack 分离、环境 readiness、远端 Python/browser provider 合同、控制面模块边界 | Core wheel 可独立提供标准 ToolRuntime/Registry；能力 pack 不反向依赖内部实现；环境状态统一；没有本机静默回退 |
+| W1 | IN_PROGRESS | ToolRuntime/Capability Registry 与领域 pack 分离、原生命令工具协议进入 providers、能力包 entry-point SDK、环境 readiness、远端 Python/browser provider 合同、控制面模块边界 | Core wheel 可独立提供标准 ToolRuntime/Registry/模型工具协议；能力 pack 不反向依赖内部实现；插件合同稳定；环境状态统一；没有本机静默回退 |
 | W2 | TODO | 跨平台启动、`netsec init/doctor/env/serve/worker`、本地/SSH/Docker/Remote MCP workspace 接入 | 新机器可从干净克隆完成启动；本地、SSH VM、Docker 竞赛和 MCP 配置可回读；失败原因可操作 |
 | W3 | TODO | 四个 partial 能力域深度、真实工具链和远端 browser provider | 每项新增能力具备真实 producer/normalizer/read-model/UI/测试；矩阵按证据更新，partial 有明确 owner 或关闭 |
 | W4 | TODO | 严格 unseen 实测、G5.4B 外部 live、发布冻结、最终文档迁移与清理 | 所有内部缺口关闭；外部阻塞有真实证据或明确 blocked；最终设计与 wheel/部署包一致 |

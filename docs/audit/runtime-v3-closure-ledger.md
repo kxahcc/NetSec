@@ -1537,6 +1537,9 @@ W1 已落地并验证的切片（代码提交 `d945e9ced`、`50a171b51`）：
 
 - Core wheel 隔离安装后可从 `agent.runtime` 直接导入 `ToolRuntime`、`CapabilityRegistry`
   和 `AgentKernel`，同时 `agent.tools` 仍为 `None`；核心依赖 guard 与分发边界测试通过。
+- Provider 原生模型工具目录与动作协议已从能力包目录迁入
+  `agent/providers/model_tools.py`，guard 明确禁止 `agent/runtime`、`agent/providers` 等
+  核心组件反向导入 `agent.tools`。
 - 第三方能力包可通过 `netsec.runtime_v3.capability_packs` entry point 注册；加载失败带
   entry point 名称 fail-closed，支持显式禁用；插件仍只返回 CapabilityPack，不获得平台
   事件/结算/证据写入权限。

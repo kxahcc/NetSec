@@ -29,7 +29,7 @@ from agent.harness.context_compaction import (  # noqa: E402
     restore_context_compaction_state,
 )
 from agent.kernel.errors import RecoveryConflict  # noqa: E402
-from agent.tools.model_tools import (  # noqa: E402
+from agent.providers.model_tools import (  # noqa: E402
     capability_tool_name,
 )
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402

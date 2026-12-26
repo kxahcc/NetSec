@@ -22,7 +22,7 @@ from agent.runtime import (  # noqa: E402
 )
 from agent.kernel import kernel as kernel_module  # noqa: E402
 from agent.harness.context_compaction import context_window_tokens  # noqa: E402
-from agent.tools.model_tools import (  # noqa: E402
+from agent.providers.model_tools import (  # noqa: E402
     ProviderToolInvocation,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

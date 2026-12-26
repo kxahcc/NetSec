@@ -60,7 +60,7 @@ from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
     OpenAICompatibleModelCall,
     parse_json_object as _parse_json_object,
 )
-from agent.tools.model_tools import (  # noqa: E402
+from agent.providers.model_tools import (  # noqa: E402
     capability_tool_name,
     native_action_tools,
     provider_tool_parameters,

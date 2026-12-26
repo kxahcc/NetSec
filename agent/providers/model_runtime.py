@@ -18,7 +18,7 @@ from agent.kernel.errors import ModelProtocolError
 from agent.kernel.execution_budget import bounded_completion_tokens
 from agent.providers.llm.fallback import llm_route_metadata
 from agent.runtime.capabilities import resolve_effect_class
-from agent.tools.model_tools import (
+from agent.providers.model_tools import (
     NativeToolCatalog,
     coerce_provider_tool_call,
     model_visible_capabilities,

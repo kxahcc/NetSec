@@ -13,6 +13,7 @@ CORE_DIRS = tuple(
     ROOT / "agent" / name
     for name in ("kernel", "harness", "runtime", "verification")
 )
+PROVIDER_DIR = ROOT / "agent" / "providers"
 FORBIDDEN_MODULES = (
     "agent.tools",
     "fastapi",
@@ -62,6 +63,15 @@ def test_core_runtime_does_not_import_concrete_tools_or_optional_stacks() -> Non
     assert offenders == []
 
 
+def test_core_providers_never_import_concrete_tool_packs() -> None:
+    offenders: list[str] = []
+    for path in PROVIDER_DIR.rglob("*.py"):
+        for module in _imports(path):
+            if module == "agent.tools" or module.startswith("agent.tools."):
+                offenders.append(f"{path.relative_to(ROOT)}: {module}")
+    assert offenders == []
+
+
 def test_runtime_facade_is_lazy_and_core_exports_need_no_optional_stack() -> None:
     script = """
 import sys
@@ -74,6 +84,7 @@ from agent.runtime import (
     RuntimeV3ContextBuilder,
     ToolRuntime,
 )
+from agent.providers.model_tools import NativeToolCatalog, native_action_tools
 blocked = ("agent.tools", "fastapi", "litellm", "playwright", "langgraph", "markitdown")
 assert not any(any(name == item or name.startswith(item + ".") for item in blocked) for name in sys.modules)
 assert (
@@ -82,6 +93,8 @@ assert (
     and EvidenceLedger is not None
     and ToolRuntime is not None
     and CapabilityRegistry is not None
+    and NativeToolCatalog is not None
+    and native_action_tools is not None
 )
 """
     env = os.environ.copy()

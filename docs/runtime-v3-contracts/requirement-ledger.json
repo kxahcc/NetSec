@@ -771,7 +771,7 @@
       "evidence": [
         "agent/tools/capability_packs.py",
         "agent/harness/context.py",
-        "agent/tools/model_tools.py"
+        "agent/providers/model_tools.py"
       ],
       "blocking": true,
       "notes": "Activation/deactivation observations restore in event order; activation changes only deterministic native capability tool definitions and the cacheable professional-command segment while the immutable task stable-prefix hash remains stable.",
@@ -2345,7 +2345,7 @@
         "tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py"
       ],
       "evidence": [
-        "agent/tools/model_tools.py",
+        "agent/providers/model_tools.py",
         "agent/providers/model_runtime.py",
         "agent/providers/provider.py",
         "agent/verification/viewmodel.py",
@@ -3120,7 +3120,7 @@
       "evidence": [
         "agent/harness/context.py",
         "agent/providers/model_runtime.py",
-        "agent/tools/model_tools.py",
+        "agent/providers/model_tools.py",
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,

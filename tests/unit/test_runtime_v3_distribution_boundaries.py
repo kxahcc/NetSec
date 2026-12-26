@@ -45,8 +45,10 @@ def test_core_distribution_stays_minimal_and_services_depend_downward() -> None:
     assert "agent.tools" not in _project("netsec-runtime-v3-core")["tool"]["setuptools"]["packages"]
     assert not (ROOT / "agent" / "tools" / "tool_runtime.py").exists()
     assert not (ROOT / "agent" / "tools" / "capabilities.py").exists()
+    assert not (ROOT / "agent" / "tools" / "model_tools.py").exists()
     assert (ROOT / "agent" / "runtime" / "tool_runtime.py").is_file()
     assert (ROOT / "agent" / "runtime" / "capabilities.py").is_file()
+    assert (ROOT / "agent" / "providers" / "model_tools.py").is_file()
 
     capabilities = _project("netsec-runtime-v3-capabilities")["project"]
     assert "netsec-runtime-v3-core==0.1.0" in capabilities["dependencies"]
