@@ -115,7 +115,7 @@
         "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_source_graph_rejects_oversized_source_as_structured_file_error",
         "tests/unit/test_runtime_v3_capability_depth_wave7.py::test_sarif_and_osv_report_projection_truncation_and_schema_errors"
       ],
-      "known_boundary": "Bounded source graph with Python AST and optional Tree-sitter JS/TS grammar parsing (lexical fallback declared), SARIF 2.1.0 and Semgrep JSON ingestion, OSV relations and repair graph are verified; active cross-language taint/fuzz providers, type-aware/build graph depth and deeper holdouts remain post-release capability depth gaps."
+      "known_boundary": "Bounded source graph with Python AST and optional Tree-sitter JS/TS grammar parsing (lexical fallback declared), type-aware build/test graphs, Semgrep taint scans, bounded AFL++ runs, SARIF 2.1.0/Semgrep JSON ingestion, OSV relations and repair graph are verified; whole-program taint, automatic fuzz-harness generation and deeper external holdouts remain post-release capability depth gaps."
     },
     {
       "domain_id": "cryptography",
@@ -171,7 +171,7 @@
       "negative_tests": [
         "tests/unit/test_runtime_v3_capability_depth_wave6.py::test_elf_core_inspection_rejects_non_core_input"
       ],
-      "known_boundary": "Bounded binary/core inspection, r2 pdc function decompilation and cyclic patterns are verified; Ghidra/JADX high-fidelity decompiler providers and automated heap-reliability remain post-release capability depth gaps."
+      "known_boundary": "Bounded binary/core/libc inspection, r2 pdc, Ghidra headless pseudocode, JADX source extraction and cyclic patterns are verified on Kali; automated heap exploitation, debugger automation and deeper DEX/dataflow holdouts remain post-release capability depth gaps."
     },
     {
       "domain_id": "forensics",
@@ -324,7 +324,7 @@
       "negative_tests": [
         "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_adversarial_malformed_telemetry_is_truthful"
       ],
-      "known_boundary": "Bounded telemetry summarization with Suricata EVE and Zeek detection-log parsing is verified; live detection-feed ingestion and active C2/tunnel simulation remain post-release capability depth gaps."
+      "known_boundary": "Incremental JSONL/Unix-socket telemetry, Suricata EVE/Zeek parsing and one-shot loopback callback capture with process-group cleanup are verified on Kali; full third-party C2 adapters, multi-host beacon scenarios and external detection holdouts remain post-release capability depth gaps."
     },
     {
       "domain_id": "misc",
@@ -381,7 +381,7 @@
       "negative_tests": [
         "tests/unit/test_runtime_v3_domain_packs.py::test_http_host_header_cannot_rebind_the_authorized_authority"
       ],
-      "known_boundary": "Multi-capability same-run composition and task-scoped multi-identity session isolation are verified; cross-host live pivot and authorized attack-chain providers remain G5.4B/post-release boundaries."
+      "known_boundary": "Multi-capability same-run composition, task-scoped multi-identity isolation and reversible network-scoped SSH local-forward with listener verification/stop readback are verified; multi-host/multi-hop live attack chains and official external-topology acceptance remain G5.4B/post-release boundaries."
     },
     {
       "domain_id": "competition_benchmark",

@@ -117,6 +117,13 @@ operator external tool manifest
 
 - `binary.disassemble` 保持 objdump 默认行为；`mode=decompile` 走有界 `r2 pdc`，返回函数名、
   地址、大小、backend、截断标志和伪代码；
+- `reverse.ghidra.decompile` 通过 Ghidra headless 导入真实二进制并执行审查过的 post-script，
+  返回函数入口、名称、伪代码、截断标志与哈希；Ghidra 项目在无隐藏路径元素的临时目录中运行，
+  有界导出文件保留在任务工作区 `.netsec-output/`；
+- `mobile.apk.decompile` 通过 JADX 处理 APK/DEX/JAR/class，抽取 source/package/class/method
+  声明并把选定源码与资源写入有界工作区归档；截断和解析错误不伪装为完整反编译；
+- `pwn.libc.inspect` 从真实 ELF/glibc 读取 glibc 版本、Build ID、malloc/free/hook/system/
+  setcontext 等符号，为模型后续设计 heap exploit 提供结构化能力面，但不宣称自动生成 exploit；
 - `pwn.process.run` 支持 1–20 次重复执行与 `success_marker`，报告成功次数、成功率和逐次状态；
 - 可靠性测量只报告运行事实，不替代 exploit 开发、清理证明或官方验收。
 
@@ -124,21 +131,40 @@ operator external tool manifest
 
 - `vuln.sarif.inspect` 自动识别 SARIF 2.1.0 与 Semgrep JSON，统一映射到有界漏洞资产；
 - Semgrep scan errors 保留在 payload，malformed/unsupported 输入 fail-closed；
-- 主动跨语言 taint/fuzz、类型感知的构建/测试图和更深 holdout 仍是矩阵声明的扩展边界；
-  JS/TS 已使用可选 Tree-sitter 语法解析，缺包时保留并显式声明词法降级。
+- `vuln.semgrep.scan` 运行审查过的跨语言 taint 规则（Python、JavaScript/TypeScript、Java、Go）
+  或操作员工作区规则，保留原始 JSON 报告并把结构化 finding 交给 canonical SARIF/Semgrep
+  normalizer；不把扫描命中直接升级为 accepted finding；
+- `vuln.afl.fuzz` 只对工作区内已插桩二进制执行 1–60 秒有界 AFL++ 运行，采集
+  `fuzzer_stats`、crashes、hangs 与 queue，保存有界归档，并把崩溃样本身份投影为候选资产；
+- `repair.project.inspect` 的类型感知构建图覆盖 Python/uv、Node/npm/pnpm、TypeScript、
+  Rust/Cargo、Maven、Gradle、Make 与测试面，生成 build manifest/project/command/test surface
+  资产以及 workspace/reference/module/subproject 关系；
+- JS/TS 已使用可选 Tree-sitter 语法解析，缺包时显式声明词法降级；whole-program taint、
+  自动 fuzz harness 生成和更深 holdout 仍由矩阵声明边界。
 
 ### 7.3 Adversarial / Detection
 
 - 在既有 JSONL 遥测入口识别 Suricata EVE 与 Zeek；
+- `adversarial.telemetry.tail` 按字节 cursor 增量读取工作区 JSONL，按完整行推进并在行尾未完成
+  或单行超过上限时保持 cursor 不前移；`adversarial.telemetry.socket` 从工作区挂载的 Unix
+  domain socket 采集有界时间片；
+- `adversarial.callback.listener` 启动、等待、查询和停止一次性 loopback listener；只记录
+  peer、字节数、SHA-256 与大小截断，不执行接收内容，并纳入进程组清理和 stop readback；
 - 提取 connector、detection alerts、网络端点与 notable events，并投影到既有 telemetry asset/coverage；
-- active C2/tunnel 仿真不因通用命令能力存在而宣称已实现，仍归后续扩展。
+- 完整第三方 C2 框架适配、多主机 beacon 编排与外部检测 holdout 仍归后续扩展，不因上述
+  listener/telemetry 能力存在而冒充完成。
 
 ### 7.4 Integrated Pentest / E2E
 
 - 同一 task 的 HTTP 会话与 browser driver 以 `session_identity` 划分 namespace；
 - 缺省身份保持 `default` 兼容现有行为；显式身份只允许便携标识符；
 - 多个身份的 cookie jar 与 browser session 互不串扰，可服务多身份授权流程；
-- 跨主机 live pivot、真实凭据链和官方平台验收仍归 G5.4B。
+- `network.tunnel.forward` 提供具有 `network` scope 的可逆 SSH local-forward：known-hosts 与
+  identity 必须是工作区文件，恒启 `BatchMode=yes`、`StrictHostKeyChecking=yes` 与
+  `ExitOnForwardFailure=yes`；start 验证 loopback listener，status 报告运行/验证状态，stop
+  关闭隧道并要求 readback 证明监听恢复；
+- 单个 SSH local-forward 的可逆执行不能替代多主机/多跳 live attack chain、真实凭据链和
+  官方平台验收；这些仍归 G5.4B 与外部环境边界。
 
 ### 7.5 工具凭据真值与设置页操作路径
 
@@ -160,6 +186,8 @@ operator external tool manifest
 - 合同/provider/normalizer 测试验证 schema、scope、truncation、错误与结构化实体；
 - project read-model 测试验证外部结果进入资产、覆盖、signal 和 relation；
 - 前端合同与 Vite build 验证 i18n、标签回退、路由、响应式与预算；
-- 真实 Kali 验证 `/health`、环境依赖 readback 和 `r2 pdc` 实际执行；
+- 真实 Kali 验证 `/health`、工具 inventory/readiness、Ghidra/JADX/libc/Semgrep/AFL 执行、
+  遥测/callback、项目构建图以及真实 SSH local-forward 的建立、HTTP 转发与 stop 关闭；
+- POSIX 会话清理必须验证子进程组被终止，不能仅依赖父进程已退出或端口短暂不可连接；
 - 完整 release gate 验证所有 unit、guard、R1 gate、frontend 与干净工作树；
 - 外部模型/官方平台 T5 live 不由本设计的离线 fixture 替代。

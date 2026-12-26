@@ -173,6 +173,38 @@ headless commands. `serve`, `worker` and MCP connector management report an
 actionable dependency message when the control-plane distribution is not
 installed.
 
+## 7. Optional domain toolchains
+
+Core Runtime and the control plane start without optional security toolchains;
+missing tools remain visible as `unavailable` in readiness and tool inventory.
+Install only the depth needed by the selected execution environment:
+
+- Reverse/mobile depth: put `analyzeHeadless` from Ghidra and `jadx` on the
+  selected environment's `PATH`. `NETSEC_GHIDRA_ANALYZE_HEADLESS` may point to a
+  non-PATH Ghidra launcher. Bounded reports and source archives are written to
+  the task workspace under `.netsec-output/`.
+- Active vulnerability depth: install `semgrep` and `afl-fuzz`. Semgrep may live
+  in an isolated virtual environment whose executable is linked into `PATH` so
+  its Python dependency constraints do not downgrade the product environment.
+  `vuln.afl.fuzz` expects a binary instrumented by an AFL-compatible compiler
+  matching the installed compiler ABI; it runs for 1–60 seconds, records
+  `fuzzer_stats`, and archives bounded crashes, hangs and queue entries.
+- Generic forensic, binary and supply-chain helpers: `readelf`, `gdb`,
+  `volatility3`/`vol` and `osv-scanner` are discovered through the execution
+  environment and can be used directly or declared as external CLI tools. They
+  remain operator-installed dependencies and are not required to import Kernel,
+  Harness or the core Runtime.
+
+Verify the effective boundary rather than assuming host discovery equals
+availability:
+
+```text
+netsec doctor --probe --environment <profile-id>
+```
+
+The same truth is exposed by `/tool-inventory?environment_profile=<profile-id>`
+and `/runtime-v3/operator/environment-profiles/<profile-id>/readiness?probe=true`.
+
 ## Diagnostics
 
 - `netsec doctor` checks Python, core dependencies, durable layout, profile

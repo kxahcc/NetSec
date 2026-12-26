@@ -52,8 +52,8 @@
       "disposition": "owned_partial_surface",
       "surface_owner": "runtime_v3",
       "boundary_owners": ["post_R5_extension"],
-      "r5_scope_claim": "bounded_source_semgrep_sarif_osv_repair_surface_not_cross_language_taint_fuzz",
-      "known_boundary": "Bounded source graph with Python AST and optional Tree-sitter JS/TS grammar parsing (lexical fallback declared), SARIF 2.1.0 and Semgrep JSON ingestion, OSV relations and repair graph are verified; active cross-language taint/fuzz providers, type-aware/build graph depth and deeper holdouts remain post-release capability depth gaps.",
+      "r5_scope_claim": "bounded_source_semgrep_taint_afl_fuzz_type_graph_osv_repair_surface_not_whole_program_taint",
+      "known_boundary": "Bounded source graph with Python AST and optional Tree-sitter JS/TS grammar parsing (lexical fallback declared), type-aware build/test graphs, Semgrep taint scans, bounded AFL++ runs, SARIF 2.1.0/Semgrep JSON ingestion, OSV relations and repair graph are verified; whole-program taint, automatic fuzz-harness generation and deeper external holdouts remain post-release capability depth gaps.",
       "evidence_refs": [
         "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         "docs/audit/g51b-domain-holdout-audit.md",
@@ -82,8 +82,8 @@
       "disposition": "owned_partial_surface",
       "surface_owner": "runtime_v3",
       "boundary_owners": ["post_R5_extension"],
-      "r5_scope_claim": "bounded_binary_core_r2_pdc_surface_not_high_fidelity_decompiler_heap_reliability",
-      "known_boundary": "Bounded binary/core inspection, r2 pdc function decompilation and cyclic patterns are verified; Ghidra/JADX high-fidelity decompiler providers and automated heap-reliability remain post-release capability depth gaps.",
+      "r5_scope_claim": "bounded_binary_core_libc_r2_ghidra_jadx_surface_not_heap_automation",
+      "known_boundary": "Bounded binary/core/libc inspection, r2 pdc, Ghidra headless pseudocode, JADX source extraction and cyclic patterns are verified on Kali; automated heap exploitation, debugger automation and deeper DEX/dataflow holdouts remain post-release capability depth gaps.",
       "evidence_refs": [
         "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         "docs/audit/g51b-domain-holdout-audit.md",
@@ -172,8 +172,8 @@
       "disposition": "owned_partial_surface",
       "surface_owner": "runtime_v3",
       "boundary_owners": ["post_R5_extension"],
-      "r5_scope_claim": "bounded_suricata_zeek_telemetry_surface_not_active_c2",
-      "known_boundary": "Bounded telemetry summarization with Suricata EVE and Zeek detection-log parsing is verified; live detection-feed ingestion and active C2/tunnel simulation remain post-release capability depth gaps.",
+      "r5_scope_claim": "bounded_incremental_telemetry_callback_surface_not_full_c2",
+      "known_boundary": "Incremental JSONL/Unix-socket telemetry, Suricata EVE/Zeek parsing and one-shot loopback callback capture with process-group cleanup are verified on Kali; full third-party C2 adapters, multi-host beacon scenarios and external detection holdouts remain post-release capability depth gaps.",
       "evidence_refs": [
         "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         "docs/audit/g51b-domain-holdout-audit.md",
@@ -202,8 +202,8 @@
       "disposition": "owned_partial_surface",
       "surface_owner": "runtime_v3",
       "boundary_owners": ["G5.4B", "post_R5_extension"],
-      "r5_scope_claim": "bounded_same_run_composition_not_cross_host_pivot_chain",
-      "known_boundary": "Multi-capability same-run composition and task-scoped multi-identity session isolation are verified; cross-host live pivot and authorized attack-chain providers remain G5.4B/post-release boundaries.",
+      "r5_scope_claim": "bounded_same_run_composition_ssh_local_forward_not_multi_host_attack_chain",
+      "known_boundary": "Multi-capability same-run composition, task-scoped multi-identity isolation and reversible network-scoped SSH local-forward with listener verification/stop readback are verified; multi-host/multi-hop live attack chains and official external-topology acceptance remain G5.4B/post-release boundaries.",
       "evidence_refs": [
         "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         "docs/audit/g51b-domain-holdout-audit.md",
