@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from agent.kernel.errors import ToolTimeoutError
+from agent.providers.process_environment import inherited_process_environment
 from agent.providers.value_transport import (
     decode_transport_value,
     encode_transport_value,
@@ -19,16 +20,6 @@ from agent.providers.value_transport import (
 
 RESULT_MARKER = "NETSEC_REMOTE_BROWSER_RESULT="
 SCHEMA_VERSION = "netsec.runtime_v3_remote_browser/1"
-_SAFE_PROCESS_ENVIRONMENT_KEYS = frozenset(
-    {
-        "HOME",
-        "PATH",
-        "SSH_AUTH_SOCK",
-        "SYSTEMROOT",
-        "USERPROFILE",
-        "WINDIR",
-    }
-)
 
 
 class RemoteBrowserChannel(Protocol):
@@ -60,11 +51,6 @@ class LocalProcessBrowserChannel:
     ) -> None:
         if not command:
             raise ValueError("remote browser worker command must not be empty")
-        environment = {
-            key: value
-            for key, value in os.environ.items()
-            if key.upper() in _SAFE_PROCESS_ENVIRONMENT_KEYS
-        }
         self._output_limit = max(1024, int(output_limit))
         self._responses: queue.Queue[Mapping[str, Any] | None] = queue.Queue()
         self._lock = threading.RLock()
@@ -79,7 +65,7 @@ class LocalProcessBrowserChannel:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
-            env=environment,
+            env=inherited_process_environment(),
             start_new_session=os.name != "nt",
             creationflags=(
                 subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
@@ -253,6 +239,7 @@ class RemotePlaywrightBrowserDriver:
         python_binary: str = "python3",
         headless: bool = True,
         timeout_ms: int = 30_000,
+        executable_path: str = "",
         scope_targets: Sequence[str] | None = None,
         channel_factory: Callable[[], RemoteBrowserChannel] | None = None,
     ) -> None:
@@ -260,6 +247,7 @@ class RemotePlaywrightBrowserDriver:
         self.python_binary = str(python_binary or "python3").strip()
         self.headless = bool(headless)
         self.timeout_ms = max(1, int(timeout_ms))
+        self.executable_path = str(executable_path or "").strip()
         self.scope_targets = (
             None
             if scope_targets is None
@@ -310,6 +298,7 @@ class RemotePlaywrightBrowserDriver:
                 "op": "configure",
                 "headless": self.headless,
                 "timeout_ms": self.timeout_ms,
+                "executable_path": self.executable_path,
                 "scope_guard": self.scope_targets is not None,
                 "scope_targets": list(self.scope_targets or ()),
             },

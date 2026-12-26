@@ -29,50 +29,7 @@ from netsec_runtime_v3_contracts import ArtifactRef
 from agent.kernel.arguments import CapabilityArgumentError
 from agent.kernel.errors import ToolTimeoutError
 from agent.kernel.execution_limits import remaining_timeout_seconds
-
-
-_SENSITIVE_ENVIRONMENT_NAMES = frozenset(
-    {
-        "authorization",
-        "cookie",
-        "cookies",
-        "credential",
-        "credentials",
-        "password",
-        "passwd",
-        "secret",
-        "token",
-    }
-)
-_SENSITIVE_ENVIRONMENT_SUFFIXES = (
-    "_access_key",
-    "_api_key",
-    "_credential",
-    "_credentials",
-    "_password",
-    "_passwd",
-    "_private_key",
-    "_secret",
-    "_secret_key",
-    "_token",
-)
-
-
-def _is_sensitive_environment_name(name: str) -> bool:
-    normalized = re.sub(r"[^a-z0-9]+", "_", str(name).casefold()).strip("_")
-    return normalized in _SENSITIVE_ENVIRONMENT_NAMES or normalized.endswith(
-        _SENSITIVE_ENVIRONMENT_SUFFIXES
-    )
-
-
-def _inherited_environment() -> dict[str, str]:
-    """Inherit tool environment without exposing platform credentials to tools."""
-
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if not _is_sensitive_environment_name(key)
-    }
+from agent.providers.process_environment import inherited_process_environment
 
 
 @dataclass
@@ -155,7 +112,7 @@ class LocalProcessRunner:
         process = subprocess.Popen(
             list(argv),
             cwd=cwd,
-            env={**_inherited_environment(), **(env or {})},
+            env={**inherited_process_environment(), **(env or {})},
             stdin=subprocess.PIPE if input_text is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -1202,7 +1159,7 @@ class PersistentProcessSession:
         self._process = subprocess.Popen(
             self.argv,
             cwd=self.cwd,
-            env={**_inherited_environment(), **self.env},
+            env={**inherited_process_environment(), **self.env},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -1377,7 +1334,7 @@ class InteractiveProcessSession:
         self._process = subprocess.Popen(
             self.argv,
             cwd=self.cwd,
-            env={**_inherited_environment(), **self.env},
+            env={**inherited_process_environment(), **self.env},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -1724,6 +1681,7 @@ def probe_playwright_runtime(
     *,
     headless: bool = True,
     timeout_ms: int = 30_000,
+    executable_path: str = "",
 ) -> dict[str, Any]:
     """Launch and close Chromium to verify that the browser runtime is usable."""
 
@@ -1739,10 +1697,13 @@ def probe_playwright_runtime(
         from playwright.sync_api import sync_playwright
 
         playwright = sync_playwright().start()
-        browser = playwright.chromium.launch(
-            headless=bool(headless),
-            timeout=max(1, int(timeout_ms)),
-        )
+        launch_options: dict[str, Any] = {
+            "headless": bool(headless),
+            "timeout": max(1, int(timeout_ms)),
+        }
+        if executable_path:
+            launch_options["executable_path"] = str(executable_path)
+        browser = playwright.chromium.launch(**launch_options)
         return {
             "status": "available",
             "provider": "playwright_local",
@@ -1775,10 +1736,12 @@ class PlaywrightBrowserDriver:
         *,
         headless: bool = True,
         timeout_ms: int = 30_000,
+        executable_path: str = "",
         request_guard: Callable[[str], bool] | None = None,
     ) -> None:
         self.headless = bool(headless)
         self.timeout_ms = int(timeout_ms)
+        self.executable_path = str(executable_path or "").strip()
         self.request_guard = request_guard
         self._executor = ThreadPoolExecutor(
             max_workers=1,
@@ -1817,13 +1780,17 @@ class PlaywrightBrowserDriver:
             return probe_playwright_runtime(
                 headless=self.headless,
                 timeout_ms=self.timeout_ms,
+                executable_path=self.executable_path,
             )
         browser: Any = None
         try:
-            browser = self._playwright.chromium.launch(
-                headless=self.headless,
-                timeout=max(1, self.timeout_ms),
-            )
+            launch_options: dict[str, Any] = {
+                "headless": self.headless,
+                "timeout": max(1, self.timeout_ms),
+            }
+            if self.executable_path:
+                launch_options["executable_path"] = self.executable_path
+            browser = self._playwright.chromium.launch(**launch_options)
             return {
                 "status": "available",
                 "provider": "playwright_local",
@@ -1923,7 +1890,10 @@ class PlaywrightBrowserDriver:
 
             self._playwright = sync_playwright().start()
         if session is None:
-            browser = self._playwright.chromium.launch(headless=self.headless)
+            launch_options: dict[str, Any] = {"headless": self.headless}
+            if self.executable_path:
+                launch_options["executable_path"] = self.executable_path
+            browser = self._playwright.chromium.launch(**launch_options)
             context = browser.new_context()
             if self.request_guard is not None:
                 context.route("**/*", self._route_request)

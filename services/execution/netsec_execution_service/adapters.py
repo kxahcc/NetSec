@@ -178,6 +178,7 @@ def create_browser_driver(
             python_binary=str(remote_shell.get("python_binary") or "python3"),
             headless=bool(environment.limits.get("headless_browser", True)),
             timeout_ms=int(environment.limits.get("browser_timeout_ms") or 30_000),
+            executable_path=str(remote_shell.get("browser_executable") or ""),
             scope_targets=scope_targets,
         )
     if environment.kind in {
@@ -190,6 +191,7 @@ def create_browser_driver(
     return PlaywrightBrowserDriver(
         headless=bool(environment.limits.get("headless_browser", True)),
         timeout_ms=int(environment.limits.get("browser_timeout_ms") or 30_000),
+        executable_path=str(environment.limits.get("browser_executable") or ""),
         request_guard=(
             None
             if policy is None

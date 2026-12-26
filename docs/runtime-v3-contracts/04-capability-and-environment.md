@@ -285,7 +285,10 @@ launch failures, malformed protocol responses and transport loss return structur
 blocked/error observations. The Host Playwright driver is never selected as a remote
 fallback. Browser preflight is `unverified` for a configured remote worker because the
 remote VM owns the final runtime check; an environment readiness probe can verify it
-without opening a task target.
+without opening a task target. `remote_shell.browser_executable` may pin an already
+installed, reviewed Chromium path such as `/usr/bin/chromium`; leaving it empty uses the
+remote Playwright runtime's default browser revision. The executable path is passed to
+the remote worker as configuration, never as shell-interpolated command text.
 
 Declarative task packages are copied only from one direct child of the configured
 package root. Symbolic links, special files, path escape and packages above the

@@ -52,6 +52,13 @@ export function OperatorEnvironmentRemoteSshFields() {
       >
         <Switch disabled={!supportsBrowser} />
       </Form.Item>
+      <Form.Item
+        name="remote_browser_executable"
+        label={L("operatorTools.env.form.remoteBrowserExecutable")}
+        extra={L("operatorTools.env.form.remoteBrowserExecutableHint")}
+      >
+        <Input placeholder="/usr/bin/chromium" />
+      </Form.Item>
     </>
   );
 }

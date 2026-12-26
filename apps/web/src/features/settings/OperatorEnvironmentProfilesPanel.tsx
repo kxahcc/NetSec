@@ -90,6 +90,7 @@ type EnvironmentFormValues = {
   remote_workspace: string;
   remote_capability_worker: boolean;
   remote_browser_worker: boolean;
+  remote_browser_executable: string;
   remote_python_binary: string;
 };
 
@@ -160,6 +161,7 @@ export function OperatorEnvironmentProfilesPanel() {
           remote_workspace: values.remote_workspace.trim() || "/workspace",
           capability_worker: Boolean(values.remote_capability_worker),
           browser_worker: Boolean(values.remote_browser_worker),
+          browser_executable: values.remote_browser_executable.trim(),
           python_binary: values.remote_python_binary.trim() || "python3",
         };
       }
@@ -232,6 +234,7 @@ export function OperatorEnvironmentProfilesPanel() {
       remote_identities_only: false,
       remote_capability_worker: false,
       remote_browser_worker: false,
+      remote_browser_executable: "",
       remote_python_binary: "python3",
     });
     setOpen(true);
@@ -268,6 +271,7 @@ export function OperatorEnvironmentProfilesPanel() {
       remote_workspace: String(remote.remote_workspace || "/workspace"),
       remote_capability_worker: Boolean(remote.capability_worker),
       remote_browser_worker: Boolean(remote.browser_worker),
+      remote_browser_executable: String(remote.browser_executable || ""),
       remote_python_binary: String(remote.python_binary || "python3"),
     });
     setOpen(true);

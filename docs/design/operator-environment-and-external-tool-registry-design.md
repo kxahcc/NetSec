@@ -70,7 +70,7 @@ profiles:
 
 - `remote_shell` 只允许 `kind: hybrid`，防止平台沙箱被错误地投影成 SSH 主机；
 - 只接受白名单字段：host、user、port、known hosts path、identity path、远端目录、
-  timeout、`capability_worker`、`browser_worker` 与 `python_binary`；
+  timeout、`capability_worker`、`browser_worker`、`browser_executable` 与 `python_binary`；
 - 不接收 inline password/token/私钥内容，密钥只引用本机受控文件路径；
 - `host`/`user` 拒绝空白与控制字符，端口与 timeout 有边界，`remote_workspace` 必须是
   非根绝对路径；`known_hosts_file` 必填，SSH 使用 `StrictHostKeyChecking=yes`；
@@ -82,7 +82,8 @@ profiles:
 - 浏览器能力只有在 `supports_browser: true` 且
   `remote_shell.browser_worker: true`、`available_providers` 包含 `python_runtime`
   时才可声明；远端 worker 通过同一 SSH 边界保活浏览器会话，作用域、Cookie 隔离、
-  会话身份和失败语义与本地 driver 一致，控制面本机浏览器绝不代跑；
+  会话身份和失败语义与本地 driver 一致，控制面本机浏览器绝不代跑；可通过
+  `browser_executable` 指定远端已审核 Chromium，留空则使用 Playwright 对应 revision；
 - 操作员只能选择项目资源策略允许的环境 profile；目录投影不暴露密钥文件内容。
 
 平台不把远端 VM 上的二进制是否存在误报为本机 PATH 结果：对带 `remote_shell` 的

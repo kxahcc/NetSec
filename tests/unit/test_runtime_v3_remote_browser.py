@@ -211,6 +211,7 @@ def test_remote_browser_driver_reuses_one_worker_and_round_trips_binary_results(
     driver = RemotePlaywrightBrowserDriver(
         runner=object(),
         channel_factory=factory,
+        executable_path="/usr/bin/chromium",
         scope_targets=ScopeEnvelope(("https://allowed.test/base",)).export_targets(),
     )
 
@@ -229,6 +230,7 @@ def test_remote_browser_driver_reuses_one_worker_and_round_trips_binary_results(
     assert probe["status"] == "available"
     assert channel.requests[0]["scope_guard"] is True
     assert channel.requests[0]["scope_targets"] == ["https://allowed.test/base"]
+    assert channel.requests[0]["executable_path"] == "/usr/bin/chromium"
     assert [item["op"] for item in channel.requests] == [
         "configure",
         "execute",
@@ -342,6 +344,7 @@ def test_remote_browser_worker_keeps_sessions_and_enforces_transported_scope() -
             "op": "configure",
             "headless": True,
             "timeout_ms": 5000,
+            "executable_path": "/usr/bin/chromium",
             "scope_guard": True,
             "scope_targets": ["https://allowed.test/base"],
         }
@@ -376,6 +379,7 @@ def test_remote_browser_worker_keeps_sessions_and_enforces_transported_scope() -
     assert cookies["result"] == {"sid": "value"}
     assert shutdown["ok"] is True
     assert created[0]["headless"] is True
+    assert created[0]["executable_path"] == "/usr/bin/chromium"
     guard = created[0]["request_guard"]
     assert guard("https://allowed.test/base/page") is True
     assert guard("https://evil.test/base") is False

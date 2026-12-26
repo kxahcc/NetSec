@@ -94,6 +94,7 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
             "capability_worker",
             "python_binary",
             "browser_worker",
+            "browser_executable",
         }
         unknown = sorted(str(key) for key in remote_shell if key not in allowed_keys)
         if unknown:
@@ -142,6 +143,14 @@ def _environment_from_raw(raw: Mapping[str, Any]) -> ExecutionEnvironmentSpec:
         if browser_worker and not declared_supports_browser:
             raise ValueError(
                 "remote_shell.browser_worker=true requires supports_browser=true"
+            )
+        browser_executable = str(remote_shell.get("browser_executable") or "").strip()
+        if browser_executable and (
+            browser_executable.startswith("-")
+            or any(char in browser_executable for char in "\x00\r\n")
+        ):
+            raise ValueError(
+                "remote_shell.browser_executable must be a plain executable path"
             )
         timeout = float(remote_shell.get("timeout_seconds") or 120)
         if timeout <= 0:

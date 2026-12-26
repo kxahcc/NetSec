@@ -59,6 +59,7 @@ class RemoteBrowserWorkerProcessor:
         self._configured = False
         self.headless = True
         self.timeout_ms = 30_000
+        self.executable_path = ""
         self.scope_targets: tuple[str, ...] | None = None
         self._driver: Any = None
         self._shutdown = False
@@ -78,6 +79,7 @@ class RemoteBrowserWorkerProcessor:
             self._driver = self._driver_factory(
                 headless=self.headless,
                 timeout_ms=self.timeout_ms,
+                executable_path=self.executable_path,
                 request_guard=request_guard,
             )
         return self._driver
@@ -98,12 +100,15 @@ class RemoteBrowserWorkerProcessor:
             try:
                 headless = request.get("headless")
                 timeout_ms = int(request.get("timeout_ms") or 30_000)
+                executable_path = str(request.get("executable_path") or "").strip()
                 scope_guard = request.get("scope_guard")
                 raw_targets = request.get("scope_targets") or ()
                 if not isinstance(headless, bool):
                     raise ValueError("headless must be boolean")
                 if timeout_ms <= 0:
                     raise ValueError("timeout_ms must be positive")
+                if any(char in executable_path for char in "\x00\r\n") or executable_path.startswith("-"):
+                    raise ValueError("executable_path must be a plain executable path")
                 if not isinstance(scope_guard, bool):
                     raise ValueError("scope_guard must be boolean")
                 if not isinstance(raw_targets, (list, tuple)):
@@ -113,6 +118,7 @@ class RemoteBrowserWorkerProcessor:
                     ScopeEnvelope(parsed_targets)
                 self.headless = headless
                 self.timeout_ms = timeout_ms
+                self.executable_path = executable_path
                 self.scope_targets = parsed_targets if scope_guard else None
                 self._configured = True
             except (TypeError, ValueError) as exc:
@@ -155,6 +161,7 @@ class RemoteBrowserWorkerProcessor:
                     result = self._probe_factory(
                         headless=self.headless,
                         timeout_ms=self.timeout_ms,
+                        executable_path=self.executable_path,
                     )
             except Exception as exc:  # noqa: BLE001 - worker boundary
                 result = {
