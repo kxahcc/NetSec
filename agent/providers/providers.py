@@ -213,9 +213,9 @@ class LocalProcessRunner:
 
     @staticmethod
     def _kill_tree(process: subprocess.Popen[str]) -> None:
-        if process.poll() is not None:
-            return
         if os.name == "nt":
+            if process.poll() is not None:
+                return
             subprocess.run(
                 ["taskkill", "/PID", str(process.pid), "/T", "/F"],
                 capture_output=True,
@@ -1164,6 +1164,10 @@ class PersistentProcessSession:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=0,
+            start_new_session=os.name != "nt",
+            creationflags=(
+                subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+            ),
         )
         assert self._process.stdout is not None
         threading.Thread(target=self._reader, daemon=True).start()
@@ -1339,6 +1343,10 @@ class InteractiveProcessSession:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=0,
+            start_new_session=os.name != "nt",
+            creationflags=(
+                subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+            ),
         )
         assert self._process.stdout is not None
         threading.Thread(target=self._reader, daemon=True).start()

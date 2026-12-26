@@ -301,7 +301,7 @@ def decompile_with_ghidra(
         )
     digest, size, _ = _digest_file(target)
     executable = _ghidra_headless()
-    with tempfile.TemporaryDirectory(prefix=".netsec-ghidra-", dir=workspace) as raw_temp:
+    with tempfile.TemporaryDirectory(prefix="netsec-ghidra-") as raw_temp:
         temporary = Path(raw_temp)
         script_dir = temporary / "scripts"
         project_dir = temporary / "project"
@@ -343,14 +343,20 @@ def decompile_with_ghidra(
             return _ghidra_error(
                 summary=f"Ghidra headless failed with exit code {exit_code}",
                 source=source,
-                detail=(stderr or stdout)[-2000:],
+                detail=(
+                    f"stdout:\n{stdout[-1400:]}\n"
+                    f"stderr:\n{stderr[-600:]}"
+                ),
                 exit_code=exit_code,
             )
         if not export_path.is_file():
             return _ghidra_error(
                 summary="Ghidra headless completed without a decompilation export",
                 source=source,
-                detail=(stderr or stdout)[-2000:],
+                detail=(
+                    f"stdout:\n{stdout[-1400:]}\n"
+                    f"stderr:\n{stderr[-600:]}"
+                ),
                 exit_code=exit_code,
             )
         if export_path.stat().st_size > GHIDRA_EXPORT_BYTES:
@@ -436,7 +442,7 @@ def decompile_apk_with_jadx(
     include_resources = bool(arguments.get("include_resources", False))
     class_filter = str(arguments.get("class_filter") or "").strip().casefold()[:256]
     digest, size, _ = _digest_file(target)
-    with tempfile.TemporaryDirectory(prefix=".netsec-jadx-", dir=workspace) as raw_temp:
+    with tempfile.TemporaryDirectory(prefix="netsec-jadx-", dir=workspace) as raw_temp:
         output_dir = Path(raw_temp) / "out"
         argv = [shutil.which("jadx") or "jadx", "-d", str(output_dir), "--show-bad-code"]
         if not include_resources:

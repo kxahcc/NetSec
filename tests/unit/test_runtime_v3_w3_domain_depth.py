@@ -98,6 +98,7 @@ def test_ghidra_and_jadx_handlers_return_structured_decompilation(
 
     def ghidra_callback(argv):
         export_path = Path(argv[argv.index("-postScript") + 2])
+        assert not any(part.startswith(".") for part in Path(argv[1]).parts)
         export_path.write_text(
             "NETSEC_GHIDRA_BEGIN\t00401000\tmain\n"
             "int main(void) { return 0; }\n"
@@ -310,6 +311,7 @@ def test_afl_provider_collects_bounded_stats_crashes_and_normality(tmp_path: Pat
             "execs_done : 42\nexecs_per_sec : 10.5\npaths_total : 3\n",
             encoding="utf-8",
         )
+        assert Path(argv[argv.index("--") + 1]) == (workspace / "target").resolve()
         return ProcessResult(exit_code=0, stdout="afl done", stderr="")
 
     result = run_afl_bounded(

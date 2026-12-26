@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sys
+import os
+import time
 from email.message import Message
 from pathlib import Path
 from typing import Any, Mapping
@@ -424,6 +426,32 @@ def test_interactive_process_exchanges_bytes_without_model_session_ids() -> None
     assert b"echo:first" in first
     assert b"echo:second" in second
     assert alive is True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process-group cleanup contract")
+def test_interactive_session_close_kills_descendant_process_group() -> None:
+    script = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    session = InteractiveProcessSession(
+        [sys.executable, "-u", "-c", script],
+        timeout_seconds=60,
+    ).start()
+    try:
+        child_pid = int(session.receive(5).decode("ascii").strip())
+    finally:
+        session.close()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child_pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"descendant process {child_pid} survived interactive cleanup")
 
 
 def test_persistent_shell_runs_multiple_commands_without_restart() -> None:
