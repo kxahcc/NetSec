@@ -1533,6 +1533,19 @@ Kernel/Harness/Judge/终态归属，也不把 benchmark 或领域流程写进控
 `runtime_v3_environment_registry.py`，避免 Run manager 重新膨胀。W1 尚未收口，继续完成
 Provider/环境 readiness、远端浏览器 provider 和 pack 扩展合同。
 
+W1 已落地并验证的切片（代码提交 `d945e9ced`、`50a171b51`）：
+
+- Core wheel 隔离安装后可从 `agent.runtime` 直接导入 `ToolRuntime`、`CapabilityRegistry`
+  和 `AgentKernel`，同时 `agent.tools` 仍为 `None`；核心依赖 guard 与分发边界测试通过。
+- 第三方能力包可通过 `netsec.runtime_v3.capability_packs` entry point 注册；加载失败带
+  entry point 名称 fail-closed，支持显式禁用；插件仍只返回 CapabilityPack，不获得平台
+  事件/结算/证据写入权限。
+- 本地 W0/W1 定向回归通过（`113 passed`；执行/环境回归 `110 passed, 1 skipped`；
+  文档/分发/插件/清理组合 `54 passed`，路由/清理最终组合 `30 passed`）。
+- Kali 同步至 `50a171b51`，迁移后相关测试 `14 passed`，控制面重启后 `/health`
+  `status=ok`、`build_revision=50a171b51`；仓库 Knowledge 同步为 3 sources 已存在。
+  本机历史 runtime 生成物清理 294,627,844 bytes，durable config/secrets/state 保留。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
