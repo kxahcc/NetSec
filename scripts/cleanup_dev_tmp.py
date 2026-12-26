@@ -47,6 +47,13 @@ SYSTEM_TEMP_PATTERNS = (
     "r4-accept.bin",
     "r4-source.zip",
 )
+RUNTIME_GENERATED_PATTERNS = (
+    "gates",
+    "tmp",
+    "diagnostics",
+    "ui-audit",
+    "ui-audit-*",
+)
 
 
 def _newest_mtime(path: Path) -> float:
@@ -148,6 +155,7 @@ def cleanup_temp(
     system_temp: str | Path | None = None,
     older_than_hours: float = 24.0,
     dry_run: bool = True,
+    runtime_generated: bool = False,
 ) -> dict[str, Any]:
     root_path = Path(root).resolve()
     cutoff = datetime.now(timezone.utc) - timedelta(hours=max(0.0, float(older_than_hours)))
@@ -167,6 +175,21 @@ def cleanup_temp(
             continue
         for child in temp_dir.iterdir():
             _add_candidate(entries, path=child, kind="repo_tmp_child", cutoff=cutoff, protect=protect)
+
+    if runtime_generated:
+        runtime_dir = root_path / "runtime"
+        if runtime_dir.is_dir() and not runtime_dir.is_symlink():
+            for child in runtime_dir.iterdir():
+                if not child.is_dir() or child.is_symlink():
+                    continue
+                if _matches(child.name, RUNTIME_GENERATED_PATTERNS):
+                    _add_candidate(
+                        entries,
+                        path=child,
+                        kind="runtime_generated",
+                        cutoff=cutoff,
+                        protect=protect,
+                    )
 
     # Bounded system-temp cleanup for NETSec-owned throwaway files/directories only.
     temp_path: Path | None = None
@@ -223,12 +246,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--older-than-hours", type=float, default=24.0, help="Only remove entries older than this age")
     parser.add_argument("--apply", action="store_true", help="Delete candidates; default is dry-run")
     parser.add_argument("--no-system-temp", action="store_true", help="Only clean repository-local generated temp files")
+    parser.add_argument(
+        "--runtime-generated",
+        action="store_true",
+        help="Also prune explicitly disposable runtime/{gates,tmp,diagnostics,ui-audit*} while preserving config, secrets and state",
+    )
     args = parser.parse_args(argv)
     result = cleanup_temp(
         root=args.root,
         system_temp=None if args.no_system_temp else (args.system_temp or Path(tempfile.gettempdir())),
         older_than_hours=args.older_than_hours,
         dry_run=not args.apply,
+        runtime_generated=args.runtime_generated,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if not result["errors"] else 1

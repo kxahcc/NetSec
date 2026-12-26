@@ -58,6 +58,7 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 - [Runtime V3 ADR](docs/runtime-v3-contracts/29-runtime-v3-adr.md)
 - [Runtime 架构图](docs/runtime-v3-contracts/21-runtime-architecture-map.md)
 - [独立分发单元与依赖图](packages/README.md)
+- [仓库生命周期与清理规则](docs/guides/repository-lifecycle.md)
 - [能力与环境边界](docs/runtime-v3-contracts/04-capability-and-environment.md)
 - [R4 模型网关与项目输入基础设计](docs/design/r4.0-model-and-project-input-foundation.md)
 - [测试与发布门](docs/runtime-v3-contracts/08-testing-and-release-gates.md)

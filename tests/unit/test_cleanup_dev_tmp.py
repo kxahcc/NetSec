@@ -87,3 +87,50 @@ def test_cleanup_never_removes_runtime_output_or_external_corpora(tmp_path: Path
     result = cleanup_temp(root=root, system_temp=root / "unused", older_than_hours=1, dry_run=False)
     assert result["entries"] == []
     assert all(path.exists() for path in protected_files)
+
+
+def test_runtime_generated_cleanup_only_prunes_explicit_disposable_subdirs(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    runtime = root / "runtime"
+    for subdir in (
+        "config",
+        "secrets",
+        "state",
+        "gates",
+        "tmp",
+        "diagnostics",
+        "ui-audit",
+        "ui-audit-old",
+        "logs",
+        "reports",
+        "evidence",
+    ):
+        path = runtime / subdir
+        path.mkdir(parents=True)
+        (path / "item.txt").write_text(subdir, encoding="utf-8")
+        _age(path, 7200)
+        _age(path / "item.txt", 7200)
+
+    without_flag = cleanup_temp(
+        root=root,
+        system_temp=root / "unused",
+        older_than_hours=1,
+        dry_run=False,
+    )
+    assert without_flag["entries"] == []
+    assert (runtime / "gates").exists()
+
+    with_generated = cleanup_temp(
+        root=root,
+        system_temp=root / "unused",
+        older_than_hours=1,
+        dry_run=False,
+        runtime_generated=True,
+    )
+    assert with_generated["errors"] == []
+    for removed in ("gates", "tmp", "diagnostics", "ui-audit", "ui-audit-old"):
+        assert not (runtime / removed).exists(), removed
+    for preserved in ("config", "secrets", "state", "logs", "reports", "evidence"):
+        assert (runtime / preserved).exists(), preserved
