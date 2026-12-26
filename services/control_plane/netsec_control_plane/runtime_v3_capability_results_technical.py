@@ -36,7 +36,7 @@ _TECHNICAL_PREFIXES = (
     "repair_",
     "project_build",
     "dependency_lock",
-    "mobile_apk",
+    "mobile_",
     "archive_listing",
     "supply_chain_",
     "vuln_",
@@ -48,6 +48,7 @@ _TECHNICAL_PREFIXES = (
     "source_file",
     "workspace",
     "container_",
+    "network_tunnel",
 )
 _TECHNICAL_KINDS = frozenset(
     {
@@ -67,6 +68,550 @@ def is_technical_result_kind(kind: str) -> bool:
     return kind.startswith(_TECHNICAL_PREFIXES) or kind in _TECHNICAL_KINDS
 
 
+def _normalize_decompilation(
+    kind: str,
+    payload: Mapping[str, Any],
+    observation: Observation,
+) -> tuple[
+    list[CapabilityAsset],
+    list[CapabilityCoverage],
+    list[CapabilitySignal],
+    list[CapabilityRelation],
+]:
+    assets: list[CapabilityAsset] = []
+    coverage: list[CapabilityCoverage] = []
+    signals: list[CapabilitySignal] = []
+    relations: list[CapabilityRelation] = []
+    source = _text(
+        payload.get("source") or observation.target or "binary",
+        1024,
+    )
+    backend = _text(payload.get("backend"), 80) or "unknown"
+    binary_value = f"{backend}:{source}"
+    output_path = _text(payload.get("output_path"), 1024)
+    output_archive = payload.get("output_archive")
+    output_archive = output_archive if isinstance(output_archive, Mapping) else {}
+    assets.append(
+        _asset(
+            "binary_artifact",
+            binary_value,
+            attributes={
+                "backend": backend,
+                "sha256": _text(payload.get("sha256"), 128),
+                "size": payload.get("size"),
+                "truncated": bool(payload.get("truncated")),
+                "output_path": output_path,
+            },
+        )
+    )
+    truncated = bool(payload.get("truncated"))
+    if kind == "binary_decompilation":
+        functions = _mapping_list(payload.get("functions"), limit=500)
+        projected = 0
+        for row in functions[:200]:
+            name = _text(row.get("name"), 512) or "unnamed"
+            entry = _text(row.get("entry_point"), 128)
+            function_value = f"{binary_value}:{entry or 'unknown'}:{name}"
+            assets.append(
+                _asset(
+                    "binary_function",
+                    function_value,
+                    attributes={
+                        "backend": backend,
+                        "entry_point": entry,
+                        "pseudocode_chars": len(str(row.get("pseudocode") or "")),
+                        "pseudocode_truncated": bool(
+                            row.get("pseudocode_truncated")
+                        ),
+                    },
+                )
+            )
+            relations.append(
+                _relation(
+                    "decompiled_from",
+                    "binary_function",
+                    function_value,
+                    "binary_artifact",
+                    binary_value,
+                    attributes={"backend": backend},
+                )
+            )
+            projected += 1
+        truncated = truncated or len(functions) > projected or projected >= 200
+        signals.append(
+            _signal(
+                "binary_decompilation_completed",
+                summary=observation.summary,
+                details={
+                    "backend": backend,
+                    "function_count": payload.get(
+                        "function_count",
+                        len(functions),
+                    ),
+                    "projected_functions": projected,
+                    "truncated": truncated,
+                    "output_path": output_path,
+                    "output_bytes": payload.get("output_bytes"),
+                },
+            )
+        )
+        coverage.append(
+            _coverage(
+                "binary_decompilation",
+                binary_value,
+                "observed" if functions else "observed_negative",
+                summary=observation.summary,
+                details={
+                    "backend": backend,
+                    "function_count": len(functions),
+                    "projected_functions": projected,
+                    "truncated": truncated,
+                    "output_path": output_path,
+                    "output_bytes": payload.get("output_bytes"),
+                },
+            )
+        )
+        return assets, coverage, signals, relations
+    files = _mapping_list(payload.get("files"), limit=1000)
+    class_projected = 0
+    method_projected = 0
+    for row in files[:300]:
+        path = _text(row.get("path"), 1024)
+        if not path:
+            continue
+        file_value = f"{binary_value}:{path}"
+        package = _text(row.get("package"), 256)
+        classes = _strings(row.get("classes"), limit=128)
+        methods = _mapping_list(row.get("methods"), limit=256)
+        assets.append(
+            _asset(
+                "mobile_source_file",
+                file_value,
+                attributes={
+                    "package": package,
+                    "class_count": len(classes),
+                    "method_count": len(methods),
+                    "source_truncated": bool(row.get("source_truncated")),
+                },
+            )
+        )
+        relations.append(
+            _relation(
+                "decompiled_from",
+                "mobile_source_file",
+                file_value,
+                "binary_artifact",
+                binary_value,
+                attributes={"backend": backend},
+            )
+        )
+        for class_name in classes[:64]:
+            if class_projected >= 300:
+                truncated = True
+                break
+            class_value = f"{package}.{class_name}" if package else class_name
+            assets.append(
+                _asset(
+                    "mobile_class",
+                    class_value,
+                    attributes={"source_file": path, "package": package},
+                )
+            )
+            relations.append(
+                _relation(
+                    "contains_class",
+                    "mobile_source_file",
+                    file_value,
+                    "mobile_class",
+                    class_value,
+                )
+            )
+            class_projected += 1
+        for method in methods[:64]:
+            if method_projected >= 400:
+                truncated = True
+                break
+            method_name = _text(method.get("name"), 256)
+            if not method_name:
+                continue
+            line = method.get("line")
+            method_value = f"{path}:{line or 0}:{method_name}"
+            assets.append(
+                _asset(
+                    "mobile_method",
+                    method_value,
+                    attributes={
+                        "source_file": path,
+                        "name": method_name,
+                        "line": line,
+                    },
+                )
+            )
+            relations.append(
+                _relation(
+                    "declares_method",
+                    "mobile_source_file",
+                    file_value,
+                    "mobile_method",
+                    method_value,
+                )
+            )
+            method_projected += 1
+    truncated = truncated or len(files) > 300
+    signals.append(
+        _signal(
+            "mobile_decompilation_completed",
+            summary=observation.summary,
+            details={
+                "backend": backend,
+                "file_count": payload.get("file_count", len(files)),
+                "class_count": payload.get("class_count", class_projected),
+                "method_count": payload.get("method_count", method_projected),
+                "projected_classes": class_projected,
+                "projected_methods": method_projected,
+                "truncated": truncated,
+                "output_path": output_path,
+                "output_archive": output_archive,
+            },
+        )
+    )
+    coverage.append(
+        _coverage(
+            "mobile_decompilation",
+            binary_value,
+            "observed" if files else "observed_negative",
+            summary=observation.summary,
+            details={
+                "backend": backend,
+                "file_count": len(files),
+                "class_count": class_projected,
+                "method_count": method_projected,
+                "truncated": truncated,
+                "output_path": output_path,
+                "output_archive_bytes": output_archive.get("bytes"),
+                "output_archive_files": output_archive.get("file_count"),
+            },
+        )
+    )
+    return assets, coverage, signals, relations
+
+
+def _normalize_fuzz_run(
+    payload: Mapping[str, Any],
+    observation: Observation,
+) -> tuple[
+    list[CapabilityAsset],
+    list[CapabilityCoverage],
+    list[CapabilitySignal],
+    list[CapabilityRelation],
+]:
+    assets: list[CapabilityAsset] = []
+    binary = _text(payload.get("binary") or observation.target, 1024)
+    stats = payload.get("stats")
+    stats = dict(stats) if isinstance(stats, Mapping) else {}
+    output_archive = payload.get("output_archive")
+    output_archive = output_archive if isinstance(output_archive, Mapping) else {}
+    assets.append(
+        _asset(
+            "fuzz_campaign",
+            binary,
+            attributes={
+                "engine": _text(payload.get("engine"), 80) or "afl-fuzz",
+                "duration_seconds": payload.get("duration_seconds"),
+                "execs_done": stats.get("execs_done"),
+                "crash_count": payload.get("crash_count", 0),
+                "hang_count": payload.get("hang_count", 0),
+                "output_path": _text(payload.get("output_path"), 1024),
+            },
+        )
+    )
+    for row in _mapping_list(payload.get("crashes"), limit=128):
+        name = _text(row.get("name"), 300)
+        if name:
+            assets.append(
+                _asset(
+                    "fuzz_crash",
+                    f"{binary}:{name}",
+                    attributes={
+                        "size": row.get("size"),
+                        "sha256": _text(row.get("sha256"), 128),
+                    },
+                )
+            )
+    signals = [
+        _signal(
+            "vulnerability_fuzz_results",
+            summary=observation.summary,
+            details={
+                "execs_done": stats.get("execs_done"),
+                "paths_total": stats.get("paths_total"),
+                "crash_count": payload.get("crash_count", 0),
+                "hang_count": payload.get("hang_count", 0),
+                "queue_count": payload.get("queue_count", 0),
+                "truncated": bool(payload.get("truncated")),
+                "output_path": _text(payload.get("output_path"), 1024),
+                "output_archive_bytes": output_archive.get("bytes"),
+                "output_archive_files": output_archive.get("file_count"),
+            },
+        )
+    ]
+    coverage = [
+        _coverage(
+            "vulnerability_fuzz",
+            binary,
+            "observed",
+            summary=observation.summary,
+            details={
+                "duration_seconds": payload.get("duration_seconds"),
+                "execs_done": stats.get("execs_done"),
+            },
+        ),
+        _coverage(
+            "vulnerability_fuzzer_findings",
+            binary,
+            "observed" if int(payload.get("crash_count") or 0) else "observed_negative",
+            summary=observation.summary,
+            details={"crash_count": payload.get("crash_count", 0)},
+        ),
+    ]
+    return assets, coverage, signals, []
+
+
+def _normalize_callback(
+    payload: Mapping[str, Any],
+    observation: Observation,
+) -> tuple[
+    list[CapabilityAsset],
+    list[CapabilityCoverage],
+    list[CapabilitySignal],
+    list[CapabilityRelation],
+]:
+    listener = _text(payload.get("listener_id"), 160) or "default"
+    assets = [
+        _asset(
+            "callback_listener",
+            listener,
+            attributes={
+                "running": bool(payload.get("running")),
+                "listening": bool(payload.get("listening")),
+                "port": payload.get("port"),
+            },
+        )
+    ]
+    relations: list[CapabilityRelation] = []
+    received = payload.get("received")
+    if isinstance(received, Mapping):
+        digest = _text(received.get("sha256"), 128)
+        if digest:
+            payload_value = f"{listener}:{digest}"
+            assets.append(
+                _asset(
+                    "callback_payload",
+                    payload_value,
+                    attributes={
+                        "peer": _text(received.get("peer"), 200),
+                        "bytes": received.get("bytes"),
+                        "reached_limit": bool(received.get("reached_limit")),
+                        "sha256": digest,
+                    },
+                )
+            )
+            relations.append(
+                _relation(
+                    "received_callback",
+                    "callback_listener",
+                    listener,
+                    "callback_payload",
+                    payload_value,
+                    attributes={"peer": _text(received.get("peer"), 200)},
+                )
+            )
+    signals = [
+        _signal(
+            "adversarial_callback_state",
+            summary=observation.summary,
+            details={
+                "listener_id": listener,
+                "running": bool(payload.get("running")),
+                "listening": bool(payload.get("listening")),
+                "received": isinstance(received, Mapping),
+                "timed_out": bool(payload.get("timed_out")),
+            },
+        )
+    ]
+    coverage = [
+        _coverage(
+            "adversarial_callback",
+            listener,
+            "observed" if isinstance(received, Mapping) else "observed_negative",
+            summary=observation.summary,
+            details={"received": isinstance(received, Mapping)},
+        )
+    ]
+    return assets, coverage, signals, relations
+
+
+def _normalize_tunnel(
+    payload: Mapping[str, Any],
+    observation: Observation,
+) -> tuple[
+    list[CapabilityAsset],
+    list[CapabilityCoverage],
+    list[CapabilitySignal],
+    list[CapabilityRelation],
+]:
+    tunnel_id = _text(payload.get("tunnel_id"), 1024) or observation.target or "tunnel"
+    local_listener = _text(payload.get("local_listener"), 256)
+    target = _text(payload.get("target"), 1024)
+    running = bool(payload.get("running"))
+    listener_verified = bool(running and payload.get("listener_verified"))
+    verification_method = _text(payload.get("verification_method"), 120)
+    assets = [
+        _asset(
+            "network_tunnel",
+            tunnel_id,
+            attributes={
+                "running": running,
+                "listener_verified": listener_verified,
+                "verification_method": verification_method,
+                "local_listener": local_listener,
+                "target": target,
+                "pivot": _text(payload.get("pivot"), 512),
+            },
+        )
+    ]
+    relations: list[CapabilityRelation] = []
+    if local_listener and target:
+        assets.extend(
+            (
+                _asset("network_endpoint", local_listener),
+                _asset("network_endpoint", target),
+            )
+        )
+        relations.append(
+            _relation(
+                "forwards_to",
+                "network_endpoint",
+                local_listener,
+                "network_endpoint",
+                target,
+                attributes={
+                    "tunnel_id": tunnel_id,
+                    "pivot": _text(payload.get("pivot"), 512),
+                    "running": running,
+                    "listener_verified": listener_verified,
+                },
+            )
+        )
+    signals = [
+        _signal(
+            "network_tunnel_state",
+            summary=observation.summary,
+            details={
+                "tunnel_id": tunnel_id,
+                "running": running,
+                "listener_verified": listener_verified,
+                "verification_method": verification_method,
+                "local_listener": local_listener,
+                "target": target,
+            },
+        )
+    ]
+    coverage = [
+        _coverage(
+            "network_pivot",
+            target or tunnel_id,
+            "observed" if listener_verified else "unknown",
+            summary=observation.summary,
+            details={
+                "tunnel_id": tunnel_id,
+                "running": running,
+                "listener_verified": listener_verified,
+                "verification_method": verification_method,
+            },
+        )
+    ]
+    return assets, coverage, signals, relations
+
+
+def _normalize_heap_surface(
+    payload: Mapping[str, Any],
+    observation: Observation,
+) -> tuple[
+    list[CapabilityAsset],
+    list[CapabilityCoverage],
+    list[CapabilitySignal],
+    list[CapabilityRelation],
+]:
+    source = _text(payload.get("source") or observation.target, 1024)
+    binary_value = f"libc:{source}"
+    assets = [
+        _asset(
+            "binary_artifact",
+            binary_value,
+            attributes={
+                "sha256": _text(payload.get("sha256"), 128),
+                "size": payload.get("size"),
+                "glibc_version": _text(payload.get("glibc_version"), 80),
+                "build_id": _text(payload.get("build_id"), 256),
+                "truncated": bool(payload.get("truncated")),
+            },
+        )
+    ]
+    relations: list[CapabilityRelation] = []
+    symbols = payload.get("heap_symbols")
+    symbols = symbols if isinstance(symbols, Mapping) else {}
+    for index, (name, declaration) in enumerate(symbols.items()):
+        if index >= 128:
+            break
+        clean_name = _text(name, 256)
+        if not clean_name:
+            continue
+        symbol_value = f"{binary_value}:{clean_name}"
+        assets.append(
+            _asset(
+                "binary_symbol",
+                symbol_value,
+                attributes={"declaration": _text(declaration, 512)},
+            )
+        )
+        relations.append(
+            _relation(
+                "contains_symbol",
+                "binary_artifact",
+                binary_value,
+                "binary_symbol",
+                symbol_value,
+                attributes={"name": clean_name},
+            )
+        )
+    signals = [
+        _signal(
+            "pwn_heap_surface",
+            summary=observation.summary,
+            details={
+                "glibc_version": _text(payload.get("glibc_version"), 80),
+                "build_id": _text(payload.get("build_id"), 256),
+                "heap_symbol_count": len(symbols),
+                "truncated": bool(payload.get("truncated")),
+            },
+        )
+    ]
+    coverage = [
+        _coverage(
+            "pwn_heap_surface",
+            binary_value,
+            "observed" if symbols else "observed_negative",
+            summary=observation.summary,
+            details={
+                "glibc_version": _text(payload.get("glibc_version"), 80),
+                "heap_symbol_count": len(symbols),
+            },
+        )
+    ]
+    return assets, coverage, signals, relations
+
+
 def _normalize_technical(
     kind: str,
     payload: Mapping[str, Any],
@@ -79,6 +624,16 @@ def _normalize_technical(
 ]:
     if is_workspace_result_kind(kind):
         return _normalize_workspace_result(kind, payload, observation)
+    if kind in {"binary_decompilation", "mobile_decompilation"}:
+        return _normalize_decompilation(kind, payload, observation)
+    if kind == "vuln_fuzz_run":
+        return _normalize_fuzz_run(payload, observation)
+    if kind == "adversarial_callback":
+        return _normalize_callback(payload, observation)
+    if kind == "network_tunnel":
+        return _normalize_tunnel(payload, observation)
+    if kind == "pwn_heap_surface":
+        return _normalize_heap_surface(payload, observation)
     assets: list[CapabilityAsset] = []
     coverage: list[CapabilityCoverage] = []
     signals: list[CapabilitySignal] = []
@@ -146,6 +701,11 @@ def _normalize_technical(
                     "connector_count": len(connector_rows),
                     "endpoint_count": len(endpoints),
                     "truncated_input": bool(payload.get("truncated_input")),
+                    "source_mode": _text(payload.get("source_mode"), 80),
+                    "cursor": dict(payload.get("cursor"))
+                    if isinstance(payload.get("cursor"), Mapping)
+                    else {},
+                    "captured_bytes": payload.get("captured_bytes"),
                 },
             )
         )
@@ -163,6 +723,11 @@ def _normalize_technical(
                     "alert_count": len(alerts),
                     "endpoint_count": len(endpoints),
                     "truncated_input": bool(payload.get("truncated_input")),
+                    "source_mode": _text(payload.get("source_mode"), 80),
+                    "cursor": dict(payload.get("cursor"))
+                    if isinstance(payload.get("cursor"), Mapping)
+                    else {},
+                    "captured_bytes": payload.get("captured_bytes"),
                 },
             )
         )
@@ -324,6 +889,11 @@ def _normalize_sarif(
                 "total_results": payload.get("total_results"),
                 "by_level": by_level,
                 "truncated": bool(payload.get("truncated")),
+                "analysis_format": _text(payload.get("analysis_format"), 80),
+                "engine": _text(payload.get("engine"), 80),
+                "engine_version": _text(payload.get("engine_version"), 160),
+                "rule_source": _text(payload.get("rule_source"), 80),
+                "report_path": _text(payload.get("report_path"), 1024),
             },
         )
     )
@@ -337,6 +907,11 @@ def _normalize_sarif(
                 "result_count": len(results),
                 "rule_count": len(_mapping_list(payload.get("rules"), limit=1000)),
                 "truncated": bool(payload.get("truncated")),
+                "analysis_format": _text(payload.get("analysis_format"), 80),
+                "engine": _text(payload.get("engine"), 80),
+                "engine_version": _text(payload.get("engine_version"), 160),
+                "rule_source": _text(payload.get("rule_source"), 80),
+                "report_path": _text(payload.get("report_path"), 1024),
             },
         )
     ]

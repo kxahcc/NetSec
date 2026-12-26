@@ -746,6 +746,104 @@ def test_runtime_machine_enums_have_bilingual_labels() -> None:
     assert "runtimeV3ReasoningEffortLabel(t, effort)" in settings
 
 
+def test_w3_domain_depth_results_have_bilingual_labels_and_graph_styles() -> None:
+    kinds = _read("locales/runtimeV3Kinds.ts")
+    assessment = _read("locales/r4Assessment.ts")
+    reports = _read("locales/v43Reports.ts")
+    relation_panel = _read("components/product-relation-panel.tsx")
+    result_registry = _read("components/domain-result-registry.ts")
+
+    for key in (
+        "adversarial.callback.listener",
+        "adversarial.telemetry.socket",
+        "adversarial.telemetry.tail",
+        "mobile.apk.decompile",
+        "network.tunnel.forward",
+        "pwn.libc.inspect",
+        "reverse.ghidra.decompile",
+        "vuln.afl.fuzz",
+        "vuln.semgrep.scan",
+    ):
+        assert kinds.count(f'"runtimeV3.capability.{key}"') == 2, key
+    for kind in (
+        "adversarial_callback",
+        "binary_decompilation",
+        "mobile_decompilation",
+        "network_tunnel",
+        "pwn_heap_surface",
+        "vuln_fuzz_run",
+    ):
+        assert kinds.count(f'"runtimeV3.observationKind.{kind}"') == 2, kind
+    asset_types = (
+        "build_manifest",
+        "build_project",
+        "build_command",
+        "test_surface",
+        "telemetry_connector",
+        "network_endpoint",
+        "network_tunnel",
+        "binary_function",
+        "binary_symbol",
+        "mobile_source_file",
+        "mobile_class",
+        "mobile_method",
+        "fuzz_campaign",
+        "fuzz_crash",
+        "callback_listener",
+        "callback_payload",
+    )
+    for asset_type in asset_types:
+        assert assessment.count(f'"r4.asset.type.{asset_type}"') == 2, asset_type
+        assert f'type: "{asset_type}"' in relation_panel, asset_type
+    for relation in (
+        "contains_manifest",
+        "defines_project",
+        "declares_command",
+        "tests_project",
+        "workspace_member",
+        "cargo_workspace",
+        "python_workspace",
+        "typescript_reference",
+        "maven_module",
+        "gradle_subproject",
+        "decompiled_from",
+        "contains_class",
+        "declares_method",
+        "contains_symbol",
+        "received_callback",
+        "forwards_to",
+    ):
+        assert assessment.count(f'"r4.relation.{relation}"') == 2, relation
+    for surface in (
+        "project_build_graph",
+        "project_test_graph",
+        "project_workspace_graph",
+        "binary_decompilation",
+        "mobile_decompilation",
+        "pwn_heap_surface",
+        "vulnerability_fuzz",
+        "vulnerability_fuzzer_findings",
+        "adversarial_callback",
+        "network_pivot",
+        "network_tunnel",
+    ):
+        assert reports.count(f'"v43.reports.surface.{surface}"') == 2, surface
+    for field in (
+        "backend",
+        "entry_point",
+        "output_path",
+        "listener_verified",
+        "verification_method",
+        "glibc_version",
+        "build_id",
+        "source_mode",
+        "report_path",
+    ):
+        assert kinds.count(f'"runtimeV3.field.{field}"') == 2, field
+    assert '["network.", "exploitation_e2e"]' in result_registry
+    assert 'project_build_graph: "whitebox_repair"' in result_registry
+
+
 def test_r4_visible_configuration_copy_uses_shared_bilingual_labels() -> None:
     formats = _read("components/runtime-v3-format.ts")
     evidence = _read("components/evidence-drawer.tsx")

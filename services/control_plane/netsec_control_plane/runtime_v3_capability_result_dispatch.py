@@ -108,7 +108,9 @@ _CRYPTO_KINDS = frozenset(
     }
 )
 _CTF_KINDS = frozenset({"flag_candidates", "evaluator", "evaluator_submission"})
-_SOURCE_KINDS = frozenset({"source_graph", "source_index", "source_search"})
+_SOURCE_KINDS = frozenset(
+    {"project_build_graph", "source_graph", "source_index", "source_search"}
+)
 _EXTERNAL_CLI_KINDS = frozenset({"external_cli_result"})
 def dispatch_capability_result(
     kind: str,

@@ -51,9 +51,9 @@ IMPLEMENTED_DISPOSITIONS = frozenset(
 )
 PARTIAL_DISPOSITION = "owned_partial_surface"
 REGISTRY_TRUTH = {
-    "pack_count": 47,
-    "pack_declared_capability_count": 110,
-    "registered_unique_capability_count": 114,
+    "pack_count": 51,
+    "pack_declared_capability_count": 119,
+    "registered_unique_capability_count": 123,
     "resident_base_capability_count": 16,
     "builtin_descriptor_count": 17,
 }

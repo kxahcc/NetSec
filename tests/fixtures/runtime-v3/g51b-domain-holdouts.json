@@ -2,9 +2,9 @@
   "schema_version": "netsec.runtime_v3_g51b_domain_holdout_manifest/1",
   "mode": "offline_only",
   "registry_baseline": {
-    "pack_count": 47,
-    "pack_declared_capability_count": 110,
-    "registered_unique_capability_count": 114,
+    "pack_count": 51,
+    "pack_declared_capability_count": 119,
+    "registered_unique_capability_count": 123,
     "resident_base_capability_count": 16,
     "builtin_descriptor_count": 17,
     "unclassified_pack_output_kind_count": 0
@@ -78,6 +78,7 @@
         "exec-whitebox",
         "whitebox-sourcegraph",
         "vulnerability-discovery",
+        "vulnerability-active",
         "vuln-reports",
         "repair",
         "repair-projectgraph",
@@ -87,17 +88,23 @@
         "discovery.source.graph",
         "repair.patch.apply",
         "vuln.sarif.inspect",
-        "supply_chain.osv.inspect"
+        "supply_chain.osv.inspect",
+        "vuln.semgrep.scan",
+        "vuln.afl.fuzz"
       ],
       "handler_tests": [
         "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_source_graph_resolves_python_imports_calls_and_javascript_modules",
         "tests/unit/test_runtime_v3_extended_security_packs.py::test_repair_provider_applies_a_validated_unified_diff",
-        "tests/unit/test_runtime_v3_capability_depth_wave7.py::test_sarif_inspection_projects_rules_locations_codeflows_and_suppressions"
+        "tests/unit/test_runtime_v3_capability_depth_wave7.py::test_sarif_inspection_projects_rules_locations_codeflows_and_suppressions",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_semgrep_provider_uses_builtin_taint_rules_and_returns_vulnerability_assets",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_afl_provider_collects_bounded_stats_crashes_and_normality"
       ],
       "normalizer_tests": [
         "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[whitebox_code_analyst]",
         "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[vulnerability_research_analyst]",
-        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[repair_engineer]"
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[repair_engineer]",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_semgrep_provider_uses_builtin_taint_rules_and_returns_vulnerability_assets",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_afl_provider_collects_bounded_stats_crashes_and_normality"
       ],
       "agent_path_tests": [
         "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[whitebox_code_analyst]",
@@ -135,20 +142,27 @@
     },
     {
       "domain_id": "reverse_pwn",
-      "pack_ids": ["binary-re", "binary-formats", "mobile-apk", "binary-pwn", "pwn-core", "pwn-interactive"],
+      "pack_ids": ["binary-re", "binary-formats", "mobile-apk", "binary-pwn", "pwn-core", "pwn-interactive", "reverse-depth"],
       "holdout_capability_ids": [
         "binary.inspect",
         "binary.pe.inspect",
         "pwn.pattern.generate",
-        "pwn.core.inspect"
+        "pwn.core.inspect",
+        "reverse.ghidra.decompile",
+        "mobile.apk.decompile",
+        "pwn.libc.inspect"
       ],
       "handler_tests": [
         "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_pe_and_macho_parsers_return_structural_metadata",
-        "tests/unit/test_runtime_v3_capability_depth_wave6.py::test_elf_core_inspection_projects_registers_signal_and_file_mappings"
+        "tests/unit/test_runtime_v3_capability_depth_wave6.py::test_elf_core_inspection_projects_registers_signal_and_file_mappings",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_ghidra_and_jadx_handlers_return_structured_decompilation",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_libc_heap_surface_detects_glibc_build_id_and_symbols"
       ],
       "normalizer_tests": [
         "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[reverse_engineer]",
-        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[binary_and_pwn_analyst]"
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[binary_and_pwn_analyst]",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_ghidra_and_jadx_handlers_return_structured_decompilation",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_libc_heap_surface_detects_glibc_build_id_and_symbols"
       ],
       "agent_path_tests": [
         "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[reverse_engineer]",
@@ -286,17 +300,23 @@
     },
     {
       "domain_id": "adversarial",
-      "pack_ids": ["adversarial", "adversarial-telemetry", "container-config"],
+      "pack_ids": ["adversarial", "adversarial-telemetry", "adversarial-live", "container-config"],
       "holdout_capability_ids": [
         "adversarial.telemetry.jsonl",
         "adversarial.telemetry.timeline",
-        "adversarial.command.run"
+        "adversarial.command.run",
+        "adversarial.telemetry.tail",
+        "adversarial.telemetry.socket",
+        "adversarial.callback.listener"
       ],
       "handler_tests": [
-        "tests/unit/test_runtime_v3_advanced_security_packs.py::test_adversarial_telemetry_and_directory_identity_analysis"
+        "tests/unit/test_runtime_v3_advanced_security_packs.py::test_adversarial_telemetry_and_directory_identity_analysis",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_telemetry_tail_preserves_partial_lines_and_bounded_chunks",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_loopback_callback_listener_is_one_shot_hashed_and_cleaned"
       ],
       "normalizer_tests": [
-        "tests/unit/test_runtime_v3_v47_wave_b_graph.py::test_source_graph_and_adversarial_telemetry_are_not_unclassified"
+        "tests/unit/test_runtime_v3_v47_wave_b_graph.py::test_source_graph_and_adversarial_telemetry_are_not_unclassified",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_loopback_callback_listener_is_one_shot_hashed_and_cleaned"
       ],
       "agent_path_tests": [
         "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[adversarial_security_analyst]"
@@ -336,20 +356,24 @@
         "exec-whitebox",
         "binary-pwn",
         "repair",
-        "repair-projectgraph"
+        "repair-projectgraph",
+        "network-pivot"
       ],
       "holdout_capability_ids": [
         "web.http.request",
         "host.linux.config.inspect",
         "pwn.pattern.generate",
-        "repair.project.inspect"
+        "repair.project.inspect",
+        "network.tunnel.forward"
       ],
       "handler_tests": [
         "tests/unit/test_runtime_v3_capability_depth_wave6.py::test_linux_host_baseline_inspects_ssh_sudo_keys_accounts_without_secrets",
-        "tests/unit/test_runtime_v3_domain_packs.py::test_web_pack_uses_same_kernel"
+        "tests/unit/test_runtime_v3_domain_packs.py::test_web_pack_uses_same_kernel",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_ssh_tunnel_provider_has_baseline_stop_restoration_and_pivot_relation"
       ],
       "normalizer_tests": [
-        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[end_to_end_pentesting_analyst]"
+        "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[end_to_end_pentesting_analyst]",
+        "tests/unit/test_runtime_v3_w3_domain_depth.py::test_ssh_tunnel_provider_has_baseline_stop_restoration_and_pivot_relation"
       ],
       "agent_path_tests": [
         "tests/unit/test_runtime_v3_r5_g51b_domain_holdouts.py::test_g51b_role_surface_real_agent_path_holdout[end_to_end_pentesting_analyst]"

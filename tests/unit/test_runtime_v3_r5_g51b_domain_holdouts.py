@@ -487,9 +487,9 @@ def test_g51b_domain_matrix_matches_installed_registry_and_roles() -> None:
         for capability in pack.definition.capabilities
     }
     baseline = manifest["registry_baseline"]
-    assert baseline["pack_count"] == len(registry._packs) == 47
-    assert baseline["pack_declared_capability_count"] == len(pack_capabilities) == 110
-    assert baseline["registered_unique_capability_count"] == len(registry._capabilities) == 114
+    assert baseline["pack_count"] == len(registry._packs) == 51
+    assert baseline["pack_declared_capability_count"] == len(pack_capabilities) == 119
+    assert baseline["registered_unique_capability_count"] == len(registry._capabilities) == 123
     assert baseline["resident_base_capability_count"] == len(RESIDENT_BASE_CAPABILITY_IDS) == 16
     assert baseline["builtin_descriptor_count"] == len(
         registry.builtin_capability_descriptors

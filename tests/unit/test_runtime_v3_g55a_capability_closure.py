@@ -209,12 +209,12 @@ def test_g55a_registry_truth_and_no_workflow_metadata(tmp_path: Path) -> None:
             assert not (set(capability.get("metadata") or {}) & WORKFLOW_KEYS)
 
     closure = _json(CLOSURE)["registry_baseline"]
-    assert len(registry.installed_pack_ids) == closure["pack_count"] == 47
-    assert len(pack_capabilities) == closure["pack_declared_capability_count"] == 110
-    assert len(registry._capabilities) == closure["registered_unique_capability_count"] == 114
+    assert len(registry.installed_pack_ids) == closure["pack_count"] == 51
+    assert len(pack_capabilities) == closure["pack_declared_capability_count"] == 119
+    assert len(registry._capabilities) == closure["registered_unique_capability_count"] == 123
     assert len(registry.resident_capability_ids) == closure["resident_base_capability_count"] == 16
     assert len(registry.builtin_capability_descriptors) == closure["builtin_descriptor_count"] == 17
-    assert len(CAPABILITY_OUTPUT_KINDS) == closure["output_kind_mapping_count"] == 111
+    assert len(CAPABILITY_OUTPUT_KINDS) == closure["output_kind_mapping_count"] == 120
 
     assert set(pack_capabilities) <= set(CAPABILITY_OUTPUT_KINDS)
     assert set(CAPABILITY_OUTPUT_KINDS) - set(pack_capabilities) == {
@@ -276,15 +276,15 @@ def test_g55a_extension_drill_uses_declarative_surfaces_only(tmp_path: Path) -> 
         workspace=tmp_path / "base-workspace",
         allowed_pack_ids=default_pack_ids,
     )
-    assert len(base_registry.installed_pack_ids) == 47
+    assert len(base_registry.installed_pack_ids) == 51
 
     full_registry = build_domain_pack_registry(
         workspace=tmp_path / "extension-workspace",
         extra_packs=(extension_pack,),
     )
-    assert len(full_registry.installed_pack_ids) == 48
-    assert len(full_registry._capabilities) == 115
-    assert len(base_registry.installed_pack_ids) == 47
+    assert len(full_registry.installed_pack_ids) == 52
+    assert len(full_registry._capabilities) == 124
+    assert len(base_registry.installed_pack_ids) == 51
 
     workspace = tmp_path / "runtime-workspace"
     workspace.mkdir()

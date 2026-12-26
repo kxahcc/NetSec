@@ -369,7 +369,7 @@ def test_every_installed_capability_declares_output_kinds(tmp_path: Path) -> Non
         for pack in registry.installed_pack_manifests
         for capability in pack.get("capabilities", [])
     }
-    assert len(capabilities) == 110
+    assert len(capabilities) == 119
     assert all(capability.get("output_kinds") for capability in capabilities.values())
     assert capabilities["recon.dns.resolve"]["output_kinds"] == ["dns_records"]
     assert capabilities["web.http.request"]["output_kinds"] == ["http_response"]

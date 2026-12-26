@@ -86,6 +86,8 @@ const EXACT_GROUPS: Record<string, DomainResultGroup> = {
   vuln_sarif_report: "whitebox_repair",
   dependency_lock: "whitebox_repair",
   project_build: "whitebox_repair",
+  project_build_graph: "whitebox_repair",
+  network_tunnel: "exploitation_e2e",
   process: "exploitation_e2e",
   process_result: "exploitation_e2e",
   shell_result: "exploitation_e2e",
@@ -176,6 +178,7 @@ const CAPABILITY_PREFIX_GROUPS: ReadonlyArray<[string, DomainResultGroup]> = [
   ["supply_chain.", "supply_chain"],
   ["workspace.", "whitebox_repair"],
   ["container.", "exploitation_e2e"],
+  ["network.", "exploitation_e2e"],
   ["mobile.", "crypto_re_pwn"],
   ["ctf.", "competition"],
   ["benchmark.", "competition"],
@@ -219,15 +222,19 @@ const GROUP_FIELD_PRIORITIES: Record<DomainResultGroup, readonly string[]> = {
   whitebox_repair: [
     "language", "module", "path", "line", "symbol_count", "import_count",
     "call_count", "file_count", "rule_id", "level", "severity", "message",
-    "verified", "parse_error", "analysis_complete",
+    "verified", "parse_error", "analysis_complete", "engine", "rule_source",
+    "report_path", "manifest_count", "build_edge_count", "parse_error_count",
   ],
   crypto_re_pwn: [
     "algorithm", "modulus_bits", "factors_found", "entropy", "bits", "format",
     "architecture", "elf_class", "recognized", "file_type", "gadgets_found", "count",
+    "backend", "entry_point", "pseudocode_truncated", "output_path", "package",
+    "class_count", "method_count", "source_truncated", "glibc_version", "build_id",
   ],
   forensics_adversarial: [
     "format", "media_type", "file_type", "size", "hash", "event_count",
     "entry_count", "table_count", "timeline_count", "truncated_input",
+    "source_mode", "listener_id", "listening", "peer", "bytes", "timed_out",
   ],
   host_ad: [
     "dn", "name", "sam_account_name", "member_count", "group_count", "reachable",
@@ -244,7 +251,8 @@ const GROUP_FIELD_PRIORITIES: Record<DomainResultGroup, readonly string[]> = {
   ],
   exploitation_e2e: [
     "target", "verification", "cleanup_state", "result_kind", "method", "status",
-    "reachable", "source", "kind",
+    "reachable", "source", "kind", "running", "listener_verified", "local_listener",
+    "pivot", "tunnel_id", "verification_method",
   ],
   competition: [
     "kind", "status", "official", "verified", "answer_present", "submission_id",

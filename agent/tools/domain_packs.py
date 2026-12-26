@@ -30,6 +30,7 @@ from agent.tools.capability_outputs import apply_capability_output_kinds
 from agent.tools.capability_pack_support import workspace_path
 from agent.kernel.arguments import CapabilityArgumentError
 from agent.tools.advanced_security_packs import build_advanced_security_packs
+from agent.tools.adversarial_live_pack import build_adversarial_live_pack
 from agent.tools.ad_ldif_pack import build_ad_ldif_pack
 from agent.tools.api_transport_pack import build_api_transport_pack
 from agent.tools.api_graphql_pack import build_api_graphql_pack
@@ -74,6 +75,9 @@ from agent.providers.providers import (
 from agent.tools.source_graph_pack import build_source_graph_pack
 from agent.tools.sqlite_forensics_pack import build_sqlite_forensics_pack
 from agent.tools.repair_project_pack import build_repair_project_pack
+from agent.tools.network_tunnel_pack import build_network_tunnel_pack
+from agent.tools.reverse_depth_pack import build_reverse_depth_pack
+from agent.tools.vulnerability_active_pack import build_vulnerability_active_pack
 from agent.tools.remote_python_runtime import RemotePythonRuntimeProvider
 from agent.tools.workspace_git import (
     build_workspace_git_handlers,
@@ -1542,6 +1546,34 @@ def build_domain_pack_registry(
             workspace=workspace,
             process_runner=active_process_runner,
             process_provider=active_process_provider,
+        )
+    )
+    if active_process_runner is not None:
+        packs.extend(
+            (
+                build_reverse_depth_pack(
+                    workspace,
+                    process_runner=active_process_runner,
+                ),
+                build_vulnerability_active_pack(
+                    workspace,
+                    process_runner=active_process_runner,
+                ),
+            )
+        )
+    packs.extend(
+        (
+            build_adversarial_live_pack(
+                workspace,
+                process_runner=active_process_runner,
+                process_provider=active_process_provider,
+            ),
+            build_network_tunnel_pack(
+                workspace,
+                process_runner=active_process_runner,
+                process_provider=active_process_provider,
+                probe_python_binary=remote_python_binary,
+            ),
         )
     )
     packs.extend(

@@ -75,8 +75,20 @@ def test_agent_core_has_no_platform_or_retired_runtime_dependencies() -> None:
 
 def test_task_type_never_selects_a_different_capability_catalog() -> None:
     expected = default_capability_packs()
-    assert len(expected) == 47
-    assert {"web-api", "crypto", "binary-re", "forensics", "host-ad", "cloud", "repair"} <= set(expected)
+    assert len(expected) == 51
+    assert {
+        "web-api",
+        "crypto",
+        "binary-re",
+        "forensics",
+        "host-ad",
+        "cloud",
+        "repair",
+        "reverse-depth",
+        "vulnerability-active",
+        "adversarial-live",
+        "network-pivot",
+    } <= set(expected)
 
     capabilities = (
         CapabilityDescriptor(

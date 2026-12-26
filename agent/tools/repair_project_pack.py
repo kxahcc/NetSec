@@ -4,9 +4,12 @@ import json
 import os
 import re
 import tomllib
+import xml.etree.ElementTree as ElementTree
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from netsec_runtime_v3_contracts import (
     CapabilityPackDefinition,
@@ -45,6 +48,14 @@ _MANIFEST_NAMES = {
     "gnumakefile",
     "pytest.ini",
     "tox.ini",
+    "tsconfig.json",
+    "jsconfig.json",
+    "pnpm-workspace.yaml",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
 }
 _TEST_FILE = re.compile(
     r"(?:^test_.*\.py$|^.*_test\.(?:py|go|rs|js|jsx|ts|tsx)$|"
@@ -78,6 +89,19 @@ def _manifest_kind(name: str) -> str:
         return "makefile"
     if lowered in {"pytest.ini", "tox.ini"}:
         return "test_config"
+    if lowered in {"tsconfig.json", "jsconfig.json"}:
+        return "typescript_project"
+    if lowered == "pnpm-workspace.yaml":
+        return "pnpm_workspace"
+    if lowered == "pom.xml":
+        return "maven_pom"
+    if lowered in {
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        "settings.gradle.kts",
+    }:
+        return "gradle_project"
     if lowered.startswith("requirements") and lowered.endswith(".txt"):
         return "python_requirements"
     return "unknown"
@@ -122,6 +146,10 @@ def _parse_pyproject(text: str) -> dict[str, Any]:
             row = _bounded_strings(values, limit=PROJECT_DEPENDENCY_LIMIT)
             optional_counts[str(name)] = len(row)
             dependencies.extend(row[: max(0, PROJECT_DEPENDENCY_LIMIT - len(dependencies))])
+    uv = tool.get("uv") if isinstance(tool.get("uv"), Mapping) else {}
+    uv_workspace = (
+        uv.get("workspace") if isinstance(uv.get("workspace"), Mapping) else {}
+    )
     return {
         "name": str(project.get("name") or poetry.get("name") or ""),
         "version": str(project.get("version") or poetry.get("version") or ""),
@@ -130,6 +158,10 @@ def _parse_pyproject(text: str) -> dict[str, Any]:
         "dependencies": dependencies[:PROJECT_DEPENDENCY_LIMIT],
         "optional_dependency_group_sizes": optional_counts,
         "commands": commands,
+        "workspace_members": _bounded_strings(
+            uv_workspace.get("members"),
+            limit=PROJECT_MANIFEST_LIMIT,
+        ),
         "tool_sections": sorted(str(key) for key in tool.keys())[:64],
     }
 
@@ -302,6 +334,200 @@ def _parse_test_config(text: str) -> dict[str, Any]:
     }
 
 
+def _strip_jsonc(text: str) -> str:
+    output: list[str] = []
+    index = 0
+    length = len(text)
+    state = "normal"
+    while index < length:
+        if index % 4096 == 0:
+            raise_if_deadline_expired()
+        current = text[index]
+        following = text[index + 1] if index + 1 < length else ""
+        if state == "normal":
+            if current == '"':
+                state = "string"
+                output.append(current)
+            elif current == "/" and following == "/":
+                state = "line_comment"
+                index += 1
+            elif current == "/" and following == "*":
+                state = "block_comment"
+                index += 1
+            else:
+                output.append(current)
+        elif state == "string":
+            output.append(current)
+            if current == "\\":
+                if index + 1 < length:
+                    output.append(text[index + 1])
+                    index += 1
+            elif current == '"':
+                state = "normal"
+        elif state == "line_comment":
+            if current in "\r\n":
+                output.append(current)
+                state = "normal"
+        elif state == "block_comment":
+            if current == "*" and following == "/":
+                index += 1
+                state = "normal"
+            elif current in "\r\n":
+                output.append(current)
+        index += 1
+    cleaned = "".join(output)
+    result: list[str] = []
+    in_string = False
+    escaped = False
+    for index, current in enumerate(cleaned):
+        if in_string:
+            result.append(current)
+            if escaped:
+                escaped = False
+            elif current == "\\":
+                escaped = True
+            elif current == '"':
+                in_string = False
+            continue
+        if current == '"':
+            in_string = True
+            result.append(current)
+            continue
+        if current == ",":
+            following = index + 1
+            while following < len(cleaned) and cleaned[following] in " \t\r\n":
+                following += 1
+            if following < len(cleaned) and cleaned[following] in "}]":
+                continue
+        result.append(current)
+    return "".join(result)
+
+
+def _parse_typescript_project(text: str) -> dict[str, Any]:
+    payload = json.loads(_strip_jsonc(text))
+    if not isinstance(payload, Mapping):
+        raise ValueError("tsconfig root must be an object")
+    references = payload.get("references")
+    reference_paths = (
+        [
+            str(item.get("path") or "")[:512]
+            for item in references[:PROJECT_MANIFEST_LIMIT]
+            if isinstance(item, Mapping) and str(item.get("path") or "").strip()
+        ]
+        if isinstance(references, list)
+        else []
+    )
+    options = payload.get("compilerOptions")
+    options = options if isinstance(options, Mapping) else {}
+    path_aliases = options.get("paths")
+    alias_rows = (
+        sorted(str(key)[:256] for key in path_aliases)[:PROJECT_DEPENDENCY_LIMIT]
+        if isinstance(path_aliases, Mapping)
+        else []
+    )
+    return {
+        "name": "",
+        "version": "",
+        "dependencies": alias_rows,
+        "commands": [],
+        "project_references": reference_paths,
+        "path_aliases": alias_rows,
+        "include": _bounded_strings(payload.get("include")),
+        "exclude": _bounded_strings(payload.get("exclude")),
+        "module_resolution": str(options.get("moduleResolution") or "")[:80],
+    }
+
+
+def _parse_pnpm_workspace(text: str) -> dict[str, Any]:
+    payload = yaml.safe_load(text) or {}
+    if not isinstance(payload, Mapping):
+        raise ValueError("pnpm-workspace.yaml root must be an object")
+    return {
+        "name": "",
+        "version": "",
+        "dependencies": [],
+        "commands": [],
+        "workspaces": _bounded_strings(payload.get("packages")),
+    }
+
+
+def _local_xml_name(tag: str) -> str:
+    return str(tag).rsplit("}", 1)[-1]
+
+
+def _first_child_text(node: Any, name: str) -> str:
+    for child in list(node):
+        if _local_xml_name(child.tag) == name:
+            return str(child.text or "").strip()[:512]
+    return ""
+
+
+def _parse_maven_pom(text: str) -> dict[str, Any]:
+    root = ElementTree.fromstring(text)
+    modules: list[str] = []
+    dependencies: list[str] = []
+    plugins: list[str] = []
+    for node in root.iter():
+        name = _local_xml_name(node.tag)
+        if name == "modules":
+            modules.extend(
+                str(child.text or "").strip()[:512]
+                for child in list(node)
+                if _local_xml_name(child.tag) == "module" and str(child.text or "").strip()
+            )
+        elif name == "dependencies" and _local_xml_name(node.tag) == "dependencies":
+            for dependency in list(node):
+                if _local_xml_name(dependency.tag) != "dependency":
+                    continue
+                artifact = _first_child_text(dependency, "artifactId")
+                group = _first_child_text(dependency, "groupId")
+                version = _first_child_text(dependency, "version")
+                if artifact:
+                    dependencies.append(
+                        ":".join(item for item in (group, artifact, version) if item)[:512]
+                    )
+        elif name == "plugin":
+            artifact = _first_child_text(node, "artifactId")
+            if artifact:
+                plugins.append(artifact)
+    return {
+        "name": _first_child_text(root, "artifactId"),
+        "version": _first_child_text(root, "version"),
+        "dependencies": list(dict.fromkeys(dependencies))[:PROJECT_DEPENDENCY_LIMIT],
+        "commands": [],
+        "workspace_members": list(dict.fromkeys(modules))[:PROJECT_MANIFEST_LIMIT],
+        "build_plugins": list(dict.fromkeys(plugins))[:PROJECT_MANIFEST_LIMIT],
+    }
+
+
+_GRADLE_INCLUDE = re.compile(
+    r"(?:include|includeBuild)\s*\(?\s*['\"]:?([^'\"]+)['\"]",
+    re.MULTILINE,
+)
+_GRADLE_TASK = re.compile(
+    r"(?:tasks\.register|tasks\.create|task)\s*\(?\s*['\"]([A-Za-z0-9_.:-]+)['\"]",
+    re.MULTILINE,
+)
+_GRADLE_PLUGIN = re.compile(r"id\s*\(?\s*['\"]([A-Za-z0-9_.-]+)['\"]")
+
+
+def _parse_gradle_project(text: str) -> dict[str, Any]:
+    includes = sorted(dict.fromkeys(match[:256] for match in _GRADLE_INCLUDE.findall(text)))[:PROJECT_MANIFEST_LIMIT]
+    tasks = sorted(dict.fromkeys(match[:256] for match in _GRADLE_TASK.findall(text)))[:PROJECT_MANIFEST_LIMIT]
+    plugins = sorted(dict.fromkeys(match[:256] for match in _GRADLE_PLUGIN.findall(text)))[:PROJECT_DEPENDENCY_LIMIT]
+    return {
+        "name": "",
+        "version": "",
+        "dependencies": plugins,
+        "commands": [
+            {"name": task, "command": task, "kind": "gradle_task"}
+            for task in tasks
+        ],
+        "workspace_members": includes,
+        "build_plugins": plugins,
+    }
+
+
 def _parse_manifest(path: Path, relative: str) -> dict[str, Any]:
     kind = _manifest_kind(path.name)
     text, error = _read_text(path)
@@ -331,7 +557,21 @@ def _parse_manifest(path: Path, relative: str) -> dict[str, Any]:
             record.update(_parse_makefile(text))
         elif kind == "test_config":
             record.update(_parse_test_config(text))
-    except (json.JSONDecodeError, tomllib.TOMLDecodeError, ValueError) as exc:
+        elif kind == "typescript_project":
+            record.update(_parse_typescript_project(text))
+        elif kind == "pnpm_workspace":
+            record.update(_parse_pnpm_workspace(text))
+        elif kind == "maven_pom":
+            record.update(_parse_maven_pom(text))
+        elif kind == "gradle_project":
+            record.update(_parse_gradle_project(text))
+    except (
+        json.JSONDecodeError,
+        tomllib.TOMLDecodeError,
+        yaml.YAMLError,
+        ElementTree.ParseError,
+        ValueError,
+    ) as exc:
         record["parse_error"] = f"{type(exc).__name__}: {exc}"
         record["dependencies"] = []
         record["commands"] = []
@@ -363,7 +603,7 @@ def _scan_project(
             path = Path(current) / name
             try:
                 path.resolve().relative_to(workspace.resolve())
-            except (OSError, ValueError):
+            except (NotImplementedError, OSError, ValueError):
                 continue
             seen += 1
             if seen > max_files:
@@ -411,6 +651,77 @@ def _nearest_project_directory(
     if not owners:
         return None
     return max(owners, key=lambda item: item[0])[1]
+
+
+def _build_graph_edges(
+    workspace: Path,
+    records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    workspace_root = workspace.resolve()
+    edges: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for record in records:
+        kind = str(record.get("kind") or "")
+        patterns: list[str] = []
+        edge_kind = ""
+        if kind in {"node_package", "pnpm_workspace"}:
+            patterns = [str(item) for item in record.get("workspaces") or ()]
+            edge_kind = "workspace_member"
+        elif kind == "rust_cargo":
+            patterns = [str(item) for item in record.get("workspace_members") or ()]
+            edge_kind = "cargo_workspace"
+        elif kind == "python_pyproject":
+            patterns = [str(item) for item in record.get("workspace_members") or ()]
+            edge_kind = "python_workspace"
+        elif kind == "typescript_project":
+            patterns = [str(item) for item in record.get("project_references") or ()]
+            edge_kind = "typescript_reference"
+        elif kind == "maven_pom":
+            patterns = [str(item) for item in record.get("workspace_members") or ()]
+            edge_kind = "maven_module"
+        elif kind == "gradle_project":
+            patterns = [str(item) for item in record.get("workspace_members") or ()]
+            edge_kind = "gradle_subproject"
+        if not patterns or not edge_kind:
+            continue
+        manifest_path = str(record.get("path") or "")
+        base = (workspace_root / Path(*Path(manifest_path).parts)).parent
+        source = base.relative_to(workspace_root).as_posix() if base != workspace_root else "."
+        for raw_pattern in patterns:
+            pattern = raw_pattern.strip().replace("\\", "/")
+            if not pattern or pattern.startswith("!"):
+                continue
+            pattern = pattern.removeprefix("./").rstrip("/")
+            colon_rooted = pattern.startswith(":")
+            pattern = pattern.lstrip(":")
+            if not pattern:
+                continue
+            glob_base = base if not colon_rooted else (workspace_root / manifest_path).parent
+            try:
+                matches = sorted(glob_base.glob(pattern))
+            except (NotImplementedError, OSError, ValueError):
+                continue
+            for match in matches[:PROJECT_MANIFEST_LIMIT]:
+                raise_if_deadline_expired()
+                if not match.is_dir():
+                    continue
+                try:
+                    target = match.resolve().relative_to(workspace_root).as_posix()
+                except (OSError, ValueError):
+                    continue
+                key = (source, target, edge_kind, manifest_path)
+                if source == target or key in seen:
+                    continue
+                seen.add(key)
+                edges.append(
+                    {
+                        "from": source,
+                        "to": target,
+                        "kind": edge_kind,
+                        "manifest": manifest_path,
+                    }
+                )
+    return edges[:PROJECT_MANIFEST_LIMIT * 4]
 
 
 def inspect_project(
@@ -479,6 +790,12 @@ def inspect_project(
             tests_by_project[owner].append(surface)
     for row in project_rows:
         row["test_surfaces"] = tests_by_project[str(row["directory"])]
+    build_edges = _build_graph_edges(workspace, records)
+    edges_by_project: dict[str, list[dict[str, Any]]] = {}
+    for edge in build_edges:
+        edges_by_project.setdefault(str(edge["from"]), []).append(edge)
+    for row in project_rows:
+        row["build_edges"] = edges_by_project.get(str(row["directory"]), [])
     payload = {
         "root": root.relative_to(workspace).as_posix() if root != workspace else ".",
         "manifests": records,
@@ -486,10 +803,12 @@ def inspect_project(
         "declared_commands": commands,
         "test_configs": configs,
         "test_surfaces": test_surfaces,
+        "build_edges": build_edges,
         "counts": {
             "manifests": len(records),
             "commands": len(commands),
             "test_surfaces": len(test_surfaces),
+            "build_edges": len(build_edges),
         },
         "limits": {"max_files": max_files, "limit": limit},
         "truncated": scan_truncated

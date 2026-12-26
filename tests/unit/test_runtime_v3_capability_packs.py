@@ -189,6 +189,10 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "crypto-analysis",
         "crypto-solvers",
         "host-ad-protocols",
+        "reverse-depth",
+        "vulnerability-active",
+        "adversarial-live",
+        "network-pivot",
     )
 
 

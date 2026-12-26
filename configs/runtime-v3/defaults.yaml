@@ -97,3 +97,7 @@ runtime:
       - crypto-analysis
       - crypto-solvers
       - host-ad-protocols
+      - reverse-depth
+      - vulnerability-active
+      - adversarial-live
+      - network-pivot

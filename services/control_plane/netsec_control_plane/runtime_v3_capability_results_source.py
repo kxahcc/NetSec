@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from netsec_runtime_v3_contracts import (
@@ -417,6 +418,202 @@ def _normalize_source_graph(
     return assets, coverage, signals, relations
 
 
+def _normalize_project_graph(
+    payload: Mapping[str, Any],
+    observation: Observation,
+) -> tuple[
+    list[CapabilityAsset],
+    list[CapabilityCoverage],
+    list[CapabilitySignal],
+    list[CapabilityRelation],
+]:
+    assets: list[CapabilityAsset] = []
+    coverage: list[CapabilityCoverage] = []
+    signals: list[CapabilitySignal] = []
+    relations: list[CapabilityRelation] = []
+    asset_seen: set[tuple[str, str]] = set()
+    relation_seen: set[tuple[str, str, str, str, str]] = set()
+    root = _text(payload.get("root") or observation.target or "project", 1024)
+    _add_asset(assets, asset_seen, "source_repository", root)
+    manifest_rows = _mapping_list(payload.get("manifests"), limit=256)
+    manifest_paths: set[str] = set()
+    parse_errors = 0
+    for row in manifest_rows:
+        path = _text(row.get("path"), 1024)
+        if not path:
+            continue
+        manifest_paths.add(path)
+        parse_error = _text(row.get("parse_error"), 1000)
+        if parse_error:
+            parse_errors += 1
+        attributes: dict[str, Any] = {
+            "kind": _text(row.get("kind"), 80),
+            "name": _text(row.get("name"), 256),
+            "version": _text(row.get("version"), 256),
+            "parse_error": parse_error,
+            "dependency_count": len(row.get("dependencies") or ()),
+            "command_count": len(row.get("commands") or ()),
+        }
+        for key in (
+            "workspace_members",
+            "project_references",
+            "path_aliases",
+            "build_plugins",
+        ):
+            value = row.get(key)
+            if isinstance(value, (list, tuple)):
+                attributes[f"{key}_count"] = len(value)
+        _add_asset(assets, asset_seen, "build_manifest", path, attributes=attributes)
+        _add_relation(
+            relations,
+            relation_seen,
+            "contains_manifest",
+            "source_repository",
+            root,
+            "build_manifest",
+            path,
+        )
+    project_rows = _mapping_list(payload.get("projects"), limit=256)
+    project_directories: set[str] = set()
+    for row in project_rows:
+        directory = _text(row.get("directory"), 1024) or "."
+        project_directories.add(directory)
+        _add_asset(
+            assets,
+            asset_seen,
+            "build_project",
+            directory,
+            attributes={
+                "manifest_count": len(row.get("manifests") or ()),
+                "command_count": len(row.get("declared_commands") or ()),
+                "test_surface_count": len(row.get("test_surfaces") or ()),
+                "build_edge_count": len(row.get("build_edges") or ()),
+            },
+        )
+        for manifest in _strings(row.get("manifests"), limit=256):
+            if manifest in manifest_paths:
+                _add_relation(
+                    relations,
+                    relation_seen,
+                    "defines_project",
+                    "build_manifest",
+                    manifest,
+                    "build_project",
+                    directory,
+                )
+    for row in _mapping_list(payload.get("declared_commands"), limit=1000):
+        manifest = _text(row.get("manifest"), 1024)
+        name = _text(row.get("name"), 256)
+        if not manifest or not name:
+            continue
+        value = f"{manifest}:{name}"
+        _add_asset(
+            assets,
+            asset_seen,
+            "build_command",
+            value,
+            attributes={
+                "name": name,
+                "command": _text(row.get("command"), 1000),
+                "kind": _text(row.get("kind"), 80),
+            },
+        )
+        _add_relation(
+            relations,
+            relation_seen,
+            "declares_command",
+            "build_manifest",
+            manifest,
+            "build_command",
+            value,
+        )
+    for path in _strings(payload.get("test_surfaces"), limit=2000):
+        _add_asset(assets, asset_seen, "test_surface", path)
+        owner = next(
+            (
+                directory
+                for directory in sorted(project_directories, key=len, reverse=True)
+                if directory == "."
+                or Path(path) == Path(directory)
+                or Path(directory) in Path(path).parents
+            ),
+            "",
+        )
+        if owner:
+            _add_relation(
+                relations,
+                relation_seen,
+                "tests_project",
+                "build_project",
+                owner,
+                "test_surface",
+                path,
+            )
+    edges = _mapping_list(payload.get("build_edges"), limit=1024)
+    for edge in edges:
+        source = _text(edge.get("from"), 1024) or "."
+        target = _text(edge.get("to"), 1024) or "."
+        _add_asset(assets, asset_seen, "build_project", source)
+        _add_asset(assets, asset_seen, "build_project", target)
+        _add_relation(
+            relations,
+            relation_seen,
+            _text(edge.get("kind"), 80) or "workspace_member",
+            "build_project",
+            source,
+            "build_project",
+            target,
+            attributes={"manifest": _text(edge.get("manifest"), 1024)},
+        )
+    signals.append(
+        _signal(
+            "project_build_test_graph",
+            summary=observation.summary,
+            details={
+                "manifest_count": len(manifest_rows),
+                "project_count": len(project_rows),
+                "command_count": len(payload.get("declared_commands") or ()),
+                "test_surface_count": len(payload.get("test_surfaces") or ()),
+                "build_edge_count": len(edges),
+                "parse_error_count": parse_errors,
+                "truncated": bool(payload.get("truncated")),
+            },
+        )
+    )
+    coverage.extend(
+        [
+            _coverage(
+                "project_build_graph",
+                root,
+                "observed" if manifest_rows else "observed_negative",
+                summary=observation.summary,
+                details={
+                    "manifest_count": len(manifest_rows),
+                    "command_count": len(payload.get("declared_commands") or ()),
+                    "parse_error_count": parse_errors,
+                },
+            ),
+            _coverage(
+                "project_test_graph",
+                root,
+                "observed"
+                if payload.get("test_surfaces") or payload.get("test_configs")
+                else "observed_negative",
+                summary=observation.summary,
+                details={"test_surface_count": len(payload.get("test_surfaces") or ())},
+            ),
+            _coverage(
+                "project_workspace_graph",
+                root,
+                "observed" if edges else "observed_negative",
+                summary=observation.summary,
+                details={"build_edge_count": len(edges)},
+            ),
+        ]
+    )
+    return assets, coverage, signals, relations
+
+
 def _normalize_source(
     kind: str,
     payload: Mapping[str, Any],
@@ -433,6 +630,8 @@ def _normalize_source(
         return _normalize_source_search(payload, observation)
     if kind == "source_graph":
         return _normalize_source_graph(payload, observation)
+    if kind == "project_build_graph":
+        return _normalize_project_graph(payload, observation)
     return [], [], [], []
 
 
