@@ -219,12 +219,19 @@ def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     operator_env = _read("features/settings/OperatorEnvironmentProfilesPanel.tsx")
     operator_cli = _read("features/settings/OperatorExternalCliToolsPanel.tsx")
     operator_drawer = _read("features/settings/OperatorExternalCliToolDrawer.tsx")
+    operator_toolbar = _read("features/settings/OperatorExternalCliToolbar.tsx")
+    operator_discovery = _read("features/settings/OperatorEnvironmentExecutableDiscoveryModal.tsx")
     assert "api.operatorEnvironmentProfiles()" in operator_env
     assert "api.upsertOperatorEnvironmentProfile(" in operator_env
     assert "remote_shell" in operator_env
     assert "api.operatorExternalCliTools()" in operator_cli
     assert "api.upsertOperatorExternalCliTool(" in operator_cli
     assert "api.probeOperatorExternalCliTool(" in operator_drawer
+    assert "operatorTools.cli.discover.action" in operator_toolbar
+    assert "api.operatorEnvironmentExecutables(" in operator_discovery
+    assert "draftToolFromExecutable" in operator_discovery
+    assert "invocation_mode" in operator_drawer
+    assert "read_only_confirmed" in operator_drawer
     for forbidden in ("benchmark_name", "cybench", "dvwa", "workflow_steps", "tool_sequence"):
         assert forbidden not in operator_env.casefold()
         assert forbidden not in operator_cli.casefold()
@@ -320,6 +327,9 @@ def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
         "features/settings/OperatorExternalCliProjectionFields.tsx": 180,
         "features/settings/OperatorExternalCliToolDrawer.tsx": 380,
         "features/settings/OperatorExternalCliToolsPanel.tsx": 230,
+        "features/settings/OperatorExternalCliToolbar.tsx": 60,
+        "features/settings/OperatorEnvironmentExecutableDiscoveryModal.tsx": 200,
+        "features/settings/operator-external-cli-columns.tsx": 150,
         "features/settings/OperatorToolSourcesPanel.tsx": 60,
         "features/settings/external-cli-form.ts": 280,
         "features/professional/ProfessionalPackageUpload.tsx": 110,

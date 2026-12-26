@@ -67,7 +67,8 @@ export type ExternalCliArgumentType =
   | "array"
   | "object";
 
-export type ExternalCliArgumentMode = "value" | "repeat" | "switch" | "json";
+export type ExternalCliArgumentMode = "value" | "repeat" | "switch" | "json" | "positional";
+export type ExternalCliInvocationMode = "typed" | "argv";
 
 export interface ExternalCliArgument {
   name: string;
@@ -138,6 +139,7 @@ export interface ExternalCliTool {
   pack_id: string;
   title: string;
   description: string;
+  invocation_mode: ExternalCliInvocationMode;
   command: string[];
   arguments: ExternalCliArgument[];
   domains: string[];
@@ -176,4 +178,18 @@ export interface OperatorExternalCliToolProbeResponse {
   available: boolean;
   detail: string;
   exit_code: number | null;
+}
+
+export interface OperatorEnvironmentExecutableCandidate {
+  executable: string;
+  registered_capability_ids: string[];
+}
+
+export interface OperatorEnvironmentExecutablesResponse {
+  schema_version: "netsec.operator_environment_executables/1";
+  environment_profile: string;
+  executable_count: number;
+  candidates: OperatorEnvironmentExecutableCandidate[];
+  truncated: boolean;
+  warnings: string[];
 }

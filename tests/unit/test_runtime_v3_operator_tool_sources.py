@@ -35,6 +35,7 @@ from netsec_control_plane.runtime_v3_external_tools import (  # noqa: E402
     ExternalCliToolStore,
     OperatorExternalCliToolUpdate,
     attach_external_tool_provider,
+    discover_environment_executables,
     load_external_cli_tools,
 )
 from netsec_execution_service import (  # noqa: E402
@@ -214,6 +215,203 @@ def test_external_cli_argv_mapping_uses_fixed_flags_and_json_without_shell() -> 
         build_external_cli_argv(tool, {})
     with pytest.raises(ValueError, match="undeclared"):
         build_external_cli_argv(tool, {"target": "x", "workflow": "bad"})
+
+
+def test_external_cli_supports_positional_arguments_in_order() -> None:
+    tool = ExternalCliToolSpec(
+        capability_id="external.fixture.positional",
+        description="Run a competition CLI whose target and format are positional.",
+        command=("organizer-scan", "scan"),
+        arguments=(
+            ExternalCliArgumentSpec(
+                name="target",
+                flag="",
+                type="string",
+                mode="positional",
+                required=True,
+            ),
+            ExternalCliArgumentSpec(
+                name="format",
+                flag="",
+                type="string",
+                mode="positional",
+            ),
+        ),
+        scope_type="network",
+        requires_scope=True,
+        target_argument="target",
+        effect_class=EffectClass.READ_ONLY,
+    )
+    assert build_external_cli_argv(
+        tool,
+        {"target": "https://target.example", "format": "json"},
+    ) == ["organizer-scan", "scan", "https://target.example", "json"]
+    with pytest.raises(ValueError, match="must not declare a flag"):
+        ExternalCliArgumentSpec(
+            name="target",
+            flag="--target",
+            type="string",
+            mode="positional",
+        )
+    with pytest.raises(ValueError, match="scalar"):
+        ExternalCliArgumentSpec(
+            name="target",
+            flag="",
+            type="array",
+            mode="positional",
+        )
+
+
+def test_external_cli_managed_argv_mode_is_read_only_and_never_uses_a_shell() -> None:
+    tool = ExternalCliToolSpec(
+        capability_id="external.fixture.raw-readonly",
+        description="Run a competition-provided read-only analysis executable.",
+        invocation_mode="argv",
+        command=(sys.executable, "-c", "import json,sys; print(json.dumps(sys.argv[1:]))"),
+        arguments=(),
+        domains=("external",),
+        effect_class=EffectClass.READ_ONLY,
+        scope_type="none",
+        requires_scope=False,
+        output_mode="json",
+    )
+    assert tool.input_schema()["argv"]["type"] == "array"
+    assert tool.input_schema()["argv"]["items"] == {"type": "string"}
+    assert build_external_cli_argv(tool, {"argv": ["--json", "x; rm -rf /"]})[-2:] == [
+        "--json",
+        "x; rm -rf /",
+    ]
+    with pytest.raises(ValueError, match="array of strings"):
+        build_external_cli_argv(tool, {"argv": "--json"})
+    with pytest.raises(ValueError, match="item 0 must be a string"):
+        build_external_cli_argv(tool, {"argv": [12]})
+    with pytest.raises(ValueError, match="undeclared"):
+        build_external_cli_argv(tool, {"target": "https://target.example"})
+    with pytest.raises(ValueError, match="read_only"):
+        ExternalCliToolSpec(
+            capability_id="external.fixture.raw-side-effect",
+            description="Read-only argv mode must not claim side effects.",
+            invocation_mode="argv",
+            command=("tool",),
+            scope_type="none",
+            requires_scope=False,
+            effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+        )
+    with pytest.raises(ValueError, match="target scope"):
+        ExternalCliToolSpec(
+            capability_id="external.fixture.raw-scoped",
+            description="Raw argv mode cannot claim a target argument.",
+            invocation_mode="argv",
+            command=("tool",),
+            scope_type="network",
+            requires_scope=True,
+        )
+
+
+def test_environment_executable_discovery_filters_bounds_and_marks_registered() -> None:
+    calls: list[list[str]] = []
+
+    class RecordingRunner:
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del cwd, env, input_text
+            calls.append(list(argv))
+            return SimpleNamespace(
+                exit_code=0,
+                stdout="python3\ntool-one\nbad name\n../escape\npython3\ntool-two\n",
+                stderr="",
+                timed_out=False,
+            )
+
+    tool = _tool(command=("python3", "-c", "print(123)"))
+    response = discover_environment_executables(
+        "kali-full",
+        registered_tools=(tool,),
+        runner=RecordingRunner(),
+        limit=1,
+    )
+    assert response.executable_count == 3
+    assert [item.executable for item in response.candidates] == ["python3"]
+    assert response.candidates[0].registered_capability_ids == (tool.capability_id,)
+    assert response.truncated is True
+    assert len(calls) == 1
+    assert calls[0][:2] == ["sh", "-c"]
+    assert "find" in calls[0][2]
+
+    filtered = discover_environment_executables(
+        "kali-full",
+        query="tool",
+        registered_tools=(tool,),
+        runner=RecordingRunner(),
+        limit=10,
+    )
+    assert [item.executable for item in filtered.candidates] == ["tool-one", "tool-two"]
+    assert filtered.truncated is False
+
+
+def test_environment_executable_discovery_route_is_available(tmp_path: Path) -> None:
+    client = runtime_v3_client(tmp_path)
+    try:
+        response = client.get(
+            "/runtime-v3/operator/environment-profiles/kali-full/executables",
+            params={"query": "python", "limit": 5},
+        )
+    finally:
+        client.close()
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["schema_version"] == "netsec.operator_environment_executables/1"
+    assert payload["environment_profile"] == "kali-full"
+    assert isinstance(payload["candidates"], list)
+    assert len(payload["candidates"]) <= 5
+
+
+def test_external_cli_managed_argv_runs_through_real_runner(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    tool = ExternalCliToolSpec(
+        capability_id="external.fixture.argv-run",
+        description="Run a managed read-only argv command through a real process runner.",
+        invocation_mode="argv",
+        command=(
+            sys.executable,
+            "-c",
+            "import json,sys; print(json.dumps(sys.argv[1:]))",
+        ),
+        effect_class=EffectClass.READ_ONLY,
+        scope_type="none",
+        requires_scope=False,
+        output_mode="json",
+    )
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_runner=LocalProcessRunner(timeout_seconds=10),
+        process_provider=CapabilityProviderKind.NATIVE_PROCESS,
+        external_tools=(tool,),
+        allowed_pack_ids=(tool.pack_id,),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="runtime-v3-local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+        supports_shell=True,
+        supports_binary_execution=True,
+        limits={"available_providers": ["internal_service", "native_process"]},
+    )
+    observation = registry.execute(
+        run_id="run-external-argv",
+        step=1,
+        task=TaskSpec(
+            task_id="external-argv-task",
+            objective="Run argv without a shell boundary.",
+            task_type="general",
+            capability_packs=(tool.pack_id,),
+        ),
+        environment=environment,
+        capability_id=tool.capability_id,
+        arguments={"argv": ["a;b", "c d", "--flag"]},
+    )
+    assert observation.status == "ok"
+    assert observation.payload["invocation_mode"] == "argv"
+    assert observation.payload["parsed_json"] == ["a;b", "c d", "--flag"]
 
 
 def test_external_cli_pack_executes_through_selected_runner_and_normalizes_json() -> None:

@@ -15,11 +15,13 @@ from .runtime_v3_environment_profile_store import (
 )
 from .runtime_v3_external_tools import (
     ExternalCliToolStore,
+    OperatorEnvironmentExecutablesResponse,
     OperatorExternalCliToolProbeRequest,
     OperatorExternalCliToolProbeResponse,
     OperatorExternalCliImportRequest,
     OperatorExternalCliToolUpdate,
     OperatorExternalCliToolsResponse,
+    discover_environment_executables,
     probe_external_cli_tool,
 )
 
@@ -90,6 +92,28 @@ def register_runtime_v3_operator_config_routes(
         try:
             environment_profile_store.delete(profile_id)
             return environment_response(environment_profile_store)
+        except ValueError as exc:
+            raise ControlPlaneContractError(str(exc)) from exc
+
+    @app.get(
+        "/runtime-v3/operator/environment-profiles/{profile_id}/executables",
+        response_model=OperatorEnvironmentExecutablesResponse,
+    )
+    def discover_operator_environment_executables(
+        profile_id: str,
+        query: str = Query(default="", max_length=120),
+        limit: int = Query(default=200, ge=1, le=500),
+    ) -> OperatorEnvironmentExecutablesResponse:
+        try:
+            tools = tuple(
+                item.tool for item in external_tool_store.response().tools
+            )
+            return discover_environment_executables(
+                profile_id,
+                query=query,
+                limit=limit,
+                registered_tools=tools,
+            )
         except ValueError as exc:
             raise ControlPlaneContractError(str(exc)) from exc
 

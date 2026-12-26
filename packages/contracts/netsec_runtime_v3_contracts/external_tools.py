@@ -24,7 +24,8 @@ ExternalCliArgumentType = Literal[
     "array",
     "object",
 ]
-ExternalCliArgumentMode = Literal["value", "repeat", "switch", "json"]
+ExternalCliArgumentMode = Literal["value", "repeat", "switch", "json", "positional"]
+ExternalCliInvocationMode = Literal["typed", "argv"]
 
 _CAPABILITY_ID_RE = re.compile(r"^external\.[A-Za-z0-9][A-Za-z0-9_.:-]{0,140}$")
 _PACK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$")
@@ -192,10 +193,10 @@ class ExternalCliResultProjection(V3Model):
 
 
 class ExternalCliArgumentSpec(V3Model):
-    """One declared model argument mapped to one fixed CLI flag."""
+    """One declared model argument mapped to a fixed flag or positional token."""
 
     name: str = Field(min_length=1, max_length=80)
-    flag: str = Field(min_length=2, max_length=80)
+    flag: str = Field(default="", max_length=80)
     type: ExternalCliArgumentType = "string"
     mode: ExternalCliArgumentMode = "value"
     required: bool = False
@@ -228,16 +229,17 @@ class ExternalCliArgumentSpec(V3Model):
             raise ValueError("argument name must be a portable identifier")
         return name
 
-    @field_validator("flag")
-    @classmethod
-    def validate_flag(cls, value: str) -> str:
-        flag = str(value or "").strip()
-        if not _FLAG_RE.fullmatch(flag):
-            raise ValueError("argument flag must be a fixed -x or --long-option token")
-        return flag
-
     @model_validator(mode="after")
     def validate_mapping(self) -> "ExternalCliArgumentSpec":
+        flag = str(self.flag or "").strip()
+        if self.mode == "positional":
+            if flag:
+                raise ValueError("positional arguments must not declare a flag")
+            if self.type not in {"string", "integer", "number"}:
+                raise ValueError("positional arguments must use a scalar string, integer or number type")
+        elif not _FLAG_RE.fullmatch(flag):
+            raise ValueError("argument flag must be a fixed -x or --long-option token")
+        object.__setattr__(self, "flag", flag)
         if self.mode == "switch" and self.type != "boolean":
             raise ValueError("switch arguments must use type=boolean")
         if self.mode == "repeat" and self.type != "array":
@@ -279,6 +281,7 @@ class ExternalCliToolSpec(V3Model):
     pack_id: str = Field(default=DEFAULT_EXTERNAL_CLI_PACK_ID, min_length=1, max_length=160)
     title: str = Field(default="", max_length=240)
     description: str = Field(min_length=1, max_length=2000)
+    invocation_mode: ExternalCliInvocationMode = "typed"
     command: tuple[str, ...] = Field(min_length=1, max_length=32)
     arguments: tuple[ExternalCliArgumentSpec, ...] = Field(default_factory=tuple, max_length=64)
     domains: tuple[str, ...] = ("external",)
@@ -351,9 +354,23 @@ class ExternalCliToolSpec(V3Model):
         names = [argument.name for argument in self.arguments]
         if len(names) != len(set(names)):
             raise ValueError("external tool argument names must be unique")
-        flags = [argument.flag for argument in self.arguments]
+        flags = [
+            argument.flag
+            for argument in self.arguments
+            if argument.mode != "positional"
+        ]
         if len(flags) != len(set(flags)):
             raise ValueError("external tool argument flags must be unique")
+        if self.invocation_mode == "argv":
+            if self.arguments:
+                raise ValueError("argv invocation mode cannot also declare mapped arguments")
+            if self.effect_class != EffectClass.READ_ONLY:
+                raise ValueError("argv invocation mode is limited to operator-reviewed read_only tools")
+            if self.requires_scope or self.scope_type != "none" or self.target_argument:
+                raise ValueError("argv invocation mode cannot declare a target scope argument")
+            if self.result_projection is not None and self.output_mode != "json":
+                raise ValueError("result_projection requires output_mode=json")
+            return self
         expected_scope = self.scope_type != "none"
         if self.requires_scope != expected_scope:
             raise ValueError("requires_scope must match scope_type")
@@ -379,6 +396,18 @@ class ExternalCliToolSpec(V3Model):
         return self.title.strip() or self.capability_id
 
     def input_schema(self) -> dict[str, Any]:
+        if self.invocation_mode == "argv":
+            return {
+                "argv": {
+                    "type": "array",
+                    "required": False,
+                    "items": {"type": "string"},
+                    "description": (
+                        "Optional argv tokens appended after the fixed executable prefix. "
+                        "No shell is involved; arbitrary shell syntax is not interpreted."
+                    ),
+                }
+            }
         return {argument.name: argument.schema_entry() for argument in self.arguments}
 
 
@@ -412,6 +441,7 @@ __all__ = [
     "ExternalCliArgumentMode",
     "ExternalCliArgumentSpec",
     "ExternalCliArgumentType",
+    "ExternalCliInvocationMode",
     "ExternalCliAssetProjection",
     "ExternalCliCoverageProjection",
     "ExternalCliRelationProjection",

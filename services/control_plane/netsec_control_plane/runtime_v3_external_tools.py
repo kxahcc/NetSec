@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,17 @@ ROOT = Path(__file__).resolve().parents[3]
 COMMITTED_EXTERNAL_TOOLS_PATH = ROOT / "configs" / "runtime-v3" / "external-tools.yaml"
 OPERATOR_EXTERNAL_TOOLS_PATH = ROOT / "runtime" / "config" / "external-tools.yaml"
 OPERATOR_EXTERNAL_TOOLS_RESPONSE_SCHEMA = "netsec.operator_external_cli_tools/1"
+OPERATOR_ENVIRONMENT_EXECUTABLES_SCHEMA = "netsec.operator_environment_executables/1"
+_EXECUTABLE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+@-]{0,159}$")
+_MAX_DISCOVERED_EXECUTABLES = 5000
+_REMOTE_EXECUTABLE_SCAN = (
+    "printf '%s' \"$PATH\" | tr ':' '\\n' | while IFS= read -r dir; do "
+    "[ -n \"$dir\" ] || continue; "
+    "[ -d \"$dir\" ] || continue; "
+    "find \"$dir\" -maxdepth 1 \\( -type f -o -type l \\) -perm -111 "
+    "-exec sh -c 'for f do printf \"%s\\n\" \"${f##*/}\"; done' sh {} + 2>/dev/null || true; "
+    "done | LC_ALL=C sort -u | head -n 5001"
+)
 
 
 class OperatorExternalCliToolView(BaseModel):
@@ -86,6 +98,26 @@ class OperatorExternalCliImportRequest(BaseModel):
     replace: bool = False
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     reason: str = Field(default="operator imported external CLI tools", max_length=800)
+
+
+class OperatorEnvironmentExecutableCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    executable: str = Field(min_length=1, max_length=160)
+    registered_capability_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class OperatorEnvironmentExecutablesResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = OPERATOR_ENVIRONMENT_EXECUTABLES_SCHEMA
+    environment_profile: str
+    executable_count: int = Field(default=0, ge=0)
+    candidates: tuple[OperatorEnvironmentExecutableCandidate, ...] = Field(
+        default_factory=tuple
+    )
+    truncated: bool = False
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
 
 
 def external_tools_paths() -> tuple[Path, Path | None, Path]:
@@ -401,17 +433,173 @@ def probe_external_cli_tool(
     )
 
 
+def _executable_name(value: object) -> str:
+    name = str(value or "").strip()
+    if "/" in name or "\\" in name:
+        return ""
+    if not name or not _EXECUTABLE_NAME_RE.fullmatch(name):
+        return ""
+    return name
+
+
+def _local_executable_names() -> tuple[set[str], bool]:
+    names: set[str] = set()
+    truncated = False
+    suffixes = {
+        item.strip().lower()
+        for item in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep)
+        if item.strip()
+    } if os.name == "nt" else set()
+    for raw_dir in os.environ.get("PATH", "").split(os.pathsep):
+        if not raw_dir:
+            continue
+        try:
+            with os.scandir(raw_dir) as entries:
+                for entry in entries:
+                    if len(names) >= _MAX_DISCOVERED_EXECUTABLES:
+                        truncated = True
+                        break
+                    try:
+                        if not entry.is_file(follow_symlinks=True):
+                            continue
+                        if os.name == "nt":
+                            suffix = Path(entry.name).suffix.lower()
+                            if suffix not in suffixes:
+                                continue
+                            candidate = entry.name[:-len(suffix)] if suffix else entry.name
+                        else:
+                            if not os.access(entry.path, os.X_OK):
+                                continue
+                            candidate = entry.name
+                    except OSError:
+                        continue
+                    cleaned = _executable_name(candidate)
+                    if cleaned:
+                        names.add(cleaned)
+        except OSError:
+            continue
+        if truncated:
+            break
+    return names, truncated
+
+
+def _runner_executable_names(
+    runner: Any,
+) -> tuple[set[str], bool, tuple[str, ...]]:
+    warnings: list[str] = []
+    try:
+        result = runner.run(["sh", "-c", _REMOTE_EXECUTABLE_SCAN])
+    except ToolTimeoutError as exc:
+        return set(), False, (f"executable discovery timed out: {exc}",)
+    except (OSError, ValueError) as exc:
+        return set(), False, (f"executable discovery failed: {type(exc).__name__}: {exc}",)
+    raw_lines = [line.strip() for line in str(result.stdout or "").splitlines() if line.strip()]
+    truncated = len(raw_lines) > _MAX_DISCOVERED_EXECUTABLES
+    names = {
+        cleaned
+        for line in raw_lines[:_MAX_DISCOVERED_EXECUTABLES]
+        if (cleaned := _executable_name(line))
+    }
+    if int(result.exit_code) != 0 and not names:
+        detail = str(result.stderr or result.stdout or "no executable names were returned").strip()
+        warnings.append(f"executable discovery exited {result.exit_code}: {detail[:500]}")
+    if getattr(result, "timed_out", False):
+        warnings.append("executable discovery timed out before completing")
+    return names, truncated, tuple(warnings)
+
+
+def discover_environment_executables(
+    environment_profile: str,
+    *,
+    query: str = "",
+    limit: int = 200,
+    registered_tools: Sequence[ExternalCliToolSpec] = (),
+    runner: Any | None = None,
+) -> OperatorEnvironmentExecutablesResponse:
+    """List executable basenames visible to the selected execution environment.
+
+    Discovery only inspects PATH entries; it never runs the discovered programs.
+    The result is bounded and portable-name filtered so it can drive operator UI
+    without turning arbitrary filenames into model-visible text.
+    """
+
+    profile_id = str(environment_profile or "").strip()
+    if not profile_id:
+        raise ValueError("environment profile name is required")
+    environment = load_runtime_v3_environment_profile(profile_id)
+    resolved_runner = runner
+    if resolved_runner is None:
+        resolved_runner = create_process_runner(environment)
+        if resolved_runner is None and environment.kind in {
+            ExecutionEnvironmentKind.LOCAL_VM,
+            ExecutionEnvironmentKind.HYBRID,
+        }:
+            if isinstance(environment.limits.get("remote_shell"), Mapping):
+                raise ValueError("remote_shell profile did not produce an SSH process runner")
+            resolved_runner = LocalProcessRunner(timeout_seconds=30)
+    if resolved_runner is None:
+        return OperatorEnvironmentExecutablesResponse(
+            environment_profile=profile_id,
+            warnings=(
+                "selected environment does not expose a process runner for executable discovery",
+            ),
+        )
+
+    warnings: tuple[str, ...]
+    if isinstance(resolved_runner, LocalProcessRunner):
+        names, truncated = _local_executable_names()
+        warnings = ()
+    else:
+        names, truncated, warnings = _runner_executable_names(resolved_runner)
+
+    registered: dict[str, set[str]] = {}
+    for tool in registered_tools:
+        command = str(tool.command[0] or "").strip().replace("\\", "/")
+        executable = _executable_name(command.rsplit("/", 1)[-1])
+        if executable:
+            registered.setdefault(executable, set()).add(tool.capability_id)
+
+    needle = str(query or "").strip().casefold()
+    matched = sorted(
+        (
+            name
+            for name in names
+            if not needle or needle in name.casefold()
+        ),
+        key=lambda item: item.casefold(),
+    )
+    bounded_limit = max(1, min(int(limit), 500))
+    truncated = bool(truncated or len(matched) > bounded_limit)
+    candidates = tuple(
+        OperatorEnvironmentExecutableCandidate(
+            executable=name,
+            registered_capability_ids=tuple(sorted(registered.get(name, ()))),
+        )
+        for name in matched[:bounded_limit]
+    )
+    return OperatorEnvironmentExecutablesResponse(
+        environment_profile=profile_id,
+        executable_count=len(names),
+        candidates=candidates,
+        truncated=truncated,
+        warnings=warnings,
+    )
+
+
 __all__ = [
     "COMMITTED_EXTERNAL_TOOLS_PATH",
     "OPERATOR_EXTERNAL_TOOLS_PATH",
     "ExternalCliToolStore",
     "OperatorExternalCliToolProbeRequest",
     "OperatorExternalCliToolProbeResponse",
+    "OperatorEnvironmentExecutableCandidate",
+    "OperatorEnvironmentExecutablesResponse",
     "OperatorExternalCliImportRequest",
     "OperatorExternalCliToolUpdate",
     "OperatorExternalCliToolView",
     "OperatorExternalCliToolsResponse",
     "attach_external_tool_provider",
+    "discover_environment_executables",
     "external_tools_paths",
     "load_external_cli_tools",
     "parse_external_cli_import",

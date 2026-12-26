@@ -1,15 +1,8 @@
-import { DeleteOutlined, EditOutlined, LinkOutlined, PlusOutlined, ReloadOutlined, UploadOutlined } from "@ant-design/icons";
 import {
   Alert,
   App as AntApp,
-  Button,
-  Popconfirm,
-  Space,
   Table,
-  Tag,
-  Typography,
 } from "antd";
-import type { TableColumnsType } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -24,21 +17,20 @@ import type {
 } from "../../types";
 import { OperatorExternalCliActivationModal } from "./OperatorExternalCliActivationModal";
 import { OperatorExternalCliImportModal } from "./OperatorExternalCliImportModal";
+import { OperatorExternalCliToolbar } from "./OperatorExternalCliToolbar";
 import { OperatorExternalCliToolDrawer } from "./OperatorExternalCliToolDrawer";
-const { Text } = Typography;
-function effectColor(effect: string): string {
-  if (effect === "read_only") return "green";
-  if (effect === "external_side_effect") return "orange";
-  return "red";
-}
+import { OperatorEnvironmentExecutableDiscoveryModal } from "./OperatorEnvironmentExecutableDiscoveryModal";
+import { buildOperatorExternalCliColumns } from "./operator-external-cli-columns";
 export function OperatorExternalCliToolsPanel() {
   const { L } = useI18n();
   const { message } = AntApp.useApp();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ExternalCliTool | null>(null);
+  const [initialDraft, setInitialDraft] = useState<ExternalCliTool | null>(null);
   const [activationPack, setActivationPack] = useState("");
   const [importOpen, setImportOpen] = useState(false);
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const toolsQuery = useQuery({
     queryKey: netsecQueryKeys.global.operatorExternalCliTools,
     queryFn: () => api.operatorExternalCliTools() as Promise<OperatorExternalCliToolsResponse>,
@@ -81,94 +73,28 @@ export function OperatorExternalCliToolsPanel() {
   });
   const openCreate = () => {
     setEditing(null);
+    setInitialDraft(null);
     setOpen(true);
   };
   const openEdit = (tool: ExternalCliTool) => {
     setEditing(tool);
+    setInitialDraft(null);
+    setOpen(true);
+  };
+  const openDiscoveredDraft = (tool: ExternalCliTool) => {
+    setEditing(null);
+    setInitialDraft(tool);
     setOpen(true);
   };
 
-  const columns: TableColumnsType<OperatorExternalCliToolsResponse["tools"][number]> = [
-    {
-      title: L("operatorTools.cli.columns.tool"),
-      key: "tool",
-      width: 170,
-      render: (_, row) => (
-        <Space orientation="vertical" size={0}>
-          <Text strong>{row.tool.title || row.tool.capability_id}</Text>
-          <Text type="secondary" code>{row.tool.capability_id}</Text>
-          {row.tool.description ? <Text type="secondary" ellipsis={{ tooltip: row.tool.description }}>{row.tool.description}</Text> : null}
-        </Space>
-      ),
-    },
-    {
-      title: L("operatorTools.cli.columns.packCommand"),
-      key: "pack",
-      width: 120,
-      render: (_, row) => (
-        <Space orientation="vertical" size={1}>
-          <Tag color="blue">{row.tool.pack_id}</Tag>
-          <Text code ellipsis={{ tooltip: row.tool.command.join(" ") }}>{row.tool.command[0]}</Text>
-        </Space>
-      ),
-    },
-    {
-      title: L("operatorTools.cli.columns.policy"),
-      key: "policy",
-      width: 130,
-      render: (_, row) => (
-        <Space wrap size={[4, 4]}>
-          <Tag color={effectColor(row.tool.effect_class)}>{L(`operatorTools.cli.effect.${row.tool.effect_class}`)}</Tag>
-          <Tag>{L(`operatorTools.cli.scope.${row.tool.scope_type}`)}</Tag>
-          <Tag color={row.tool.risk === "low" ? "green" : row.tool.risk === "critical" ? "magenta" : "orange"}>
-            {L(`operatorTools.cli.risk.${row.tool.risk}`)}
-          </Tag>
-        </Space>
-      ),
-    },
-    {
-      title: L("operatorTools.cli.columns.state"),
-      key: "state",
-      width: 100,
-      render: (_, row) => (
-        <Space orientation="vertical" size={1}>
-          <Tag color={row.tool.enabled ? "success" : "default"}>
-            {row.tool.enabled ? L("operatorTools.cli.enabled") : L("operatorTools.cli.disabled")}
-          </Tag>
-          <Tag color={row.source === "operator" ? "processing" : "default"}>
-            {L(`operatorTools.cli.source.${row.source === "operator" ? "operator" : "committed"}`)}
-          </Tag>
-          <Tag color={profiles.some((profile) => profile.allowed_packs.includes(row.tool.pack_id)) ? "blue" : "warning"}>
-            {L("operatorTools.cli.environmentCoverage", {
-              count: profiles.filter((profile) => profile.allowed_packs.includes(row.tool.pack_id)).length,
-            })}
-          </Tag>
-        </Space>
-      ),
-    },
-    {
-      title: L("operatorTools.cli.columns.actions"),
-      key: "actions",
-      width: 80,
-      fixed: "right",
-      render: (_, row) => (
-        <Space size={4}>
-          <Button
-            aria-label={L("operatorTools.cli.activation.action")}
-            icon={<LinkOutlined />}
-            size="small"
-            onClick={() => setActivationPack(row.tool.pack_id)}
-          />
-          <Button aria-label={L("operatorTools.common.edit")} icon={<EditOutlined />} size="small" onClick={() => openEdit(row.tool)} />
-          {row.source === "operator" ? (
-            <Popconfirm title={L("operatorTools.common.deleteConfirm")} onConfirm={() => remove.mutate(row.tool.capability_id)}>
-              <Button aria-label={L("operatorTools.common.delete")} danger icon={<DeleteOutlined />} size="small" loading={remove.isPending} />
-            </Popconfirm>
-          ) : null}
-        </Space>
-      ),
-    },
-  ];
+  const columns = buildOperatorExternalCliColumns({
+    L,
+    profiles,
+    onActivate: setActivationPack,
+    onEdit: openEdit,
+    onRemove: (capabilityId) => remove.mutate(capabilityId),
+    removing: remove.isPending,
+  });
 
   return (
     <section className="operator-tool-source-panel">
@@ -177,17 +103,13 @@ export function OperatorExternalCliToolsPanel() {
           <h4>{L("operatorTools.cli.title")}</h4>
           <p>{L("operatorTools.cli.description")}</p>
         </div>
-        <Space wrap>
-          <Button icon={<ReloadOutlined />} loading={toolsQuery.isFetching} onClick={() => void toolsQuery.refetch()}>
-            {L("operatorTools.common.refresh")}
-          </Button>
-          <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
-            {L("operatorTools.cli.importAction")}
-          </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            {L("operatorTools.cli.add")}
-          </Button>
-        </Space>
+        <OperatorExternalCliToolbar
+          refreshing={toolsQuery.isFetching}
+          onRefresh={() => void toolsQuery.refetch()}
+          onDiscover={() => setDiscoveryOpen(true)}
+          onImport={() => setImportOpen(true)}
+          onAdd={openCreate}
+        />
       </div>
       {toolsQuery.isError ? (
         <Alert type="error" showIcon message={L("operatorTools.common.saveFailed")} description={userFacingErrorMessage(toolsQuery.error, L)} />
@@ -206,10 +128,18 @@ export function OperatorExternalCliToolsPanel() {
       <OperatorExternalCliToolDrawer
         open={open}
         editing={editing}
+        initialDraft={initialDraft}
         profiles={profiles}
         saving={save.isPending}
         onClose={() => setOpen(false)}
         onSave={(tool) => save.mutate(tool)}
+      />
+      <OperatorEnvironmentExecutableDiscoveryModal
+        open={discoveryOpen}
+        profiles={profiles}
+        existingTools={(toolsQuery.data?.tools || []).map((row) => row.tool)}
+        onClose={() => setDiscoveryOpen(false)}
+        onChoose={openDiscoveredDraft}
       />
       <OperatorExternalCliActivationModal
         open={Boolean(activationPack)}

@@ -369,6 +369,29 @@ def build_external_cli_argv(
     """Map validated capability arguments onto argv without a shell boundary."""
 
     argv = list(tool.command)
+    if tool.invocation_mode == "argv":
+        unknown = sorted(
+            str(name) for name in arguments if str(name) != "argv"
+        )
+        if unknown:
+            raise ValueError("undeclared external CLI arguments: " + ",".join(unknown))
+        raw = arguments.get("argv", ())
+        if raw is None:
+            raw = ()
+        if not isinstance(raw, (list, tuple)):
+            raise _argument_error("argv", "must be an array of strings")
+        for index, item in enumerate(raw):
+            if not isinstance(item, str):
+                raise _argument_error("argv", f"item {index} must be a string")
+            if "\x00" in item:
+                raise _argument_error("argv", f"item {index} must not contain NUL")
+            argv.append(item)
+        if len(argv) > MAX_EXTERNAL_ARGV:
+            raise ValueError("external CLI argv exceeds the argument count limit")
+        if sum(len(item) for item in argv) > MAX_EXTERNAL_ARGV_CHARS:
+            raise ValueError("external CLI argv exceeds the character limit")
+        return argv
+
     declared = {argument.name for argument in tool.arguments}
     unknown = sorted(str(name) for name in arguments if str(name) not in declared)
     if unknown:
@@ -385,6 +408,9 @@ def build_external_cli_argv(
                 raise _argument_error(argument.name, "must be boolean")
             if value:
                 argv.append(argument.flag)
+            continue
+        if argument.mode == "positional":
+            argv.append(_stringify_scalar(argument, value))
             continue
         if argument.mode == "repeat":
             if not isinstance(value, (list, tuple)):
@@ -448,6 +474,7 @@ def _external_cli_handler(
                 "payload": {
                     "capability_id": tool.capability_id,
                     "executable": tool.command[0],
+                    "invocation_mode": tool.invocation_mode,
                     "exit_code": None,
                 },
             }
@@ -462,6 +489,7 @@ def _external_cli_handler(
                 "payload": {
                     "capability_id": tool.capability_id,
                     "executable": tool.command[0],
+                    "invocation_mode": tool.invocation_mode,
                     "exit_code": None,
                 },
             }
@@ -479,6 +507,7 @@ def _external_cli_handler(
                     "payload": {
                         "capability_id": tool.capability_id,
                         "executable": tool.command[0],
+                        "invocation_mode": tool.invocation_mode,
                         "exit_code": None,
                     },
                 }
@@ -494,6 +523,7 @@ def _external_cli_handler(
                 "payload": {
                     "capability_id": tool.capability_id,
                     "executable": tool.command[0],
+                    "invocation_mode": tool.invocation_mode,
                     "exit_code": None,
                     "timed_out": True,
                 },
@@ -507,6 +537,7 @@ def _external_cli_handler(
                 "payload": {
                     "capability_id": tool.capability_id,
                     "executable": tool.command[0],
+                    "invocation_mode": tool.invocation_mode,
                     "exit_code": None,
                     "timed_out": bool(getattr(exc, "timed_out", False)),
                 },
@@ -514,6 +545,7 @@ def _external_cli_handler(
         payload: dict[str, Any] = {
             "capability_id": tool.capability_id,
             "executable": tool.command[0],
+            "invocation_mode": tool.invocation_mode,
             "exit_code": int(result.exit_code),
             "stdout": result.stdout,
             "stderr": result.stderr,
@@ -564,8 +596,11 @@ def _capability_descriptor(tool: ExternalCliToolSpec) -> CapabilityDescriptor:
     metadata: dict[str, Any] = {
         "binary": tool.command[0],
         "external_cli": True,
+        "invocation_mode": tool.invocation_mode,
         "output_mode": tool.output_mode,
     }
+    if tool.invocation_mode == "argv":
+        metadata["raw_execution"] = True
     if tool.target_argument:
         metadata["target_argument"] = tool.target_argument
     return CapabilityDescriptor(

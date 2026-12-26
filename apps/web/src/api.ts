@@ -498,6 +498,12 @@ export const api = {
     });
   },
   operatorEnvironmentProfiles: () => requestJson("/runtime-v3/operator/environment-profiles"),
+  operatorEnvironmentExecutables: (profileId: string, query = "", limit = 200) => {
+    const params = new URLSearchParams({ query, limit: String(limit) });
+    return requestJson(
+      `/runtime-v3/operator/environment-profiles/${encodeURIComponent(profileId)}/executables?${params.toString()}`,
+    );
+  },
   upsertOperatorEnvironmentProfile: (profileId: string, body: unknown) =>
     requestJson(`/runtime-v3/operator/environment-profiles/${encodeURIComponent(profileId)}`, {
       method: "PUT",

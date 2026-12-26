@@ -3,6 +3,7 @@ import {
   Alert,
   App as AntApp,
   Button,
+  Checkbox,
   Col,
   Drawer,
   Form,
@@ -28,6 +29,7 @@ import {
   ARG_MODES,
   ARG_TYPES,
   EFFECT_TYPES,
+  INVOCATION_MODES,
   RISK_LEVELS,
   SCOPE_TYPES,
   blankToolForm,
@@ -39,6 +41,7 @@ import {
 export function OperatorExternalCliToolDrawer({
   open,
   editing,
+  initialDraft,
   profiles,
   saving,
   onClose,
@@ -46,6 +49,7 @@ export function OperatorExternalCliToolDrawer({
 }: {
   open: boolean;
   editing: ExternalCliTool | null;
+  initialDraft?: ExternalCliTool | null;
   profiles: OperatorEnvironmentProfile[];
   saving: boolean;
   onClose: () => void;
@@ -58,14 +62,37 @@ export function OperatorExternalCliToolDrawer({
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<OperatorExternalCliToolProbeResponse | null>(null);
   const scope = Form.useWatch("scope_type", form);
+  const invocationMode = Form.useWatch("invocation_mode", form) || "typed";
+  const argumentsValue = Form.useWatch("arguments", form);
+  const argvMode = invocationMode === "argv";
+  const argumentRows: Array<Record<string, unknown>> = Array.isArray(argumentsValue)
+    ? argumentsValue as Array<Record<string, unknown>>
+    : [];
 
   useEffect(() => {
     if (!open) return;
     form.resetFields();
-    form.setFieldsValue(editing ? toolToForm(editing) : blankToolForm());
+    const values = editing
+      ? toolToForm(editing)
+      : initialDraft
+        ? { ...toolToForm(initialDraft), read_only_confirmed: false }
+        : blankToolForm();
+    form.setFieldsValue(values);
     setProbeEnvironment(profiles[0]?.profile_id || "");
     setProbeResult(null);
-  }, [editing, form, open, profiles]);
+  }, [editing, form, initialDraft, open, profiles]);
+
+  const changeInvocationMode = (value: "typed" | "argv") => {
+    if (value === "argv") {
+      form.setFieldsValue({
+        effect_class: "read_only",
+        scope_type: "none",
+        target_argument: "",
+        arguments: [],
+        read_only_confirmed: false,
+      });
+    }
+  };
 
   const runProbe = async () => {
     if (!probeEnvironment) {
@@ -125,6 +152,25 @@ export function OperatorExternalCliToolDrawer({
           <Col xs={24} md={12}><Form.Item name="domains" label={L("operatorTools.cli.form.domains")}><Select mode="tags" tokenSeparators={[",", " "]} /></Form.Item></Col>
         </Row>
         <Form.Item name="description" label={L("operatorTools.cli.form.description")} rules={[{ required: true }]}><Input.TextArea rows={2} /></Form.Item>
+        <Alert
+          type="info"
+          showIcon
+          title={L("operatorTools.cli.form.invocationHintTitle")}
+          description={L("operatorTools.cli.form.invocationHint")}
+        />
+        <Form.Item
+          name="invocation_mode"
+          label={L("operatorTools.cli.form.invocationMode")}
+          extra={L(argvMode ? "operatorTools.cli.form.argvModeHint" : "operatorTools.cli.form.typedModeHint")}
+        >
+          <Select
+            options={INVOCATION_MODES.map((value) => ({
+              value,
+              label: L(`operatorTools.cli.invocation.${value}`),
+            }))}
+            onChange={changeInvocationMode}
+          />
+        </Form.Item>
         <Form.Item
           name="command_text"
           label={L("operatorTools.cli.form.command")}
@@ -138,12 +184,12 @@ export function OperatorExternalCliToolDrawer({
           <Input.TextArea rows={4} placeholder={"/opt/tools/organizer-scan\n--json"} />
         </Form.Item>
         <Row gutter={16}>
-          <Col xs={24} md={8}><Form.Item name="effect_class" label={L("operatorTools.cli.form.effect")}><Select options={EFFECT_TYPES.map((value) => ({ value, label: L(`operatorTools.cli.effect.${value}`) }))} /></Form.Item></Col>
-          <Col xs={24} md={8}><Form.Item name="scope_type" label={L("operatorTools.cli.form.scope")}><Select options={SCOPE_TYPES.map((value) => ({ value, label: L(`operatorTools.cli.scope.${value}`) }))} /></Form.Item></Col>
-          <Col xs={24} md={8}><Form.Item name="risk" label={L("operatorTools.cli.form.risk")}><Select options={RISK_LEVELS.map((value) => ({ value, label: L(`operatorTools.cli.risk.${value}`) }))} /></Form.Item></Col>
+          <Col xs={24} md={argvMode ? 12 : 8}><Form.Item name="effect_class" label={L("operatorTools.cli.form.effect")}><Select disabled={argvMode} options={(argvMode ? ["read_only"] : EFFECT_TYPES).map((value) => ({ value, label: L(`operatorTools.cli.effect.${value}`) }))} /></Form.Item></Col>
+          {!argvMode ? <Col xs={24} md={8}><Form.Item name="scope_type" label={L("operatorTools.cli.form.scope")}><Select options={SCOPE_TYPES.map((value) => ({ value, label: L(`operatorTools.cli.scope.${value}`) }))} /></Form.Item></Col> : null}
+          <Col xs={24} md={argvMode ? 12 : 8}><Form.Item name="risk" label={L("operatorTools.cli.form.risk")}><Select options={RISK_LEVELS.map((value) => ({ value, label: L(`operatorTools.cli.risk.${value}`) }))} /></Form.Item></Col>
         </Row>
         <Row gutter={16}>
-          {scope !== "none" ? (
+          {!argvMode && scope !== "none" ? (
             <Col xs={24} md={8}><Form.Item name="target_argument" label={L("operatorTools.cli.form.targetArg")} extra={L("operatorTools.cli.form.targetArgHint")} rules={[{ required: true }]}><Input placeholder="target" /></Form.Item></Col>
           ) : null}
           <Col xs={24} md={8}><Form.Item name="output_mode" label={L("operatorTools.cli.form.outputMode")}><Select options={[{ value: "text", label: L("operatorTools.cli.output.text") }, { value: "json", label: L("operatorTools.cli.output.json") }]} /></Form.Item></Col>
@@ -153,35 +199,54 @@ export function OperatorExternalCliToolDrawer({
           <Input placeholder="inputs/source" />
         </Form.Item>
         <Form.Item name="enabled" label={L("operatorTools.cli.form.enabled")} valuePropName="checked"><Switch /></Form.Item>
-        <Form.Item label={L("operatorTools.cli.form.arguments")} extra={L("operatorTools.cli.form.argumentsHint")}>
-          <Form.List name="arguments">
-            {(fields, { add, remove }) => (
-              <Space orientation="vertical" size="small" style={{ width: "100%" }}>
-                {fields.map((field) => (
-                  <div key={field.key} className="operator-argument-row">
-                    <Row gutter={8} align="top">
-                      <Col xs={12} md={5}><Form.Item name={[field.name, "name"]} label={L("operatorTools.cli.form.argName")} rules={[{ required: true, message: L("operatorTools.cli.form.validationArgs") }]}><Input /></Form.Item></Col>
-                      <Col xs={12} md={5}><Form.Item name={[field.name, "flag"]} label={L("operatorTools.cli.form.argFlag")} rules={[{ required: true, message: L("operatorTools.cli.form.validationArgs") }]}><Input placeholder="--target" /></Form.Item></Col>
-                      <Col xs={12} md={4}><Form.Item name={[field.name, "type"]} label={L("operatorTools.cli.form.argType")}><Select options={ARG_TYPES.map((value) => ({ value, label: value }))} onChange={(value) => form.setFieldValue(["arguments", field.name, "mode"], value === "boolean" ? "switch" : value === "array" ? "repeat" : value === "object" ? "json" : "value")} /></Form.Item></Col>
-                      <Col xs={12} md={4}><Form.Item name={[field.name, "mode"]} label={L("operatorTools.cli.form.argMode")}><Select options={ARG_MODES.map((value) => ({ value, label: L(`operatorTools.cli.mode.${value}`) }))} /></Form.Item></Col>
-                      <Col xs={12} md={4}><Form.Item name={[field.name, "required"]} label={L("operatorTools.cli.form.argRequired")} valuePropName="checked"><Switch /></Form.Item></Col>
-                      <Col xs={12} md={2}><Button danger type="text" aria-label={L("operatorTools.cli.form.removeArgument")} icon={<MinusCircleOutlined />} onClick={() => remove(field.name)} /></Col>
-                    </Row>
-                    <Row gutter={8}>
-                      <Col xs={24} md={10}><Form.Item name={[field.name, "description"]} label={L("operatorTools.cli.form.argDescription")}><Input /></Form.Item></Col>
-                      <Col xs={24} md={6}><Form.Item name={[field.name, "enum_text"]} label={L("operatorTools.cli.form.argEnum")} extra={L("operatorTools.cli.form.argEnumHint")}><Input /></Form.Item></Col>
-                      <Col xs={12} md={4}><Form.Item name={[field.name, "minimum"]} label={L("operatorTools.cli.form.argMin")}><InputNumber style={{ width: "100%" }} /></Form.Item></Col>
-                      <Col xs={12} md={4}><Form.Item name={[field.name, "maximum"]} label={L("operatorTools.cli.form.argMax")}><InputNumber style={{ width: "100%" }} /></Form.Item></Col>
-                    </Row>
-                  </div>
-                ))}
-                <Button type="dashed" icon={<PlusOutlined />} onClick={() => add({ name: "", flag: "", type: "string", mode: "value", required: false, description: "", enum_text: "", items_type: "string", minimum: null, maximum: null })} block>
-                  {L("operatorTools.cli.form.addArgument")}
-                </Button>
-              </Space>
-            )}
-          </Form.List>
-        </Form.Item>
+        {argvMode ? (
+          <Form.Item
+            name="read_only_confirmed"
+            valuePropName="checked"
+            rules={[{
+              validator: async (_, value) => {
+                if (!value) throw new Error(L("operatorTools.cli.form.readOnlyConfirmRequired"));
+              },
+            }]}
+          >
+            <Checkbox>{L("operatorTools.cli.form.readOnlyConfirm")}</Checkbox>
+          </Form.Item>
+        ) : (
+          <Form.Item label={L("operatorTools.cli.form.arguments")} extra={L("operatorTools.cli.form.argumentsHint")}>
+            <Form.List name="arguments">
+              {(fields, { add, remove }) => (
+                <Space orientation="vertical" size="small" style={{ width: "100%" }}>
+                  {fields.map((field) => {
+                    const row = argumentRows[field.name] || {};
+                    const argumentMode = String(row.mode || "value");
+                    const positional = argumentMode === "positional";
+                    return (
+                      <div key={field.key} className="operator-argument-row">
+                        <Row gutter={8} align="top">
+                          <Col xs={12} md={5}><Form.Item name={[field.name, "name"]} label={L("operatorTools.cli.form.argName")} rules={[{ required: true, message: L("operatorTools.cli.form.validationArgs") }]}><Input /></Form.Item></Col>
+                          <Col xs={12} md={5}><Form.Item name={[field.name, "flag"]} label={L("operatorTools.cli.form.argFlag")} rules={positional ? [] : [{ required: true, message: L("operatorTools.cli.form.validationArgs") }]}><Input disabled={positional} placeholder={positional ? L("operatorTools.cli.form.positionalValue") : "--target"} /></Form.Item></Col>
+                          <Col xs={12} md={4}><Form.Item name={[field.name, "type"]} label={L("operatorTools.cli.form.argType")}><Select options={ARG_TYPES.filter((value) => !positional || ["string", "integer", "number"].includes(value)).map((value) => ({ value, label: value }))} onChange={(value) => { const nextMode = value === "boolean" ? "switch" : value === "array" ? "repeat" : value === "object" ? "json" : positional ? "positional" : "value"; form.setFieldValue(["arguments", field.name, "mode"], nextMode); if (nextMode === "positional") form.setFieldValue(["arguments", field.name, "flag"], ""); }} /></Form.Item></Col>
+                          <Col xs={12} md={4}><Form.Item name={[field.name, "mode"]} label={L("operatorTools.cli.form.argMode")}><Select options={ARG_MODES.map((value) => ({ value, label: L(`operatorTools.cli.mode.${value}`) }))} onChange={(value) => { if (value === "positional") { form.setFieldValue(["arguments", field.name, "flag"], ""); const currentType = String(form.getFieldValue(["arguments", field.name, "type"]) || "string"); if (!["string", "integer", "number"].includes(currentType)) form.setFieldValue(["arguments", field.name, "type"], "string"); } else { if (!String(form.getFieldValue(["arguments", field.name, "flag"]) || "").trim()) form.setFieldValue(["arguments", field.name, "flag"], value === "switch" ? "--verbose" : "--option"); if (value === "switch") form.setFieldValue(["arguments", field.name, "type"], "boolean"); if (value === "repeat") form.setFieldValue(["arguments", field.name, "type"], "array"); if (value === "json") form.setFieldValue(["arguments", field.name, "type"], "object"); } }} /></Form.Item></Col>
+                          <Col xs={12} md={4}><Form.Item name={[field.name, "required"]} label={L("operatorTools.cli.form.argRequired")} valuePropName="checked"><Switch /></Form.Item></Col>
+                          <Col xs={12} md={2}><Button danger type="text" aria-label={L("operatorTools.cli.form.removeArgument")} icon={<MinusCircleOutlined />} onClick={() => remove(field.name)} /></Col>
+                        </Row>
+                        <Row gutter={8}>
+                          <Col xs={24} md={10}><Form.Item name={[field.name, "description"]} label={L("operatorTools.cli.form.argDescription")}><Input /></Form.Item></Col>
+                          <Col xs={24} md={6}><Form.Item name={[field.name, "enum_text"]} label={L("operatorTools.cli.form.argEnum")} extra={L("operatorTools.cli.form.argEnumHint")}><Input /></Form.Item></Col>
+                          <Col xs={12} md={4}><Form.Item name={[field.name, "minimum"]} label={L("operatorTools.cli.form.argMin")}><InputNumber style={{ width: "100%" }} /></Form.Item></Col>
+                          <Col xs={12} md={4}><Form.Item name={[field.name, "maximum"]} label={L("operatorTools.cli.form.argMax")}><InputNumber style={{ width: "100%" }} /></Form.Item></Col>
+                        </Row>
+                      </div>
+                    );
+                  })}
+                  <Button type="dashed" icon={<PlusOutlined />} onClick={() => add({ name: "", flag: "", type: "string", mode: "value", required: false, description: "", enum_text: "", items_type: "string", minimum: null, maximum: null })} block>
+                    {L("operatorTools.cli.form.addArgument")}
+                  </Button>
+                </Space>
+              )}
+            </Form.List>
+          </Form.Item>
+        )}
         <OperatorExternalCliProjectionFields />
         <div className="operator-probe-box">
           <strong>{L("operatorTools.cli.probe.title")}</strong>

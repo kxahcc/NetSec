@@ -2,13 +2,15 @@ import type {
   ExternalCliArgument,
   ExternalCliArgumentMode,
   ExternalCliArgumentType,
+  ExternalCliInvocationMode,
   ExternalCliResultProjection,
   ExternalCliTool,
 } from "../../types";
 
 
 export const ARG_TYPES: ExternalCliArgumentType[] = ["string", "integer", "number", "boolean", "array", "object"];
-export const ARG_MODES: ExternalCliArgumentMode[] = ["value", "repeat", "switch", "json"];
+export const ARG_MODES: ExternalCliArgumentMode[] = ["value", "repeat", "switch", "json", "positional"];
+export const INVOCATION_MODES: ExternalCliInvocationMode[] = ["typed", "argv"];
 export const SCOPE_TYPES = ["network", "workspace", "resource", "none"] as const;
 export const EFFECT_TYPES = ["read_only", "mutating", "external_side_effect"] as const;
 export const RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
@@ -32,6 +34,7 @@ export type ToolFormValues = {
   pack_id: string;
   title: string;
   description: string;
+  invocation_mode: ExternalCliInvocationMode;
   command_text: string;
   domains: string[];
   effect_class: ExternalCliTool["effect_class"];
@@ -44,6 +47,7 @@ export type ToolFormValues = {
   result_projection_enabled: boolean;
   result_projection: ExternalCliResultProjection;
   enabled: boolean;
+  read_only_confirmed: boolean;
   arguments: ArgumentFormValue[];
 };
 
@@ -125,6 +129,7 @@ export function toolToForm(tool: ExternalCliTool): ToolFormValues {
     pack_id: tool.pack_id,
     title: tool.title,
     description: tool.description,
+    invocation_mode: tool.invocation_mode || "typed",
     command_text: tool.command.join("\n"),
     domains: tool.domains || ["external"],
     effect_class: tool.effect_class,
@@ -137,6 +142,7 @@ export function toolToForm(tool: ExternalCliTool): ToolFormValues {
     result_projection_enabled: Boolean(tool.result_projection),
     result_projection: tool.result_projection || defaultProjection(),
     enabled: tool.enabled,
+    read_only_confirmed: true,
     arguments: (tool.arguments || []).map(argumentToForm),
   };
 }
@@ -148,6 +154,7 @@ export function blankToolForm(): ToolFormValues {
     pack_id: "external-cli",
     title: "",
     description: "",
+    invocation_mode: "typed",
     command_text: "",
     domains: ["external"],
     effect_class: "read_only",
@@ -160,6 +167,7 @@ export function blankToolForm(): ToolFormValues {
     result_projection_enabled: false,
     result_projection: defaultProjection(),
     enabled: true,
+    read_only_confirmed: true,
     arguments: [{
       name: "target",
       flag: "--target",
@@ -178,7 +186,9 @@ export function blankToolForm(): ToolFormValues {
 
 export function formToTool(values: ToolFormValues): ExternalCliTool {
   const command = values.command_text.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
-  const argumentsList: ExternalCliArgument[] = (values.arguments || []).map((item) => ({
+  const invocationMode = values.invocation_mode || "typed";
+  const argvMode = invocationMode === "argv";
+  const argumentsList: ExternalCliArgument[] = argvMode ? [] : (values.arguments || []).map((item) => ({
     name: (item.name || "").trim(),
     flag: (item.flag || "").trim(),
     type: item.type || "string",
@@ -199,13 +209,14 @@ export function formToTool(values: ToolFormValues): ExternalCliTool {
     pack_id: values.pack_id.trim(),
     title: values.title || "",
     description: values.description.trim(),
+    invocation_mode: invocationMode,
     command,
     arguments: argumentsList,
     domains: values.domains || ["external"],
-    effect_class: values.effect_class,
-    scope_type: values.scope_type,
-    requires_scope: values.scope_type !== "none",
-    target_argument: values.scope_type === "none" ? "" : values.target_argument.trim(),
+    effect_class: argvMode ? "read_only" : values.effect_class,
+    scope_type: argvMode ? "none" : values.scope_type,
+    requires_scope: argvMode ? false : values.scope_type !== "none",
+    target_argument: argvMode || values.scope_type === "none" ? "" : values.target_argument.trim(),
     risk: values.risk,
     timeout_seconds: Number(values.timeout_seconds || 120),
     output_mode: values.output_mode,
@@ -214,5 +225,40 @@ export function formToTool(values: ToolFormValues): ExternalCliTool {
       ? values.result_projection || defaultProjection()
       : null,
     enabled: Boolean(values.enabled),
+  };
+}
+
+
+function portablePart(value: string, fallback: string): string {
+  const cleaned = String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_.:-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return cleaned || fallback;
+}
+
+
+export function draftToolFromExecutable(executable: string, profileId: string): ExternalCliTool {
+  const executablePart = portablePart(executable, "tool");
+  const profilePart = portablePart(profileId, "environment");
+  return {
+    capability_id: `external.${profilePart}.${executablePart}`.slice(0, 160),
+    pack_id: `external-${profilePart}`.slice(0, 160),
+    title: executable,
+    description: `Read-only CLI ${executable} provided by execution environment ${profileId}. Review its arguments, risk and output mode before saving.`,
+    invocation_mode: "argv",
+    command: [executable],
+    arguments: [],
+    domains: ["external"],
+    effect_class: "read_only",
+    scope_type: "none",
+    requires_scope: false,
+    target_argument: "",
+    risk: "medium",
+    timeout_seconds: 120,
+    output_mode: "text",
+    working_directory: "",
+    result_projection: null,
+    enabled: true,
   };
 }
