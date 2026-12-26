@@ -53,7 +53,7 @@
       "surface_owner": "runtime_v3",
       "boundary_owners": ["post_R5_extension"],
       "r5_scope_claim": "bounded_source_semgrep_sarif_osv_repair_surface_not_cross_language_taint_fuzz",
-      "known_boundary": "Bounded source graph, SARIF 2.1.0 and Semgrep JSON ingestion, OSV relations and repair graph are verified; active cross-language taint/fuzz providers, a full JS/TS parser adapter and deeper build/test holdouts remain post-release capability depth gaps.",
+      "known_boundary": "Bounded source graph with Python AST and optional Tree-sitter JS/TS grammar parsing (lexical fallback declared), SARIF 2.1.0 and Semgrep JSON ingestion, OSV relations and repair graph are verified; active cross-language taint/fuzz providers, type-aware/build graph depth and deeper holdouts remain post-release capability depth gaps.",
       "evidence_refs": [
         "tests/fixtures/runtime-v3/g51b-domain-holdouts.json",
         "docs/audit/g51b-domain-holdout-audit.md",

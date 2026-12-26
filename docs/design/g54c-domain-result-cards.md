@@ -72,8 +72,9 @@ ProductResultPanel`。UI 不从自由文本解析结论，不增加领域 workfl
   Repair 展示 before/after 摘要与 verification 状态，不渲染未经证明的“成功修复”。
 - **交互**：关系区显示 imports/calls/contains/affects；严格转义代码片段并限制高度；
   只读检查与可应用 patch 不混淆，前端没有自动 apply/verify 操作。
-- **边界**：跨语言 taint/AST 不完整必须保留分析限制；缺失 parser 显示 blocked/unavailable；
-  构建/测试未执行不能显示 verified。
+- **边界**：跨语言 taint/type 信息不完整必须保留分析限制；Tree-sitter 语法解析不可用时
+  显示词法降级、`analysis_complete=false` 和限制原因，不伪装完整解析；构建/测试未执行不能
+  显示 verified。
 - **验收**：source graph、SARIF、OSV、patch/repair 正反例；移动端长路径/长规则 ID
   可换行；结果和来源 Run/证据可回查。
 

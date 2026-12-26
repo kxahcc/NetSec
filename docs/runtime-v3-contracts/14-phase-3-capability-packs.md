@@ -88,11 +88,15 @@ Current first-party pack depth includes:
   operations, arguments, input/enum types, directive definitions/uses, schema
   extensions and deprecation metadata. Output truncation at any projection layer
   must set `truncated=true`; directives must not be silently discarded;
-- bounded Python/JavaScript/TypeScript symbol, import and Python call graph
+- bounded Python/JavaScript/TypeScript symbol, import and call graph
   projection in `whitebox-sourcegraph`. Python imports include nested scopes;
-  JavaScript/TypeScript matches exclude comments, strings, templates and regex
-  literals and declare their lexical-heuristic method explicitly. Processing is
-  bounded by both per-file and aggregate-byte ceilings;
+  JavaScript/TypeScript use Tree-sitter grammar parsing when the optional
+  capabilities profile is present, including imports, aliases, classes,
+  methods, functions, calls and type declarations. If the grammar package is
+  absent, the capability records `javascript_lexical_heuristic` and
+  `analysis_complete=false` with explicit limitations instead of implying full
+  grammar coverage. Processing is bounded by per-file and aggregate-byte ceilings
+  and by graph-node/tree-node limits;
 - PE and Mach-O structural inspection in `binary-formats`, including headers,
   sections/segments, dylibs, UUID and code-signature metadata. Inline base64 is
   bounded before decode, and every structural cap reports `truncated=true`;

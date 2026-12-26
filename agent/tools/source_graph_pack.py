@@ -17,9 +17,23 @@ from agent.kernel.arguments import CapabilityArgumentError
 from agent.tools.capability_pack_support import bounded_int, descriptor, workspace_path
 from agent.tools.capability_packs import CapabilityPack
 from agent.kernel.execution_limits import raise_if_deadline_expired
+from agent.tools.javascript_source_ast import (
+    parse_javascript_tree_sitter,
+    source_language_for_suffix,
+)
 
 
-_SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx"}
+_SUPPORTED_EXTENSIONS = {
+    ".py",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+}
 SOURCE_FILE_LIMIT = 2 * 1024 * 1024
 SOURCE_AGGREGATE_BYTES_LIMIT = 64 * 1024 * 1024
 _IGNORED_DIRECTORIES = {
@@ -485,13 +499,18 @@ def _python_record(
     }
 
 
-def _javascript_record(path: Path, workspace: Path) -> dict[str, Any]:
+def _javascript_record(
+    path: Path,
+    workspace: Path,
+    *,
+    max_nodes: int = 2_000,
+) -> dict[str, Any]:
     text, read_error = _read_source_text(path)
     if text is None:
         return {
             "path": path.relative_to(workspace).as_posix(),
-            "language": "javascript",
-            "module": "",
+            "language": source_language_for_suffix(path.suffix),
+            "module": path.relative_to(workspace).as_posix(),
             "imports": [],
             "aliases": {},
             "symbols": [],
@@ -503,6 +522,14 @@ def _javascript_record(path: Path, workspace: Path) -> dict[str, Any]:
                 "JavaScript/TypeScript projection is lexical and does not parse the full grammar"
             ],
         }
+    parsed, parser_limitation = parse_javascript_tree_sitter(
+        path,
+        workspace,
+        text,
+        max_nodes=max_nodes,
+    )
+    if parsed is not None:
+        return parsed
     code_mask = _javascript_code_mask(text)
     line_starts = _line_starts(text)
     imports = []
@@ -550,8 +577,8 @@ def _javascript_record(path: Path, workspace: Path) -> dict[str, Any]:
     symbols.sort(key=lambda item: (int(item["line"]), str(item["name"])))
     return {
         "path": path.relative_to(workspace).as_posix(),
-        "language": "javascript",
-        "module": "",
+        "language": source_language_for_suffix(path.suffix),
+        "module": path.relative_to(workspace).as_posix(),
         "imports": imports,
         "aliases": {},
         "symbols": symbols,
@@ -562,6 +589,11 @@ def _javascript_record(path: Path, workspace: Path) -> dict[str, Any]:
         "limitations": [
             "JavaScript/TypeScript projection is lexical and does not parse the full grammar",
             "JavaScript/TypeScript import aliases and call edges are not resolved",
+            *(
+                [parser_limitation]
+                if parser_limitation
+                else []
+            ),
         ],
     }
 
@@ -585,6 +617,106 @@ def _resolve_python_target(
             return f"{owner}:{symbol}"
     if target in module_files:
         return target
+    return ""
+
+
+def _resolve_javascript_module_path(
+    workspace: Path,
+    importer: str,
+    target: str,
+    record_paths: set[str],
+) -> str:
+    if not target.startswith("."):
+        return ""
+    workspace_root = workspace.resolve()
+    try:
+        base = (workspace / Path(importer).parent / target).resolve()
+        base.relative_to(workspace_root)
+    except (OSError, ValueError):
+        return ""
+    candidates = [base]
+    js_suffixes = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+    if not base.suffix:
+        candidates.extend(Path(f"{base}{suffix}") for suffix in js_suffixes)
+    candidates.extend(base / f"index{suffix}" for suffix in js_suffixes)
+    for candidate in candidates:
+        try:
+            relative = candidate.relative_to(workspace_root).as_posix()
+        except (OSError, ValueError):
+            continue
+        if relative in record_paths:
+            return relative
+    return ""
+
+
+def _javascript_scope_candidates(caller: str, name: str) -> tuple[str, ...]:
+    parts = [part for part in caller.split(".") if part]
+    candidates = [
+        f"{'.'.join(parts[:index])}.{name}" if index else name
+        for index in range(len(parts), 0, -1)
+    ]
+    if name not in candidates:
+        candidates.append(name)
+    return tuple(dict.fromkeys(candidates))
+
+
+def _resolve_javascript_imported_symbol(
+    target_path: str,
+    imported: str,
+    remainder: str,
+    records_by_path: Mapping[str, Mapping[str, Any]],
+) -> str:
+    target_record = records_by_path.get(target_path)
+    if target_record is None:
+        return ""
+    symbols = {
+        str(symbol["qualname"])
+        for symbol in target_record.get("symbols", ())
+        if isinstance(symbol, Mapping)
+    }
+    if imported == "default":
+        qualname = str(target_record.get("default_export") or "")
+        if qualname and remainder:
+            qualname = f"{qualname}.{remainder}"
+    elif imported == "*":
+        qualname = remainder
+    else:
+        qualname = f"{imported}.{remainder}" if remainder else imported
+    if qualname in symbols:
+        return f"{target_path}:{qualname}"
+    return ""
+
+
+def _resolve_javascript_call(
+    name: str,
+    *,
+    module_name: str,
+    caller: str,
+    owner_class: str,
+    bindings: Mapping[str, tuple[str, str]],
+    module_symbols: Mapping[str, set[str]],
+    records_by_path: Mapping[str, Mapping[str, Any]],
+) -> str:
+    if not name:
+        return ""
+    root_name, _, remainder = name.partition(".")
+    local_symbols = module_symbols.get(module_name, set())
+    if root_name == "this" and owner_class and remainder:
+        qualname = f"{owner_class}.{remainder}"
+        return f"{module_name}:{qualname}" if qualname in local_symbols else ""
+    if root_name in bindings:
+        target_path, imported = bindings[root_name]
+        resolved = _resolve_javascript_imported_symbol(
+            target_path,
+            imported,
+            remainder,
+            records_by_path,
+        )
+        if resolved:
+            return resolved
+    for candidate in _javascript_scope_candidates(caller, name):
+        if candidate in local_symbols:
+            return f"{module_name}:{candidate}"
     return ""
 
 
@@ -617,11 +749,16 @@ def build_source_graph(
             if module and not record["parse_error"]:
                 py_modules[module] = record["path"]
         else:
-            record = _javascript_record(path, workspace)
+            record = _javascript_record(
+                path,
+                workspace,
+                max_nodes=max_nodes,
+            )
         records.append(record)
 
     module_symbols: dict[str, set[str]] = {}
     record_paths = {str(record["path"]) for record in records}
+    records_by_path = {str(record["path"]): record for record in records}
     for record in records:
         module = str(record["module"])
         if not module:
@@ -635,7 +772,9 @@ def build_source_graph(
     calls_payload: list[dict[str, Any]] = []
     edges: list[dict[str, str]] = []
     external_imports: set[str] = set()
-    truncated = files_truncated
+    truncated = files_truncated or any(
+        bool(record.get("truncated")) for record in records
+    )
     limitations: list[str] = []
     for record in records:
         raise_if_deadline_expired()
@@ -672,18 +811,12 @@ def build_source_graph(
                     module_files=py_modules,
                 )
             else:
-                if target.startswith("."):
-                    candidate = (workspace / Path(path).parent / target).resolve()
-                    for suffix in ("", ".ts", ".tsx", ".js", ".jsx"):
-                        resolved_candidate = Path(str(candidate) + suffix)
-                        relative = None
-                        try:
-                            relative = resolved_candidate.relative_to(workspace).as_posix()
-                        except ValueError:
-                            pass
-                        if relative and relative in record_paths:
-                            resolved = relative
-                            break
+                resolved = _resolve_javascript_module_path(
+                    workspace,
+                    path,
+                    target,
+                    record_paths,
+                )
             if not resolved:
                 external_imports.add(target)
             if len(imports_payload) < max_nodes:
@@ -692,6 +825,7 @@ def build_source_graph(
                         "from": module or path,
                         "target": target,
                         "alias": imported.get("alias") or "",
+                        "imported": imported.get("imported") or "",
                         "kind": imported["kind"],
                         "path": path,
                         "line": imported["line"],
@@ -711,31 +845,63 @@ def build_source_graph(
                 truncated = True
 
         aliases = dict(record.get("aliases") or {})
+        javascript_bindings: dict[str, tuple[str, str]] = {}
+        for alias, raw_binding in dict(record.get("js_bindings") or {}).items():
+            if not isinstance(raw_binding, Mapping):
+                continue
+            binding_target = str(raw_binding.get("target") or "")
+            resolved_binding = _resolve_javascript_module_path(
+                workspace,
+                path,
+                binding_target,
+                record_paths,
+            )
+            if resolved_binding:
+                javascript_bindings[str(alias)] = (
+                    resolved_binding,
+                    str(raw_binding.get("imported") or "*"),
+                )
         for raw_call in record["calls"]:
             raise_if_deadline_expired()
             name = str(raw_call["name"])
-            caller = f"{module or path}:{raw_call['caller']}"
-            target = ""
-            if name:
-                root_name, _, remainder = name.partition(".")
-                if root_name in aliases:
-                    target = aliases[root_name]
-                    if remainder:
-                        target = f"{target}.{remainder}"
-                elif root_name == "self" and raw_call.get("owner_class"):
-                    target = (
-                        f"{module}.{raw_call['owner_class']}.{remainder}"
-                        if remainder
-                        else ""
-                    )
-                elif module:
-                    target = f"{module}.{name}"
-            resolved = _resolve_python_target(
-                target,
-                module_name=module,
-                module_symbols=module_symbols,
-                module_files=py_modules,
+            raw_caller = str(raw_call.get("caller") or "")
+            caller = (
+                f"{module or path}:{raw_caller}"
+                if raw_caller
+                else (module or path)
             )
+            target = ""
+            if record["language"] == "python":
+                if name:
+                    root_name, _, remainder = name.partition(".")
+                    if root_name in aliases:
+                        target = aliases[root_name]
+                        if remainder:
+                            target = f"{target}.{remainder}"
+                    elif root_name == "self" and raw_call.get("owner_class"):
+                        target = (
+                            f"{module}.{raw_call['owner_class']}.{remainder}"
+                            if remainder
+                            else ""
+                        )
+                    elif module:
+                        target = f"{module}.{name}"
+                resolved = _resolve_python_target(
+                    target,
+                    module_name=module,
+                    module_symbols=module_symbols,
+                    module_files=py_modules,
+                )
+            else:
+                resolved = _resolve_javascript_call(
+                    name,
+                    module_name=module or path,
+                    caller=raw_caller,
+                    owner_class=str(raw_call.get("owner_class") or ""),
+                    bindings=javascript_bindings,
+                    module_symbols=module_symbols,
+                    records_by_path=records_by_path,
+                )
             if len(calls_payload) < max_nodes:
                 calls_payload.append(
                     {
@@ -743,6 +909,7 @@ def build_source_graph(
                         "call": name,
                         "path": path,
                         "line": raw_call["line"],
+                        "call_kind": str(raw_call.get("call_kind") or "call"),
                         "resolved": bool(resolved),
                         "resolved_target": resolved,
                     }
@@ -813,12 +980,18 @@ def build_source_graph_pack(workspace: Path) -> CapabilityPack:
         CapabilityPackDefinition(
             pack_id="whitebox-sourcegraph",
             domains=("whitebox", "source", "graph"),
-            description="Bounded Python and JavaScript/TypeScript source relationship graph.",
+            description=(
+                "Bounded Python and JavaScript/TypeScript source relationship graph; "
+                "Tree-sitter grammar parsing is used when the capabilities profile is "
+                "installed, with an explicitly limited lexical fallback."
+            ),
             capabilities=(
                 descriptor(
                     "discovery.source.graph",
                     ("whitebox", "source", "graph"),
-                    "Build a bounded source symbol/import graph and Python call relationships for a workspace path.",
+                    "Build a bounded source symbol/import/call graph for a workspace path. "
+                    "Python uses the standard AST; JavaScript/TypeScript use Tree-sitter "
+                    "grammar parsing when available and report any lexical fallback limits.",
                     input_schema={
                         "path": {"type": "string", "required": False},
                         "extensions": {"type": "array", "required": False},

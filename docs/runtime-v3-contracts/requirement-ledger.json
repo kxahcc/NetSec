@@ -2749,13 +2749,14 @@
       "evidence": [
         "agent/tools/api_graphql_pack.py",
         "agent/tools/capability_pack_support.py",
+        "agent/tools/javascript_source_ast.py",
         "agent/tools/source_graph_pack.py",
         "agent/tools/binary_format_pack.py",
         "agent/tools/sqlite_forensics_pack.py",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
-      "notes": "Wave 3 adds declarative read-only packs for GraphQL schema/directive analysis with explicit projection truncation, bounded Python and lexical-heuristic JavaScript/TypeScript source graphs with declared analysis method and aggregate byte limits, PE/Mach-O structural parsing with honest structural caps, and SQLite forensic inspection through a consistent read-only backup snapshot with workspace-confined sidecars. Product-path tests prove model visibility, ToolRuntime execution, evidence capture and normal terminal completion; no Kernel, Judge, termination, settlement, command-parser or frontend workflow branch is added.",
+      "notes": "Wave 3 adds declarative read-only packs for GraphQL schema/directive analysis with explicit projection truncation, bounded Python AST and Tree-sitter JavaScript/TypeScript source graphs with structure/import/alias/call extraction, an explicitly limited lexical fallback when the optional grammar package is absent, PE/Mach-O structural parsing with honest structural caps, and SQLite forensic inspection through a consistent read-only backup snapshot with workspace-confined sidecars. Product-path tests prove model visibility, ToolRuntime execution, evidence capture and normal terminal completion; no Kernel, Judge, termination, settlement, command-parser or frontend workflow branch is added.",
       "verification_scope": "product"
     },
     {

@@ -108,7 +108,7 @@
         "tests/unit/test_runtime_v3_capability_depth_wave3.py::test_source_graph_rejects_oversized_source_as_structured_file_error",
         "tests/unit/test_runtime_v3_capability_depth_wave7.py::test_sarif_and_osv_report_projection_truncation_and_schema_errors"
       ],
-      "known_boundary": "Bounded source graph, SARIF 2.1.0 and Semgrep JSON ingestion, OSV relations and repair graph are verified; active cross-language taint/fuzz providers, a full JS/TS parser adapter and deeper build/test holdouts remain post-release capability depth gaps."
+      "known_boundary": "Bounded source graph with Python AST and optional Tree-sitter JS/TS grammar parsing (lexical fallback declared), SARIF 2.1.0 and Semgrep JSON ingestion, OSV relations and repair graph are verified; active cross-language taint/fuzz providers, type-aware/build graph depth and deeper holdouts remain post-release capability depth gaps."
     },
     {
       "domain_id": "cryptography",

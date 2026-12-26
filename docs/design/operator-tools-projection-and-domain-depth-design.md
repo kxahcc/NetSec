@@ -121,7 +121,8 @@ operator external tool manifest
 
 - `vuln.sarif.inspect` 自动识别 SARIF 2.1.0 与 Semgrep JSON，统一映射到有界漏洞资产；
 - Semgrep scan errors 保留在 payload，malformed/unsupported 输入 fail-closed；
-- 主动跨语言 taint/fuzz 与完整 JS/TS parser 仍是矩阵声明的扩展边界。
+- 主动跨语言 taint/fuzz、类型感知的构建/测试图和更深 holdout 仍是矩阵声明的扩展边界；
+  JS/TS 已使用可选 Tree-sitter 语法解析，缺包时保留并显式声明词法降级。
 
 ### 7.3 Adversarial / Detection
 

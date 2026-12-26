@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 import sqlite3
@@ -730,7 +731,15 @@ def test_graphql_introspection_marks_nested_projection_truncation(
 
 def test_source_graph_excludes_js_literals_and_declares_analysis_method(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from agent.tools import source_graph_pack
+
+    monkeypatch.setattr(
+        source_graph_pack,
+        "parse_javascript_tree_sitter",
+        lambda *_args, **_kwargs: (None, "lexical fallback forced by test"),
+    )
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "app.ts").write_text(
@@ -782,6 +791,115 @@ def test_source_graph_excludes_js_literals_and_declares_analysis_method(
     assert files["app.ts"]["analysis_complete"] is False
     assert files["pkg/app.py"]["analysis_method"] == "python_ast"
     assert payload["analysis_limitations"]
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("tree_sitter_language_pack") is None,
+    reason="optional capabilities/Tree-sitter dependency is not installed",
+)
+def test_source_graph_uses_tree_sitter_for_typescript_symbols_imports_and_calls(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / "web").mkdir(parents=True)
+    (workspace / "web" / "util.ts").write_text(
+        "export default function greet() { return helper('x'); }\n"
+        "export function helper(value: string) { return value; }\n",
+        encoding="utf-8",
+    )
+    (workspace / "web" / "app.ts").write_text(
+        "import greet, { helper as runHelper } from './util';\n"
+        "export async function main(x: number): Promise<string> {\n"
+        "  const local = () => runHelper(x);\n"
+        "  class Box { open() { return x; } go() { return this.open(); } }\n"
+        "  const box = new Box();\n"
+        "  return greet();\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (workspace / "web" / "loader.cts").write_text(
+        "const { helper: localHelper } = require('./util');\n"
+        "export function run() { return localHelper('x'); }\n",
+        encoding="utf-8",
+    )
+    (workspace / "web" / "broken.ts").write_text(
+        "export function broken( {\n",
+        encoding="utf-8",
+    )
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    result = _execute(
+        registry,
+        run_id="source-graph-tree-sitter",
+        capability_id="discovery.source.graph",
+        arguments={"path": "web", "max_files": 20, "max_nodes": 200},
+        pack="whitebox-sourcegraph",
+        task_type="whitebox",
+    )
+
+    assert result.status == "ok"
+    payload = result.payload
+    files = {item["path"]: item for item in payload["files"]}
+    assert files["web/app.ts"]["analysis_method"] == "typescript_tree_sitter"
+    assert files["web/app.ts"]["analysis_complete"] is True
+    assert files["web/loader.cts"]["analysis_method"] == "typescript_tree_sitter"
+    assert files["web/broken.ts"]["analysis_complete"] is False
+    assert files["web/broken.ts"]["parse_error"]
+
+    symbols = {item["id"] for item in payload["symbols"]}
+    assert {
+        "web/util.ts:greet",
+        "web/util.ts:helper",
+        "web/app.ts:main",
+        "web/app.ts:main.local",
+        "web/app.ts:main.Box",
+        "web/app.ts:main.Box.open",
+        "web/app.ts:main.Box.go",
+        "web/loader.cts:run",
+    } <= symbols
+
+    imports = payload["imports"]
+    assert any(
+        item["from"] == "web/app.ts"
+        and item["alias"] == "runHelper"
+        and item["imported"] == "helper"
+        and item["resolved_target"] == "web/util.ts"
+        for item in imports
+    )
+    assert any(
+        item["from"] == "web/loader.cts"
+        and item["kind"] == "require"
+        and item["alias"] == "localHelper"
+        and item["imported"] == "helper"
+        and item["resolved_target"] == "web/util.ts"
+        for item in imports
+    )
+
+    calls = payload["calls"]
+    assert any(
+        item["from"] == "web/app.ts:main.local"
+        and item["call"] == "runHelper"
+        and item["resolved_target"] == "web/util.ts:helper"
+        for item in calls
+    )
+    assert any(
+        item["from"] == "web/app.ts:main.Box.go"
+        and item["call"] == "this.open"
+        and item["resolved_target"] == "web/app.ts:main.Box.open"
+        for item in calls
+    )
+    assert any(
+        item["from"] == "web/app.ts:main"
+        and item["call"] == "greet"
+        and item["resolved_target"] == "web/util.ts:greet"
+        for item in calls
+    )
+    assert any(
+        item["from"] == "web/loader.cts:run"
+        and item["call"] == "localHelper"
+        and item["resolved_target"] == "web/util.ts:helper"
+        for item in calls
+    )
 
 
 def test_source_graph_aggregate_bytes_are_bounded(
