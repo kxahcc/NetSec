@@ -61,11 +61,27 @@ operator external tool manifest
 - Store 的路径参数必须同时决定读写范围，避免测试或隔离部署写到 A 却读 B；
 - file-backed Store 的写入必须让读缓存失效；MCP Connector Store 同样遵守该规则。
 
+### 3.1 无代码外部 CLI 接入
+
+- 竞赛方提供的是可执行文件而不是平台适配器时，运行本身继续走通用
+  `shell.exec`/`exec.process.run`，不为每个工具写专用适配器；
+- 操作员配置提供两种无需改代码的具名能力方式：
+  - `typed`：声明固定 flag、位置参数、switch/repeat/json 和精确 target_argument，
+    由现有 Scope/Policy/ToolRuntime 执行；
+  - `argv`：保留固定命令前缀，模型追加有界只读 argv；仅允许操作员确认的只读效果，
+    不声明 Scope 目标，进入既有受信执行环境边界；
+- “发现环境工具”只扫描所选环境的 PATH，不运行候选二进制；支持本地/Kali、远端 SSH 与
+  容器执行环境，服务端全量匹配后再有界返回；
+- 前端发现弹窗按环境展示候选、声明状态和操作，一键生成本地化草稿；切回 typed 时恢复
+  Scope 与参数列表，位置参数模式自动禁用 flag；保存前仍需操作员审核与只读确认；
+- 外部工具仍通过能力包在项目/环境中显式启用，并继续使用 `capability.search` 渐进披露，
+  不改变 Kernel、Judge、结算或前端领域分支。
+
 ## 4. 工具清单导入
 
 - 输入只接受三种结构：版本化 document、`tools` 数组、单个 tool object；
 - YAML 与 JSON 均由同一 schema 校验；未知 schema、空列表、重复 capability ID、OpenAPI
-  文档和包含非固定 argv 的声明都拒绝；
+  文档、非法 command 首项及不合约的 invocation 声明都拒绝；
 - `replace=false` 按 capability ID 合并，`replace=true` 替换操作员清单；
 - 返回 imported/created/replaced/removed 计数，便于 UI 明确展示实际效果；
 - 文件读取只填充预览，不隐式保存；用户确认才原子写配置。

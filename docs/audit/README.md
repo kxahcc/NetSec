@@ -8,6 +8,8 @@ This directory contains the maintained Runtime V3 audit trail:
   V4.1–V4.7 缺口清单；
 - `tool-credential-truth-and-settings-flow-audit.md`: 工具级 MCP 凭据真值、设置页操作流、
   审计口径同步与环境清理收口证据；
+- `adapterless-environment-cli-onboarding-audit.md`: 环境 PATH 发现、positional 参数、
+  受管只读 argv、无代码外部 CLI 声明与前端口径收口证据；
 - `g51a-golden-trace-audit.md` and `g51b-domain-holdout-audit.md`: R5 G5.1A/B
   offline golden-trace and domain/Agent-path closure evidence;
 - `g52a-security-boundary-audit.md`: R5 G5.2A six-group security, isolation,

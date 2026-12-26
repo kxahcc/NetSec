@@ -99,6 +99,7 @@ tools:
     pack_id: external-competition
     title: Organizer scanner
     description: Scan one authorized target with the organizer CLI.
+    invocation_mode: typed
     command: [/opt/organizer/scanner, --json]
     arguments:
       - name: target
@@ -121,8 +122,14 @@ tools:
 - `capability_id` 必须以 `external.` 开头，不能覆盖内置或原生适配器能力；
 - command 至少包含一个固定可执行文件/argv，不允许以 `-` 开头的首元素；参数值只按
   固定 flag 追加为 argv，永不拼接成 shell 命令；
-- 每个参数必须声明 name、flag、类型与映射模式（value/repeat/switch/json），参数名、
-  flag 唯一，引用目标参数必须是必填参数；
+- `invocation_mode=typed` 为默认的参数映射模式：每个参数声明 name、flag、类型与映射模式
+  （value/repeat/switch/json/positional）；位置参数不声明 flag，按参数列表顺序追加；
+  非位置 flag 与参数名唯一，引用目标参数必须是必填参数；
+- `invocation_mode=argv` 只用于操作员显式确认的只读工具：只保留固定 command 前缀，
+  模型可传入有界 `argv` 数组；不得同时声明 mapped arguments、Scope 目标或非
+  `read_only` 效果，并进入既有 `raw_execution` 受信环境边界；
+- 需要精确网络目标 Scope 校验的工具必须使用 typed 模式；argv 模式不解析目标值，
+  不能用于绕过 Scope、审批或清理边界；
 - ToolRuntime 继续校验 `input_schema`、项目 scope、effect class、审批与证据；外部工具
   不能声明 Kernel/Judge 逻辑或固定 workflow；
 - 变更类外部工具不伪造自动 cleanup，仍受既有审批、补偿动作和 same-target readback
@@ -136,7 +143,8 @@ tools:
 `CapabilityPackDefinition`，每个工具生成 `CapabilityDescriptor`：
 
 - `provider_chain` 为 `container_process / native_process`，由所选环境决定具体 provider；
-- 输入 schema 从参数声明生成；目标参数元数据交给现有 PolicyEngine；
+- typed 模式从参数声明生成输入 schema；argv 模式只暴露有界 `argv` 字符串数组；目标
+  参数元数据仍交给现有 PolicyEngine；
 - 输出统一为 `external_cli_result`，保留 stdout/stderr、exit code、JSON parse result；
 - 通过既有 ToolRuntime observation → evidence/artifact 捕获链，不增加第二套证据系统；
 - `capability.search`/渐进披露和 pack 激活机制自然覆盖外部工具；
@@ -148,9 +156,16 @@ tools:
 `GET/PUT/DELETE /runtime-v3/operator/external-tools` 管理操作员文件。
 `POST /runtime-v3/operator/external-tools:probe` 接收工具声明与环境 profile，只探测
 可执行文件而非执行工具。
+`GET /runtime-v3/operator/environment-profiles/{profile_id}/executables` 以只读 PATH 扫描
+发现所选环境的可执行文件名，不执行发现的程序：
 
-- 本地 VM：使用 `shutil.which`；
-- 远端 SSH/容器：通过对应 process runner 执行 `command -v -- "$1"`，避免主机 PATH 误报；
+- 本地 VM：解析本机 PATH 可执行文件；Windows 按 PATHEXT 去扩展名；单工具探测仍使用
+  `shutil.which`；
+- 远端 SSH/容器：通过对应 process runner 扫描其 PATH；单次最多登记 5000 个唯一名字，
+  返回 500 个结果并标记截断，避免无界输出；
+- 查询词先在完整有界结果集内匹配再分页，不能只在已截断的前 500 条中筛选；
+- 结果携带已声明该可执行文件的 `capability_id`，前端可一键生成受管只读 argv 草稿或
+  编辑已有声明；草稿必须显式勾选只读确认后才能保存；
 - 无流程执行器的平台沙箱/远端 MCP：返回明确不可探测原因。
 
 工具目录投影中新增 `external_cli` 层，显示已注册的外部 CLI 能力，状态由所选执行环境
@@ -165,14 +180,20 @@ tools:
 - 远端工具在本机不存在但远端存在：不得因本机 `shutil.which` 判定为不可用；
 - 远端已删工具：Run 中执行返回结构化 `external_cli_result` 错误，不伪造成成功；
 - 项目未显式启用外部 capability pack：目录可见但 Run 解析拒绝，符合既有资源策略；
-- 外部工具输出非 JSON：原始 stdout/stderr 仍保存，JSON 模式下以 `parse_error` 明示。
+- 外部工具输出非 JSON：原始 stdout/stderr 仍保存，JSON 模式下以 `parse_error` 明示；
+- 发现接口的本地/远端扫描失败或无 runner：返回空结果与 warning，不执行发现的二进制；
+- argv 模式包含非字符串、NUL、超出 argv 数量/字符上限或声明为 side effect：在合同或
+  调用边界 fail-closed。
 
 ## 5. 验收矩阵
 
-- 合同：外部能力 ID 前缀、参数/flag 唯一、类型/模式一致、scope/target 必填、无 workflow；
+- 合同：外部能力 ID 前缀、typed 参数/flag 唯一、positional 无 flag、argv 只读且无 Scope
+  目标、类型/模式一致、scope/target 必填、无 workflow；
 - 环境：overlay 合并/覆盖/删除回退、热读、SSH 白名单、无 inline secret、kind 约束；
-- 执行：固定 argv 不做 shell 解释、value/repeat/switch/json 映射、真实本机进程、
-  JSON 输出、超时/错误结构化；
+- 执行：固定 argv 不做 shell 解释、value/repeat/switch/json/positional 映射、受管只读
+  argv、真实本机进程、JSON 输出、超时/错误结构化；
+- 发现：本地/远端 PATH 扫描、名称白名单过滤、已声明匹配、截断/空 runner warning、
+  服务端全量查询后限制结果；
 - 目录：外部 CLI 能力以 capability pack 出现，项目默认不自动授权、工具目录标记
   `external_cli`；
 - 远端支持：带 `remote_shell` 的进程能力返回 `unverified` 而非本机缺失；

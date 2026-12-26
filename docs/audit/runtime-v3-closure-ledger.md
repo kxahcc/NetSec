@@ -1466,6 +1466,25 @@ Kernel/Harness/Judge/终态归属，也不把 benchmark 或领域流程写进控
 
 审计见 `docs/audit/tool-credential-truth-and-settings-flow-audit.md`。
 
+### 无专用适配器的环境 CLI 接入补口
+
+状态：**VERIFIED（不改变 G5.4B/G5.5B TODO）**。
+
+代码提交 `c20947f39`、`4d60acd05`、`69c9a2399`、`bde4d8fce`：
+
+- 外部 CLI typed 模式新增 positional 参数，位置参数可留空 flag 并保持顺序；
+- 新增受管只读 argv 模式：固定 command 前缀 + 有界 argv，禁止 mapped arguments、Scope
+  目标和副作用，进入既有 raw-execution 信任边界；
+- 新增执行环境 PATH 发现接口：本地/SSH/容器均由所选 runner 扫描，不执行候选程序，
+  5000 唯一名称/500 返回上限、服务端完整匹配、截断与无 runner warning；
+- 前端“发现环境工具”可一键生成带本地化说明的受管只读草稿，支持已有声明编辑、模式切换、
+  Scope/参数恢复、位置参数禁用 flag 与只读确认；
+- Kali `kali-full` 发现 4556 个可执行文件，`python` 查询命中 20 项；真实 argv 与
+  positional 执行验证通过；桌面/390 浏览器无溢出、console error 0；
+- clean full release gate：`1514 passed, 2 skipped`、guard `42`、R1 `353`、前端全通过。
+
+审计见 `docs/audit/adapterless-environment-cli-onboarding-audit.md`。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
