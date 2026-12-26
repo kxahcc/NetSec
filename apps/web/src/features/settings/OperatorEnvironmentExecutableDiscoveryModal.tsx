@@ -1,7 +1,7 @@
 import { Alert, Button, Input, Modal, Select, Space, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
@@ -35,6 +35,7 @@ export function OperatorEnvironmentExecutableDiscoveryModal({
   const { L } = useI18n();
   const [profileId, setProfileId] = useState("");
   const [search, setSearch] = useState("");
+  const [queryText, setQueryText] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -44,23 +45,19 @@ export function OperatorEnvironmentExecutableDiscoveryModal({
         : profiles[0]?.profile_id || ""
     ));
     setSearch("");
+    setQueryText("");
   }, [open, profiles]);
 
   const query = useQuery({
-    queryKey: netsecQueryKeys.global.operatorEnvironmentExecutables(profileId),
+    queryKey: netsecQueryKeys.global.operatorEnvironmentExecutables(profileId, queryText),
     queryFn: () => (
-      api.operatorEnvironmentExecutables(profileId, "", 500) as Promise<OperatorEnvironmentExecutablesResponse>
+      api.operatorEnvironmentExecutables(profileId, queryText, 200) as Promise<OperatorEnvironmentExecutablesResponse>
     ),
     enabled: open && Boolean(profileId),
     staleTime: 30_000,
   });
 
-  const candidates = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    const rows = query.data?.candidates || [];
-    if (!needle) return rows;
-    return rows.filter((item) => item.executable.toLowerCase().includes(needle));
-  }, [query.data?.candidates, search]);
+  const candidates = query.data?.candidates || [];
 
   const choose = (candidate: OperatorEnvironmentExecutableCandidate) => {
     const registeredId = candidate.registered_capability_ids[0] || "";
@@ -135,14 +132,20 @@ export function OperatorEnvironmentExecutableDiscoveryModal({
             onChange={(value) => {
               setProfileId(value);
               setSearch("");
+              setQueryText("");
             }}
           />
-          <Input
+          <Input.Search
             allowClear
             value={search}
+            enterButton={L("operatorTools.cli.discover.searchAction")}
             placeholder={L("operatorTools.cli.discover.searchPlaceholder")}
-            style={{ width: 220 }}
-            onChange={(event) => setSearch(event.target.value)}
+            style={{ width: 300 }}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              if (!event.target.value) setQueryText("");
+            }}
+            onSearch={(value) => setQueryText(value.trim())}
           />
           <Button loading={query.isFetching} onClick={() => void query.refetch()}>
             {L("operatorTools.common.refresh")}

@@ -11,8 +11,8 @@ export const netsecQueryKeys = {
     runtimeV3ModelRoles: ["netsec", "global", "runtime-v3-model-roles"] as const,
     mcpConnectors: ["netsec", "global", "mcp-connectors"] as const,
     operatorEnvironmentProfiles: ["netsec", "global", "operator", "environment-profiles"] as const,
-    operatorEnvironmentExecutables: (profileId: string) =>
-      ["netsec", "global", "operator", "environment-executables", profileId] as const,
+    operatorEnvironmentExecutables: (profileId: string, query = "") =>
+      ["netsec", "global", "operator", "environment-executables", profileId, query] as const,
     operatorExternalCliTools: ["netsec", "global", "operator", "external-cli-tools"] as const,
     toolInventory: ["netsec", "global", "tools", "inventory"] as const,
     knowledgeCatalog: ["netsec", "global", "knowledge", "catalog"] as const,
