@@ -98,7 +98,7 @@ agents:
 
   - task_types: [whitebox]
     pack_id: exec-whitebox
-    supporting_pack_ids: [vulnerability-discovery, whitebox-sourcegraph]
+    supporting_pack_ids: [vulnerability-discovery, vulnerability-active, whitebox-sourcegraph]
     profile:
       profile_id: runtime-v3-whitebox-agent
       version: "1"
@@ -177,7 +177,7 @@ agents:
 
   - task_types: [reverse]
     pack_id: binary-re
-    supporting_pack_ids: [binary-formats, mobile-apk]
+    supporting_pack_ids: [binary-formats, mobile-apk, reverse-depth]
     profile:
       profile_id: runtime-v3-reverse-agent
       version: "1"
@@ -364,7 +364,7 @@ agents:
 
   - task_types: [binary, pwn]
     pack_id: binary-pwn
-    supporting_pack_ids: [binary-re, binary-formats, pwn-core, pwn-interactive, exec-whitebox]
+    supporting_pack_ids: [binary-re, binary-formats, pwn-core, pwn-interactive, exec-whitebox, reverse-depth, vulnerability-active]
     profile:
       profile_id: runtime-v3-binary-pwn-agent
       version: "1"
@@ -400,7 +400,7 @@ agents:
 
   - task_types: [vulnerability_discovery]
     pack_id: vulnerability-discovery
-    supporting_pack_ids: [vuln-reports, supply-chain, whitebox-sourcegraph, exec-whitebox, api-schema]
+    supporting_pack_ids: [vuln-reports, supply-chain, whitebox-sourcegraph, exec-whitebox, api-schema, vulnerability-active]
     profile:
       profile_id: runtime-v3-vulnerability-research-agent
       version: "1"
@@ -473,6 +473,7 @@ agents:
 
   - task_types: [exploitation]
     pack_id: web-api
+    supporting_pack_ids: [vulnerability-active, network-pivot]
     profile:
       profile_id: runtime-v3-exploitation-agent
       version: "1"
@@ -507,7 +508,7 @@ agents:
 
   - task_types: [pentesting, end_to_end_pentesting]
     pack_id: host-ad
-    supporting_pack_ids: [web-api, exec-whitebox, binary-pwn, repair]
+    supporting_pack_ids: [web-api, exec-whitebox, binary-pwn, repair, network-pivot]
     profile:
       profile_id: runtime-v3-e2e-pentest-agent
       version: "1"
@@ -580,7 +581,7 @@ agents:
 
   - task_types: [adversarial]
     pack_id: adversarial
-    supporting_pack_ids: [adversarial-telemetry, container-config, host-ad, exec-whitebox]
+    supporting_pack_ids: [adversarial-telemetry, adversarial-live, container-config, host-ad, exec-whitebox]
     profile:
       profile_id: runtime-v3-adversarial-agent
       version: "1"

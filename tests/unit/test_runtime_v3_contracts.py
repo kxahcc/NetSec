@@ -103,6 +103,10 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "crypto-analysis",
         "crypto-solvers",
         "host-ad-protocols",
+        "reverse-depth",
+        "vulnerability-active",
+        "adversarial-live",
+        "network-pivot",
     ]
     assert set(config["runtime"]) == {
         "environment",
