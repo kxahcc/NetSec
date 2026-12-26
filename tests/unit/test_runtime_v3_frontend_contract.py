@@ -974,6 +974,11 @@ def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints()
     assert "dependencyHint(item, L)" in tool_settings
     assert "environment_profile" in tool_settings
     assert "settings.tools.environmentSelect" in tool_settings
+    assert "credential_mode" in tool_settings
+    assert "missing_credentials" in tool_settings
+    assert "settings.tools.health.mcpDetail" in tool_settings
+    assert "settings.tools.guide.openMcp" in tool_settings
+    assert "mcpServerStats" in tool_settings
     assert ".tool-inventory-table .ant-table-cell .ant-tag" in settings_styles
     assert "white-space: normal" in settings_styles
     assert ".tool-inventory-table .ant-table-cell .ant-space-item" in settings_styles

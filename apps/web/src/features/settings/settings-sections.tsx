@@ -340,8 +340,9 @@ export function McpConnectorSettings({
           {String(mcpMetrics.enabled_count || 0)} {t("common.enabled")}
         </span>
         <span>
-          {String(mcpMetrics.tool_schema_count || 0)}{" "}
-          {t("settings.mcp.discoveredTools")}
+          {String(mcpMetrics.available_tool_count ?? mcpMetrics.tool_schema_count ?? 0)}
+          /{String(mcpMetrics.tool_schema_count || 0)}{" "}
+          {t("settings.mcp.callableTools")}
         </span>
         <Badge
           tone={
