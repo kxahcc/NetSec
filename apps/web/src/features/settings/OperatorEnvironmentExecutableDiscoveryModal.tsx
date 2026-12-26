@@ -1,5 +1,4 @@
-import { Alert, Button, Input, Modal, Select, Space, Table, Tag, Typography } from "antd";
-import type { TableColumnsType } from "antd";
+import { Alert, Button, Input, Modal, Select, Space, Table, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
@@ -14,6 +13,7 @@ import type {
   OperatorEnvironmentProfile,
 } from "../../types";
 import { draftToolFromExecutable } from "./external-cli-form";
+import { buildEnvironmentExecutableColumns } from "./operator-environment-executable-columns";
 
 
 const { Text } = Typography;
@@ -79,38 +79,7 @@ export function OperatorEnvironmentExecutableDiscoveryModal({
     onClose();
   };
 
-  const columns: TableColumnsType<OperatorEnvironmentExecutableCandidate> = [
-    {
-      title: L("operatorTools.cli.discover.columnExecutable"),
-      dataIndex: "executable",
-      key: "executable",
-      render: (value: string) => <Text strong code>{value}</Text>,
-    },
-    {
-      title: L("operatorTools.cli.discover.columnState"),
-      key: "state",
-      width: 180,
-      render: (_, row) => row.registered_capability_ids.length ? (
-        <Space orientation="vertical" size={1}>
-          <Tag color="success">{L("operatorTools.cli.discover.registered")}</Tag>
-          <Text type="secondary" code>{row.registered_capability_ids[0]}</Text>
-        </Space>
-      ) : <Tag>{L("operatorTools.cli.discover.unregistered")}</Tag>,
-    },
-    {
-      title: L("operatorTools.cli.discover.columnAction"),
-      key: "action",
-      width: 110,
-      fixed: "right",
-      render: (_, row) => (
-        <Button type="link" size="small" onClick={() => choose(row)}>
-          {row.registered_capability_ids.length
-            ? L("operatorTools.cli.discover.edit")
-            : L("operatorTools.cli.discover.create")}
-        </Button>
-      ),
-    },
-  ];
+  const columns = buildEnvironmentExecutableColumns({ L, onChoose: choose });
 
   return (
     <Modal

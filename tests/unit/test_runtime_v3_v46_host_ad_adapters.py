@@ -295,9 +295,16 @@ def test_winrm_identify_parses_unauthenticated_soap_response(tmp_path: Path) -> 
         def log_message(self, _format, *args):
             del args
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server_ready = threading.Event()
+
+    class ReadyHTTPServer(ThreadingHTTPServer):
+        def service_actions(self) -> None:
+            server_ready.set()
+
+    server = ReadyHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    assert server_ready.wait(timeout=5), "test evaluator HTTP server did not become ready"
     port = server.server_port
     try:
         target = f"127.0.0.1:{port}"
@@ -572,7 +579,10 @@ def test_declarative_ctf_adapter_loads_from_config_and_official_endpoint_is_auth
         server.server_close()
         thread.join(timeout=3)
 
-    assert accepted.status == RunStatus.SUCCEEDED
+    assert accepted.status == RunStatus.SUCCEEDED, (
+        f"accepted submission did not settle as success: "
+        f"status={accepted.status} reason={accepted.reason}"
+    )
     assert accepted.reason == TerminationReason.EVALUATOR_ACCEPTED
     assert rejected.status == RunStatus.PARTIAL
     assert rejected.status != RunStatus.SUCCEEDED

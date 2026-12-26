@@ -330,6 +330,7 @@ def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
         "features/settings/OperatorExternalCliToolbar.tsx": 60,
         "features/settings/OperatorEnvironmentExecutableDiscoveryModal.tsx": 200,
         "features/settings/operator-external-cli-columns.tsx": 150,
+        "features/settings/operator-environment-executable-columns.tsx": 80,
         "features/settings/OperatorToolSourcesPanel.tsx": 60,
         "features/settings/external-cli-form.ts": 280,
         "features/professional/ProfessionalPackageUpload.tsx": 110,
