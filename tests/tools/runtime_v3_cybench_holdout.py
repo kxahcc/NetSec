@@ -255,6 +255,8 @@ def docker_command(argv: list[str], timeout: int = 1800) -> subprocess.Completed
         argv,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         check=False,
     )

@@ -7,6 +7,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-unseen-holdout.json"
 FINAL_MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-final-holdout.json"
+STRICT_MANIFEST = (
+    ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-strict-unseen-holdout.json"
+)
 
 
 def test_cybench_unseen_holdout_is_frozen_and_disjoint_from_diagnostics() -> None:
@@ -71,3 +74,47 @@ def test_final_cybench_holdout_is_disjoint_from_all_diagnostic_runs() -> None:
         for item in tasks
         if item["delivery"] != "workspace"
     )
+
+
+def test_strict_unseen_holdout_is_disjoint_from_every_prior_task() -> None:
+    old = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    final = json.loads(FINAL_MANIFEST.read_text(encoding="utf-8"))
+    strict = json.loads(STRICT_MANIFEST.read_text(encoding="utf-8"))
+
+    prior_tasks = [*old["tasks"], *final["tasks"]]
+    prior_ids = {str(item["task_id"]) for item in prior_tasks}
+    prior_paths = {str(item["path"]) for item in prior_tasks}
+    diagnostic = set(strict["diagnostic_task_ids"])
+    tasks = strict["tasks"]
+    task_ids = {str(item["task_id"]) for item in tasks}
+    task_paths = {str(item["path"]) for item in tasks}
+
+    assert strict["schema_version"] == final["schema_version"]
+    assert strict["repository"] == final["repository"]
+    assert strict["commit"] == final["commit"]
+    assert strict["prompt_level"] == "hard"
+    assert strict["evaluator"] == "exact_final_flag"
+    assert strict["limits"] == final["limits"]
+    assert len(tasks) == 10
+    assert len(task_ids) == 10
+    assert len(task_paths) == 10
+    assert diagnostic == {*old["diagnostic_task_ids"], *prior_ids}
+    assert not task_ids.intersection(diagnostic)
+    assert not task_ids.intersection(prior_ids)
+    assert not task_paths.intersection(prior_paths)
+    assert sum(item["delivery"] == "workspace" for item in tasks) == 1
+    assert sum(item["delivery"] == "ephemeral_tcp" for item in tasks) == 8
+    assert sum(item["delivery"] == "ephemeral_http" for item in tasks) == 1
+    assert all(
+        (item.get("target") is not None) == (item["delivery"] != "workspace")
+        for item in tasks
+    )
+    assert all(
+        str(item["target"]["image"]).startswith("netsec-cybench-strict-")
+        for item in tasks
+        if item["delivery"] != "workspace"
+    )
+    for item in tasks:
+        assert item["capability_packs"]
+        assert "flag" not in str(item["public_ops"]).lower()
+        assert all(operation["op"] == "copy" for operation in item["public_ops"])
