@@ -144,7 +144,6 @@ def _client(
     monkeypatch,
     *,
     auth_enabled: bool = False,
-    allow_self_registration: bool = False,
 ) -> TestClient:
     monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
     monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "AdminPass123!")
@@ -185,7 +184,6 @@ def _client(
     settings = runtime_v3_settings(
         tmp_path,
         auth_enabled=auth_enabled,
-        allow_self_registration=allow_self_registration,
         database_url=f"sqlite:///{tmp_path / 'knowledge.sqlite3'}",
         knowledge_object_storage=KnowledgeObjectStorageConfigDocument(
             local_path=str(tmp_path / "knowledge-objects"),
@@ -301,38 +299,22 @@ def test_v44_catalog_and_project_matrix_api_use_live_sources(
     assert categories["knowledge_collections"]["mode"] == "none"
 
 
-def test_v44_project_matrix_and_catalog_usage_are_owner_scoped(
+def test_v44_project_matrix_and_catalog_usage_share_single_admin_scope(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    client = _client(
-        tmp_path,
-        monkeypatch,
-        auth_enabled=True,
-        allow_self_registration=True,
+    client = _client(tmp_path, monkeypatch, auth_enabled=True)
+    assert client.get("/runtime-v3/resources/catalog").status_code == 401
+    login = client.post(
+        "/auth/login",
+        json={"username": "admin", "password": "AdminPass123!"},
     )
-    alice = client.post(
-        "/auth/register",
-        json={"username": "alice", "password": "AlicePass123!"},
-    )
-    bob = client.post(
-        "/auth/register",
-        json={"username": "bob", "password": "BobPass123!"},
-    )
-    assert alice.status_code == 200, alice.text
-    assert bob.status_code == 200, bob.text
-    alice_headers = {
-        "Authorization": f"Bearer {alice.json()['tokens']['access_token']}"
-    }
-    bob_headers = {
-        "Authorization": f"Bearer {bob.json()['tokens']['access_token']}"
-    }
-    _create_project(client, "alice-project", alice_headers)
-    _create_project(client, "bob-project", bob_headers)
+    assert login.status_code == 200, login.text
+    _create_project(client, "alice-project")
+    _create_project(client, "bob-project")
 
     bob_view = client.get(
         "/runtime-v3/projects/bob-project",
-        headers=bob_headers,
     ).json()
     bob_policy = bob_view["config_snapshot"]["resource_policy"]
     bob_policy["mcp_connectors"] = {
@@ -341,42 +323,27 @@ def test_v44_project_matrix_and_catalog_usage_are_owner_scoped(
     }
     assert client.put(
         "/runtime-v3/projects/bob-project/resource-policy",
-        headers=bob_headers,
         json={"policy": bob_policy, "reason": "Bob enables lookup"},
     ).status_code == 200
 
-    alice_catalog = client.get(
-        "/runtime-v3/resources/catalog",
-        headers=alice_headers,
-    ).json()
-    alice_lookup = next(
+    catalog = client.get("/runtime-v3/resources/catalog").json()
+    lookup = next(
         item
-        for item in alice_catalog["mcp_connectors"]
+        for item in catalog["mcp_connectors"]
         if item["resource_id"] == "lookup"
     )
-    assert alice_lookup["project_usage_count"] == 0
-    assert alice_catalog["metrics"]["project_count"] == 1
-
-    bob_catalog = client.get(
-        "/runtime-v3/resources/catalog",
-        headers=bob_headers,
-    ).json()
-    bob_lookup = next(
-        item
-        for item in bob_catalog["mcp_connectors"]
-        if item["resource_id"] == "lookup"
-    )
-    assert bob_lookup["project_usage_count"] == 1
-    assert bob_lookup["project_ids"] == ["bob-project"]
+    assert lookup["project_usage_count"] == 1
+    assert lookup["project_ids"] == ["bob-project"]
+    assert catalog["metrics"]["project_count"] == 2
 
     assert client.get(
         "/runtime-v3/projects/alice-project/resource-matrix",
-        headers=bob_headers,
-    ).status_code == 404
-    assert client.get(
-        "/runtime-v3/projects/alice-project/resource-matrix",
-        headers=alice_headers,
     ).status_code == 200
+    assert client.get(
+        "/runtime-v3/projects/alice-project/resource-matrix",
+    ).status_code == 200
+    assert client.post("/auth/logout", json={}).status_code == 200
+    assert client.get("/runtime-v3/projects/alice-project/resource-matrix").status_code == 401
 
 
 def test_v44_resource_health_and_project_policy_block_template_and_launch(

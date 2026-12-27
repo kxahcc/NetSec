@@ -1,26 +1,41 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Spin } from "antd";
+import { useQueryClient } from "@tanstack/react-query";
 
-import { AuthStatus, clearSession, fetchAuthStatus, getStoredUser, logout } from "../../auth";
+import {
+  AUTH_REQUIRED_EVENT,
+  AuthStatus,
+  AuthUser,
+  fetchAuthStatus,
+  logout,
+} from "../../auth";
 import { AuthContext } from "./auth-context";
 import { LoginPage } from "./LoginPage";
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [status, setStatus] = useState<AuthStatus | null>(null);
-  const [user, setUser] = useState(() => getStoredUser());
+  const [user, setUser] = useState<AuthUser | null>(null);
 
   useEffect(() => {
-    fetchAuthStatus().then((s) => {
-      setStatus(s);
-      if (s.current_user) {
-        setUser(s.current_user);
-      } else {
-        // Server reports no valid session: drop any stale local session.
-        clearSession();
-        setUser(null);
-      }
-    });
-  }, []);
+    let active = true;
+    const refresh = async () => {
+      const next = await fetchAuthStatus();
+      if (!active) return;
+      setStatus(next);
+      setUser(next.current_user);
+    };
+    void refresh();
+    const handleRequired = () => {
+      queryClient.clear();
+      void refresh();
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, handleRequired);
+    return () => {
+      active = false;
+      window.removeEventListener(AUTH_REQUIRED_EVENT, handleRequired);
+    };
+  }, [queryClient]);
 
   if (!status) {
     return (
@@ -31,19 +46,32 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
 
   const authRequired = Boolean(status.auth_enabled);
+  const handleSuccess = (nextUser: AuthUser) => {
+    queryClient.clear();
+    setUser(nextUser);
+    setStatus((current) => current ? {
+      ...current,
+      setup_required: false,
+      setup_allowed: false,
+      current_user: nextUser,
+    } : current);
+  };
 
-  if (authRequired && !user) {
+  if (authRequired && (status.setup_required || !user)) {
     return (
       <LoginPage
-        allowSelfRegistration={Boolean(status.allow_self_registration)}
-        onSuccess={() => setUser(getStoredUser())}
+        setupRequired={status.setup_required}
+        setupAllowed={status.setup_allowed}
+        onSuccess={handleSuccess}
       />
     );
   }
 
   async function handleLogout() {
     await logout();
+    queryClient.clear();
     setUser(null);
+    setStatus((current) => current ? { ...current, current_user: null } : current);
   }
 
   return (
@@ -52,7 +80,6 @@ export function AuthGate({ children }: { children: ReactNode }) {
         user,
         authRequired,
         onLogout: handleLogout,
-        openUserManagement: () => window.dispatchEvent(new CustomEvent("netsec:open-user-management")),
       }}
     >
       {children}

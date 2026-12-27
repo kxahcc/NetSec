@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
@@ -57,46 +57,6 @@ from .system_config import LocalSystemConfigStore
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _bearer_token(request: Request) -> str:
-    authorization = request.headers.get("authorization") or ""
-    if authorization.lower().startswith("bearer "):
-        return authorization
-    token = request.query_params.get("access_token") or ""
-    return f"Bearer {token}" if token else ""
-
-
-def _tenant_owner(
-    request: Request,
-    *,
-    active_settings: Any,
-    active_auth_backend: Any,
-) -> tuple[str | None, bool]:
-    if not active_settings.auth_enabled:
-        return None, True
-    try:
-        current = active_auth_backend.resolve_bearer(_bearer_token(request))
-    except Exception:
-        current = None
-    if current is None:
-        return None, False
-    is_admin = str(getattr(current, "role", "") or "") == "admin"
-    if is_admin:
-        return None, True
-    return str(getattr(current, "user_id", "") or ""), False
-
-
-def _require_admin(
-    request: Request,
-    *,
-    active_settings: Any,
-) -> None:
-    if not active_settings.auth_enabled:
-        return
-    current = getattr(request.state, "current_user", None)
-    if current is None or str(getattr(current, "role", "") or "") != "admin":
-        raise HTTPException(status_code=403, detail="admin role required")
-
-
 logger = logging.getLogger(__name__)
 
 
@@ -115,7 +75,6 @@ def create_app(
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
     knowledge_embedding_provider: Any | None = None,
     knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None = None,
-    user_store: Any | None = None,
     enable_background_services: bool = False,
     ephemeral_target_manager: Any | None = None,
 ) -> FastAPI:
@@ -284,33 +243,21 @@ def create_app(
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     install_exception_handlers(app)
 
-    auth_backend = install_authentication(
+    install_authentication(
         app,
         active_settings=active_settings,
-        product_store=product_store,
-        user_store=user_store,
-        knowledge_document_service=knowledge.document_service,
-        knowledge_catalog_store=knowledge.catalog_store,
     )
 
-    def tenant_owner(request: Request) -> tuple[str | None, bool]:
-        return _tenant_owner(
-            request,
-            active_settings=active_settings,
-            active_auth_backend=auth_backend,
-        )
+    def tenant_owner(_request: Request) -> tuple[str | None, bool]:
+        # Runtime V3 is a local single-admin deployment. Existing owner columns
+        # remain provenance-compatible, but there is no tenant scoping layer.
+        return None, True
 
     def resolve_model_owner(
-        request: Request,
-        explicit_owner: str | None = None,
+        _request: Request,
+        _explicit_owner: str | None = None,
     ) -> str | None:
-        owner, is_admin = tenant_owner(request)
-        if explicit_owner and is_admin:
-            return str(explicit_owner).strip() or None
-        return None if is_admin else owner
-
-    def require_admin_for_route(request: Request) -> None:
-        _require_admin(request, active_settings=active_settings)
+        return None
 
     governance_lock = threading.Lock()
     governance_audit_path = (
@@ -445,7 +392,6 @@ def create_app(
         app,
         active_secret_store=active_secret_store,
         active_settings=active_settings,
-        _require_admin=require_admin_for_route,
         _audit_governance=audit_governance,
         active_mcp_connector_store=active_mcp_connector_store,
     )

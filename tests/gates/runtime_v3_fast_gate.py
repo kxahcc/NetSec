@@ -217,11 +217,12 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         (
-            "services/control_plane/netsec_control_plane/auth_backend.py",
             "services/control_plane/netsec_control_plane/auth_router.py",
-            "services/control_plane/netsec_control_plane/auth_users.py",
+            "services/control_plane/netsec_control_plane/single_admin_auth.py",
+            "services/control_plane/netsec_control_plane/single_admin_auth_guard.py",
         ),
         (
+            "tests/unit/test_single_admin_auth.py",
             "tests/unit/test_runtime_v3_api.py",
             "tests/unit/test_runtime_v3_product_api.py",
             "tests/unit/test_runtime_v3_frontend_contract.py",

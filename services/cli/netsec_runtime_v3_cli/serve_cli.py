@@ -56,7 +56,6 @@ def build_server_settings(
         auth_enabled=auth_enabled,
         database_url=database_url,
         control_plane_defaults_path=str(home.control_plane_defaults_path),
-        auth_secret_path=str(home.auth_secret_path),
         auth_audit_path=str(home.auth_audit_path),
         system_config_path=str(home.system_config_path),
         system_secret_path=str(home.system_secret_path),
@@ -132,7 +131,7 @@ def serve_control_plane(home: RuntimeHome, args: Any) -> dict[str, Any]:
     _require_safe_bind(settings)
     if args.check:
         checked = settings.model_copy(
-            update={"runtime_v3_auto_recover": False}
+            update={"runtime_v3_auto_recover": False, "auth_enabled": False}
         )
         app = build_control_plane_app(
             home,

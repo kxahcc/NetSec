@@ -32,11 +32,7 @@ class ServerSettings(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     auth_enabled: bool = False
-    allow_self_registration: bool = False
-    dev_default_admin_password: bool = False
-    auth_secret_path: str = "runtime/secrets/auth-secret.key"
-    auth_access_ttl_seconds: int = Field(default=3600, ge=300, le=86400)
-    auth_refresh_ttl_days: int = Field(default=7, ge=1, le=30)
+    auth_session_ttl_seconds: int = Field(default=7 * 24 * 3600, ge=300, le=30 * 24 * 3600)
     auth_login_rate_limit: int = Field(default=10, ge=1, le=1000)
     auth_audit_path: str = "runtime/state/auth-audit.jsonl"
     auth_login_rate_window_seconds: int = Field(default=900, ge=60, le=86400)

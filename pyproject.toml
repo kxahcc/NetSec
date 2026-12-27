@@ -20,6 +20,7 @@ netsec-control-plane = "netsec_control_plane.cli:main"
 # installed only for the product surface or capability profile that needs it.
 [project.optional-dependencies]
 control-plane = [
+  "argon2-cffi>=23.1.0",
   "fastapi==0.139.2",
   "starlette==1.0.0",
   "uvicorn[standard]>=0.46.0",

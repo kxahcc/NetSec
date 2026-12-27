@@ -438,16 +438,22 @@ def test_sustained_operation_stays_bounded_coordination_not_second_runtime() -> 
         assert "toolruntime" not in lowered
 
 
-def test_auth_and_exception_handlers_are_composed_outside_create_app() -> None:
+def test_single_admin_auth_and_exception_handlers_are_composed_outside_create_app() -> None:
     app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
     composition = (CONTROL / "app_auth_composition.py").read_text(encoding="utf-8")
-    guard = (CONTROL / "multitenant_auth_guard.py").read_text(encoding="utf-8")
+    guard = (CONTROL / "single_admin_auth_guard.py").read_text(encoding="utf-8")
+    router = (CONTROL / "auth_router.py").read_text(encoding="utf-8")
     handlers = (CONTROL / "exception_handlers.py").read_text(encoding="utf-8")
     assert "install_authentication(" in app_source
-    assert "install_multitenant_auth_guard(" in composition
+    assert "install_single_admin_auth_guard(" in composition
     assert "async def _auth_guard(" not in app_source
-    assert "def install_multitenant_auth_guard(" in guard
+    assert "def install_single_admin_auth_guard(" in guard
     assert "async def auth_guard(" in guard
+    assert not (CONTROL / "multitenant_auth_guard.py").exists()
+    assert not (CONTROL / "auth_users.py").exists()
+    assert "/register" not in router
+    assert "/users" not in router
+    assert "allow_self_registration" not in router
     assert "@app." not in app_source
     assert "install_exception_handlers(" in app_source
     assert "def install_exception_handlers(" in handlers

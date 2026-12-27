@@ -41,7 +41,6 @@ def _client(
     monkeypatch,
     *,
     auth_enabled: bool = False,
-    allow_self_registration: bool = False,
 ) -> TestClient:
     monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
     monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "AdminPass123!")
@@ -54,7 +53,6 @@ def _client(
     settings = runtime_v3_settings(
         tmp_path,
         auth_enabled=auth_enabled,
-        allow_self_registration=allow_self_registration,
     )
     return TestClient(
         create_app(
@@ -916,77 +914,48 @@ def test_product_sustained_run_freezes_and_executes_bounded_continuation_policy(
         client.close()
 
 
-def test_r2_project_and_session_access_is_owner_scoped(tmp_path: Path, monkeypatch) -> None:
-    client = _client(
-        tmp_path,
-        monkeypatch,
-        auth_enabled=True,
-        allow_self_registration=True,
-    )
-    alice = client.post(
+def test_r2_project_access_uses_single_admin_session(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch, auth_enabled=True)
+    assert client.get("/runtime-v3/projects").status_code == 401
+    assert client.post(
         "/auth/register",
-        json={"username": "alice", "password": "AlicePass123!"},
+        json={"username": "ignored", "password": "IgnoredPass123!"},
+    ).status_code in {404, 405}
+    login = client.post(
+        "/auth/login",
+        json={"username": "admin", "password": "AdminPass123!"},
     )
-    bob = client.post(
-        "/auth/register",
-        json={"username": "bob", "password": "BobPass123!"},
-    )
-    assert alice.status_code == 200, alice.text
-    assert bob.status_code == 200, bob.text
-    alice_headers = {
-        "Authorization": f"Bearer {alice.json()['tokens']['access_token']}"
-    }
-    bob_headers = {
-        "Authorization": f"Bearer {bob.json()['tokens']['access_token']}"
-    }
+    assert login.status_code == 200, login.text
+    assert login.json()["user"]["user_id"] == "admin"
     created = client.post(
         "/runtime-v3/projects",
-        headers=alice_headers,
         json={
             "project_id": "eng-r2-auth",
-            "title": "Alice project",
+            "title": "Admin project",
             "targets": ["example.test"],
             "risk_mode": "manual_review",
         },
     )
     assert created.status_code == 201, created.text
-
-    assert client.get(
-        "/runtime-v3/projects/eng-r2-auth", headers=bob_headers
-    ).status_code == 404
-    assert client.get(
-        "/runtime-v3/projects/eng-r2-auth", headers=alice_headers
-    ).status_code == 200
-    assert client.post(
-        "/runtime-v3/projects/eng-r2-auth/work-sessions",
-        headers=bob_headers,
-        json={"kind": "agent_chat", "title": "Bob intrusion"},
-    ).status_code == 404
-
+    assert client.get("/runtime-v3/projects/eng-r2-auth").status_code == 200
     session = client.post(
         "/runtime-v3/work-sessions",
-        headers=alice_headers,
         json={
             "kind": "agent_chat",
-            "title": "Alice private chat",
-            "created_by": "bob",
+            "title": "Admin chat",
         },
     )
     assert session.status_code == 201, session.text
     session_id = session.json()["session"]["work_session_id"]
-    assert session.json()["session"]["created_by"] != "bob"
-    assert session.json()["session"]["created_by"].startswith("user_")
-    assert client.get(
-        f"/runtime-v3/work-sessions/{session_id}", headers=alice_headers
-    ).status_code == 200
-    assert client.get(
-        f"/runtime-v3/work-sessions/{session_id}", headers=bob_headers
-    ).status_code == 404
-    bob_sessions = client.get(
-        "/runtime-v3/work-sessions",
-        headers=bob_headers,
-    ).json()["work_sessions"]
-    assert session_id not in {item["work_session_id"] for item in bob_sessions}
+    assert client.get(f"/runtime-v3/work-sessions/{session_id}").status_code == 200
+    assert client.post("/auth/logout", json={}).status_code == 200
+    assert client.get("/runtime-v3/projects/eng-r2-auth").status_code == 401
+    login = client.post(
+        "/auth/login",
+        json={"username": "admin", "password": "AdminPass123!"},
+    )
+    assert login.status_code == 200, login.text
+    assert client.get("/runtime-v3/projects/eng-r2-auth").status_code == 200
 
 
 def test_app_startup_rebuilds_product_run_link_index(

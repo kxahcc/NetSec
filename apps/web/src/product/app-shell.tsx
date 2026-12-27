@@ -12,7 +12,6 @@ import {
   MessageOutlined,
   RadarChartOutlined,
   SettingOutlined,
-  TeamOutlined,
   ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
@@ -160,31 +159,21 @@ export function ProductAppShell({
   );
 
 function UserStatusChip() {
-  const { user, authRequired, onLogout, openUserManagement } = useAuth();
+  const { user, authRequired, onLogout } = useAuth();
   const { L } = useI18n();
   if (!authRequired || !user) return null;
-  const role = user.role || "user";
-  const roleLabel = role === "admin" ? L("auth.roleAdmin") : role === "viewer" ? L("auth.roleViewer") : L("auth.roleUser");
   const items = [
     {
       key: "who",
       label: (
         <Space size={8}>
           <UserOutlined />
-          <Space orientation="vertical" size={0}>
-            <Typography.Text strong>{user.username}</Typography.Text>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {roleLabel}
-            </Typography.Text>
-          </Space>
+          <Typography.Text strong>{user.username}</Typography.Text>
         </Space>
       ),
       disabled: true,
     },
     { type: "divider" as const },
-    ...(role === "admin"
-      ? [{ key: "users", icon: <TeamOutlined />, label: L("auth.userManagement"), onClick: openUserManagement }]
-      : []),
     { key: "logout", icon: <LogoutOutlined />, label: L("auth.signOut"), onClick: onLogout },
   ];
   return (
@@ -192,8 +181,8 @@ function UserStatusChip() {
       <Button
         type="text"
         className="header-status-chip user-status-chip"
-        title={`${user.username} (${roleLabel})`}
-        aria-label={`${user.username} (${roleLabel})`}
+        title={user.username}
+        aria-label={user.username}
       >
         <span className="status-dot ok" />
         <UserOutlined />

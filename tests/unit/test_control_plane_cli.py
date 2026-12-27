@@ -37,15 +37,18 @@ def test_control_plane_cli_defaults_to_loopback(tmp_path: Path) -> None:
     assert settings.control_plane_defaults_path == "configs/runtime-v3/control-plane.yaml"
     assert settings.runtime_v3_database_path == str(tmp_path / "runtime-v3.sqlite3")
     assert settings.runtime_v3_auto_recover is True
+    assert settings.auth_enabled is True
     require_safe_bind(settings)
 
 
 def test_control_plane_cli_blocks_external_bind_without_auth() -> None:
-    settings = settings_from_args(build_parser().parse_args(["--host", "0.0.0.0"]))
+    settings = settings_from_args(
+        build_parser().parse_args(["--host", "0.0.0.0", "--no-auth"])
+    )
 
     with pytest.raises(ValueError):
         require_safe_bind(settings)
-    assert main(["--host", "0.0.0.0"]) == 2
+    assert main(["--host", "0.0.0.0", "--no-auth"]) == 2
 
 
 def test_control_plane_cli_allows_external_bind_with_auth() -> None:

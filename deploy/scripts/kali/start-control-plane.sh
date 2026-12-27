@@ -124,7 +124,11 @@ if [ -n "$PIDS" ]; then
   fi
 fi
 source .venv/bin/activate
-nohup python -m netsec_control_plane --host 127.0.0.1 --port 8000 \
+AUTH_ARGS=(--auth)
+if [[ "${NETSEC_AUTH_ENABLED:-1}" == "0" ]]; then
+  AUTH_ARGS=(--no-auth)
+fi
+nohup python -m netsec_control_plane --host 127.0.0.1 --port 8000 "${AUTH_ARGS[@]}" \
   > /tmp/netsec-control.log 2>&1 &
 echo $! > /tmp/netsec-control.pid
 sleep 22

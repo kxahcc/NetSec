@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Runtime V3 product API, projects, sessions, settings, storage and orchestration"
 requires-python = ">=3.13"
 dependencies = [
+  "argon2-cffi>=23.1.0",
   "netsec-runtime-v3-core==0.1.0",
   "netsec-runtime-v3-capabilities==0.1.0",
   "netsec-runtime-v3-execution==0.1.0",

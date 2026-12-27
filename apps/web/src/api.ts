@@ -1,4 +1,4 @@
-import { getAccessToken, refreshSession } from "./auth";
+import { AUTH_REQUIRED_EVENT } from "./auth";
 const API_BASE_STORAGE_KEY = "netsec.v3.apiBase";
 export const API_BASE_CHANGED_EVENT = "netsec:v3-api-base-changed";
 export const CONTROL_PLANE_SERVICE_ID = "netsec-control-plane";
@@ -202,7 +202,7 @@ async function fetchSharedRead(
     return fetchReadWithRetry(url, options);
   }
   const headers = new Headers(options.headers || {});
-  const cacheKey = `${url}\n${headers.get("Authorization") || ""}\n${headers.get("Accept-Language") || ""}`;
+  const cacheKey = `${url}\n${headers.get("Accept-Language") || ""}`;
   let shared = inFlightReads.get(cacheKey);
   if (!shared) {
     shared = fetchReadWithRetry(url, options).finally(() => {
@@ -219,26 +219,14 @@ async function fetchSharedRead(
 export async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  const token = getAccessToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const requestOptions: RequestInit = { ...options, headers, credentials: "include" };
   const idempotentRead = isReadMethod(options.method);
   const url = apiUrl(path);
   const response = idempotentRead
-    ? await fetchSharedRead(url, { ...options, headers })
-    : await fetch(url, { ...options, headers });
+    ? await fetchSharedRead(url, requestOptions)
+    : await fetch(url, requestOptions);
   if (response.status === 401 && !path.startsWith("/auth/")) {
-    // Session expired: try a refresh once, then surface an auth-required error.
-    if (await refreshSession()) {
-      const retryHeaders = new Headers(headers);
-      const retryToken = getAccessToken();
-      if (retryToken) retryHeaders.set("Authorization", `Bearer ${retryToken}`);
-      const retryOptions = { ...options, headers: retryHeaders };
-      const retry = idempotentRead
-        ? await fetchSharedRead(url, retryOptions)
-        : await fetch(url, retryOptions);
-      if (retry.ok) return (await retry.json()) as T;
-      throw new Error("Session expired. Please sign in again.");
-    }
+    window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
     throw new Error("Session expired. Please sign in again.");
   }
   const payload = await response.json().catch(() => ({}));
@@ -257,13 +245,15 @@ export async function streamRuntimeV3Events(
   let cursor = Math.max(0, after);
   while (!signal.aborted) {
     const headers = new Headers({ Accept: "text/event-stream" });
-    const token = getAccessToken();
-    if (token) headers.set("Authorization", `Bearer ${token}`);
     try {
       const response = await fetch(
         apiUrl(`/runtime-v3/runs/${encodeURIComponent(runId)}/stream?after=${cursor}`),
-        { headers, signal, credentials: "same-origin" },
+        { headers, signal, credentials: "include" },
       );
+      if (response.status === 401) {
+        window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+        return;
+      }
       if (!response.ok) throw new Error(`SSE HTTP ${response.status}`);
       const reader = response.body?.getReader();
       if (!reader) return;
@@ -297,14 +287,14 @@ export async function streamRuntimeV3Events(
 
 export async function requestForm<T>(path: string, body: FormData, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
-  const token = getAccessToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(apiUrl(path), {
     ...options,
     method: options.method || "POST",
     headers,
+    credentials: "include",
     body,
   });
+  if (response.status === 401) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(errorMessage(payload, `HTTP ${response.status}`));
@@ -323,9 +313,8 @@ export async function downloadFile(
   fallbackName: string,
 ): Promise<{ filename: string; rows: number | null }> {
   const headers = new Headers();
-  const token = getAccessToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(apiUrl(path), { headers });
+  const response = await fetch(apiUrl(path), { headers, credentials: "include" });
+  if (response.status === 401) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     throw new Error(errorMessage(payload, `HTTP ${response.status}`));

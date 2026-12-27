@@ -5,14 +5,12 @@ export interface AuthContextValue {
   user: AuthUser | null;
   authRequired: boolean;
   onLogout: () => void;
-  openUserManagement: () => void;
 }
 
 export const AuthContext = createContext<AuthContextValue>({
   user: null,
   authRequired: false,
   onLogout: () => {},
-  openUserManagement: () => {},
 });
 
 export function useAuth(): AuthContextValue {

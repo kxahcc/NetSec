@@ -24,7 +24,6 @@ def register_secrets_routes(
     *,
     active_secret_store: Any,
     active_settings: Any,
-    _require_admin: Any,
     _audit_governance: Any,
     active_mcp_connector_store: Any = None,
 ) -> None:
@@ -38,7 +37,6 @@ def register_secrets_routes(
 
     @app.get("/secrets")
     def list_secrets(request: Request, owner: str = "") -> dict[str, Any]:
-        _require_admin(request)
         scope = normalize_owner(owner)
         return {
             "secrets": list(active_secret_store.list_names(owner=scope)),
@@ -62,7 +60,6 @@ def register_secrets_routes(
         }
     @app.put("/secrets/{name}")
     def set_secret(name: str, http_request: Request, request: dict[str, Any]) -> dict[str, Any]:
-        _require_admin(http_request)
         value = str(request.get("value") or "")
         if not value:
             raise ContractViolation("secret value is required")
@@ -102,7 +99,6 @@ def register_secrets_routes(
         }
     @app.delete("/secrets/{name}")
     def delete_secret(http_request: Request, name: str, owner: str = "") -> dict[str, Any]:
-        _require_admin(http_request)
         scope = normalize_owner(owner)
         deleted = active_secret_store.delete(name, owner=scope)
         removed_from_mcp = (
@@ -124,7 +120,6 @@ def register_secrets_routes(
         }
     @app.post("/secrets:rotate")
     def rotate_secrets(request: Request) -> dict[str, Any]:
-        _require_admin(request)
         result = active_secret_store.rotate()
         # Rotation re-encrypts the values; the launcher's dotenv must follow.
         mirror_summary = mirror_secret_store(
@@ -138,7 +133,6 @@ def register_secrets_routes(
     def list_credential_providers(request: Request) -> dict[str, Any]:
         """The service list an operator configures: state, keys, where to get them."""
 
-        _require_admin(request)
         configured = set(active_secret_store.list_names())
         rows = list(provider_rows(configured=tuple(configured)))
         for row in rows:
@@ -170,7 +164,6 @@ def register_secrets_routes(
         instead of reporting a verified key it never verified.
         """
 
-        _require_admin(request)
         if provider_id not in PROVIDERS:
             raise ContractViolation(f"unknown credential provider {provider_id}")
         if kind not in {"reachable", "usable"}:

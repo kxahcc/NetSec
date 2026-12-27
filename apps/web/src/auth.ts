@@ -1,32 +1,24 @@
-/** Frontend auth adapter: token storage, /auth API calls and session state. */
+/** Single-admin browser authentication over same-site HttpOnly session cookies. */
 
 export interface AuthUser {
   user_id: string;
   username: string;
-  role: string;
-  email: string;
   is_active?: boolean;
-}
-
-export interface AuthTokens {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
-  expires_in: number;
+  created_at?: string;
+  last_login_at?: string | null;
 }
 
 export interface AuthStatus {
   auth_enabled: boolean;
-  allow_self_registration: boolean;
+  setup_required: boolean;
+  setup_allowed: boolean;
   current_user: AuthUser | null;
-  is_system_mode?: boolean;
 }
 
-const ACCESS_KEY = "netsec.access_token";
-const REFRESH_KEY = "netsec.refresh_token";
-const USER_KEY = "netsec.auth_user";
 const API_BASE_STORAGE_KEY = "netsec.v3.apiBase";
 const CONTROL_PLANE_DEFAULT_PORT = 8000;
+
+export const AUTH_REQUIRED_EVENT = "netsec:auth-required";
 
 export function apiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
@@ -54,48 +46,20 @@ export function localizedAuthError(message: string, L: AuthErrorLocalizer): stri
   const lower = message.toLowerCase();
   if (lower.includes("invalid credentials")) return L("auth.invalidCredentials");
   if (lower.includes("too many login attempts")) return L("auth.rateLimited");
-  if (lower.includes("self-registration is disabled")) return L("auth.selfRegistrationDisabled");
-  if (lower.includes("username already exists")) return L("auth.usernameTaken");
-  if (lower.includes("account is disabled") || lower.includes("user unavailable")) return L("auth.accountDisabled");
+  if (lower.includes("admin account already exists")) return L("auth.setupAlreadyComplete");
+  if (lower.includes("authentication is disabled")) return L("auth.disabled");
   if (lower.includes("authentication required") || lower.includes("invalid or expired token")) {
     return L("auth.sessionInvalid");
   }
-  if (lower.includes("user not found")) return L("auth.userNotFound");
+  if (lower.includes("password must be at least")) return L("auth.passwordRule");
+  if (lower.includes("current password is invalid")) return L("auth.currentPasswordInvalid");
   return message;
-}
-
-export function getAccessToken(): string | null {
-  return localStorage.getItem(ACCESS_KEY);
-}
-
-export function getRefreshToken(): string | null {
-  return localStorage.getItem(REFRESH_KEY);
-}
-
-export function getStoredUser(): AuthUser | null {
-  try {
-    const raw = localStorage.getItem(USER_KEY);
-    return raw ? (JSON.parse(raw) as AuthUser) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function storeSession(tokens: AuthTokens, user: AuthUser): void {
-  localStorage.setItem(ACCESS_KEY, tokens.access_token);
-  localStorage.setItem(REFRESH_KEY, tokens.refresh_token);
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
-}
-
-export function clearSession(): void {
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
-  localStorage.removeItem(USER_KEY);
 }
 
 async function authJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(apiUrl(path), {
     ...init,
+    credentials: "include",
     headers: { "Content-Type": "application/json", ...(init.headers || {}) },
   });
   const payload = await response.json().catch(() => ({}));
@@ -107,64 +71,57 @@ async function authJson<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatus> {
+  if (typeof window !== "undefined") {
+    // Remove bearer-token leftovers from the retired multi-user implementation.
+    for (const key of ["netsec.access_token", "netsec.refresh_token", "netsec.auth_user"]) {
+      window.localStorage.removeItem(key);
+    }
+  }
   try {
-    return await authJson<AuthStatus>("/auth/status", {
-      headers: getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {},
-    });
+    return await authJson<AuthStatus>("/auth/status");
   } catch {
-    return { auth_enabled: false, allow_self_registration: false, current_user: null };
+    return {
+      auth_enabled: false,
+      setup_required: false,
+      setup_allowed: false,
+      current_user: null,
+    };
   }
 }
 
-export async function login(username: string, password: string): Promise<{ user: AuthUser; tokens: AuthTokens }> {
-  const payload = await authJson<{ user: AuthUser; tokens: AuthTokens }>("/auth/login", {
+export async function login(username: string, password: string): Promise<AuthUser> {
+  const payload = await authJson<{ user: AuthUser }>("/auth/login", {
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
-  storeSession(payload.tokens, payload.user);
-  return payload;
+  return payload.user;
 }
 
-export async function register(username: string, password: string, email = ""): Promise<{ user: AuthUser; tokens: AuthTokens }> {
-  const payload = await authJson<{ user: AuthUser; tokens: AuthTokens }>("/auth/register", {
+export async function setupAdmin(password: string): Promise<AuthUser> {
+  const payload = await authJson<{ user: AuthUser }>("/auth/setup", {
     method: "POST",
-    body: JSON.stringify({ username, password, email }),
+    body: JSON.stringify({ password }),
   });
-  storeSession(payload.tokens, payload.user);
-  return payload;
+  return payload.user;
 }
 
-export async function refreshSession(): Promise<boolean> {
-  const refresh = getRefreshToken();
-  if (!refresh) return false;
-  try {
-    const payload = await authJson<{ tokens: AuthTokens }>("/auth/refresh", {
-      method: "POST",
-      body: JSON.stringify({ refresh_token: refresh }),
-    });
-    const user = getStoredUser();
-    if (user) storeSession(payload.tokens, user);
-    else localStorage.setItem(ACCESS_KEY, payload.tokens.access_token);
-    return true;
-  } catch {
-    clearSession();
-    return false;
-  }
+export async function changeAdminPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await authJson("/auth/password", {
+    method: "POST",
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  });
 }
 
 export async function logout(): Promise<void> {
-  const refresh = getRefreshToken();
-  if (refresh) {
-    try {
-      await authJson("/auth/logout", { method: "POST", body: JSON.stringify({ refresh_token: refresh }) });
-    } catch {
-      /* best effort */
-    }
+  try {
+    await authJson("/auth/logout", { method: "POST", body: "{}" });
+  } catch {
+    /* best effort: AuthGate clears local state even if the socket is already gone */
   }
-  clearSession();
-}
-
-/** True when the backend requires a login (auth_enabled). */
-export function isAuthRequired(status: AuthStatus): boolean {
-  return Boolean(status.auth_enabled);
 }

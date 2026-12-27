@@ -171,7 +171,6 @@ settings = ServerSettings(
     system_secret_path=str(root / "system.env"),
     model_config_path=str(root / "model.json"),
     model_secret_path=str(root / "model.env"),
-    auth_secret_path=str(root / "auth.key"),
     auth_audit_path=str(root / "auth.jsonl"),
 )
 app = create_app(settings=settings, enable_background_services=False)

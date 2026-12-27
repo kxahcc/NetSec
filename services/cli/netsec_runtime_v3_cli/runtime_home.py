@@ -206,10 +206,6 @@ class RuntimeHome:
         return self.secrets_dir / "mcp-connectors.env"
 
     @property
-    def auth_secret_path(self) -> Path:
-        return self.secrets_dir / "auth-secret.key"
-
-    @property
     def runtime_database_path(self) -> Path:
         return self.state_dir / "netsec-runtime-v3.sqlite3"
 

@@ -1,4 +1,4 @@
-﻿import { UserManagementPanel } from "../auth/UserManagementPanel";
+import { AdminPasswordPanel } from "../auth/AdminPasswordPanel";
 import { useAuth } from "../auth/auth-context";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -55,8 +55,7 @@ export function SettingsPage() {
 
 
 function SettingsPageContent(props: SettingsPageProps) {
-  const { user: currentUser } = useAuth();
-  const isAdmin = !currentUser || currentUser.role === "admin";
+  const { authRequired } = useAuth();
   const {
 
     L,
@@ -241,6 +240,15 @@ function SettingsPageContent(props: SettingsPageProps) {
       status: health?.status === "ok" ? L("generated.connected.ca3dbaba") : L("generated.pending.a281f1f8"),
       detail: health?.status === "ok" ? L("generated.apiContractVerified") : L("generated.checkApiUrl"),
     },
+    ...(authRequired
+      ? [{
+          id: "settings-admin",
+          title: L("auth.adminSecurity"),
+          ready: true,
+          status: L("auth.singleAdminStatus"),
+          detail: L("auth.adminSecurityDetail"),
+        }]
+      : []),
   ];
   const visibleSections = setupSections;
   const sectionItems = visibleSections.map((section) => ({
@@ -335,15 +343,19 @@ function SettingsPageContent(props: SettingsPageProps) {
             {activeSection === "settings-tools" ? (
               <KaliToolRuntimeSettings {...props} onNavigateSection={setActiveSection} />
             ) : null}
-            {isAdmin && activeSection === "settings-credentials" ? (
+            {activeSection === "settings-credentials" ? (
               <Panel id="settings-credentials" title={t("settings.credentialsNavTitle")} eyebrow={t("settings.credentialsEyebrow")} span="span-12">
                 <CredentialProvidersPanel t={t} L={L} runAction={runAction} />
+              </Panel>
+            ) : null}
+            {authRequired && activeSection === "settings-admin" ? (
+              <Panel id="settings-admin" title={L("auth.adminSecurity")} eyebrow={L("auth.adminSecurity")} span="span-12">
+                <AdminPasswordPanel />
               </Panel>
             ) : null}
           </main>
         </div>
       </Card>
-      <UserManagementPanel />
     </>
   );
 }

@@ -28,7 +28,6 @@ def _client(
     monkeypatch,
     *,
     auth_enabled: bool = False,
-    allow_self_registration: bool = False,
     ephemeral_target_manager=None,
 ) -> TestClient:
     monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
@@ -42,7 +41,6 @@ def _client(
     settings = runtime_v3_settings(
         tmp_path,
         auth_enabled=auth_enabled,
-        allow_self_registration=allow_self_registration,
     )
     client = TestClient(
         create_app(
@@ -510,35 +508,19 @@ def test_installed_task_manifest_is_catalogued_preflighted_and_launchable(
     assert len(lifecycle.disposed) == disposed
 
 
-def test_runtime_v3_task_package_upload_rejects_escape_and_non_owner(
+def test_runtime_v3_task_package_upload_requires_single_admin_login_and_rejects_escape(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    client = _client(
-        tmp_path,
-        monkeypatch,
-        auth_enabled=True,
-        allow_self_registration=True,
+    client = _client(tmp_path, monkeypatch, auth_enabled=True)
+    assert client.post("/runtime-v3/projects", json={}).status_code == 401
+    login = client.post(
+        "/auth/login",
+        json={"username": "admin", "password": "AdminPass123!"},
     )
-    alice = client.post(
-        "/auth/register",
-        json={"username": "alice", "password": "AlicePass123!"},
-    )
-    bob = client.post(
-        "/auth/register",
-        json={"username": "bob", "password": "BobPass123!"},
-    )
-    assert alice.status_code == 200, alice.text
-    assert bob.status_code == 200, bob.text
-    alice_headers = {
-        "Authorization": f"Bearer {alice.json()['tokens']['access_token']}"
-    }
-    bob_headers = {
-        "Authorization": f"Bearer {bob.json()['tokens']['access_token']}"
-    }
+    assert login.status_code == 200, login.text
     project = client.post(
         "/runtime-v3/projects",
-        headers=alice_headers,
         json={
             "project_id": "eng-v3-package-auth",
             "title": "Package authorization fixture",
@@ -548,18 +530,8 @@ def test_runtime_v3_task_package_upload_rejects_escape_and_non_owner(
     )
     assert project.status_code == 201, project.text
     archive = _zip_bytes("../escape.txt", b"must not be written")
-
-    denied = client.post(
-        "/runtime-v3/projects/eng-v3-package-auth/packages:upload",
-        headers=bob_headers,
-        data={"package_name": "escape-task"},
-        files={"file": ("escape.zip", archive, "application/zip")},
-    )
-    assert denied.status_code == 404
-
     rejected = client.post(
         "/runtime-v3/projects/eng-v3-package-auth/packages:upload",
-        headers=alice_headers,
         data={"package_name": "escape-task"},
         files={"file": ("escape.zip", archive, "application/zip")},
     )

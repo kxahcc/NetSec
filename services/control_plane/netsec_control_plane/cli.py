@@ -13,9 +13,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the NetSec Runtime V3 control plane")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--auth", action="store_true", dest="auth_enabled")
-    parser.add_argument("--allow-self-registration", action="store_true")
-    parser.add_argument("--dev-default-admin-password", action="store_true")
+    parser.add_argument(
+        "--auth",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        dest="auth_enabled",
+        help="Require the single-admin login (default: enabled; use --no-auth only for a trusted local run).",
+    )
     parser.add_argument("--database-url")
     parser.add_argument(
         "--control-plane-defaults",
@@ -47,8 +51,6 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         "host": args.host,
         "port": args.port,
         "auth_enabled": args.auth_enabled,
-        "allow_self_registration": args.allow_self_registration,
-        "dev_default_admin_password": args.dev_default_admin_password,
         "database_url": args.database_url,
         "control_plane_defaults_path": args.control_plane_defaults_path,
         "system_config_path": args.system_config_path,

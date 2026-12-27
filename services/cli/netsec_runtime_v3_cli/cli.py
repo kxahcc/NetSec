@@ -181,7 +181,13 @@ def build_parser() -> argparse.ArgumentParser:
     _json_argument(serve)
     serve.add_argument("--host", default=os.environ.get("NETSEC_HOST", "127.0.0.1"))
     serve.add_argument("--port", type=int, default=int(os.environ.get("NETSEC_PORT", "8000")))
-    serve.add_argument("--auth", action="store_true", dest="auth_enabled")
+    serve.add_argument(
+        "--auth",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        dest="auth_enabled",
+        help="Require the single-admin login (default: enabled; use --no-auth for a trusted local-only run).",
+    )
     serve.add_argument("--database-url", default=None)
     serve.add_argument("--no-auto-recover", action="store_true")
     serve.add_argument("--no-background-services", action="store_true")

@@ -15,7 +15,6 @@ def runtime_v3_settings(
     """Build hermetic Runtime V3 control-plane settings under ``tmp_path``."""
 
     values: dict[str, Any] = {
-        "auth_secret_path": str(tmp_path / "secrets" / "auth-secret.key"),
         "auth_audit_path": str(tmp_path / "state" / "auth-audit.jsonl"),
         "model_config_path": str(tmp_path / "config" / "model-provider.json"),
         "model_secret_path": str(tmp_path / "secrets" / "model-provider.env"),
