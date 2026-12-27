@@ -51,6 +51,22 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/guides/repository-lifecycle.md`、
 `docs/audit/runtime-v3-closure-ledger.md`、`docs/audit/w3-domain-depth-live-audit.md` 与
 `docs/audit/w4-release-freeze-audit.md` 维护。
 
+## V3 最终稳定收口（S1–S7）
+
+| 收口项 | 当前状态 | 当前退出范围 |
+| --- | --- | --- |
+| S1 发布治理与 CI | VERIFIED | 稳定发布分支、fast-forward 同步门与 Runtime V3 CI gate 固化；历史 tag 不移动 |
+| S2 长期记忆产品闭环 | VERIFIED | 项目/会话/Run 单调收紧、项目记忆 API/审计/软删除、UI 管理入口与正向回归完成 |
+| S3 远端 Kali workspace 透明同步 | VERIFIED | 活动 Run 增量镜像、冲突、删除基线、校验回读、失败事件与真实 Kali 验证完成 |
+| S4 首次单页配置 | VERIFIED | 模型与环境真实 API 复用、完成标记、显式跳过、项目交接与设置后回访完成 |
+| S5 严格未见 holdout | VERIFIED（工程收口；能力分数如实保留） | 冻结未见集、委派预算修复、暂停目标清理、真实成本/缓存/清理证据完整；不把已见集重跑冒充未见提升 |
+| S6 Kali 存储与工具安装治理 | VERIFIED | 可再生成缓存清理、旧运行物归档移除、用户态真实工具统一目录、manifest/tool-inventory 可读；SageMath/gcloud 诚实保留 unavailable/unverified |
+| S7 本地单管理员认证 | VERIFIED | 单 admin、Argon2、服务端 session、限速、审计与登录/改密 UI 完成；多用户/RBAC 退场 |
+
+S5 的严格未见流程已收口，但硬 CTF 自主解题分数仍应按真实结果保留；后续能力提升必须使用新的
+未见样本，不能用已见题回放替代未见验证。七项的实现提交、门禁计数、live 成本、缓存与 Kali
+清理回读见 [`v3-final-stabilization-audit.md`](../audit/v3-final-stabilization-audit.md)。
+
 ## 1. R0 收口结论
 
 R0 整体设计已经形成闭环：

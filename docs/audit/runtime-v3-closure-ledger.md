@@ -79,6 +79,42 @@ typecheck/build/bundle budget 通过，`failures=[]`、`dirty=false`。
 不证明外部官方 Evaluator、云账户、外部 OSINT/MCP 或生产 AD live 已通过；这些仍归 G5.4B，
 G5.5B 继续 TODO/BLOCKED。
 
+## V3 最终稳定收口（七项）
+
+状态：**VERIFIED（平台稳定与工程收口；能力分数如实保留）**。完整证据见
+[v3-final-stabilization-audit.md](v3-final-stabilization-audit.md)。实现提交为：
+
+- 发布治理与 CI：`317753452`；
+- 项目/会话/Run 长期记忆闭环：`bbf1b3ba4`；
+- 远端 Kali workspace 增量同步与回传：`a9a352e5d`；
+- 首次单页配置：`0703daeec`；
+- Kali 存储清理与受管工具 manifest：`22c651dda`；
+- 单管理员本地认证：`b4b1e6f92`；
+- 严格未见 holdout 与失败优先回归：`a3f4d32a9`、`9e96428fe`、`e5c92f710`、
+  `bbc74e85c`；
+- 本轮门禁合同与项目页机械限制修复：`f484ec56d`。
+
+关键实测与门禁：
+
+- 第一组 10 题严格未见集与既有 30 题无 task id/路径重叠；首轮 `0/10` accepted、成本
+  `$0.465391`、9/9 目标 cleanup verified。9 题暴露同一 Runtime 崩溃：父级剩余 token
+  `5.0M–5.7M` 被直接传入 `DelegationBudget.max_tokens`，超过 `2,000,000` 合同上限。
+  该轮不冒充修复后的未见通过率；样本不回用于严格未见重跑。
+- 修复后使用新的 2 题残留严格未见集（`randsubware`、`frog-waf`，与之前 40 题完全不相交）
+  实测：`0/2` accepted，`paused/awaiting_user` 与 `partial/budget_exhausted` 各一，无
+  platform crash；3 次委派（1 次 completed）、总成本 `$0.214367`、缓存
+  `0.913029 / 0.942933`。公开工作区均不含 `flag.txt`。`randsubware` 暂停目标经基准运行器
+  修复（`bbc74e85c`）后回到显式 cleanup 语义，手工清理回读确认容器/网络均不存在。
+- 稳定收口验证在干净提交 `f484ec56d61290231b3f9b9def3fd20ce414e287` 上完成：
+  `release_regression_gate.py` 为 unit `1621 passed, 5 skipped`、guard `48 passed`、
+  R1 `358 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；
+  `holdout_gate.py` 为 `153 passed`、`dirty=false`。
+- Kali 验收边界保持诚实：121 available / 1 unverified（`gcloud`）/ 1 unavailable
+  （SageMath）；Python、SSH、Docker、浏览器与 Knowledge 服务在受支持能力面保持可用，无
+  本机静默回退。稳定发布分支和既有 tag 不因本轮收口移动或删除。
+- 工程收口不等于硬 CTF 自主解题已达到满分。残留未见集 `0/2` 通过仍是当前真实能力边界；
+  后续若继续优化 Agent，应使用新的未见样本评测，不得把本轮已见题当作未见回归提升。
+
 ### G5.4A 扩展本地能力域与项目管理 Live 验证（2026-12-24）
 
 状态：**VERIFIED（本地授权 bounded coverage；不改变 G5.4B/G5.5B 的 TODO/BLOCKED）**。

@@ -391,6 +391,8 @@ Preset/Role/Skill/Tool 不能通过提示词改写前面的平台不变量或 Ju
 - 默认使用相同的全局模型配置；派遣者可在平台/项目上限内为本次 AgentInstance 选择
   `reasoning_effort` 和 token/cost/time/steps 等额度；选择结果冻结并可审计，不能绕过全局配置；
 - 每个 AgentInstance 有独立 steps/token/cost/time budget，父子预算有总量约束；
+- 委派给子实例的 token budget 取父级剩余额度与单次委派合同上限
+  `MAX_AGENT_TOKEN_BUDGET = 2,000,000` 的较小值；子实例及后续覆盖只能在该边界内收紧；
 - provider/protocol/tool/scope/approval/evaluator 失败按结构化 observation 返回，不把
   provider 失败伪装成任务失败或成功；
 - 瞬时 provider/tool 失败可按明确策略重试；有副作用动作禁止盲目 fallback 导致重复执行；
