@@ -97,6 +97,23 @@ export interface ModelProviderStatus {
   global_tool_call_budget?: number;
 }
 
+export interface RuntimeOnboardingView {
+  schema_version: string;
+  required: boolean;
+  completed: boolean;
+  skipped: boolean;
+  completed_at: string | null;
+  marker_valid: boolean;
+  auth_enabled: boolean;
+  model_configured: boolean;
+  model_provider: string;
+  model: string;
+  environment_profile_count: number;
+  recommended_environment_profile: string;
+  environment_error: string;
+  project_count: number;
+}
+
 export interface ModelPricingEntry {
   model: string;
   input: number;

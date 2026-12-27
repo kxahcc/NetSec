@@ -11,7 +11,8 @@ import {
 } from "@ant-design/icons";
 import { Alert, App as AntApp, Button, Empty, Input, Space, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { ProductRunCard } from "../../components/product-run-card";
@@ -61,6 +62,7 @@ export function ProjectManagementPage({
 }) {
   const { L } = useI18n();
   const { message } = AntApp.useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const projectsQuery = useProductProjects();
   const projects = projectsQuery.projects;
@@ -80,6 +82,15 @@ export function ProjectManagementPage({
     label: string;
   } | null>(null);
   const [materialFailures, setMaterialFailures] = useState<MaterialInstallFailure[]>([]);
+
+  useEffect(() => {
+    if (searchParams.get("new") !== "1") return;
+    setFormError("");
+    setCreateOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("new");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const readModelQuery = useQuery({
     queryKey: productQueryKeys.readModel(currentProjectId),

@@ -11,6 +11,7 @@ import {
   MenuOutlined,
   MessageOutlined,
   RadarChartOutlined,
+  RocketOutlined,
   SettingOutlined,
   ThunderboltOutlined,
   UserOutlined,
@@ -49,6 +50,7 @@ const WORKSPACE_ICON: Record<string, ReactNode> = {
   SettingOutlined: <SettingOutlined />,
   RadarChartOutlined: <RadarChartOutlined />,
   ClusterOutlined: <ClusterOutlined />,
+  RocketOutlined: <RocketOutlined />,
 };
 
 export function ProductAppShell({
@@ -77,7 +79,9 @@ export function ProductAppShell({
   const { L } = useI18n();
   const screens = useBreakpoint();
   const compactNavigation = screens.lg === false;
-  const workspaces = PRODUCT_WORKSPACES.filter((workspace) => workspace.id !== "settings");
+  const workspaces = PRODUCT_WORKSPACES.filter((workspace) => (
+    workspace.id !== "settings" && workspace.id !== "onboarding"
+  ));
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const apiOk = health?.status === "ok";
   const { projects } = useProductProjects();
@@ -102,7 +106,7 @@ export function ProductAppShell({
       key: `group-${group.key}`,
       label: <span className="r3-nav-group-label">{t(group.labelKey)}</span>,
       children: workspaces
-        .filter((workspace) => workspace.id !== "settings" && workspace.group === group.key)
+        .filter((workspace) => workspace.group === group.key)
         .map((workspace) => ({
           key: workspace.id,
           icon: WORKSPACE_ICON[workspace.icon] || workspace.icon,

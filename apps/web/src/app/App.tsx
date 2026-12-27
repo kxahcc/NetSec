@@ -7,6 +7,7 @@ import {
   AgentChatPage,
   AssetsPage,
   KnowledgePage,
+  OnboardingPage,
   ProfessionalModePage,
   ProjectManagementPage,
   ProjectTasksPage,
@@ -23,7 +24,11 @@ import { netsecQueryKeys } from "../product/query-keys";
 import { providerLabel } from "../product/model-route";
 import { useProductProjects } from "../product/use-product-projects";
 import { useWorkspaceNavigation } from "../product/workspace-navigation";
-import type { HealthStatus, ModelProviderStatusResponse } from "../types";
+import type {
+  HealthStatus,
+  ModelProviderStatusResponse,
+  RuntimeOnboardingView,
+} from "../types";
 
 const CURRENT_PROJECT_KEY = "netsec.v3.currentProjectId";
 
@@ -48,6 +53,11 @@ export default function App() {
     queryKey: netsecQueryKeys.global.modelProvider,
     queryFn: () => api.modelProvider() as Promise<ModelProviderStatusResponse>,
     refetchInterval: 60_000,
+  });
+  const onboardingQuery = useQuery({
+    queryKey: ["runtime-v3", "onboarding"],
+    queryFn: () => api.runtimeOnboarding() as Promise<RuntimeOnboardingView>,
+    refetchInterval: 15_000,
   });
   useEffect(() => {
     if (projectsQuery.isPending || projectsQuery.isError) return;
@@ -85,6 +95,11 @@ export default function App() {
   const modelReady = Boolean(model?.configured);
   const modelLabel = model ? `${providerLabel(model.provider)} · ${model.model}` : "";
   const loading = projectsQuery.isFetching || healthQuery.isFetching;
+  useEffect(() => {
+    if (onboardingQuery.data?.required && activeWorkspace !== "onboarding") {
+      setActiveWorkspace("onboarding");
+    }
+  }, [activeWorkspace, onboardingQuery.data?.required, setActiveWorkspace]);
 
   const sharedProps = {
     currentProjectId,
@@ -127,6 +142,7 @@ export default function App() {
               resources: <ResourceCatalogPage onOpenWorkspace={setActiveWorkspace} />,
               knowledge: <KnowledgePage />,
               skills: <SkillsPage />,
+              onboarding: <OnboardingPage />,
               settings: <SettingsPage />,
             }}
           />

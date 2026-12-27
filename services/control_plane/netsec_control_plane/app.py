@@ -44,6 +44,7 @@ from .route_health import register_health_routes
 from .route_knowledge import register_knowledge_routes
 from .route_mcp_connectors import register_mcp_connectors_routes
 from .route_model_provider import register_model_provider_routes
+from .route_onboarding import register_onboarding_routes
 from .route_platform_status import register_platform_status_routes
 from .route_runtime_config import register_runtime_config_routes
 from .route_runtime_v3_operator_config import register_runtime_v3_operator_config_routes
@@ -365,6 +366,13 @@ def create_app(
         _resolve_model_owner=resolve_model_owner,
         _snapshot_config_before_change=snapshot_config_before_change,
         active_model_config_store=active_model_config_store,
+    )
+    register_onboarding_routes(
+        app,
+        settings=active_settings,
+        model_config_store=active_model_config_store,
+        environment_profile_store=active_environment_profile_store,
+        product_store=product_store,
     )
     register_mcp_connectors_routes(
         app,

@@ -9,6 +9,7 @@ export type WorkspaceId =
   | "resources"
   | "knowledge"
   | "skills"
+  | "onboarding"
   | "settings";
 
 export type ProductWorkspace = {
@@ -111,6 +112,15 @@ export const PRODUCT_WORKSPACES: ProductWorkspace[] = [
     path: "/skills",
     productRole: "management",
     group: "resources",
+  },
+  {
+    id: "onboarding",
+    labelKey: "onboarding.navLabel",
+    descriptionKey: "onboarding.navDescription",
+    icon: "RocketOutlined",
+    path: "/onboarding",
+    productRole: "management",
+    group: "system",
   },
   {
     id: "settings",

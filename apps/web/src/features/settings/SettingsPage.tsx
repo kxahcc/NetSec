@@ -1,6 +1,7 @@
 import { AdminPasswordPanel } from "../auth/AdminPasswordPanel";
 import { useAuth } from "../auth/auth-context";
 import { useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Menu, Space } from "antd";
 import type { MenuProps } from "antd";
@@ -55,6 +56,8 @@ export function SettingsPage() {
 
 
 function SettingsPageContent(props: SettingsPageProps) {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { authRequired } = useAuth();
   const {
 
@@ -179,7 +182,9 @@ function SettingsPageContent(props: SettingsPageProps) {
         adapters: adapterCallable,
       })
     : L("settings.tools.awaitingProbeDetail");
-  const [activeSection, setActiveSection] = useState("settings-model");
+  const [activeSection, setActiveSection] = useState(
+    () => searchParams.get("section") || "settings-model",
+  );
   const selectedSectionKeys = useMemo(() => [activeSection], [activeSection]);
   const setupSections = [
     {
@@ -276,6 +281,9 @@ function SettingsPageContent(props: SettingsPageProps) {
         ]}
         actions={
           <Space wrap>
+            <Button type="default" onClick={() => navigate("/onboarding")}>
+              {L("onboarding.openFromSettings")}
+            </Button>
             <Button type="default" onClick={() => runAction(refreshGlobal, L("generated.refreshSettingsFailed"))}>
               {t("common.refresh")}
             </Button>

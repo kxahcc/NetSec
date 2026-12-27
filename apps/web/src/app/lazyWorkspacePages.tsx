@@ -32,6 +32,10 @@ export const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then((module) => ({ default: module.SettingsPage })),
 );
 
+export const OnboardingPage = lazy(() =>
+  import("../features/onboarding/OnboardingPage").then((module) => ({ default: module.OnboardingPage })),
+);
+
 export const SkillsPage = lazy(() =>
   import("../features/skills/SkillsPage").then((module) => ({ default: module.SkillsPage })),
 );

@@ -450,6 +450,12 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  runtimeOnboarding: () => requestJson("/runtime-v3/onboarding"),
+  completeRuntimeOnboarding: (skipped = false) =>
+    requestJson("/runtime-v3/onboarding:complete", {
+      method: "POST",
+      body: JSON.stringify({ skipped }),
+    }),
   updateModelRoleProfile: (role: string, body: unknown) =>
     requestJson(`/model-provider/roles/${encodeURIComponent(role)}`, {
       method: "PUT",

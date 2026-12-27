@@ -5,6 +5,7 @@ import { GENERATED_EN, GENERATED_ZH } from "./locales/generated";
 import { RUNTIME_KNOWLEDGE_EN, RUNTIME_KNOWLEDGE_ZH } from "./locales/runtimeKnowledge";
 import { RUNTIME_V3_KINDS_EN, RUNTIME_V3_KINDS_ZH } from "./locales/runtimeV3Kinds";
 import { R3_PRODUCT_EN, R3_PRODUCT_ZH } from "./locales/r3Product";
+import { ONBOARDING_EN, ONBOARDING_ZH } from "./locales/onboarding";
 import { R4_ASSESSMENT_EN, R4_ASSESSMENT_ZH } from "./locales/r4Assessment";
 import { R4_RUNTIME_POLICY_EN, R4_RUNTIME_POLICY_ZH } from "./locales/r4RuntimePolicy";
 import { V43_REPORTS_EN, V43_REPORTS_ZH } from "./locales/v43Reports";
@@ -29,6 +30,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...RUNTIME_KNOWLEDGE_ZH,
     ...RUNTIME_V3_KINDS_ZH,
     ...R3_PRODUCT_ZH,
+    ...ONBOARDING_ZH,
     ...R4_ASSESSMENT_ZH,
     ...R4_RUNTIME_POLICY_ZH,
     ...V43_REPORTS_ZH,
@@ -2336,6 +2338,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...RUNTIME_KNOWLEDGE_EN,
     ...RUNTIME_V3_KINDS_EN,
     ...R3_PRODUCT_EN,
+    ...ONBOARDING_EN,
     ...R4_ASSESSMENT_EN,
     ...R4_RUNTIME_POLICY_EN,
     ...V43_REPORTS_EN,
