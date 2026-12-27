@@ -15,9 +15,9 @@ from typing import Any
 SCHEMA_VERSION = "netsec.holdout_gate/1"
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = (
-    "tests/unit/test_proof_plan.py",
-    "tests/unit/test_capability_conversion_matrix.py",
+    "tests/unit/test_runtime_v3_evidence_ledger.py",
     "tests/unit/test_benchmark_generic_guard.py",
+    "tests/unit/test_runtime_v3_capability_packs.py",
     "tests/unit/test_runtime_v3_domain_packs.py",
     "tests/unit/test_runtime_v3_architecture_contract.py",
     "tests/unit/test_runtime_v3_kernel.py",
@@ -26,9 +26,10 @@ TESTS = (
     "tests/unit/test_runtime_v3_metrics_gate.py",
     "tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py",
     "tests/unit/test_release_regression_gate.py",
-    "tests/guard/test_body_text_does_not_decide.py",
     "tests/guard/test_expected_findings_are_evaluation_only.py",
-    "tests/guard/test_generic_runtime_debt_does_not_regress.py",
+    "tests/guard/test_the_platform_does_not_write_report_content.py",
+    "tests/guard/test_agent_surface_is_not_a_workflow.py",
+    "tests/guard/test_execution_authority.py",
 )
 
 
