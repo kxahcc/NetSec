@@ -1762,7 +1762,10 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - CI 已按改动范围分层：文档/治理改动运行轻量文档与发布治理检查；源码、配置、测试、版本、构建、CI 改动及 `v*` 标签继续运行完整 release/holdout 门禁。
 - 测试临时工作区不再写入根目录 `.tmp-g51b-*`；文档治理、链接检查、版本与分发构建、干净检出和独立 wheel/便携包证据均已补齐。
 - 中间提交 `24d003455` 的本地完整单测出现一次 API domain holdout 瞬态失败，未放宽期望；最终完整单测、holdout 与干净提交门禁均通过，并已加强失败 Observation 诊断。
-- V3.1.0 尚未创建发布标签；Kali 同步、GitHub Actions 最终运行及标签由发布负责人确认后固化。
+- 文档专用 CI 在只安装 `pytest` 的隔离环境复现并修复 Starlette/产品 fixture 强依赖；`documentation_only` marker 保持完整产品测试行为不变。
+- `bc35123aa` 上 GitHub Actions 全部成功：`main` 的 release gate `52142825943` 与文档质量 `52142825933`，`release/v3` 的 release gate `52142817009` 与文档质量 `52142817543`；8 个 wheel 与便携包重新构建通过。
+- Kali 同步到 `bc35123aa` 并重启后：`build_revision=bc35123aa`、`/health=ok`、`/app/` 200、应用版本 `3.1.0`；builtin `17/17`、adapter `106/107`、九项 W3 capability 可调用、readiness `121 available / 1 unverified / 1 unavailable`，Knowledge 四容器健康。
+- V3.1.0 尚未创建发布标签；是否将该已验证基线固化为 `v3.1.0` 由发布负责人确认，`v3.0.0` 保持不动。
 
 ## 当前仓库约束
 
