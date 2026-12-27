@@ -49,6 +49,9 @@ from netsec_execution_service import (  # noqa: E402
     load_runtime_v3_environment_profile,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    RunEventType,
+    RunStatus,
+    TargetLifecycleMode,
     TaskAdapterSpec,
 )
 
@@ -294,6 +297,35 @@ def build_target_images(repo: Path, manifest: dict[str, Any], *, rebuild: bool) 
             "build_context": target["build_context"],
         }
     return results
+
+
+def cleanup_paused_ephemeral_target(
+    manager: RuntimeV3RunManager,
+    store: RuntimeV3SQLiteStore,
+    run_id: str,
+    status: RunStatus,
+) -> bool:
+    """Release an ephemeral target when a benchmark run pauses for user input.
+
+    Interactive product runs intentionally keep their target for resume. A
+    benchmark campaign cannot answer the question, so it closes that target
+    after recording the paused result and binds the verified disposal proof to
+    the same run.
+    """
+
+    if status is not RunStatus.PAUSED:
+        return False
+    task = store.task(run_id)
+    if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
+        return False
+    if any(
+        event.event_type is RunEventType.TARGET_DISPOSED
+        for event in store.events(run_id)
+    ):
+        return False
+    proof = manager.target_lifecycle.dispose(run_id=run_id, task=task)
+    manager.target_lifecycle.record_disposed(store, run_id, proof)
+    return proof is not None
 
 
 def preflight(repo: Path, manifest: dict[str, Any], *, build: bool, rebuild: bool) -> dict[str, Any]:
@@ -587,6 +619,13 @@ def run_holdout(
                 )
                 manager.run_sync(request, run_id=run_id)
                 view = RuntimeV3ViewModelProjector().project(run_id, store)
+                if cleanup_paused_ephemeral_target(
+                    manager,
+                    store,
+                    run_id,
+                    view.summary.status,
+                ):
+                    view = RuntimeV3ViewModelProjector().project(run_id, store)
                 summary = view.summary
                 events = store.events(run_id)
                 target_provisioned = any(
