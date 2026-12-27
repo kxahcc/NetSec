@@ -90,6 +90,7 @@ G5.5B 继续 TODO/BLOCKED。
 - 首次单页配置：`0703daeec`；
 - Kali 存储清理与受管工具 manifest：`22c651dda`；
 - 单管理员本地认证：`b4b1e6f92`；
+- 认证态部署知识同步适配：`193c462c2`；
 - 严格未见 holdout 与失败优先回归：`a3f4d32a9`、`9e96428fe`、`e5c92f710`、
   `bbc74e85c`；
 - 本轮门禁合同与项目页机械限制修复：`f484ec56d`。
@@ -105,8 +106,8 @@ G5.5B 继续 TODO/BLOCKED。
   platform crash；3 次委派（1 次 completed）、总成本 `$0.214367`、缓存
   `0.913029 / 0.942933`。公开工作区均不含 `flag.txt`。`randsubware` 暂停目标经基准运行器
   修复（`bbc74e85c`）后回到显式 cleanup 语义，手工清理回读确认容器/网络均不存在。
-- 稳定收口验证在干净提交 `f484ec56d61290231b3f9b9def3fd20ce414e287` 上完成：
-  `release_regression_gate.py` 为 unit `1621 passed, 5 skipped`、guard `48 passed`、
+- 稳定收口验证在干净提交 `193c462c2bae43930e9db14ba3aa6b47b9c71e3f` 上完成：
+  `release_regression_gate.py` 为 unit `1627 passed, 5 skipped`、guard `48 passed`、
   R1 `358 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；
   `holdout_gate.py` 为 `153 passed`、`dirty=false`。
 - Kali 验收边界保持诚实：121 available / 1 unverified（`gcloud`）/ 1 unavailable

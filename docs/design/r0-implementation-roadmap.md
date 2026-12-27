@@ -61,7 +61,7 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/guides/repository-lifecycle.md`、
 | S4 首次单页配置 | VERIFIED | 模型与环境真实 API 复用、完成标记、显式跳过、项目交接与设置后回访完成 |
 | S5 严格未见 holdout | VERIFIED（工程收口；能力分数如实保留） | 冻结未见集、委派预算修复、暂停目标清理、真实成本/缓存/清理证据完整；不把已见集重跑冒充未见提升 |
 | S6 Kali 存储与工具安装治理 | VERIFIED | 可再生成缓存清理、旧运行物归档移除、用户态真实工具统一目录、manifest/tool-inventory 可读；SageMath/gcloud 诚实保留 unavailable/unverified |
-| S7 本地单管理员认证 | VERIFIED | 单 admin、Argon2、服务端 session、限速、审计与登录/改密 UI 完成；多用户/RBAC 退场 |
+| S7 本地单管理员认证 | VERIFIED | 单 admin、Argon2、服务端 session、限速、审计与登录/改密 UI 完成；多用户/RBAC 退场；部署知识同步在认证态可一次性授权或明确延迟 |
 
 S5 的严格未见流程已收口，但硬 CTF 自主解题分数仍应按真实结果保留；后续能力提升必须使用新的
 未见样本，不能用已见题回放替代未见验证。七项的实现提交、门禁计数、live 成本、缓存与 Kali

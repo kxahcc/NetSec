@@ -5,7 +5,7 @@
 本审计是 Runtime V3 在进入后续版本迭代前的最终稳定收口证据。它覆盖七项约定工作：
 发布分支治理、长期记忆产品闭环、远端 Kali workspace 透明同步、首次单页配置、
 严格未见 holdout、Kali 存储与用户态工具治理，以及本地单管理员认证。当前实现基线为
-`f484ec56d61290231b3f9b9def3fd20ce414e287`；各项提交、测试和 live 证据如下。
+`193c462c2bae43930e9db14ba3aa6b47b9c71e3f`；各项提交、测试和 live 证据如下。
 
 ## 1. 七项收口结果
 
@@ -17,7 +17,7 @@
 | 首次单页配置入口 | VERIFIED | `0703daeec` 增加 `/onboarding` 单页配置，复用真实模型设置与环境 readiness API，完成标记只写 `runtime/config/onboarding.json`，允许显式跳过且不保存凭据；前后端相关 `28 passed`，前端 build 通过。 |
 | 严格未见 holdout | VERIFIED（工程收口） | 冻结 `a3f4d32a9` 的 10 题严格未见集与 `e5c92f710` 的 2 题残留严格未见集；发现并修复委派预算崩溃 `9e96428fe` 与基准暂停清理 `bbc74e85c`；最终合同/页面修正在 `f484ec56d`。能力分数见第 2 节，不冒充通过率提升。 |
 | Kali 存储与用户态工具治理 | VERIFIED | `22c651dda` 暴露 81 条受管安装 manifest 与只读 `/tool-inventory` 视图；Kali 清理 pip/npm/Docker build 等可再生成缓存，将旧 runtime/host-runs 与历史数据库归档到本地 `ref/kali-archive/kali-retired-runtime-20261227/` 后移除；用户态真实工具归入 `netsec-tools/<tool>/<version>`，`.local/bin` 仅保留入口/符号链接，语料归入 `netsec-corpora/`。SageMath 仍 unavailable，`gcloud` 仍 unverified，均诚实保留；活跃 Knowledge Docker volumes 未触碰。 |
-| 单管理员本地认证 | VERIFIED | `b4b1e6f92` 将旧多用户/RBAC 改为单本地 `admin`：Argon2 密码哈希、SQLite session、HttpOnly cookie、登录限速与认证审计；移除注册、用户管理、refresh-token 与 RBAC 路由/UI，保留受控的 `--no-auth` 调试显式开关。相关测试 `77 passed`，前端 build/i18n 通过。 |
+| 单管理员本地认证 | VERIFIED | `b4b1e6f92` 将旧多用户/RBAC 改为单本地 `admin`：Argon2 密码哈希、SQLite session、HttpOnly cookie、登录限速与认证审计；移除注册、用户管理、refresh-token 与 RBAC 路由/UI，保留受控的 `--no-auth` 调试显式开关。相关测试 `77 passed`，前端 build/i18n 通过。`193c462c2` 进一步适配认证态下的部署知识同步：支持一次性凭据登录或短期 token，不写盘/日志；无凭据时明确跳过而非 401 失败。 |
 
 ## 2. 严格未见 holdout 与委派预算修复
 
@@ -66,10 +66,10 @@ Compose 明确排除。公开工作区均不含 `flag.txt`；`randsubware` 使�
 
 ## 3. 最终门禁与回归
 
-在干净实现/合同提交 `f484ec56d61290231b3f9b9def3fd20ce414e287` 上执行并保存：
+在干净实现/合同提交 `193c462c2bae43930e9db14ba3aa6b47b9c71e3f` 上执行并保存：
 
 - `python tests/gates/release_regression_gate.py --output artifacts/final-release/v3-final-stabilization-release.json`
-  通过：unit `1621 passed, 5 skipped`，guard `48 passed`，Runtime V3 R1 gate `358 passed`，
+  通过：unit `1627 passed, 5 skipped`，guard `48 passed`，Runtime V3 R1 gate `358 passed`，
   前端 typecheck、Vite build 与 bundle budget 通过，`dirty=false`、`failures=[]`；
 - `python tests/gates/holdout_gate.py --output artifacts/final-release/v3-final-stabilization-holdout.json`
   通过：`153 passed`，`dirty=false`。
