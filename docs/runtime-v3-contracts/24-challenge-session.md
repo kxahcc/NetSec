@@ -1,7 +1,7 @@
 # ChallengeSession Runtime Contract
 
 Status: implemented in the portable Runtime V3 headless package.  
-Authority: root `最终改进方案.md`, Phase 3 blueprint section P3.4 and this
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 3 blueprint section P3.4 and this
 document.
 
 ## Ownership

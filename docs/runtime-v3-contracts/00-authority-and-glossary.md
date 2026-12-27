@@ -4,13 +4,13 @@ Status: Phase 0.5 contract
 
 Authority order:
 
-1. root `最终改进方案.md`;
+1. `docs/design/runtime-v3-authoritative-design.md`;
 2. these executable contracts;
 3. code and tests;
 4. implementation notes.
 
 If two lower layers disagree, the higher layer wins. A deliberate change to a
-contract requires updating the root plan first and adding a requirement/test
+contract requires updating the authoritative design first and adding a requirement/test
 trace.
 
 ## Core terms

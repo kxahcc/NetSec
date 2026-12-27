@@ -1,10 +1,23 @@
 # NetSec Agent Runtime V3 Working Invariants
 
 These rules are cross-session product constraints, not preferences that may be
-re-tuned by a local optimization. Read the root `最终改进方案.md`,
+re-tuned by a local optimization. Read the `docs/design/runtime-v3-authoritative-design.md`,
 `docs/runtime-v3-contracts/README.md`, `docs/design/repository-architecture.md`
 and `docs/audit/runtime-v3-closure-ledger.md` before changing runtime, harness,
 coverage, evidence, context or report behavior.
+
+## Product and stack
+
+- Product: single-administrator local/remote VM platform for authorized security
+  work; projects own scope/RoE/materials/results, WorkSessions and Runs own execution.
+- Runtime: Python 3.13, Pydantic contracts, SQLite event store, FastAPI control
+  plane, React/TypeScript Web console, optional LiteLLM/Playwright/Knowledge stacks.
+- Core paths: `agent/{kernel,harness,runtime,providers,verification}`; platform
+  services: `services/*`; distributions: `packages/*`; Web: `apps/web`; gates and
+  fixtures: `tests/{guard,gates,fixtures,unit}`; read-only defaults: `configs`.
+- Durable operator state belongs under `runtime/{config,secrets,state}`; source,
+  generated, transfer and archive ownership is defined in
+  `docs/reference/repository-map.md` and `docs/how-to/maintain-repository.md`.
 
 ## Decision precedence
 
@@ -87,7 +100,7 @@ mechanism are incomplete.
 
 ## Documentation discipline
 
-- Put current design truth only in the root plan, the owning `docs/design/` file or
+- Put current design truth only in the authoritative design, the owning `docs/design/` file or
   the owning `docs/runtime-v3-contracts/` file. Do not append dated amendments,
   commit hashes, test counts, implementation logs or chat transcripts there.
 - Update `docs/design/r0-implementation-roadmap.md` as a current status table, not
@@ -101,6 +114,24 @@ mechanism are incomplete.
   `docs/{tutorials,how-to,reference,explanation}/`. Link to canonical engineering
   truth instead of duplicating it; add product versions, contributor, security and
   changelog entry points at the repository root when product behavior changes.
+
+## Common commands
+
+- Targeted feedback: `python -m pytest tests/unit/<file>.py -q` and
+  `npm --prefix apps/web run typecheck` / `check:i18n`.
+- Documentation: `python -m pytest tests/unit/test_docs_layout.py -q`.
+- Distribution: `python scripts/build_runtime_v3_distributions.py --output .tmp/wheels`
+  and `python -m pytest tests/unit/test_runtime_v3_distribution_boundaries.py -q`.
+- Stage closure: `release_regression_gate.py`, `holdout_gate.py`, clean Git status,
+  then sync with `scripts/sync_release_branch.py --version v3 --apply`.
+
+## Git and sensitive data
+
+- Never commit API keys, admin passwords, cookies, private keys, `.env*`, durable
+  `runtime/` state, personal local configuration, customer data or internal host data.
+- Do not move/delete release tags (`v*`), force-push stable branches, or rewrite
+  shared history without explicit owner authorization.
+- Preserve unrelated user changes; stage only the files owned by the change.
 
 ## Workspace hygiene
 

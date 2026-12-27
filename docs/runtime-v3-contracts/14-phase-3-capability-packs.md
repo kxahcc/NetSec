@@ -1,6 +1,6 @@
 # Phase 3: Capability Packs
 
-Authority: root `最终改进方案.md`, Phase 3 and Chapter 12.
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 3 and Chapter 12.
 
 Implementation blueprint:
 [22-phase-3-implementation-blueprint.md](22-phase-3-implementation-blueprint.md).

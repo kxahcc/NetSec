@@ -3,7 +3,7 @@
 Date: 2026-12-18  
 Subject: overall product blueprint for projects, work sessions, runs, pages and
 result collection  
-Authority: root [`最终改进方案.md`](../../最终改进方案.md) and
+Authority: [总体设计与验收规范](../design/runtime-v3-authoritative-design.md) and
 [`docs/design/product-blueprint.md`](../design/product-blueprint.md)
 
 ## 1. Audit result

@@ -1,6 +1,6 @@
 # Phase 6: API and Frontend Cutover
 
-Authority: root `最终改进方案.md`, Phase 6.
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 6.
 
 ## Canonical Runtime V3 API
 

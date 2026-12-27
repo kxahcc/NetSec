@@ -15,7 +15,7 @@
         "tests/unit/test_runtime_v3_plan_contract.py"
       ],
       "evidence": [
-        "最终改进方案.md",
+        "docs/design/runtime-v3-authoritative-design.md",
         "docs/runtime-v3-contracts/00-authority-and-glossary.md"
       ],
       "blocking": true,
@@ -3047,7 +3047,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/29-runtime-v3-adr.md",
-        "最终改进方案.md"
+        "docs/design/runtime-v3-authoritative-design.md"
       ],
       "blocking": true,
       "notes": "The accepted ADR records module ownership, no-workflow boundaries, event truth, stable-prefix policy, environment neutrality and automatic mutation cleanup; legacy runtime code and routes are physically removed.",
@@ -3413,7 +3413,7 @@
       "phase": "8",
       "owner": "runtime-and-web-ui",
       "status": "verified",
-      "design_section": "最终改进方案 2026-12-18 V3 role-model and settings amendment; 07-frontend-run-viewmodel Runtime V3 model-role configuration",
+      "design_section": "总体设计与验收规范 2026-12-18 V3 role-model and settings amendment; 07-frontend-run-viewmodel Runtime V3 model-role configuration",
       "tests": [
         "tests/unit/test_runtime_v3_model_roles.py",
         "tests/unit/test_model_config.py",
@@ -3439,7 +3439,7 @@
       "phase": "8",
       "owner": "runtime-and-web-ui",
       "status": "verified",
-      "design_section": "最终改进方案 2026-12-18 professional-mode amendment; 07-frontend-run-viewmodel Professional Mode and role-directed runs; 17-phase-6-api-frontend-migration",
+      "design_section": "总体设计与验收规范 2026-12-18 professional-mode amendment; 07-frontend-run-viewmodel Professional Mode and role-directed runs; 17-phase-6-api-frontend-migration",
       "tests": [
         "tests/unit/test_runtime_v3_scope_api.py",
         "tests/unit/test_runtime_v3_domain_agents.py",
@@ -3471,7 +3471,7 @@
       "phase": "3.6",
       "owner": "service-boundaries",
       "status": "verified",
-      "design_section": "最终改进方案 12.22; repository-architecture.md; r3.6-web-intel-and-knowledge-retrieval.md",
+      "design_section": "总体设计与验收规范 12.22; repository-architecture.md; r3.6-web-intel-and-knowledge-retrieval.md",
       "tests": [
         "tests/unit/test_web_intel_service.py",
         "tests/unit/test_runtime_v3_capability_results.py",
@@ -3496,7 +3496,7 @@
       "phase": "3.6",
       "owner": "knowledge-runtime-and-web-ui",
       "status": "verified",
-      "design_section": "最终改进方案 12.9 and 12.22; r3.6-web-intel-and-knowledge-retrieval.md",
+      "design_section": "总体设计与验收规范 12.9 and 12.22; r3.6-web-intel-and-knowledge-retrieval.md",
       "tests": [
         "tests/unit/test_knowledge_retrieval_policy.py",
         "tests/unit/test_knowledge_service_registry.py",
@@ -3524,7 +3524,7 @@
       "phase": "4.0",
       "owner": "agent-providers-and-control-plane",
       "status": "verified",
-      "design_section": "最终改进方案 12.9 and 12.23; docs/design/r4.0-model-and-project-input-foundation.md §2",
+      "design_section": "总体设计与验收规范 12.9 and 12.23; docs/design/r4.0-model-and-project-input-foundation.md §2",
       "tests": [
         "tests/unit/test_model_catalog.py",
         "tests/unit/test_model_config.py",
@@ -3557,7 +3557,7 @@
       "phase": "4.1",
       "owner": "control-plane-execution-and-capabilities",
       "status": "verified",
-      "design_section": "最终改进方案 12.23; docs/design/r4.0-model-and-project-input-foundation.md §3",
+      "design_section": "总体设计与验收规范 12.23; docs/design/r4.0-model-and-project-input-foundation.md §3",
       "tests": [
         "tests/unit/test_runtime_v3_project_materials.py",
         "tests/unit/test_runtime_v3_project_materials_api.py",
@@ -3588,7 +3588,7 @@
       "phase": "4.2",
       "owner": "web-ui",
       "status": "verified",
-      "design_section": "最终改进方案 12.23; docs/design/r4.0-model-and-project-input-foundation.md §4; docs/design/frontend-experience-blueprint.md",
+      "design_section": "总体设计与验收规范 12.23; docs/design/r4.0-model-and-project-input-foundation.md §4; docs/design/frontend-experience-blueprint.md",
       "tests": [
         "tests/unit/test_runtime_v3_frontend_contract.py",
         "tests/unit/test_runtime_v3_project_materials_api.py",

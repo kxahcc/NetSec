@@ -1,6 +1,6 @@
 # Phase 2: Tool Runtime V3
 
-Authority: root `最终改进方案.md`, Phase 2 and Chapter 12.
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 2 and Chapter 12.
 
 ## Scope
 

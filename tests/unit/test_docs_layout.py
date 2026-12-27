@@ -10,33 +10,57 @@ DOCS = ROOT / "docs"
 MAINTAINED_DIRS = {
     "assets",
     "audit",
+    "decisions",
     "design",
     "explanation",
     "how-to",
+    "product",
     "reference",
     "runtime-v3-contracts",
     "tutorials",
 }
 DIATAXIS_QUADRANTS = ("tutorials", "how-to", "reference", "explanation")
+COMPONENT_READMES = tuple(
+    ROOT / relative
+    for relative in (
+        "agent/README.md",
+        "apps/web/README.md",
+        "configs/README.md",
+        "deploy/lab/README.md",
+        "deploy/runtime-v3/portable/README.md",
+        "packages/contracts/README.md",
+        "services/README.md",
+        "services/cli/README.md",
+        "services/control_plane/README.md",
+        "services/execution/README.md",
+        "services/knowledge/README.md",
+        "services/skills/README.md",
+        "services/web_intel/README.md",
+    )
+)
 ACTIVE_LINK_ROOTS = (
     ROOT / "README.md",
+    ROOT / "README.en.md",
     ROOT / "CONTRIBUTING.md",
     ROOT / "SECURITY.md",
     ROOT / "CHANGELOG.md",
     ROOT / "deploy" / "README.md",
     ROOT / "packages" / "README.md",
-    ROOT / "最终改进方案.md",
+    ROOT / "docs" / "design" / "runtime-v3-authoritative-design.md",
     DOCS / "README.md",
     DOCS / "tutorials",
     DOCS / "how-to",
+    DOCS / "product",
+    DOCS / "decisions",
     DOCS / "reference",
     DOCS / "explanation",
     DOCS / "design",
     DOCS / "audit",
     DOCS / "runtime-v3-contracts",
+    *COMPONENT_READMES,
 )
 MARKDOWN_LINK = re.compile(r"(?<!!!)\[[^\]]*\]\(([^)]+)\)")
-ROOT_PLAN = ROOT / "最终改进方案.md"
+ROOT_PLAN = ROOT / "docs" / "design" / "runtime-v3-authoritative-design.md"
 DESIGN_DIR = DOCS / "design"
 ROADMAP = DESIGN_DIR / "r0-implementation-roadmap.md"
 CHRONOLOGY_LINE = re.compile(
@@ -89,10 +113,49 @@ def test_diataxis_quadrants_have_indexes_and_real_pages() -> None:
 
 
 def test_root_product_governance_files_exist() -> None:
-    for filename in ("README.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "VERSION"):
+    for filename in (
+        "README.md",
+        "README.en.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "CHANGELOG.md",
+        "VERSION",
+    ):
         path = ROOT / filename
         assert path.is_file(), filename
         assert path.read_text(encoding="utf-8-sig").strip(), filename
+
+
+def test_root_readmes_cross_link_languages_and_use_current_screenshots() -> None:
+    chinese = (ROOT / "README.md").read_text(encoding="utf-8")
+    english = (ROOT / "README.en.md").read_text(encoding="utf-8")
+
+    assert "[English](README.en.md)" in chinese
+    assert "[简体中文](README.md)" in english
+    assert "docs/assets/v3-agent-chat.png" in chinese
+    assert "docs/assets/v3-agent-chat.png" in english
+    assert "screenshot-agent.png" not in chinese
+    assert "screenshot-agent.png" not in english
+    assert (DOCS / "assets" / "v3-agent-chat.png").is_file()
+    assert (DOCS / "assets" / "v3-settings.png").is_file()
+
+
+def test_product_and_decision_layers_are_discoverable() -> None:
+    docs_index = (DOCS / "README.md").read_text(encoding="utf-8-sig")
+    assert "(product/overview.md)" in docs_index
+    assert "(product/capabilities.md)" in docs_index
+    assert "(product/limitations.md)" in docs_index
+    assert "(decisions/README.md)" in docs_index
+    for relative in (
+        "product/README.md",
+        "product/overview.md",
+        "product/capabilities.md",
+        "product/limitations.md",
+        "decisions/README.md",
+    ):
+        text = (DOCS / relative).read_text(encoding="utf-8-sig").strip()
+        assert text.startswith("# "), relative
+        assert "TODO" not in text, relative
 
 
 def test_active_markdown_local_links_resolve() -> None:
@@ -115,6 +178,27 @@ def test_active_markdown_local_links_resolve() -> None:
             if not resolved.exists():
                 broken.append(f"{path.relative_to(ROOT)} -> {raw_target}")
     assert broken == [], "broken active documentation links: " + ", ".join(broken)
+
+
+def test_active_markdown_local_images_resolve() -> None:
+    files: list[Path] = []
+    for root in ACTIVE_LINK_ROOTS:
+        if root.is_file():
+            files.append(root)
+        elif root.is_dir():
+            files.extend(root.rglob("*.md"))
+
+    broken: list[str] = []
+    for path in files:
+        text = path.read_text(encoding="utf-8-sig", errors="ignore")
+        for raw_target in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text):
+            target = raw_target.strip().split()[0].strip("<>")
+            if not target or target.startswith(("http://", "https://", "data:")):
+                continue
+            resolved = (path.parent / unquote(target.split("#", 1)[0])).resolve()
+            if not resolved.exists():
+                broken.append(f"{path.relative_to(ROOT)} -> {raw_target}")
+    assert broken == [], "broken active documentation images: " + ", ".join(broken)
 
 
 def test_root_design_contains_current_truth_not_change_log() -> None:

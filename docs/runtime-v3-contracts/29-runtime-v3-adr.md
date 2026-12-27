@@ -1,7 +1,7 @@
 # Runtime V3 Architecture Decision Record
 
 Status: accepted  
-Authority: root `最终改进方案.md`
+Authority: `docs/design/runtime-v3-authoritative-design.md`
 
 ## Context
 

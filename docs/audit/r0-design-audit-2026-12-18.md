@@ -3,7 +3,7 @@
 状态：R0 整体设计与决策审计完成并已冻结（2026-12-18）；D-01 至 D-10 已关闭；
 R0 设计基线与 R1–R5 路线追踪已冻结。实现阶段尚未开始。
 
-Authority: [`最终改进方案.md`](../../最终改进方案.md)、
+Authority: [总体设计与验收规范](../design/runtime-v3-authoritative-design.md)、
 [`product-blueprint.md`](../design/product-blueprint.md)、
 [`agent-harness-blueprint.md`](../design/agent-harness-blueprint.md)、
 [`capability-result-test-matrix.md`](../design/capability-result-test-matrix.md)、

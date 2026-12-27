@@ -24,4 +24,5 @@
 
 - [版本与发布](release-and-versioning.md)：V3.0 基线、V3.1 迭代、分支同步与标签规则。
 - [维护仓库](maintain-repository.md)：源码、配置、durable 状态、生成物、文档与清理边界。
+- [开发与扩展](develop-and-extend.md)：本地调试、能力包、外部 CLI/MCP、Role/Adapter 与验证顺序。
 

@@ -1,3 +1,11 @@
+"""Root pytest bootstrap.
+
+This file intentionally lives at the repository root: pytest loads root
+conftest hooks before test collection and basetemp setup. Keeping it here makes
+``--basetemp=.tmp/pytest`` work in clean CI checkouts without a committed
+``.tmp`` directory.
+"""
+
 from __future__ import annotations
 
 from pathlib import Path

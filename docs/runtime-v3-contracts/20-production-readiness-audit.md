@@ -2,7 +2,7 @@
 
 Audit baseline: `f9834d3924f7fb7b01bece99e2887bd1e90178f3`; remediation checkpoint: `runtime-v3` working tree, 2026-12-10.
 
-Authority: root `最终改进方案.md` and the Runtime V3 executable contracts.
+Authority: `docs/design/runtime-v3-authoritative-design.md` and the Runtime V3 executable contracts.
 
 ## Verdict
 

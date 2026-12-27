@@ -12,12 +12,14 @@ NetSec 的产品文档采用 [Diátaxis](https://diataxis.fr/) 四类结构。�
 | `docs/reference/` | 查询准确事实 | 表、字段、路径、命令与状态 | 不讲长篇背景 |
 | `docs/explanation/` | 理解设计和取舍 | 概念模型、所有权、原因与约束 | 不充当操作手册 |
 
+`docs/product/` 独立承载产品概览、能力现状和已知限制；`docs/decisions/` 只是架构/产品决策索引，不复制规范正文。
+
 ## 与工程文档的关系
 
 - `docs/design/`、`docs/runtime-v3-contracts/` 是工程真值，不复制到四个象限；
 - 四类产品文档用简短说明和链接引用这些真值，避免双重维护；
 - `docs/audit/` 是历史证据，不是用户指南；
-- 根目录 [README.md](../../README.md)、[CHANGELOG.md](../../CHANGELOG.md)、
+- 根目录 [README.md](../../README.md)、[README.en.md](../../README.en.md)、[CHANGELOG.md](../../CHANGELOG.md)、
   [CONTRIBUTING.md](../../CONTRIBUTING.md) 和 [SECURITY.md](../../SECURITY.md) 提供产品入口与治理说明。
 
 ## 文档变更检查
@@ -31,6 +33,7 @@ python -m pytest tests/unit/test_docs_layout.py -q
 - 根层只能有 `docs/README.md`；
 - 四类目录和相关内部目录必须存在；
 - 本地 Markdown 链接必须解析；
+- README 中的本地图片必须存在，根中英文入口必须互链并引用当前产品截图；
 - 根方案与设计文档不能混入日期化补丁、提交号或实现计数；
 - 设计文档必须声明当前有效状态。
 

@@ -1,6 +1,6 @@
 # Runtime V3 Executable Contracts
 
-The authoritative design is the root `最终改进方案.md`, especially Chapter 12
+The authoritative design is the `docs/design/runtime-v3-authoritative-design.md`, especially Chapter 12
 (Phase 0.5 mandatory design specification). This directory will contain the
 executable companion specifications:
 

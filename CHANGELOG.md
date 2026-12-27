@@ -8,14 +8,18 @@
 ### Added
 
 - 建立 Diátaxis 四类文档体系：教程、操作指南、参考资料、原理解释；
+- 增加产品概览、能力现状、限制与边界以及架构/产品决策索引；
 - 增加本地首次启动教程、安装构建、模型/预算、执行环境、项目材料、运行恢复、Knowledge、Kali 运维与故障排查指南；
 - 增加 CLI、配置路径、HTTP API/事件、能力与环境、测试门禁、目录地图、术语表与文档系统参考；
-- 增加根级 `CONTRIBUTING.md`、`SECURITY.md`、`VERSION` 与 `CHANGELOG.md`；
-- 增加文档索引与链接完整性门禁，防止根目录文档污染和失效链接。
+- 增加根级 `README.en.md`、`CONTRIBUTING.md`、`SECURITY.md`、`VERSION`、`CHANGELOG.md` 与 Issue/PR 模板；
+- README 使用当前 V3.1 真实浏览器截图展示 Agent 对话与配置中心，并加入语言切换、产品能力、快速开始、架构和文档导航；
+- 增加文档索引、图片引用、孤页和链接完整性门禁，防止根目录文档污染和失效链接。
 
 ### Changed
 
 - 将原 `docs/guides/` 与 `docs/deployment/` 内容迁移到 Diátaxis 对应目录并更新全部内部链接；
+- 将根目录 `最终改进方案.md` 迁入 `docs/design/runtime-v3-authoritative-design.md`，更新所有合同、测试、门禁和引用；
+- 删除过时的 V2 产品截图，替换为当前 V3.1 实际运行截图；
 - 将 8 个分发单元、根包和应用/便携包版本统一到 `3.1.0`，修正此前代码版本仍为 `0.1.0` 的发布元数据不一致；
 - 重构根 README 为产品入口、版本状态、快速启动与文档导航。
 

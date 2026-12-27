@@ -1,6 +1,6 @@
 # Unified Security Capability Matrix
 
-Authority: root `最终改进方案.md`, `04-capability-and-environment.md`,
+Authority: `docs/design/runtime-v3-authoritative-design.md`, `04-capability-and-environment.md`,
 `14-phase-3-capability-packs.md` and `16-phase-5-task-benchmark-adapter.md`.
 
 ## Non-negotiable architecture

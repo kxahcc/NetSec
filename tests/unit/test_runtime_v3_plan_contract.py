@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PLAN = ROOT / "最终改进方案.md"
+PLAN = ROOT / "docs" / "design" / "runtime-v3-authoritative-design.md"
 V3_CORE = ROOT / "agent"
 V3_CONTRACTS = ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts"
 PHASE1_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "12-phase-1-agent-kernel.md"
@@ -113,7 +113,7 @@ def test_phase1_contract_is_linked_to_the_authoritative_plan() -> None:
         encoding="utf-8"
     )
 
-    assert "Authority: root `最终改进方案.md`, Phase 1" in text
+    assert "Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 1" in text
     assert "AgentKernel" in text
     assert "TerminationEvaluator" in text
     assert "Exact clean-commit release regression" in text
@@ -143,7 +143,7 @@ def test_phase2_contract_is_linked_and_target_neutral() -> None:
         encoding="utf-8"
     )
 
-    assert "Authority: root `最终改进方案.md`, Phase 2" in text
+    assert "Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 2" in text
     assert "Tool Runtime V3" in text
     assert "scope and policy enforcement" in text
     assert "one failed batch item" in text
@@ -160,7 +160,7 @@ def test_phase3_contract_requires_gap_based_pack_loading() -> None:
         encoding="utf-8"
     )
 
-    assert "Authority: root `最终改进方案.md`, Phase 3" in text
+    assert "Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 3" in text
     assert "capability.search" in text
     assert "observed gap" in text
     assert "14-phase-3-capability-packs.md" in index
@@ -172,7 +172,7 @@ def test_phase4_contract_requires_canonical_evidence_chain() -> None:
         encoding="utf-8"
     )
 
-    assert "Authority: root `最终改进方案.md`, Phase 4" in text
+    assert "Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 4" in text
     assert "observation -> normalized evidence -> semantic claim" in text
     assert "canonical finding" in text
     assert "aliases and accepted verdict IDs" in text
@@ -185,7 +185,7 @@ def test_phase5_contract_keeps_benchmark_authority_in_adapters() -> None:
         encoding="utf-8"
     )
 
-    assert "Authority: root `最终改进方案.md`, Phase 5" in text
+    assert "Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 5" in text
     assert "Adapters declare only" in text
     assert "Only accepted creates evaluator success" in text
     assert "16-phase-5-task-benchmark-adapter.md" in index
@@ -197,7 +197,7 @@ def test_phase6_contract_is_read_only_and_old_task_compatible() -> None:
         encoding="utf-8"
     )
 
-    assert "Authority: root `最终改进方案.md`, Phase 6" in text
+    assert "Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 6" in text
     assert "compatibility projection has been deleted" in text
     assert "runtime_v3_run_id" in text
     assert "New execution is V3-only" in text
@@ -210,7 +210,7 @@ def test_phase7_contract_requires_portable_headless_run() -> None:
         encoding="utf-8"
     )
 
-    assert "Authority: root `最终改进方案.md`, Phase 7" in text
+    assert "Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 7" in text
     assert "netsec run --task challenge.yaml" in text
     assert "SQLite V3" in text
     assert "Secrets are injected" in text

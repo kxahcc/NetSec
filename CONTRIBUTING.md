@@ -19,7 +19,7 @@ PowerShell 激活命令为 `.\.venv\Scripts\Activate.ps1`。首次运行看
 
 先阅读 [AGENTS.md](AGENTS.md)，以及以下权威文档：
 
-- [最终改进方案](最终改进方案.md)；
+- [总体设计与验收规范](docs/design/runtime-v3-authoritative-design.md)；
 - [Runtime V3 可执行合同](docs/runtime-v3-contracts/README.md)；
 - [仓库架构](docs/design/repository-architecture.md)；
 - [收口账本](docs/audit/runtime-v3-closure-ledger.md)。
@@ -66,10 +66,11 @@ release 与 holdout；纯文案或单页 UI 至少运行对应前端合同与浏
 
 1. 当前 V3 开发分支为 `feat/runtime-v3-capability-expansion`；
 2. 不在 `main`、`release/v3` 等稳定分支直接开发；
-3. 提交前保证 `git status` 干净并检查无秘密/临时产物；
-4. 推送开发分支后，用 `python scripts/sync_release_branch.py --version v3 --apply` 快进同步稳定分支；
-5. 标签是不可变发布锚点，不移动、不删除；
-6. 等待 GitHub Actions 对目标提交/标签通过。
+3. 短生命周期分支按 `feat/`、`fix/`、`docs/`、`refactor/`、`test/`、`chore/` 命名；提交标题采用 `<type>(<scope>): <summary>`；
+4. 提交前保证 `git status` 干净并检查无秘密/临时产物；
+5. 推送开发分支后，用 `python scripts/sync_release_branch.py --version v3 --apply` 快进同步稳定分支；
+6. 标签是不可变发布锚点，不移动、不删除；
+7. 等待 GitHub Actions 对目标提交/标签通过。
 
 详见 [版本与发布](docs/how-to/release-and-versioning.md)。
 

@@ -15,9 +15,15 @@
 | `configs/runtime-v3/`、`configs/shared/` | 版本控制的只读产品配置 |
 | `deploy/` | Kali、便携包、容器沙箱和发布脚本 |
 | `scripts/` | 构建、同步、分发与清理工具 |
-| `docs/tutorials/` 等四类目录 | Diátaxis 用户与产品文档 |
+| `.github/` | CI workflow、Pull Request 模板与 Issue 模板 |
+| `docs/product/` | 产品定位、能力现状与已知限制 |
+| `docs/tutorials/`、`docs/how-to/`、`docs/reference/`、`docs/explanation/` | Diátaxis 教程、操作指南、参考与原理解释 |
 | `docs/design/`、`docs/runtime-v3-contracts/` | 工程设计与可执行合同 |
+| `docs/decisions/` | 重要架构/产品决策索引；正文链接权威文档 |
 | `docs/audit/` | 历史验收、门禁和回读证据 |
+| `README.md`、`README.en.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`SECURITY.md`、`VERSION` | 产品首页、语言入口、版本与治理入口 |
+| `pyproject.toml`、`requirements*.txt` | 根开发包、可选依赖与聚合部署依赖 |
+| `conftest.py` | pytest 在收集测试前初始化 `.tmp/pytest` 的根级钩子 |
 | `tests/unit/`、`tests/guard/`、`tests/gates/`、`tests/fixtures/` | 单元、架构 guard、门禁与冻结基线 |
 | `skills/`、`knowledge/` | 外部能力源与产品知识输入；不是临时缓存 |
 | `runtime/` | 本地 durable 状态与生成物；默认 ignored |

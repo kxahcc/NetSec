@@ -1,7 +1,7 @@
 # Runtime V3 Portable Packaging
 
 Status: implemented.  
-Authority: root `最终改进方案.md`, Phase 3 blueprint P3.6 and this document.
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 3 blueprint P3.6 and this document.
 
 ## Artifact
 

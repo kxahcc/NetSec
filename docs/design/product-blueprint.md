@@ -55,7 +55,7 @@ project page, or a benchmark/CTF adapter:
 
 ### 1.3 Decision precedence
 
-1. Root `最终改进方案.md` and executable Runtime V3 contracts.
+1. Root `runtime-v3-authoritative-design.md` and executable Runtime V3 contracts.
 2. This product blueprint for entity ownership, page purpose, navigation,
    operator safety and result presentation.
 3. Module detailed designs.

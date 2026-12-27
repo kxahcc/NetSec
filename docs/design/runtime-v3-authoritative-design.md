@@ -1,6 +1,8 @@
-# NetSec Agent Runtime V3 最终设计与验收方案
+# NetSec Agent Runtime V3 总体设计与验收规范
 
-文档状态：**AUTHORITATIVE / 唯一设计权威**
+状态：**当前有效设计**
+
+文档地位：**AUTHORITATIVE / 唯一设计权威**
 
 规范版本：**Runtime V3**
 

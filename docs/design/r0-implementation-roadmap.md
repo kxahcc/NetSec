@@ -4,7 +4,7 @@
 提交号、门禁计数、Kali 回读、live 结果、成本和逐轮排障只记录在
 [`runtime-v3-closure-ledger.md`](../audit/runtime-v3-closure-ledger.md) 及其链接的阶段审计中。
 
-Authority: [`最终改进方案.md`](../../最终改进方案.md)、
+Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
 [`capability-result-test-matrix.md`](capability-result-test-matrix.md)、

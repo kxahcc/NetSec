@@ -1,6 +1,6 @@
 # Phase 7: Headless CLI and Packaged Agent
 
-Authority: root `最终改进方案.md`, Phase 7.
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 7.
 
 ## Command
 

@@ -5,7 +5,8 @@ line runner for Runtime V3 challenges and benchmark tasks.
 
 It also provides the cross-platform installation and environment commands:
 `netsec init`, `doctor`, `env`, `serve` and `worker`. See
-[`docs/guides/getting-started.md`](../../docs/guides/getting-started.md).
+[`docs/tutorials/first-local-run.md`](../../docs/tutorials/first-local-run.md) and
+[`docs/reference/cli.md`](../../docs/reference/cli.md).
 
 It loads `agent/kernel`, `agent/harness`, `agent/runtime` and capability packs
 through their public package interfaces and packages them for portable use via

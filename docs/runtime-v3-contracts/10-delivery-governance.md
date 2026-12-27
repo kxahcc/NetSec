@@ -78,7 +78,7 @@ behavior, proof test, and removed legacy path.
 
 ## Cross-session recovery
 
-At every session start read the root plan, requirement ledger, last verified
+At every session start read the authoritative design, requirement ledger, last verified
 phase, blocking items, exact commit and last gate reports. Do not resume from chat
 memory alone.
 

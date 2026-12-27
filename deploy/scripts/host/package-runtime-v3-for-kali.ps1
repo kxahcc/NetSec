@@ -55,18 +55,12 @@ try {
     # embedding CJK filenames literally corrupted the package manifest on a
     # Chinese host. ASCII prefix discovery keeps the manifest byte-accurate.
     $requiredDocPaths = @(
-        Get-ChildItem -LiteralPath (Join-Path $repoRoot "docs") -File -Recurse |
-            Where-Object {
-                $_.Name -like "Kali*.md"
-            } |
-            Sort-Object Name |
-            ForEach-Object {
-                $_.FullName.Substring($repoRoot.Length + 1) -replace '\\', '/'
-            }
+        "docs/how-to/deploy-and-operate-kali.md"
     )
 
     $requiredPaths = @(
         "README.md",
+        "VERSION",
         "pyproject.toml",
         "requirements.txt",
         "configs/runtime-v3/control-plane.yaml",

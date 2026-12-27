@@ -266,7 +266,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ),
     ),
     (
-        ("docs/runtime-v3-contracts/", "最终改进方案.md"),
+        ("docs/runtime-v3-contracts/", "docs/design/runtime-v3-authoritative-design.md"),
         (
             "tests/unit/test_runtime_v3_plan_contract.py",
             "tests/unit/test_runtime_v3_requirement_ledger.py",

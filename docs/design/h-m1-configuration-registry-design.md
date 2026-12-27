@@ -2,7 +2,7 @@
 
 状态：**当前有效设计**。实现状态、提交与验收证据只记录在路线图和审计账本。
 
-Authority: [`最终改进方案.md`](../../最终改进方案.md)、
+Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
 [`r0-design-decisions.md`](r0-design-decisions.md)
 

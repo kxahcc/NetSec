@@ -1,6 +1,6 @@
 # Phase 5: Task and Benchmark Adapters
 
-Authority: root `最终改进方案.md`, Phase 5.
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 5.
 
 ## Adapter contract
 

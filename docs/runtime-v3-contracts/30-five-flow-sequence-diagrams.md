@@ -1,6 +1,6 @@
 # Runtime V3 Five-Flow Sequence Diagrams
 
-Authority: `最终改进方案.md`, Chapter 4 and Phase 0.5. These diagrams are the
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Chapter 4 and Phase 0.5. These diagrams are the
 normative sequence view of the shared Runtime V3 execution path; they are not
 domain workflows.
 

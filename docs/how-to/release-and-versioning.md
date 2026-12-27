@@ -9,6 +9,15 @@ NetSec 使用“持续开发分支 + 不可变稳定快照”的发布模型。�
 - 当前产品化开发线：`V3.1`，根目录 `VERSION` 与各分发包版本为 `3.1.0`，在正式收口前不打 `v3.1.0` 标签；
 - V3.1 的目标是文档体系、构建/使用流程与仓库产品化，不改变 V3.0 的运行时协议兼容性；
 - 不兼容合同变更必须进入新主版本或提前记录 ADR 与迁移计划。
+- 正式标签前可创建 `v3.1.0-rc.N` 候选标签；候选、正式和稳定分支都不可重写或移动。
+
+## 分支与提交命名
+
+- 持久 V3 开发源为 `feat/runtime-v3-capability-expansion`，稳定引用来自由它同步的 `release/v3` 与 `main`；
+- 日常工作可从开发源创建短生命周期分支：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`、`refactor/<topic>`、`test/<topic>`、`chore/<topic>`；完成后合回开发源；
+- 提交标题采用 `<type>(<scope>): <imperative summary>`；`type` 使用 `feat`、`fix`、`docs`、`refactor`、`test`、`chore`；
+- 提交正文说明问题、通用根因、用户影响和已运行测试；不得把凭据、私有目标或生成产物写入提交；
+- 稳定分支不接受直接开发提交，也不做 history rewrite 或 force-push。
 
 ## 分支归属
 

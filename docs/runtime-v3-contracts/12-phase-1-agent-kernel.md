@@ -1,6 +1,6 @@
 # Phase 1: V3 Agent Kernel
 
-Authority: root `最终改进方案.md`, Phase 1 and Chapter 12.
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 1 and Chapter 12.
 
 ## Scope
 

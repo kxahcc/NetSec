@@ -1,12 +1,12 @@
 # Phase 3 Implementation Blueprint
 
 Status: implementation plan  
-Authority: root `最终改进方案.md`, `04-capability-and-environment.md`,
+Authority: `docs/design/runtime-v3-authoritative-design.md`, `04-capability-and-environment.md`,
 `14-phase-3-capability-packs.md`, `16-phase-5-task-benchmark-adapter.md`, and
 `18-phase-7-headless-cli.md`.
 
 This document turns Phase 3 into an executable work plan. It does not create a
-second architecture authority. If this document conflicts with the root plan or
+second architecture authority. If this document conflicts with the authoritative design or
 the capability/environment contracts, those higher layers win.
 
 ## 1. Closed Prerequisites

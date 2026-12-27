@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a reproducible defect without including secrets or private target data
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include API keys, passwords, cookies, private keys, customer data, or unauthorized target details.
+        Security vulnerabilities should follow SECURITY.md instead of a public issue.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What failed, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal reproduction
+      description: Provide redacted commands, inputs, and steps.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Product version, commit, OS, Python/Node versions, and deployment shape.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Diagnostics
+      description: Redacted `netsec doctor --json`, `/health`, Run status, or error summary.
+

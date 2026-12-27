@@ -3,7 +3,7 @@
 Status: **Current design**. Implementation state, commits and verification evidence
 are recorded only in the roadmap and audit ledger.
 
-The complete product plan is kept at the repository root in `最终改进方案.md`.
+The complete product plan is kept at `docs/design/runtime-v3-authoritative-design.md`.
 This document records the implementation invariants that code and review must
 enforce.
 

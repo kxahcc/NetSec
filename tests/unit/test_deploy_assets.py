@@ -47,7 +47,7 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert "deploy/scripts/kali/verify-package.sh" in script
     assert '"bash deploy/scripts/kali/bootstrap-control-plane.sh"' in script
     assert "requiredDocPaths" in script
-    assert '"Kali*.md"' in script
+    assert '"docs/how-to/deploy-and-operate-kali.md"' in script
     assert '"NetSec Agent V2*.md"' not in script
     assert '$requiredPaths += @($requiredDocPaths)' in script
     assert "agent/kernel/kernel.py" in script

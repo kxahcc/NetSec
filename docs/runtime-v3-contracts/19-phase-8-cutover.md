@@ -1,6 +1,6 @@
 # Phase 8: Runtime V3 Cutover
 
-Authority: root `最终改进方案.md`, Phase 8.
+Authority: `docs/design/runtime-v3-authoritative-design.md`, Phase 8.
 
 ## Default execution
 
