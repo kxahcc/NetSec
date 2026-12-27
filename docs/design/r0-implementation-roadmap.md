@@ -26,11 +26,13 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 | R4 / V4.1–V4.7 | VERIFIED | 资产、分析、报告、资源目录、设置和能力域扩展已收口 | closure ledger、各 V4 audit |
 | R5.0 / G5.1–G5.3 | VERIFIED | 设计门、离线 golden/fault、holdout、安全边界、性能与压力 SLO 收口 | closure ledger、G5 audit |
 | G5.4P / G5.4A / G5.4C / G5.5A | VERIFIED | 产品展示、本地授权 live、领域展示、架构与能力矩阵闭合 | closure ledger、G5 audit |
-| G5.4B | BLOCKED | 缺外部授权、官方 Adapter/Evaluator 与外部凭据；不得用 fixture 替代 | g54b readiness audit |
-| G5.5B | TODO | 依赖 G5.4B；完成发布冻结、manifest/SBOM、升级回滚与最终远端回读 | release design、closure ledger |
+| G5.4B | VERIFIED（mock/contract + 操作员确认可选外部边界） | 外部平台/云/OSINT/MCP 为高级可选扩展；离线合同通过，真实外部 live 不冒充已验证 | g54b readiness audit、W4 release audit |
+| G5.5B | VERIFIED | 发布冻结、manifest/SBOM、升级回滚与最终 Kali 回读完成 | release design、W4 release audit、closure ledger |
 
 R4.0–R4.2 的提前页面接入与旧设置语义已退场；R4 主线保持 V4.1–V4.7 原编号。
-R5 的本地扩展 live 证据不能替代 G5.4B 外部 live，严格 unseen 结论仍须新冻结未使用任务。
+R5 的本地扩展 live 证据不能替代真实外部 live；本次 G5.4B 仅在操作员明确接受真实外部
+live 为可选边界、离线合同通过且缺配置保持 blocked/unverified 的范围内关闭，未执行项保持
+`not_run`。
 
 ## V3.1 收口波次（W0–W4）
 
@@ -43,10 +45,11 @@ clean gate、Kali 同步和审计账本；在上一波退出条件满足前不�
 | W1 | VERIFIED | ToolRuntime/Capability Registry 与领域 pack 分离、原生命令工具协议进入 providers、能力包 entry-point SDK、环境 readiness、远端 Python/browser provider 合同、控制面模块边界 | Core wheel 可独立提供标准 ToolRuntime/Registry/模型工具协议；能力 pack 不反向依赖内部实现；插件合同稳定；环境状态统一；没有本机静默回退 |
 | W2 | VERIFIED | 跨平台启动、`netsec init/doctor/env/serve/worker`、本地/SSH/Docker/Remote MCP workspace 接入 | 新机器可从干净克隆完成启动；本地、SSH VM、Docker 竞赛和 MCP 配置可回读；失败原因可操作 |
 | W3 | VERIFIED | 四个 partial 能力域深度、真实工具链和远端 browser 后续能力面 | 每项新增能力具备真实 producer/normalizer/read-model/UI/测试；矩阵按证据更新，partial 有明确 owner 或关闭 |
-| W4 | BLOCKED（入口审计完成；等待外部输入） | 严格 unseen 实测、G5.4B 外部 live、发布冻结、最终文档迁移与清理 | 所有内部缺口关闭；外部阻塞有真实证据或明确 blocked；最终设计与 wheel/部署包一致 |
+| W4 | VERIFIED | 严格 unseen 边界、G5.4B 离线合同与可选外部接受、发布冻结、最终文档迁移与清理 | 所有内部缺口关闭；外部 live 按操作员边界记录为 not_run；最终设计与 wheel/部署包一致 |
 
-W0/W1/W3 的执行细节和证据由 `docs/guides/repository-lifecycle.md`、能力矩阵、
-`docs/audit/runtime-v3-closure-ledger.md` 与 `docs/audit/w3-domain-depth-live-audit.md` 维护。
+W0/W1/W3/W4 的执行细节和证据由 `docs/guides/repository-lifecycle.md`、能力矩阵、
+`docs/audit/runtime-v3-closure-ledger.md`、`docs/audit/w3-domain-depth-live-audit.md` 与
+`docs/audit/w4-release-freeze-audit.md` 维护。
 
 ## 1. R0 收口结论
 
@@ -426,10 +429,10 @@ Definition of Done 提交测试、Kali 回读、真实浏览器（如涉及 UI�
 | G5.3B | G5.3 | 持续作业、多项目/多会话压力、重启接管与 SLO ratchet | G5.3A | RunManager/coordinator/admission/SQLite 压力、后台续跑、取消隔离、长历史恢复、retention 与只紧不松 ratchet | VERIFIED |
 | G5.4P | G5.4 | 产品展示、操作面与真实 API 联调：浅色 Shell、状态组件、项目命令条、资产/关系/分析/报告、资源/知识/技能/设置 | G5.3B | 真实 API + 浏览器中英文、1440/390、空/错/部分/未知状态矩阵；无假数据、无溢出、无 console/网络失败 | VERIFIED |
 | G5.4A | G5.4 | 本地授权 lab 真实模型 live acceptance（DeepSeek Flash） | G5.1–G5.3 / G5.4P | 只读主路径、暂停恢复、真实可逆变更与 cleanup/readback、Sustained Operation 预算和清理证明 | VERIFIED |
-| G5.4B | G5.4 | 官方平台/云/OSINT 外部 live acceptance 与 Adapter 就绪 | G5.4A | 外部授权、官方 Adapter/Evaluator、账户/凭据和真实外部响应；任何 fixture/模型自述都不算通过 | BLOCKED（等外部授权/凭据） |
+| G5.4B | G5.4 | 官方平台/云/OSINT 外部 live acceptance 与 Adapter 就绪 | G5.4A | 外部授权、官方 Adapter/Evaluator、账户/凭据和真实外部响应；任何 fixture/模型自述都不算通过 | VERIFIED（mock/contract；真实外部 live 按操作员接受为可选项） |
 | G5.4C | G5.4 | 领域深度与最终展示面收口：专业 result/inspector/view、双语/窄屏/空错状态 | G5.4A/G5.1B | 逐域 typed result 到项目 read model、能力结果页、关系/覆盖下钻与完整浏览器状态矩阵 | VERIFIED |
 | G5.5A | G5.5 | 能力矩阵、架构边界、扩展规范与无遗留审计 | G5.4C/G5.2B/G5.3B | 能力/结果 output 同源、逐域 owner 与边界、无未归属项、声明式扩展演练、源码边界审计 | VERIFIED |
-| G5.5B | G5.5 | 发布冻结、打包、升级/回滚、SBOM、运维与清理交付 | G5.4B/G5.5A | clean gate、manifest/SBOM、Kali 回读、部署/回滚文档、最终干净提交 | TODO |
+| G5.5B | G5.5 | 发布冻结、打包、升级/回滚、SBOM、运维与清理交付 | G5.4B/G5.5A | clean gate、manifest/SBOM、Kali 回读、部署/回滚文档、最终干净提交 | VERIFIED |
 
 R5 退出条件：G5.1A–G5.5B 全部通过并满足 R5.0 §3.8 的“无遗留”关闭条件；离线门禁全部通过后
 才允许 live acceptance；capability floor/recall 不退化；所有结果和页面可从同一 Runtime V3

@@ -1,6 +1,8 @@
 # W4 入口基线与外部阻塞审计
 
-状态：**入口审计快照（后续操作员已接受外部 live 为可选扩展；见 §6，W4 进入发布冻结）**。
+状态：**入口审计快照**。§1–§5 保留进入 W4 时的阻塞事实，§6 记录操作员随后确认的外部边界；
+最终 clean 门禁、发布资产、Kali 回读与架构摩擦收口见
+[w4-release-freeze-audit.md](w4-release-freeze-audit.md)。
 基线提交：`680d88e4d235a2be7def0fb7cea795ff63523c52`（W3 clean closure）。
 
 ## 1. 收口切换确认
