@@ -28,6 +28,8 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 | G5.4P / G5.4A / G5.4C / G5.5A | VERIFIED | 产品展示、本地授权 live、领域展示、架构与能力矩阵闭合 | closure ledger、G5 audit |
 | G5.4B | VERIFIED（mock/contract + 操作员确认可选外部边界） | 外部平台/云/OSINT/MCP 为高级可选扩展；离线合同通过，真实外部 live 不冒充已验证 | g54b readiness audit、W4 release audit |
 | G5.5B | VERIFIED | 发布冻结、manifest/SBOM、升级回滚与最终 Kali 回读完成 | release design、W4 release audit、closure ledger |
+| V3.0.0 | VERIFIED（不可变基线） | 稳定运行时、产品面、部署与门禁已冻结 | `v3.0.0` 标签、v3.0.0 baseline audit |
+| V3.1 产品化 | IN PROGRESS | Diátaxis 文档、版本/构建元数据、贡献、安全与发布入口 | 文档/构建基线已验证；V3.1.0 发布仍待最终产品化收口 |
 
 R4.0–R4.2 的提前页面接入与旧设置语义已退场；R4 主线保持 V4.1–V4.7 原编号。
 R5 的本地扩展 live 证据不能替代真实外部 live；本次 G5.4B 仅在操作员明确接受真实外部
@@ -51,6 +53,19 @@ live 为可选边界、离线合同通过且缺配置保持 blocked/unverified �
 W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、能力矩阵、
 `docs/audit/runtime-v3-closure-ledger.md`、`docs/audit/w3-domain-depth-live-audit.md` 与
 `docs/audit/w4-release-freeze-audit.md` 维护。
+
+## V3.1 产品化里程碑
+
+详细设计见 [v3.1-productization-design.md](v3.1-productization-design.md)。V3.1 以兼容方式改进产品文档、
+版本/构建元数据和仓库治理，不改变 V3.0 运行时合同。
+
+| 任务 | 当前状态 | 范围 | 退出条件 |
+| --- | --- | --- | --- |
+| P1 Diátaxis 文档系统 | VERIFIED | 教程、操作指南、参考资料、原理解释四类入口；迁移旧指南与部署文档；根 README/贡献/安全/变更记录 | 四类索引与正文齐全、无孤页/死链/根层污染，文档布局门禁通过 |
+| P2 版本与真实构建 | VERIFIED | `VERSION` 与 8 个分发包统一为 3.1.0；便携包读取同一版本；wheel/安装入口验证 | 8 个 3.1.0 wheel 与便携包构建成功；安装后的 `netsec --help/init/doctor` 可运行；分发边界与完整门禁通过 |
+| P3 V3.1.0 发布收口 | TODO | 剩余产品化任务、最终 clean-clone 使用验收、Kali 同步与发布标签 | release/holdout、GitHub Actions、Kali 回读全部通过后创建 `v3.1.0` 标签 |
+
+证据入口：`docs/audit/runtime-v3-closure-ledger.md` 的 V3.1 产品化条目及后续 V3.1 审计。
 
 ## V3 最终稳定收口（S1–S7）
 

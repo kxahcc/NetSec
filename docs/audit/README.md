@@ -6,6 +6,8 @@ This directory contains the maintained Runtime V3 audit trail:
   pointers;
 - `v3.0.0-release-baseline-audit.md`: immutable `v3.0.0` release anchor,
   clean-gate, GitHub Actions, Kali and known-boundary evidence;
+- `v3.1-productization-baseline-audit.md`: Diátaxis documentation migration,
+  V3.1.0 version alignment, real wheel/portable builds and clean gates;
 - `v3-final-stabilization-audit.md`: final V3 stabilization closure for release
   governance, project memory, remote workspace sync, onboarding, strict unseen
   holdout, Kali storage/tool governance and single-admin authentication;
