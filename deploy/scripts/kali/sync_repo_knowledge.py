@@ -23,10 +23,12 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
+import os
 import re
 import sys
 import urllib.request
 import uuid
+from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -251,18 +253,108 @@ def _multipart(fields: Mapping[str, str], file_field: str, filename: str, data: 
     return bytes(body), f"multipart/form-data; boundary={boundary}"
 
 
-def _post_multipart(url: str, fields: Mapping[str, str], path: Path, data: bytes) -> dict[str, Any]:
-    body, content_type = _multipart(fields, "file", path.name, data)
-    request = urllib.request.Request(url, data=body, method="POST")  # noqa: S310 - local control plane
-    request.add_header("Content-Type", content_type)
+def _request_json(
+    url: str,
+    *,
+    authorization: str = "",
+    method: str = "GET",
+    payload: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    headers: dict[str, str] = {}
+    data: bytes | None = None
+    if authorization:
+        headers["Authorization"] = authorization
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(  # noqa: S310 - local control plane
+        url,
+        data=data,
+        headers=headers,
+        method=method,
+    )
     with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
         return json.load(response)
 
 
-def _catalog() -> list[dict[str, Any]]:
+def _session_token_from_set_cookie(value: str) -> str:
+    cookie = SimpleCookie()
+    cookie.load(str(value or ""))
+    morsel = cookie.get("netsec_session")
+    if morsel is None or not morsel.value:
+        raise RuntimeError("admin login did not return a session cookie")
+    return str(morsel.value)
+
+
+def _login_admin(username: str, password: str) -> str:
+    request = urllib.request.Request(  # noqa: S310 - local control plane
+        f"{BASE}/auth/login",
+        data=json.dumps({"username": username, "password": password}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
+        json.load(response)
+        return _session_token_from_set_cookie(response.headers.get("Set-Cookie", ""))
+
+
+def _option_value(argv: Sequence[str], option: str, default: str) -> str:
+    prefix = f"{option}="
+    for index, token in enumerate(argv):
+        if token == option and index + 1 < len(argv):
+            return str(argv[index + 1])
+        if token.startswith(prefix):
+            return token[len(prefix) :]
+    return default
+
+
+def _resolve_authorization(
+    argv: Sequence[str],
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, str]:
+    status = _request_json(f"{BASE}/auth/status")
+    if not status.get("auth_enabled"):
+        return "", ""
+    values = os.environ if environ is None else environ
+    token_env = _option_value(argv, "--token-env", "NETSEC_AUTH_TOKEN")
+    token = str(values.get(token_env) or "").strip()
+    if token:
+        return f"Bearer {token}", ""
+    password_env = _option_value(argv, "--password-env", "NETSEC_ADMIN_PASSWORD")
+    password = str(values.get(password_env) or "")
+    if password:
+        username = _option_value(argv, "--username", "admin")
+        return f"Bearer {_login_admin(username, password)}", ""
+    return "", (
+        "authentication is enabled; set NETSEC_ADMIN_PASSWORD or NETSEC_AUTH_TOKEN "
+        "for a one-shot repository knowledge sync"
+    )
+
+
+def _post_multipart(
+    url: str,
+    fields: Mapping[str, str],
+    path: Path,
+    data: bytes,
+    *,
+    authorization: str = "",
+) -> dict[str, Any]:
+    body, content_type = _multipart(fields, "file", path.name, data)
+    request = urllib.request.Request(url, data=body, method="POST")  # noqa: S310 - local control plane
+    request.add_header("Content-Type", content_type)
+    if authorization:
+        request.add_header("Authorization", authorization)
+    with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310
+        return json.load(response)
+
+
+def _catalog(*, authorization: str = "") -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
-    with urllib.request.urlopen(f"{BASE}/knowledge/catalog", timeout=120) as response:  # noqa: S310
-        payload = json.load(response)
+    payload = _request_json(
+        f"{BASE}/knowledge/catalog",
+        authorization=authorization,
+    )
     entries.extend(payload.get("entries") or ())
     # The catalog is not the only authority for ingested document identity:
     # hand-chosen IDs and SQL-backed document versions live under
@@ -272,11 +364,10 @@ def _catalog() -> list[dict[str, Any]]:
     offset = 0
     limit = 200
     while offset < 10000:
-        with urllib.request.urlopen(  # noqa: S310
+        documents_payload = _request_json(
             f"{BASE}/knowledge/documents?limit={limit}&offset={offset}",
-            timeout=120,
-        ) as response:
-            documents_payload = json.load(response)
+            authorization=authorization,
+        )
         documents = list(documents_payload.get("documents") or ())
         entries.extend(
             _document_catalog_entry(document)
@@ -334,7 +425,15 @@ def main(argv: Sequence[str]) -> int:
         print("knowledge sync: no repository sources found under knowledge/")
         return 0
     try:
-        catalog = _catalog()
+        authorization, notice = _resolve_authorization(argv)
+    except Exception as exc:  # noqa: BLE001 - never print credentials
+        print(f"knowledge sync: authentication failed ({type(exc).__name__})")
+        return 1
+    if notice:
+        print(f"knowledge sync: skipped ({notice})")
+        return 0
+    try:
+        catalog = _catalog(authorization=authorization)
     except Exception as exc:  # noqa: BLE001 - the deploy must say why it could not sync
         print(f"knowledge sync: catalog unreadable ({type(exc).__name__}: {exc})")
         return 1
@@ -364,6 +463,7 @@ def main(argv: Sequence[str]) -> int:
                 },
                 row["path"],
                 data,
+                authorization=authorization,
             )
         except Exception as exc:  # noqa: BLE001 - one file must not stop the others
             print(f"  failed {row['path'].name}  ({type(exc).__name__}: {exc})")

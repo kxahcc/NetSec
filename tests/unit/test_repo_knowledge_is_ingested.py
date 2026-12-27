@@ -203,3 +203,92 @@ def test_the_repository_itself_offers_its_sources() -> None:
     names = {path.name for path in files}
     assert "cwe-top25.md" in names
     assert "default-credentials.md" in names
+
+
+def test_sync_uses_no_authorization_when_authentication_is_disabled(monkeypatch) -> None:
+    monkeypatch.setattr(
+        sync,
+        "_request_json",
+        lambda *_args, **_kwargs: {"auth_enabled": False},
+    )
+
+    assert sync._resolve_authorization([], environ={}) == ("", "")
+
+
+def test_sync_defers_cleanly_when_authentication_enabled_without_credentials(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        sync,
+        "_request_json",
+        lambda *_args, **_kwargs: {"auth_enabled": True},
+    )
+
+    authorization, notice = sync._resolve_authorization([], environ={})
+
+    assert authorization == ""
+    assert "NETSEC_ADMIN_PASSWORD" in notice
+    assert "NETSEC_AUTH_TOKEN" in notice
+
+
+def test_sync_token_takes_precedence_without_password_login(monkeypatch) -> None:
+    monkeypatch.setattr(
+        sync,
+        "_request_json",
+        lambda *_args, **_kwargs: {"auth_enabled": True},
+    )
+
+    def _unexpected_login(_username: str, _password: str) -> str:
+        raise AssertionError("password login must not run when a token is supplied")
+
+    monkeypatch.setattr(sync, "_login_admin", _unexpected_login)
+
+    assert sync._resolve_authorization(
+        [],
+        environ={"NETSEC_AUTH_TOKEN": "session-token"},
+    ) == ("Bearer session-token", "")
+
+
+def test_sync_password_logs_in_and_uses_bearer_session(monkeypatch) -> None:
+    monkeypatch.setattr(
+        sync,
+        "_request_json",
+        lambda *_args, **_kwargs: {"auth_enabled": True},
+    )
+    calls: list[tuple[str, str]] = []
+
+    def _login(username: str, password: str) -> str:
+        calls.append((username, password))
+        return "fresh-session"
+
+    monkeypatch.setattr(sync, "_login_admin", _login)
+
+    assert sync._resolve_authorization(
+        ["--password-env", "CUSTOM_ADMIN_PASSWORD"],
+        environ={"CUSTOM_ADMIN_PASSWORD": "temporary-admin-password"},
+    ) == ("Bearer fresh-session", "")
+    assert calls == [("admin", "temporary-admin-password")]
+
+
+def test_sync_extracts_only_the_admin_session_cookie() -> None:
+    assert (
+        sync._session_token_from_set_cookie(
+            "netsec_session=opaque-token; Path=/; HttpOnly; SameSite=lax; Max-Age=604800"
+        )
+        == "opaque-token"
+    )
+
+
+def test_catalog_requests_forward_the_authorization_header(monkeypatch) -> None:
+    seen: list[str] = []
+
+    def _request(url: str, *, authorization: str = "", **_kwargs):
+        seen.append(authorization)
+        if "/knowledge/catalog" in url:
+            return {"entries": []}
+        return {"documents": []}
+
+    monkeypatch.setattr(sync, "_request_json", _request)
+
+    assert sync._catalog(authorization="Bearer opaque-token") == []
+    assert seen == ["Bearer opaque-token", "Bearer opaque-token"]

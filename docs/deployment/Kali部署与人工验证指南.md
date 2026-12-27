@@ -87,6 +87,18 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 
 日常停止顺序：先在 Web 中暂停或取消活跃 Run，再停止控制面，最后按需停止 Knowledge 栈。重启后控制面从 SQLite 事件流和 checkpoint 恢复，不重放已完成动作。
 
+认证默认启用。首次启动尚未设置本地 `admin` 密码时，部署脚本会明确跳过仓库知识同步而不会
+以 401 阻断启动；在浏览器完成首次管理员设置后，可用一次性的环境变量执行同步（脚本不把
+凭据写入磁盘或日志）：
+
+```bash
+NETSEC_ADMIN_PASSWORD='<admin password>' python deploy/scripts/kali/sync_repo_knowledge.py
+unset NETSEC_ADMIN_PASSWORD
+```
+
+也可以由受控部署注入短期 `NETSEC_AUTH_TOKEN` 代替密码；登录后的同步请求使用 Bearer
+session，不需要把会话 cookie 写入配置文件。
+
 ## 4. 工具与执行环境预检
 
 ```bash
