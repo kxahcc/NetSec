@@ -91,6 +91,23 @@ def test_windows_kali_release_preflight_script_groups_windows_checks() -> None:
     assert "git @GitArgs" in script
     assert "param([string[]]$Args)" not in script
 
+    focused_tests = (
+        "tests/unit/test_deploy_assets.py",
+        "tests/unit/test_runtime_v3_kernel.py",
+        "tests/unit/test_runtime_v3_api.py",
+        "tests/unit/test_runtime_v3_acceptance_report.py",
+        "tests/unit/test_release_regression_gate.py",
+        "tests/unit/test_runtime_v3_plan_contract.py",
+        "tests/unit/test_runtime_v3_lifecycle.py",
+        "tests/unit/test_knowledge_service_registry.py",
+        "tests/unit/test_skill_catalog_snapshot.py",
+        "tests/unit/test_runtime_v3_skill_registry_adapter.py",
+        "tests/unit/test_web_intel_service.py",
+    )
+    for relative in focused_tests:
+        assert relative in script
+        assert (REPO_ROOT / relative).is_file(), relative
+
 
 def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
     verifier = (REPO_ROOT / "deploy" / "scripts" / "kali" / "verify-package.sh").read_text(encoding="utf-8")

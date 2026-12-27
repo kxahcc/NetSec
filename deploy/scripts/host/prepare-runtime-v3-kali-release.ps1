@@ -145,8 +145,9 @@ try {
                 "tests/unit/test_runtime_v3_plan_contract.py",
                 "tests/unit/test_runtime_v3_lifecycle.py",
                 "tests/unit/test_knowledge_service_registry.py",
-                "tests/unit/test_skill_service_registry.py",
-                "tests/unit/test_web_intel_web_surface.py"
+                "tests/unit/test_skill_catalog_snapshot.py",
+                "tests/unit/test_runtime_v3_skill_registry_adapter.py",
+                "tests/unit/test_web_intel_service.py"
             )
             & python -m pytest --basetemp .tmp\pytest-runtime-v3-release -q @pytestTargets
             Assert-LastExitCode "pytest release-focused tests"
