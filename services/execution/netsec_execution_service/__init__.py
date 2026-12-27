@@ -39,6 +39,12 @@ from .environment_readiness import (
     build_environment_readiness,
     invoke_capability_preflight,
 )
+from .local_tool_manifest import (
+    DEFAULT_LOCAL_TOOL_MANIFEST_RELATIVE,
+    LOCAL_TOOL_MANIFEST_SCHEMA,
+    load_local_tool_installations,
+    local_tool_manifest_path,
+)
 from .target_lifecycle import (
     DockerCommandResult,
     DockerEphemeralTargetManager,
@@ -54,6 +60,8 @@ __all__ = [
     "EnvironmentCapabilityIssue",
     "EnvironmentProfileStore",
     "EnvironmentReadinessCheck",
+    "DEFAULT_LOCAL_TOOL_MANIFEST_RELATIVE",
+    "LOCAL_TOOL_MANIFEST_SCHEMA",
     "OperatorEnvironmentProfilePayload",
     "OperatorEnvironmentProfileUpdate",
     "OperatorEnvironmentProfileView",
@@ -67,6 +75,8 @@ __all__ = [
     "discover_project_root",
     "environment_profile_name_for_id",
     "load_execution_environment",
+    "load_local_tool_installations",
+    "local_tool_manifest_path",
     "load_runtime_v3_environment_by_id",
     "load_runtime_v3_environment_profile",
     "load_runtime_v3_environment_profiles",

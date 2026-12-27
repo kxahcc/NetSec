@@ -136,6 +136,11 @@ export interface PlatformToolInventoryItem {
   callable: boolean;
   visible_to_llm: boolean;
   resolved_path?: string | null;
+  installation_origin?: string;
+  installation_version?: string;
+  installation_path?: string;
+  installation_upstream?: string;
+  managed_install?: boolean;
   tool_ids: string[];
   phases: string[];
   risk_level: string;
@@ -155,7 +160,25 @@ export interface PlatformToolInventoryItem {
     status: "available" | "unavailable" | "unverified";
     optional: boolean;
     detail: string;
+    installation_origin?: string;
+    installation_version?: string;
+    installation_path?: string;
+    installation_upstream?: string;
+    managed_install?: boolean;
   }>;
+}
+
+export interface PlatformToolInstallation {
+  tool: string;
+  version: string;
+  installation_origin: string;
+  upstream: string;
+  entrypoint: string;
+  resolved_path: string;
+  managed_root: string;
+  managed: boolean;
+  kind: string;
+  environment_profiles: string[];
 }
 
 export interface PlatformToolInventoryResponse {
@@ -166,6 +189,13 @@ export interface PlatformToolInventoryResponse {
   discovery_strategy: string;
   environment_profile?: string;
   items: PlatformToolInventoryItem[];
+  installation_manifest?: {
+    path: string;
+    loaded: boolean;
+    schema_version: string;
+    count: number;
+  };
+  installations?: PlatformToolInstallation[];
   warnings: string[];
   metrics: Record<string, string | number | boolean>;
 }

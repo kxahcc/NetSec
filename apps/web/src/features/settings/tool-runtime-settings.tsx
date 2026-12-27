@@ -12,6 +12,7 @@ import {
 import { netsecQueryKeys } from "../../product/query-keys";
 import type {
   OperatorEnvironmentProfilesResponse,
+  PlatformToolInstallation,
   PlatformToolInventoryItem,
   PlatformToolInventoryResponse,
 } from "../../types";
@@ -51,6 +52,7 @@ export function ToolRuntimeSettings({
   });
   const inventory = inventoryQuery.data;
   const items = inventory?.items || [];
+  const installationRows = inventory?.installations || [];
   const metrics = inventory?.metrics || {};
   const groups = useMemo(
     () => ({
@@ -121,6 +123,11 @@ export function ToolRuntimeSettings({
               <Text type="secondary" ellipsis>{item.resolved_path}</Text>
             </Tooltip>
           ) : null}
+          {item.installation_version ? (
+            <Text type="secondary" ellipsis>
+              {item.installation_version} · {installationOriginLabel(item.installation_origin || "", L)}
+            </Text>
+          ) : null}
         </Space>
       ),
     },
@@ -151,6 +158,58 @@ export function ToolRuntimeSettings({
           </Paragraph>
         );
       },
+    },
+  ];
+
+  const installationColumns: TableColumnsType<PlatformToolInstallation> = [
+    {
+      title: L("settings.tools.installations.columns.tool"),
+      dataIndex: "tool",
+      key: "tool",
+      width: 150,
+      render: (_, item) => (
+        <Space orientation="vertical" size={0}>
+          <Text strong>{item.tool}</Text>
+          {item.upstream ? <Text type="secondary">{item.upstream}</Text> : null}
+        </Space>
+      ),
+    },
+    {
+      title: L("settings.tools.installations.columns.version"),
+      dataIndex: "version",
+      key: "version",
+      width: 110,
+      render: (value: string) => <Tag>{value || "unknown"}</Tag>,
+    },
+    {
+      title: L("settings.tools.installations.columns.origin"),
+      dataIndex: "installation_origin",
+      key: "origin",
+      width: 140,
+      render: (value: string) => <Tag color="blue">{installationOriginLabel(value, L)}</Tag>,
+    },
+    {
+      title: L("settings.tools.installations.columns.path"),
+      dataIndex: "resolved_path",
+      key: "path",
+      render: (_, item) => (
+        <Tooltip title={item.resolved_path || item.entrypoint}>
+          <Text code ellipsis>{item.resolved_path || item.entrypoint || "-"}</Text>
+        </Tooltip>
+      ),
+    },
+    {
+      title: L("settings.tools.installations.columns.scope"),
+      dataIndex: "environment_profiles",
+      key: "scope",
+      width: 130,
+      render: (_, item) => (
+        <Space wrap size={[4, 4]}>
+          {item.environment_profiles.length
+            ? item.environment_profiles.map((profile) => <Tag key={profile}>{profile}</Tag>)
+            : <Tag>{L("settings.tools.installations.sharedScope")}</Tag>}
+        </Space>
+      ),
     },
   ];
 
@@ -381,6 +440,34 @@ export function ToolRuntimeSettings({
             ),
           },
           {
+            key: "installations",
+            label: L("settings.tools.tab.installations", { count: installationRows.length }),
+            children: inventory?.installation_manifest?.loaded && installationRows.length ? (
+              <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
+                <Alert
+                  type="info"
+                  showIcon
+                  title={L("settings.tools.installations.notice", {
+                    path: inventory.installation_manifest.path,
+                  })}
+                />
+                <Table<PlatformToolInstallation>
+                  rowKey="tool"
+                  columns={installationColumns}
+                  dataSource={installationRows}
+                  size="middle"
+                  pagination={{ pageSize: 10, showSizeChanger: false, showLessItems: true }}
+                  scroll={{ x: 760 }}
+                />
+              </Space>
+            ) : (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={L("settings.tools.installations.empty")}
+              />
+            ),
+          },
+          {
             key: "integration",
             label: L("settings.tools.tab.integration"),
             children: <OperatorToolSourcesPanel />,
@@ -458,6 +545,30 @@ function toolCategoryLabel(
   const label = L(key);
   if (label !== key) return label;
   return locale === "en-US" ? category || L("settings.tools.category.other") : L("settings.tools.category.other");
+}
+
+const INSTALLATION_ORIGIN_KEYS: Record<string, string> = {
+  apt: "settings.tools.installations.origin.apt",
+  apt_extracted_bundle: "settings.tools.installations.origin.aptExtracted",
+  docker: "settings.tools.installations.origin.docker",
+  npm_user: "settings.tools.installations.origin.npmUser",
+  official_archive: "settings.tools.installations.origin.officialArchive",
+  pipx: "settings.tools.installations.origin.pipx",
+  remote_vm: "settings.tools.installations.origin.remoteVm",
+  tool_venv: "settings.tools.installations.origin.toolVenv",
+  user_release: "settings.tools.installations.origin.userRelease",
+  user_repository: "settings.tools.installations.origin.userRepository",
+  user_wrapper: "settings.tools.installations.origin.userWrapper",
+};
+
+function installationOriginLabel(
+  origin: string,
+  L: SettingsPageProps["L"],
+): string {
+  const normalized = String(origin || "").trim().toLowerCase();
+  const key = INSTALLATION_ORIGIN_KEYS[normalized];
+  if (key) return L(key);
+  return normalized ? L("settings.tools.installations.origin.other", { origin: normalized }) : L("settings.tools.installations.origin.unknown");
 }
 
 function toolRuntimeLabel(

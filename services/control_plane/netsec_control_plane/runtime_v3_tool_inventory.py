@@ -7,7 +7,10 @@ from typing import Any
 
 from netsec_runtime_v3_contracts import is_resident_base_capability
 
-from netsec_execution_service import invoke_capability_preflight
+from netsec_execution_service import (
+    invoke_capability_preflight,
+    load_local_tool_installations,
+)
 
 
 def build_platform_tool_inventory(
@@ -16,10 +19,33 @@ def build_platform_tool_inventory(
     mcp_config_store: Any | None = None,
     capability_preflight_provider: Callable[[], Any] | None = None,
     environment_profile: str = "",
+    installation_manifest_path: str | None = None,
 ) -> dict[str, Any]:
     """Return a read-only inventory of installed V3 capabilities and MCP tools."""
 
     catalog = catalog_provider()
+    installation_catalog = load_local_tool_installations(
+        installation_manifest_path
+    )
+    installation_by_tool = installation_catalog["by_tool"]
+
+    def installation_fields(binary_name: str) -> dict[str, Any]:
+        record = installation_by_tool.get(str(binary_name or "").strip())
+        if record is None:
+            return {
+                "installation_origin": "",
+                "installation_version": "",
+                "installation_path": "",
+                "installation_upstream": "",
+                "managed_install": False,
+            }
+        return {
+            "installation_origin": record["installation_origin"],
+            "installation_version": record["version"],
+            "installation_path": record["resolved_path"] or record["entrypoint"],
+            "installation_upstream": record["upstream"],
+            "managed_install": record["managed"],
+        }
     preflight_by_id: dict[str, Any] = {}
     if callable(capability_preflight_provider):
         try:
@@ -76,6 +102,12 @@ def build_platform_tool_inventory(
                 dependency.model_dump(mode="json")
                 for dependency in getattr(preflight, "dependencies", ()) or ()
             ]
+            for dependency_row in dependency_rows:
+                if dependency_row.get("kind") != "binary":
+                    continue
+                dependency_row.update(
+                    installation_fields(str(dependency_row.get("name") or ""))
+                )
             binary = str(getattr(preflight, "binary", "") or "").strip()
             if not binary and isinstance(metadata, dict):
                 binary = str(metadata.get("binary") or "").strip()
@@ -107,6 +139,7 @@ def build_platform_tool_inventory(
                     "callable": True if external_cli else not unavailable,
                     "visible_to_llm": True if external_cli else not unavailable,
                     "resolved_path": None,
+                    **installation_fields(binary),
                     "tool_ids": [capability_id],
                     "phases": [],
                     "risk_level": str(getattr(capability, "risk", "") or ""),
@@ -163,6 +196,9 @@ def build_platform_tool_inventory(
                 "callable": not unavailable,
                 "visible_to_llm": not unavailable and not model_hidden,
                 "resolved_path": None,
+                **installation_fields(
+                    str(getattr(preflight, "binary", "") or "").strip()
+                ),
                 "tool_ids": [capability_id],
                 "phases": [],
                 "risk_level": str(getattr(capability, "risk", "") or ""),
@@ -314,7 +350,14 @@ def build_platform_tool_inventory(
         "discovery_strategy": "runtime_v3_capability_catalog",
         "environment_profile": environment_profile or "default",
         "items": items,
-        "warnings": [],
+        "installation_manifest": {
+            "path": installation_catalog["manifest_path"],
+            "loaded": installation_catalog["loaded"],
+            "schema_version": installation_catalog["schema_version"],
+            "count": len(installation_catalog["installations"]),
+        },
+        "installations": list(installation_catalog["installations"]),
+        "warnings": list(installation_catalog["warnings"]),
         "metrics": {
             "builtin_total": len(builtins),
             "builtin_callable": builtin_callable,
@@ -331,6 +374,7 @@ def build_platform_tool_inventory(
             "external_cli_configured": sum(
                 1 for item in external_cli_items if item["callable"]
             ),
+            "installation_total": len(installation_catalog["installations"]),
             "missing_count": missing_count,
         },
     }
