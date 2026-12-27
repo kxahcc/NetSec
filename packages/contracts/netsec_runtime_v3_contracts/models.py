@@ -644,12 +644,15 @@ class DelegationPolicy(V3Model):
         return self
 
 
+MAX_AGENT_TOKEN_BUDGET = 2_000_000
+
+
 class DelegationBudget(V3Model):
     max_steps: int = Field(ge=1, le=256)
     remaining_parent_steps: int = Field(default=0, ge=0)
     reasoning_effort: str = Field(default="", max_length=32)
     model_route_id: str = Field(default="", max_length=80)
-    max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
+    max_tokens: int | None = Field(default=None, ge=1, le=MAX_AGENT_TOKEN_BUDGET)
     max_cost_usd: float | None = Field(default=None, ge=0.0)
 
 
@@ -661,7 +664,7 @@ class DelegationRequest(V3Model):
     reasoning_effort: str = Field(default="", max_length=32)
     model_route_id: str = Field(default="", max_length=80)
     max_steps: int | None = Field(default=None, ge=1, le=256)
-    max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
+    max_tokens: int | None = Field(default=None, ge=1, le=MAX_AGENT_TOKEN_BUDGET)
     max_cost_usd: float | None = Field(default=None, ge=0.0)
 
 
@@ -715,7 +718,7 @@ class AgentInstanceSpec(V3Model):
     max_steps: int = Field(default=12, ge=1, le=256)
     reasoning_effort: str = Field(default="", max_length=32)
     model_route_id: str = Field(default="", max_length=80)
-    max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
+    max_tokens: int | None = Field(default=None, ge=1, le=MAX_AGENT_TOKEN_BUDGET)
     max_cost_usd: float | None = Field(default=None, ge=0.0)
     model_identity: str = Field(default="", max_length=240)
     provider_identity: str = Field(default="", max_length=240)
@@ -1572,7 +1575,7 @@ class AgentAction(V3Model):
     reasoning_effort: str = Field(default="", max_length=32)
     model_route_id: str = Field(default="", max_length=80)
     max_steps: int = Field(default=0, ge=0, le=256)
-    max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
+    max_tokens: int | None = Field(default=None, ge=1, le=MAX_AGENT_TOKEN_BUDGET)
     max_cost_usd: float | None = Field(default=None, ge=0.0)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     solution: str = ""
