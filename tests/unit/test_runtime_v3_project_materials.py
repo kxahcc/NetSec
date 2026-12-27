@@ -32,11 +32,111 @@ from netsec_control_plane.runtime_v3_project_material_models import (  # noqa: E
     ProjectMaterialKind,
     ProjectMaterialStatus,
 )
+from netsec_control_plane import runtime_v3_project_materials as material_module  # noqa: E402
 from netsec_control_plane.runtime_v3_project_materials import (  # noqa: E402
     ProjectMaterialService,
     _ssh_keygen_decrypt_private_key,
     seed_project_materials,
 )
+
+
+def test_material_directory_publish_retries_transient_permission_error(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    staged = tmp_path / "staged"
+    destination = tmp_path / "published"
+    staged.mkdir()
+    (staged / "README.md").write_text("material\n", encoding="utf-8")
+    real_replace = os.replace
+    calls = 0
+
+    def flaky_replace(source: Path, target: Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            raise PermissionError("transient directory sharing violation")
+        real_replace(source, target)
+
+    delays: list[float] = []
+    monkeypatch.setattr(material_module.os, "replace", flaky_replace)
+    monkeypatch.setattr(material_module.time, "sleep", delays.append)
+
+    material_module._publish_material_directory(
+        staged,
+        destination,
+        already_exists="already published",
+    )
+
+    assert calls == 3
+    assert delays == [0.04, 0.08]
+    assert destination.is_dir()
+    assert (destination / "README.md").read_text(encoding="utf-8") == "material\n"
+    assert not staged.exists()
+
+
+def test_material_directory_publish_does_not_hide_persistent_permission_error(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    staged = tmp_path / "staged"
+    destination = tmp_path / "published"
+    staged.mkdir()
+    calls = 0
+
+    def denied_replace(_source: Path, _target: Path) -> None:
+        nonlocal calls
+        calls += 1
+        raise PermissionError("persistent denial")
+
+    delays: list[float] = []
+    monkeypatch.setattr(material_module.os, "replace", denied_replace)
+    monkeypatch.setattr(material_module.time, "sleep", delays.append)
+
+    with pytest.raises(PermissionError, match="persistent denial"):
+        material_module._publish_material_directory(
+            staged,
+            destination,
+            already_exists="already published",
+            attempts=4,
+        )
+
+    assert calls == 4
+    assert delays == [0.04, 0.08, 0.16]
+    assert staged.is_dir()
+    assert not destination.exists()
+
+
+def test_material_directory_publish_never_replaces_a_concurrently_created_target(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    staged = tmp_path / "staged"
+    destination = tmp_path / "published"
+    staged.mkdir()
+    calls = 0
+
+    def competing_replace(_source: Path, target: Path) -> None:
+        nonlocal calls
+        calls += 1
+        target.mkdir()
+        raise PermissionError("target appeared during publish")
+
+    delays: list[float] = []
+    monkeypatch.setattr(material_module.os, "replace", competing_replace)
+    monkeypatch.setattr(material_module.time, "sleep", delays.append)
+
+    with pytest.raises(FileExistsError, match="already published"):
+        material_module._publish_material_directory(
+            staged,
+            destination,
+            already_exists="already published",
+        )
+
+    assert calls == 1
+    assert delays == []
+    assert staged.is_dir()
+    assert destination.is_dir()
 
 
 def _zip_bytes(entries: list[tuple[Any, ...]]) -> bytes:

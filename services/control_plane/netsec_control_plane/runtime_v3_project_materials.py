@@ -16,6 +16,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
@@ -65,6 +66,30 @@ def _utc_now() -> datetime:
 
 def _canonical_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _publish_material_directory(
+    source: Path,
+    destination: Path,
+    *,
+    already_exists: str,
+    attempts: int = 5,
+    base_delay_seconds: float = 0.04,
+) -> None:
+    """Publish a staged directory with bounded retries for transient sharing violations."""
+
+    for attempt in range(attempts):
+        if destination.exists():
+            raise FileExistsError(already_exists)
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if destination.exists():
+                raise FileExistsError(already_exists) from None
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(base_delay_seconds * (2**attempt))
 
 
 def _write_json_marker(path: Path, payload: Mapping[str, object]) -> None:
@@ -616,9 +641,11 @@ class ProjectMaterialService:
                     "extracted": kind is ProjectMaterialKind.ARCHIVE,
                 },
             )
-            if final_dir.exists():
-                raise FileExistsError(f"project material already exists: {material_id}")
-            os.replace(temporary, final_dir)
+            _publish_material_directory(
+                temporary,
+                final_dir,
+                already_exists=f"project material already exists: {material_id}",
+            )
             try:
                 return self.product_store.create_project_material(record)
             except Exception:
@@ -739,9 +766,11 @@ class ProjectMaterialService:
                     ),
                 },
             )
-            if final_dir.exists():
-                raise FileExistsError(f"project material already exists: {material_id}")
-            os.replace(temporary, final_dir)
+            _publish_material_directory(
+                temporary,
+                final_dir,
+                already_exists=f"project material already exists: {material_id}",
+            )
             try:
                 return self.product_store.create_project_material(record)
             except Exception:
