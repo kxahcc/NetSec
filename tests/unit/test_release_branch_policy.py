@@ -107,7 +107,7 @@ def test_release_sync_refuses_diverged_release_branch(tmp_path: Path) -> None:
 
 
 def test_release_governance_assets_are_present() -> None:
-    guide = (ROOT / "docs" / "guides" / "release-branching.md").read_text(
+    guide = (ROOT / "docs" / "how-to" / "release-and-versioning.md").read_text(
         encoding="utf-8"
     )
     workflow = (
@@ -117,7 +117,11 @@ def test_release_governance_assets_are_present() -> None:
     assert "release/v2.5" in guide
     assert "scripts/sync_release_branch.py" in guide
     assert "main" in guide
+    assert "v3.0.0" in guide
+    assert "V3.1" in guide
+    assert "不可移动" in guide
     assert "release_regression_gate.py" in workflow
     assert "holdout_gate.py" in workflow
     assert "release/v3" in workflow
     assert "v*" in workflow
+    assert "workflow_dispatch" in workflow
