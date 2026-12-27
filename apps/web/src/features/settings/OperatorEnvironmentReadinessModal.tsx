@@ -2,6 +2,7 @@ import { SafetyCertificateOutlined } from "@ant-design/icons";
 import { Alert, Button, Divider, Modal, Space, Tag, Typography } from "antd";
 
 import { useI18n } from "../../i18n";
+import { OperatorEnvironmentCapabilityIssues } from "../../components/operator-environment-capability-issues";
 import { userFacingErrorMessage } from "../../product/error-message";
 import { formatTimestamp } from "../../product/time-format";
 import type {
@@ -102,20 +103,12 @@ export function OperatorEnvironmentReadinessModal({
               {check.repair_hint ? <Text type="warning">{L("operatorTools.env.readiness.repair", { hint: check.repair_hint })}</Text> : null}
             </div>
           ))}
-          <Divider style={{ margin: "4px 0" }}>{L("operatorTools.env.readiness.capabilityIssues")}</Divider>
           {readiness.capability_issues.length ? (
-            <div style={{ maxHeight: 260, overflowY: "auto" }}>
-              {readiness.capability_issues.map((issue) => (
-                <div key={`${issue.capability_id}:${issue.status}`} style={{ padding: "6px 0", borderBottom: "1px solid var(--ant-color-border-secondary)" }}>
-                  <Space wrap>
-                    <Tag color={readinessColor(issue.status)}>{L(`operatorTools.env.readiness.checkStatus.${issue.status}`)}</Tag>
-                    <Text code>{issue.capability_id}</Text>
-                    {issue.provider ? <Text type="secondary">{issue.provider}</Text> : null}
-                  </Space>
-                  {issue.reason ? <div>{issue.reason}</div> : null}
-                </div>
-              ))}
-            </div>
+            <OperatorEnvironmentCapabilityIssues
+              issues={readiness.capability_issues}
+              title={L("operatorTools.env.readiness.capabilityIssues")}
+              pageSize={5}
+            />
           ) : (
             <Alert type="success" showIcon title={L("operatorTools.env.readiness.noCapabilityIssues")} />
           )}

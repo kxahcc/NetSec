@@ -579,7 +579,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             ) : null}
           </div>
         </div>
-        <RuntimeV3RunControls runId={runId} status={summary.status} />
+        <RuntimeV3RunControls runId={runId} status={summary.status} summary={summary} />
       </div>
 
       {approval.isError ? <Alert type="error" showIcon title={(approval.error as Error).message} /> : null}

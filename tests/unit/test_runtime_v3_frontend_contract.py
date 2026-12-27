@@ -1693,3 +1693,94 @@ def test_g54c_normalized_result_presentation_contract() -> None:
         "g54c.result.group.unknown",
     ):
         assert key in zh_keys and key in en_keys, key
+
+
+def test_budget_extension_ui_contract_covers_all_run_ceilings() -> None:
+    modal = _read("components/runtime-v3-budget-extension-modal.tsx")
+    controls = _read("components/runtime-v3-run-controls.tsx")
+    budget_fields = _read("features/task-config/TaskRunBudgetFields.tsx")
+    types = _read("types/runtime-v3.ts")
+
+    assert "RuntimeV3BudgetExtensionModal" in controls
+    assert 'summary?.status === "partial"' in controls
+    assert 'summary.terminal_reason === "budget_exhausted"' in controls
+    assert "api.resumeRuntimeV3Run(runId, payload)" in controls
+    for field in (
+        "max_cost_usd",
+        "max_uncached_tokens",
+        "max_tool_calls",
+        "max_total_tokens",
+        "max_steps",
+    ):
+        assert field in modal
+        assert field in types
+    assert '"operator_budget_extension"' in modal
+    assert "budgetUsed" in modal
+    assert "budgetUnlimited" in modal
+    assert "unitTokens" in modal
+    assert "budgetTitle" in budget_fields
+    assert "restoreBudgetInheritance" in budget_fields
+    assert "r3.taskConfig.maxCost" in budget_fields
+    assert "r3.taskConfig.maxUncachedTokens" in budget_fields
+    assert "r3.taskConfig.maxToolCalls" in budget_fields
+
+
+def test_onboarding_page_owns_its_single_column_r3_layout() -> None:
+    onboarding_css = _read("styles/onboarding.css")
+    page_rule = re.search(r"\.onboarding-page\s*\{([^}]*)\}", onboarding_css)
+
+    assert page_rule is not None
+    declarations = page_rule.group(1)
+    assert re.search(r"display\s*:\s*grid", declarations)
+    assert re.search(
+        r"grid-template-columns\s*:\s*minmax\(\s*0\s*,\s*1fr\s*\)",
+        declarations,
+    )
+
+
+def test_environment_capability_issues_are_structured_and_paginated() -> None:
+    component = _read("components/operator-environment-capability-issues.tsx")
+    onboarding = _read("features/onboarding/OnboardingPage.tsx")
+    readiness_modal = _read(
+        "features/settings/OperatorEnvironmentReadinessModal.tsx",
+    )
+
+    assert "Pagination" in component
+    assert "showSizeChanger={false}" in component
+    assert "operator-capability-issue-row" in component
+    assert "onboarding.environment.capabilityIssues" in onboarding
+    assert "OperatorEnvironmentCapabilityIssues" in onboarding
+    assert "pageSize={3}" in onboarding
+    assert 'readiness.capability_issues.slice(0, 6)' not in onboarding
+    assert ".join(\" · \")" not in onboarding[onboarding.index("capability_issues.length"):]
+    assert "OperatorEnvironmentCapabilityIssues" in readiness_modal
+    assert "pageSize={5}" in readiness_modal
+    for reason in (
+        "reason.missingBinary",
+        "reason.missingPythonModule",
+        "reason.missingProviderBinaries",
+    ):
+        assert reason in component
+
+
+def test_high_cardinality_cards_use_explicit_pagination_not_inner_scroll() -> None:
+    projects = _read("features/projects/ProjectManagementPage.tsx")
+    reports = _read("features/reports/ReportsPage.tsx")
+    coverage = _read("components/product-coverage-matrix.tsx")
+    project_css = _read("styles/r3-product.css")
+    report_css = _read("styles/v43-reports.css")
+
+    assert "usePaging(" in projects
+    assert "<Pagination" in projects
+    assert "visibleProjects.map" in projects
+    assert "max-height: 330px" not in project_css
+
+    assert "usePaging(" in reports
+    assert "<Pagination" in reports
+    assert "visibleRuns.map" in reports
+    assert "max-height: 720px" not in report_css
+
+    assert "usePaging(" in coverage
+    assert "pagination={paging.pagination}" in coverage
+    assert "visibleDimensions.map" in coverage
+    assert "<Pagination" in coverage

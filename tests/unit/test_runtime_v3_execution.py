@@ -1708,7 +1708,7 @@ def test_runtime_manager_requires_an_explicit_budget_extension(
         ),
     )
 
-    with pytest.raises(ValueError, match="explicit higher max_steps"):
+    with pytest.raises(ValueError, match="explicit higher budget ceiling"):
         manager.resume("run-budget")
 
     summary = manager.resume(
@@ -1720,6 +1720,154 @@ def test_runtime_manager_requires_an_explicit_budget_extension(
     assert summary.status == RunStatus.RUNNING
     assert starts == [("run-budget", 64)]
     assert store.task("run-budget").metadata["max_steps_revised_from"] == 40
+
+
+def test_runtime_manager_extends_operator_budget_and_resumes_same_run(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: SimpleNamespace(configured=True),
+        secret_provider=lambda: {},
+    )
+    manifest = {
+        "schema_version": "netsec.runtime_v3_execution_budget/1",
+        "run_id": "run-budget-extension",
+        "root_instance_id": "run-budget-extension-root",
+        "root_role": "main_agent",
+        "run_limits": {
+            "max_uncached_tokens": 1_000_000,
+            "max_cost_usd": 0.12,
+            "max_tool_calls": 256,
+        },
+        "agent_limits_by_role": {
+            "main_agent": {
+                "max_total_tokens": 6_000_000,
+                "max_cost_usd": 0.2,
+                "max_tool_calls": 500,
+            }
+        },
+    }
+    task = TaskSpec(
+        task_id="task-budget-extension",
+        objective="Continue the same task after a budget top-up.",
+        task_type="general",
+        metadata={
+            "max_steps": 40,
+            "execution_budget": manifest,
+            "run_budget_policy": {
+                "max_cost_usd": 0.12,
+                "max_uncached_tokens": 1_000_000,
+                "max_tool_calls": 256,
+            },
+        },
+    )
+    store.create_run("run-budget-extension", task)
+    store.append_event("run-budget-extension", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-budget-extension",
+        RunEventType.MODEL_DECISION,
+        {
+            "agent_instance_id": "run-budget-extension-root",
+            "kind": "continue",
+            "usage": {
+                "prompt_tokens": 700_000,
+                "cached_prompt_tokens": 100_000,
+                "uncached_prompt_tokens": 600_000,
+                "completion_tokens": 100_000,
+                "estimated_cost_usd": 0.08,
+            },
+        },
+    )
+    store.append_event(
+        "run-budget-extension",
+        RunEventType.TOOL_STARTED,
+        {
+            "agent_instance_id": "run-budget-extension-root",
+            "call_id": "call-before-top-up",
+            "capability_id": "exec.process.run",
+        },
+    )
+    store.append_event(
+        "run-budget-extension",
+        RunEventType.RUN_FINISHED,
+        {"status": "partial", "reason": "budget_exhausted"},
+    )
+    started: list[str] = []
+    monkeypatch.setattr(
+        manager,
+        "start",
+        lambda request, *, run_id, bundle_factory=None: (
+            started.append(run_id) or run_id
+        ),
+    )
+
+    with pytest.raises(ValueError, match="explicit higher budget ceiling"):
+        manager.resume("run-budget-extension")
+    with pytest.raises(ValueError, match="max_cost_usd must increase"):
+        manager.resume("run-budget-extension", max_cost_usd=0.12)
+
+    summary = manager.resume(
+        "run-budget-extension",
+        reason="operator approved top-up",
+        max_cost_usd=0.3,
+        max_uncached_tokens=2_500_000,
+        max_tool_calls=600,
+        max_total_tokens=8_000_000,
+    )
+
+    assert summary.status == RunStatus.RUNNING
+    assert started == ["run-budget-extension"]
+    updated = store.task("run-budget-extension")
+    updated_manifest = updated.metadata["execution_budget"]
+    assert updated_manifest["run_limits"] == {
+        "max_uncached_tokens": 2_500_000,
+        "max_cost_usd": 0.3,
+        "max_tool_calls": 600,
+        "max_total_tokens": 8_000_000,
+    }
+    root_limits = updated_manifest["agent_limits_by_role"]["main_agent"]
+    assert root_limits == {
+        "max_total_tokens": 8_000_000,
+        "max_cost_usd": 0.3,
+        "max_tool_calls": 600,
+    }
+    assert updated.metadata["run_budget_policy"] == {
+        "max_cost_usd": 0.3,
+        "max_uncached_tokens": 2_500_000,
+        "max_tool_calls": 600,
+        "max_total_tokens": 8_000_000,
+    }
+    extension = store.events("run-budget-extension")[-1].payload["budget_extension"]
+    assert extension["previous"]["max_cost_usd"] == 0.12
+    assert extension["effective"]["max_cost_usd"] == 0.3
+    assert updated.metadata["max_steps"] == 40
+    from netsec_control_plane.runtime_v3_budget_policy import (
+        build_execution_budget_ledger,
+    )
+
+    ledger = build_execution_budget_ledger(
+        updated_manifest,
+        event_reader=store.events,
+    )
+    assert ledger is not None
+    assert ledger.run_limits.max_cost_usd == 0.3
+    assert ledger.run_limits.max_uncached_tokens == 2_500_000
+    assert ledger.run_limits.max_tool_calls == 600
+    assert ledger.remaining("run-budget-extension-root") == {
+        "cost_usd": 0.22,
+        "total_tokens": 7_200_000,
+        "uncached_tokens": 1_800_000,
+    }
+    usage = ledger.usage("run-budget-extension-root")
+    assert usage["estimated_cost_usd"] == 0.08
+    assert usage["total_tokens"] == 800_000
+    assert usage["uncached_tokens"] == 700_000
+    assert usage["tool_calls"] == 1
 
 
 def test_runtime_manager_preflights_resume_before_reopening_terminal_state(

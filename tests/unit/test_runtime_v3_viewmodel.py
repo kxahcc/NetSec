@@ -686,3 +686,53 @@ def test_viewmodel_projects_workspace_sync_status_and_redacts_errors(
     assert failed.status == "failed"
     assert failed.verified is False
     assert "super-secret-value" not in failed.error
+
+
+def test_viewmodel_projects_effective_budget_ceilings_and_tool_usage(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    task = TaskSpec(
+        task_id="task-budget-view",
+        objective="Show the effective frozen budget.",
+        task_type="general",
+        metadata={
+            "max_steps": 77,
+            "run_budget_policy": {
+                "max_cost_usd": 0.3,
+                "max_uncached_tokens": 2_000,
+                "max_tool_calls": 10,
+            },
+            "execution_budget": {
+                "run_limits": {
+                    "max_cost_usd": 0.5,
+                    "max_uncached_tokens": 2_000,
+                    "max_tool_calls": 10,
+                },
+                "root_role": "main_agent",
+                "agent_limits_by_role": {
+                    "main_agent": {
+                        "max_cost_usd": 0.4,
+                        "max_total_tokens": 1_000,
+                        "max_tool_calls": 20,
+                    }
+                },
+            },
+        },
+    )
+    store.create_run("run-budget-view", task)
+    store.append_event("run-budget-view", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-budget-view",
+        RunEventType.TOOL_STARTED,
+        {"call_id": "call-1", "capability_id": "exec.process.run", "provider": "local"},
+    )
+
+    summary = RuntimeV3ViewModelProjector().project("run-budget-view", store).summary
+
+    assert summary.max_steps == 77
+    assert summary.max_cost_usd == 0.3
+    assert summary.max_uncached_tokens == 2_000
+    assert summary.max_tool_calls == 10
+    assert summary.max_total_tokens == 1_000
+    assert summary.tool_call_count == 1

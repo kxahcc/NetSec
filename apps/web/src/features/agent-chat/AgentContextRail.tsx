@@ -25,7 +25,11 @@ export function AgentContextRail({
           <h2>{L("r3.agent.contextTitle")}</h2>
         </div>
       </div>
-      <RuntimeV3RunControls runId={activeRunId} status={runView?.summary.status || ""} />
+      <RuntimeV3RunControls
+        runId={activeRunId}
+        status={runView?.summary.status || ""}
+        summary={runView?.summary}
+      />
       <ProductContextInspector view={runView} />
       <div className="r3-rail-section">
         <Text strong>{L("r3.agent.decisionTitle")}</Text>

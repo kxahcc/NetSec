@@ -29,6 +29,8 @@ export interface RuntimeV3RunSummary {
   max_cost_usd?: number | null;
   max_uncached_tokens?: number | null;
   max_tool_calls?: number | null;
+  max_total_tokens?: number | null;
+  max_steps?: number;
   adapter_id?: string;
   target_lifecycle?: "persistent" | "ephemeral";
   task_package?: string;
@@ -41,6 +43,7 @@ export interface RuntimeV3RunSummary {
   provider_identity?: string;
   model_identity?: string;
   model_calls?: number;
+  tool_call_count?: number;
   prompt_tokens?: number;
   cached_prompt_tokens?: number;
   uncached_prompt_tokens?: number;

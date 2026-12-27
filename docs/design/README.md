@@ -15,6 +15,9 @@ This directory contains maintained design documents that support the root
   workspace mirroring, checksum/readback/conflict boundaries and Run lifecycle.
 - `first-run-single-page-onboarding-design.md`: fresh-install readiness projection,
   model/environment/boundary guidance, durable skip/complete and project handoff.
+- `runtime-v3-operator-budget-extension-design.md`: atomic same-Run budget
+  extension after exhaustion, preserved usage counters, operator audit and the
+  bilingual Run-panel top-up interaction.
 - `product-blueprint.md`: overall product entity, page, navigation, resource
   layering and capability-result collection blueprint. It is the maintained
   product/UI baseline under the root plan; module-level detailed designs follow

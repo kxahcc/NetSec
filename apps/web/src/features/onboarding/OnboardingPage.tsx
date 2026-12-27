@@ -23,6 +23,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { api } from "../../api";
+import { OperatorEnvironmentCapabilityIssues } from "../../components/operator-environment-capability-issues";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import {
   formatRuntimeV3Cost,
@@ -621,16 +622,12 @@ function OnboardingEnvironmentSection({
                       ))}
                     </div>
                     {readiness.capability_issues.length ? (
-                      <Alert
-                        type="warning"
-                        showIcon
+                      <OperatorEnvironmentCapabilityIssues
+                        issues={readiness.capability_issues}
                         title={L("onboarding.environment.capabilityIssues", {
                           count: readiness.capability_issues.length,
                         })}
-                        description={readiness.capability_issues
-                          .slice(0, 6)
-                          .map((issue) => `${issue.capability_id}: ${issue.reason || issue.status}`)
-                          .join(" · ")}
+                        pageSize={3}
                       />
                     ) : null}
                   </>

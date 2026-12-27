@@ -1,19 +1,29 @@
-import { PauseCircleOutlined, PlayCircleOutlined, StopOutlined } from "@ant-design/icons";
-import { Alert, Button, Popconfirm } from "antd";
+import { PauseCircleOutlined, PlayCircleOutlined, PlusCircleOutlined, StopOutlined } from "@ant-design/icons";
+import { Alert, App as AntApp, Button, Popconfirm } from "antd";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
+import type { RuntimeV3RunSummary } from "../types/runtime-v3";
+import {
+  RuntimeV3BudgetExtensionModal,
+  type RuntimeV3BudgetExtensionRequest,
+} from "./runtime-v3-budget-extension-modal";
 
 export function RuntimeV3RunControls({
   runId,
   status,
+  summary,
 }: {
   runId: string;
-  status: string;
+  status?: string;
+  summary?: RuntimeV3RunSummary | null;
 }) {
   const { L } = useI18n();
+  const { message } = AntApp.useApp();
   const queryClient = useQueryClient();
+  const [extensionOpen, setExtensionOpen] = useState(false);
   const control = useMutation({
     mutationFn: async (operation: "pause" | "resume" | "cancel") => {
       if (operation === "pause") return api.pauseRuntimeV3Run(runId);
@@ -24,9 +34,23 @@ export function RuntimeV3RunControls({
       await queryClient.invalidateQueries({ queryKey: ["runtime-v3-run-view", runId] });
     },
   });
-  const isActive = ["planned", "running"].includes(status);
-  const isPaused = status === "paused";
-  if (!runId || (!isActive && !isPaused)) return null;
+  const extension = useMutation({
+    mutationFn: (payload: RuntimeV3BudgetExtensionRequest) =>
+      api.resumeRuntimeV3Run(runId, payload),
+    onSuccess: async () => {
+      setExtensionOpen(false);
+      message.success(L("runtimeV3.run.topUpSuccess"));
+      await queryClient.invalidateQueries({ queryKey: ["runtime-v3-run-view", runId] });
+    },
+  });
+  const effectiveStatus = summary?.status || status || "";
+  const isActive = ["planned", "running"].includes(effectiveStatus);
+  const isPaused = effectiveStatus === "paused";
+  const budgetExhausted = (
+    summary?.status === "partial"
+    && summary.terminal_reason === "budget_exhausted"
+  );
+  if (!runId || (!isActive && !isPaused && !budgetExhausted)) return null;
   return (
     <>
       <div
@@ -53,23 +77,47 @@ export function RuntimeV3RunControls({
             {L("runtimeV3.run.resume")}
           </Button>
         ) : null}
-        <Popconfirm
-          title={L("runtimeV3.run.cancelConfirm")}
-          okText={L("runtimeV3.run.cancelOk")}
-          cancelText={L("runtimeV3.run.cancelDismiss")}
-          onConfirm={() => control.mutate("cancel")}
-        >
+        {budgetExhausted && summary ? (
           <Button
-            danger
-            icon={<StopOutlined />}
-            loading={control.isPending}
+            type="primary"
+            icon={<PlusCircleOutlined />}
+            onClick={() => setExtensionOpen(true)}
           >
-            {L("runtimeV3.run.cancel")}
+            {L("runtimeV3.run.topUp")}
           </Button>
-        </Popconfirm>
+        ) : null}
+        {!budgetExhausted ? (
+          <Popconfirm
+            title={L("runtimeV3.run.cancelConfirm")}
+            okText={L("runtimeV3.run.cancelOk")}
+            cancelText={L("runtimeV3.run.cancelDismiss")}
+            onConfirm={() => control.mutate("cancel")}
+          >
+            <Button
+              danger
+              icon={<StopOutlined />}
+              loading={control.isPending}
+            >
+              {L("runtimeV3.run.cancel")}
+            </Button>
+          </Popconfirm>
+        ) : null}
       </div>
       {control.isError ? (
         <Alert type="error" showIcon title={(control.error as Error).message} />
+      ) : null}
+      {budgetExhausted && summary ? (
+        <RuntimeV3BudgetExtensionModal
+          open={extensionOpen}
+          summary={summary}
+          submitting={extension.isPending}
+          error={extension.error as Error | null}
+          onCancel={() => {
+            setExtensionOpen(false);
+            extension.reset();
+          }}
+          onSubmit={(payload) => extension.mutate(payload)}
+        />
       ) : null}
     </>
   );

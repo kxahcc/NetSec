@@ -42,6 +42,33 @@ def _redact(value: object) -> str:
     return redact_evidence_text(text, max(4096, len(text) * 2))
 
 
+def _positive_budget_value(value: object, *, integer: bool) -> int | float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value) if integer else float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _effective_budget_limit(
+    run_limits: Mapping[str, object],
+    role_limits: Mapping[str, object],
+    policy: Mapping[str, object],
+    key: str,
+    *,
+    integer: bool,
+) -> int | float | None:
+    candidates = [
+        _positive_budget_value(run_limits.get(key), integer=integer),
+        _positive_budget_value(role_limits.get(key), integer=integer),
+        _positive_budget_value(policy.get(key), integer=integer),
+    ]
+    values = [value for value in candidates if value is not None]
+    return min(values) if values else None
+
+
 class RuntimeV3ViewModelProjector:
     """Deterministically project durable V3 events for the frontend."""
 
@@ -549,6 +576,21 @@ class RuntimeV3ViewModelProjector:
         budget_policy = (
             budget_policy if isinstance(budget_policy, Mapping) else {}
         )
+        budget_manifest = task.metadata.get("execution_budget")
+        budget_manifest = (
+            budget_manifest if isinstance(budget_manifest, Mapping) else {}
+        )
+        run_limits = budget_manifest.get("run_limits")
+        run_limits = run_limits if isinstance(run_limits, Mapping) else {}
+        root_role = str(budget_manifest.get("root_role") or "")
+        role_limits_by_role = budget_manifest.get("agent_limits_by_role")
+        role_limits_by_role = (
+            role_limits_by_role if isinstance(role_limits_by_role, Mapping) else {}
+        )
+        root_role_limits = role_limits_by_role.get(root_role)
+        root_role_limits = (
+            root_role_limits if isinstance(root_role_limits, Mapping) else {}
+        )
         scope_targets = tuple(
             str(item)
             for item in task.metadata.get("scope_targets") or ()
@@ -607,21 +649,35 @@ class RuntimeV3ViewModelProjector:
                 reasoning_selection_source=str(
                     task.metadata.get("reasoning_selection_source") or ""
                 ),
-                max_cost_usd=(
-                    float(budget_policy.get("max_cost_usd"))
-                    if budget_policy.get("max_cost_usd") is not None
-                    else None
+                max_cost_usd=_effective_budget_limit(
+                    run_limits,
+                    root_role_limits,
+                    budget_policy,
+                    "max_cost_usd",
+                    integer=False,
                 ),
-                max_uncached_tokens=(
-                    int(budget_policy.get("max_uncached_tokens"))
-                    if budget_policy.get("max_uncached_tokens") is not None
-                    else None
+                max_uncached_tokens=_effective_budget_limit(
+                    run_limits,
+                    root_role_limits,
+                    budget_policy,
+                    "max_uncached_tokens",
+                    integer=True,
                 ),
-                max_tool_calls=(
-                    int(budget_policy.get("max_tool_calls"))
-                    if budget_policy.get("max_tool_calls") is not None
-                    else None
+                max_tool_calls=_effective_budget_limit(
+                    run_limits,
+                    root_role_limits,
+                    budget_policy,
+                    "max_tool_calls",
+                    integer=True,
                 ),
+                max_total_tokens=_effective_budget_limit(
+                    run_limits,
+                    root_role_limits,
+                    budget_policy,
+                    "max_total_tokens",
+                    integer=True,
+                ),
+                max_steps=int(task.metadata.get("max_steps") or 0),
                 adapter_id=task.adapter_id,
                 target_lifecycle=task.target_lifecycle.value,
                 task_package=str(task.metadata.get("task_package") or ""),
@@ -638,6 +694,11 @@ class RuntimeV3ViewModelProjector:
                 provider_identity=",".join(harness_metrics.model_usage.provider_identities),
                 model_identity=",".join(harness_metrics.model_usage.model_identities),
                 model_calls=harness_metrics.model_usage.model_calls,
+                tool_call_count=sum(
+                    1
+                    for event in events
+                    if event.event_type == RunEventType.TOOL_STARTED
+                ),
                 prompt_tokens=harness_metrics.model_usage.prompt_tokens,
                 cached_prompt_tokens=harness_metrics.model_usage.cached_prompt_tokens,
                 uncached_prompt_tokens=harness_metrics.model_usage.uncached_prompt_tokens,

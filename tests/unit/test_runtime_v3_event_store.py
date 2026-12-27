@@ -353,7 +353,7 @@ def test_budget_extension_revises_only_the_operator_selected_bound(
         {"status": "partial", "reason": "budget_exhausted"},
     )
 
-    with pytest.raises(TerminalStateConflict, match="task-bound extension"):
+    with pytest.raises(TerminalStateConflict, match="budget extension"):
         store.append_event(
             "run-1",
             RunEventType.RUN_RESUMED,
@@ -372,6 +372,155 @@ def test_budget_extension_revises_only_the_operator_selected_bound(
     assert updated.metadata["max_steps_revised_from"] == 8
     assert updated.metadata["stable"] == "value"
     assert store.task("run-1").metadata["max_steps"] == 12
+
+
+def test_budget_extension_validates_bounds_before_mutating_the_run(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    task = TaskSpec(
+        task_id="task-budget-bounds",
+        objective="Contain every invalid budget extension.",
+        task_type="general",
+        metadata={
+            "max_steps": 8,
+            "execution_budget": {
+                "run_limits": {
+                    "max_cost_usd": 0.2,
+                    "max_uncached_tokens": 100_000,
+                    "max_tool_calls": 50,
+                },
+                "root_role": "main_agent",
+                "agent_limits_by_role": {
+                    "main_agent": {
+                        "max_cost_usd": 0.2,
+                        "max_total_tokens": 1_000_000,
+                        "max_tool_calls": 50,
+                    }
+                },
+            },
+        },
+    )
+    store.create_run("run-budget-bounds", task)
+    store.append_event("run-budget-bounds", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-budget-bounds",
+        RunEventType.RUN_FINISHED,
+        {"status": "partial", "reason": "budget_exhausted"},
+    )
+
+    invalid_calls = (
+        ({"max_steps": 0}, "max_steps must be positive"),
+        ({"max_steps": 8}, "max_steps must increase"),
+        ({"max_cost_usd": float("nan")}, "positive finite"),
+        ({"max_cost_usd": 0.2}, "max_cost_usd must increase"),
+        ({"max_uncached_tokens": 100_000}, "max_uncached_tokens must increase"),
+        ({"max_total_tokens": 1_000_000}, "max_total_tokens must increase"),
+    )
+    for arguments, message in invalid_calls:
+        with pytest.raises(ValueError, match=message):
+            store.extend_run_budget("run-budget-bounds", **arguments)
+
+    unchanged = store.task("run-budget-bounds")
+    assert unchanged.metadata["max_steps"] == 8
+    assert "budget_extensions" not in unchanged.metadata
+
+
+def test_budget_extension_uses_the_tightest_policy_ceiling(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    task = TaskSpec(
+        task_id="task-policy-ceiling",
+        objective="Raise from the effective policy ceiling, not only the manifest copy.",
+        task_type="general",
+        metadata={
+            "execution_budget": {
+                "run_limits": {"max_cost_usd": 0.2},
+                "root_role": "main_agent",
+                "agent_limits_by_role": {"main_agent": {"max_cost_usd": 0.2}},
+            },
+            "run_budget_policy": {"max_cost_usd": 0.1},
+        },
+    )
+    store.create_run("run-policy-ceiling", task)
+    store.append_event("run-policy-ceiling", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-policy-ceiling",
+        RunEventType.RUN_FINISHED,
+        {"status": "partial", "reason": "budget_exhausted"},
+    )
+
+    updated = store.extend_run_budget("run-policy-ceiling", max_cost_usd=0.15)
+    extension = updated.metadata["budget_extensions"][-1]
+
+    assert extension["previous"]["max_cost_usd"] == 0.1
+    assert extension["effective"]["max_cost_usd"] == 0.15
+    assert updated.metadata["run_budget_policy"]["max_cost_usd"] == 0.15
+    assert updated.metadata["execution_budget"]["run_limits"]["max_cost_usd"] == 0.15
+
+
+def test_recoverable_resume_rejects_a_forged_budget_extension(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    task = TaskSpec(
+        task_id="task-forged-extension",
+        objective="Bind every operator extension into the resume event.",
+        task_type="general",
+        metadata={
+            "max_steps": 8,
+            "execution_budget": {
+                "run_limits": {"max_cost_usd": 0.2},
+                "root_role": "main_agent",
+                "agent_limits_by_role": {
+                    "main_agent": {"max_cost_usd": 0.2}
+                },
+            },
+        },
+    )
+    store.create_run("run-forged-extension", task)
+    store.append_event("run-forged-extension", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-forged-extension",
+        RunEventType.RUN_FINISHED,
+        {"status": "failed", "reason": "provider_failed"},
+    )
+    updated = store.extend_run_budget("run-forged-extension", max_cost_usd=0.4)
+    stored_extension = updated.metadata["budget_extensions"][-1]
+    forged_extension = {
+        **stored_extension,
+        "effective": {**stored_extension["effective"], "max_cost_usd": 0.8},
+    }
+
+    with pytest.raises(TerminalStateConflict, match="does not match"):
+        store.append_event(
+            "run-forged-extension",
+            RunEventType.RUN_RESUMED,
+            {
+                "previous_terminal_reason": "provider_failed",
+                "resume_reason": "operator retry",
+                "max_steps": 8,
+                "budget_extension": forged_extension,
+            },
+            actor="operator",
+            idempotency_key="forged-extension",
+        )
+
+    resumed = store.append_event(
+        "run-forged-extension",
+        RunEventType.RUN_RESUMED,
+        {
+            "previous_terminal_reason": "provider_failed",
+            "resume_reason": "operator retry",
+            "max_steps": 8,
+            "budget_extension": stored_extension,
+        },
+        actor="operator",
+        idempotency_key="verified-extension",
+    )
+    assert resumed.payload["budget_extension"] == stored_extension
+    assert store.run_row("run-forged-extension")["status"] == RunStatus.RUNNING
 
 
 def test_lease_enforces_one_active_writer(tmp_path: Path) -> None:

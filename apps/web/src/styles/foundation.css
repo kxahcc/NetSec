@@ -2810,6 +2810,124 @@ h3 {
   align-items: flex-start;
 }
 
+.runtime-v3-budget-extension-grid {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
+
+.operator-capability-issues {
+  display: grid;
+  gap: 0.62rem;
+  padding: 0.74rem;
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 251, 235, 0.96), rgba(255, 247, 237, 0.9));
+}
+
+.operator-capability-issues-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.operator-capability-issues-icon {
+  margin-top: 0.16rem;
+  color: #d97706;
+}
+
+.operator-capability-issue-list {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.operator-capability-issue-row {
+  min-width: 0;
+  padding: 0.58rem 0.66rem;
+  border: 1px solid rgba(203, 213, 225, 0.72);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.operator-capability-issue-top {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.operator-capability-issue-top code {
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.operator-capability-issue-provider {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.69rem;
+  overflow-wrap: anywhere;
+}
+
+.operator-capability-issue-reason {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 0.74rem;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.operator-capability-issues-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .operator-capability-issue-provider {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+.runtime-v3-budget-extension-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(210px, 0.9fr);
+  gap: 0.85rem;
+  align-items: end;
+  padding: 0.78rem 0.84rem;
+  border: 1px solid rgba(203, 213, 225, 0.86);
+  border-radius: 14px;
+  background: rgba(248, 250, 252, 0.92);
+}
+
+.runtime-v3-budget-extension-copy,
+.runtime-v3-budget-add-field {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.runtime-v3-budget-add-field > span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.runtime-v3-budget-add-field .ant-input-number {
+  width: 100%;
+}
+
+@media (max-width: 680px) {
+  .runtime-v3-budget-extension-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .runtime-v3-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

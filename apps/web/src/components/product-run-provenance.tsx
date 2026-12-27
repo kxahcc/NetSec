@@ -2,6 +2,7 @@ import { Space, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
 
 import { useI18n } from "../i18n";
+import { formatCount } from "../product/number-format";
 import { providerLabel } from "../product/model-route";
 import type { RuntimeV3RunSummary } from "../types/runtime-v3";
 import {
@@ -100,7 +101,11 @@ export function ProductRunProvenance({ summary }: { summary: RuntimeV3RunSummary
             {runtimeV3ConfigurationSourceLabel(L, summary.reasoning_selection_source)}
           </Field>
           <Field label={L("runtimeV3.run.budgetPolicy")}>
-            {summary.max_cost_usd != null || summary.max_uncached_tokens != null || summary.max_tool_calls != null
+            {summary.max_cost_usd != null
+              || summary.max_uncached_tokens != null
+              || summary.max_tool_calls != null
+              || summary.max_total_tokens != null
+              || Boolean(summary.max_steps)
               ? [
                   summary.max_cost_usd != null
                     ? L("runtimeV3.run.budgetCost", { value: summary.max_cost_usd })
@@ -110,6 +115,12 @@ export function ProductRunProvenance({ summary }: { summary: RuntimeV3RunSummary
                     : "",
                   summary.max_tool_calls != null
                     ? L("runtimeV3.run.budgetTools", { value: summary.max_tool_calls })
+                    : "",
+                  summary.max_total_tokens != null
+                    ? `${L("runtimeV3.run.budgetTotalTokens")} ${formatCount(summary.max_total_tokens)}`
+                    : "",
+                  summary.max_steps
+                    ? `${L("runtimeV3.run.budgetSteps")} ${formatCount(summary.max_steps)}`
                     : "",
                 ].filter(Boolean).join(" · ")
               : L("runtimeV3.run.notAvailable")}

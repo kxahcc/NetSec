@@ -1,8 +1,10 @@
-import { Progress, Table, Tag, Typography } from "antd";
+import { Pagination, Progress, Table, Tag, Typography } from "antd";
+import { useEffect } from "react";
 
 import { runtimeV3CoverageSurfaceLabel } from "./runtime-v3-format";
 import { useI18n } from "../i18n";
 import { formatCount } from "../product/number-format";
+import { usePaging } from "../product/table-paging";
 import type { AssessmentCoverageDimensionSummary } from "../types/product-v3";
 
 const { Text } = Typography;
@@ -24,11 +26,21 @@ export function ProductCoverageMatrix({
   compact?: boolean;
 }) {
   const { L } = useI18n();
+  const paging = usePaging(
+    compact ? 6 : 20,
+    (total) => L("r4.coverage.pagerTotal", { total }),
+    { showSizeChanger: !compact },
+  );
+  const { clampTo, page, pageSize } = paging;
+  useEffect(() => {
+    clampTo(dimensions.length);
+  }, [clampTo, dimensions.length]);
   if (!dimensions.length) {
     return <Text type="secondary">{L("r4.assets.noCoverage")}</Text>;
   }
   if (compact) {
     const covered = dimensions.filter((item) => ["observed", "observed_negative"].includes(item.state)).length;
+    const visibleDimensions = dimensions.slice((page - 1) * pageSize, page * pageSize);
     return (
       <div className="r4-coverage-compact">
         <Progress
@@ -38,12 +50,21 @@ export function ProductCoverageMatrix({
           strokeColor="#2563eb"
         />
         <div className="r4-coverage-chip-row">
-          {dimensions.map((item) => (
+          {visibleDimensions.map((item) => (
             <Tag key={item.dimension_id} color={STATE_TONE[item.state]}>
               {L(item.label_key)} · {L(`r4.coverage.state.${item.state}`)}
             </Tag>
           ))}
         </div>
+        {dimensions.length > pageSize ? (
+          <Pagination
+            {...paging.pagination}
+            className="r4-coverage-compact-pager"
+            size="small"
+            hideOnSinglePage
+            total={dimensions.length}
+          />
+        ) : null}
       </div>
     );
   }
@@ -51,7 +72,7 @@ export function ProductCoverageMatrix({
     <Table<AssessmentCoverageDimensionSummary>
       rowKey="dimension_id"
       size="small"
-      pagination={false}
+      pagination={paging.pagination}
       dataSource={dimensions}
       scroll={{ x: 720 }}
       columns={[

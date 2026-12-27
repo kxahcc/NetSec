@@ -951,6 +951,10 @@ class RuntimeV3RunManager:
         *,
         reason: str = "operator_request",
         max_steps: int | None = None,
+        max_cost_usd: float | None = None,
+        max_uncached_tokens: int | None = None,
+        max_tool_calls: int | None = None,
+        max_total_tokens: int | None = None,
         on_finished: Callable[[RuntimeV3ExecutionOutcome], None] | None = None,
     ) -> Any:
         summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
@@ -976,27 +980,43 @@ class RuntimeV3RunManager:
             raise ValueError(
                 f"run {run_id} is not resumable from status {summary.status.value}"
             )
-        if budget_exhausted and max_steps is None:
+        budget_extension_requested = any(
+            value is not None
+            for value in (
+                max_steps,
+                max_cost_usd,
+                max_uncached_tokens,
+                max_tool_calls,
+                max_total_tokens,
+            )
+        )
+        if budget_exhausted and not budget_extension_requested:
             raise ValueError(
-                "budget-exhausted run requires an explicit higher max_steps"
+                "budget-exhausted run requires an explicit higher budget ceiling"
             )
         task = self.store.task(run_id)
         current_max_steps = int(task.metadata.get("max_steps") or 96)
-        if max_steps is not None:
-            if max_steps <= current_max_steps:
-                raise ValueError(
-                    "max_steps must increase beyond the current bound "
-                    f"{current_max_steps}"
-                )
-            task = self.store.extend_run_max_steps(run_id, max_steps)
+        # Validate adapter/environment/task closure before touching the frozen
+        # budget manifest or reopening terminal state.
+        self._task_for(run_id, self._request_from_stored_task(run_id))
+        budget_extension: dict[str, Any] | None = None
+        if budget_extension_requested:
+            task = self.store.extend_run_budget(
+                run_id,
+                max_steps=max_steps,
+                max_cost_usd=max_cost_usd,
+                max_uncached_tokens=max_uncached_tokens,
+                max_tool_calls=max_tool_calls,
+                max_total_tokens=max_total_tokens,
+            )
+            history = task.metadata.get("budget_extensions")
+            if isinstance(history, list) and history and isinstance(history[-1], Mapping):
+                budget_extension = dict(history[-1])
         with self._lock:
             if run_id in self._threads:
                 raise ValueError(f"run {run_id} is already active")
             self._controls.pop(run_id, None)
         request = self._request_from_stored_task(run_id)
-        # Validate adapter/environment/task closure before changing terminal
-        # state or writing a recovery event.
-        self._task_for(run_id, request)
         if not orphaned_running:
             events = self.store.events(run_id)
             cursor = events[-1].sequence if events else 0
@@ -1009,6 +1029,7 @@ class RuntimeV3RunManager:
                     "resume_reason": reason[:800],
                     "max_steps": int(task.metadata.get("max_steps") or 96),
                     "revised_from_max_steps": current_max_steps,
+                    "budget_extension": budget_extension,
                 },
                 actor="operator",
                 idempotency_key=f"operator-resume:{run_id}:{cursor}",

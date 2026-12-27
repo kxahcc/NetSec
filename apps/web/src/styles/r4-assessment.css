@@ -154,6 +154,11 @@
   white-space: normal;
 }
 
+.r4-coverage-compact-pager {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .r4-coverage-dimension-cell,
 .r4-empty-copy {
   display: grid;

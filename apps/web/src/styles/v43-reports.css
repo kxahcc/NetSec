@@ -395,9 +395,12 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
-  max-height: 720px;
-  overflow-y: auto;
-  padding-right: 0.1rem;
+}
+
+.v43-run-report-pager {
+  display: flex;
+  justify-content: center;
+  padding-top: 0.15rem;
 }
 
 .v43-run-report-item {

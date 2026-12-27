@@ -8,7 +8,7 @@ import {
   ReloadOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
-import { App as AntApp, Button, Empty, Input, Space, Tag, Typography } from "antd";
+import { App as AntApp, Button, Empty, Input, Pagination, Space, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -26,6 +26,7 @@ import { userFacingErrorMessage } from "../../product/error-message";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
 import { formatCount } from "../../product/number-format";
+import { usePaging } from "../../product/table-paging";
 import { formatTimestamp } from "../../product/time-format";
 import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
@@ -116,6 +117,27 @@ export function ProjectManagementPage({
         || roots.some((root) => root.toLowerCase().includes(query));
     });
   }, [projects, search]);
+  const projectPaging = usePaging(
+    9,
+    (total) => L("r3.projects.pagerTotal", { total }),
+    { showSizeChanger: false },
+  );
+  const {
+    clampTo: clampProjects,
+    page: projectPage,
+    pageSize: projectPageSize,
+    reset: resetProjects,
+  } = projectPaging;
+  useEffect(() => {
+    clampProjects(filteredProjects.length);
+  }, [clampProjects, filteredProjects.length]);
+  useEffect(() => {
+    resetProjects();
+  }, [resetProjects, search]);
+  const visibleProjects = filteredProjects.slice(
+    (projectPage - 1) * projectPageSize,
+    projectPage * projectPageSize,
+  );
 
   const invalidateProject = async (projectId: string) => {
     await Promise.all([
@@ -285,35 +307,46 @@ export function ProjectManagementPage({
               className="r3-search-input"
             />
             {filteredProjects.length ? (
-              <div className="r3-project-list" role="list">
-                {filteredProjects.map((project) => (
-                  <button
-                    key={project.project_id}
-                    type="button"
-                    className={`r3-project-list-card${project.project_id === currentProjectId ? " selected" : ""}`}
-                    aria-pressed={project.project_id === currentProjectId}
-                    onClick={() => onSelectProject(project.project_id)}
-                  >
-                    <span className="r3-project-list-card-head">
-                      <AppstoreOutlined aria-hidden />
-                      <strong>{project.title || project.project_id}</strong>
-                      {project.project_id === currentProjectId ? <Badge tone="info">{L("r3.projects.selected")}</Badge> : null}
-                    </span>
-                    <span className="r3-project-list-roots">
-                      {project.config_snapshot.scope_snapshot.allowed_roots.slice(0, 2).join(" · ")}
-                      {project.config_snapshot.scope_snapshot.allowed_roots.length > 2
-                        ? ` · ${L("r3.context.moreRoots", { count: project.config_snapshot.scope_snapshot.allowed_roots.length - 2 })}`
-                        : ""}
-                    </span>
-                    <span className="r3-project-list-meta">
-                      <span>{L("r3.context.version", { version: project.config_snapshot.version })}</span>
-                      <span>{formatCount(project.run_count)} {L("r3.projects.metricRuns")}</span>
-                      <span>{formatCount(project.work_session_count)} {L("r3.projects.metricSessions")}</span>
-                    </span>
-                    <Text type="secondary" className="r3-meta">{formatTimestamp(project.created_at)}</Text>
-                  </button>
-                ))}
-              </div>
+              <>
+                <div className="r3-project-list" role="list">
+                  {visibleProjects.map((project) => (
+                    <button
+                      key={project.project_id}
+                      type="button"
+                      className={`r3-project-list-card${project.project_id === currentProjectId ? " selected" : ""}`}
+                      aria-pressed={project.project_id === currentProjectId}
+                      onClick={() => onSelectProject(project.project_id)}
+                    >
+                      <span className="r3-project-list-card-head">
+                        <AppstoreOutlined aria-hidden />
+                        <strong>{project.title || project.project_id}</strong>
+                        {project.project_id === currentProjectId ? <Badge tone="info">{L("r3.projects.selected")}</Badge> : null}
+                      </span>
+                      <span className="r3-project-list-roots">
+                        {project.config_snapshot.scope_snapshot.allowed_roots.slice(0, 2).join(" · ")}
+                        {project.config_snapshot.scope_snapshot.allowed_roots.length > 2
+                          ? ` · ${L("r3.context.moreRoots", { count: project.config_snapshot.scope_snapshot.allowed_roots.length - 2 })}`
+                          : ""}
+                      </span>
+                      <span className="r3-project-list-meta">
+                        <span>{L("r3.context.version", { version: project.config_snapshot.version })}</span>
+                        <span>{formatCount(project.run_count)} {L("r3.projects.metricRuns")}</span>
+                        <span>{formatCount(project.work_session_count)} {L("r3.projects.metricSessions")}</span>
+                      </span>
+                      <Text type="secondary" className="r3-meta">{formatTimestamp(project.created_at)}</Text>
+                    </button>
+                  ))}
+                </div>
+                {filteredProjects.length > projectPageSize ? (
+                  <div className="r3-project-list-pager">
+                    <Pagination
+                      {...projectPaging.pagination}
+                      size="small"
+                      total={filteredProjects.length}
+                    />
+                  </div>
+                ) : null}
+              </>
             ) : (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}

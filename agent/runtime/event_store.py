@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -306,13 +307,61 @@ class RuntimeV3SQLiteStore:
                 raise
 
     def extend_run_max_steps(self, run_id: str, max_steps: int) -> TaskSpec:
-        """Explicitly extend a terminal run's step budget before a resume.
+        """Explicitly extend a terminal run's step budget before a resume."""
 
-        A run's task identity is immutable. The sole authorized revision is the
-        operator-selected execution bound, recorded again in the RESUMED event.
+        return self.extend_run_budget(run_id, max_steps=max_steps)
+
+    def extend_run_budget(
+        self,
+        run_id: str,
+        *,
+        max_steps: int | None = None,
+        max_cost_usd: float | None = None,
+        max_uncached_tokens: int | None = None,
+        max_tool_calls: int | None = None,
+        max_total_tokens: int | None = None,
+    ) -> TaskSpec:
+        """Atomically raise a terminal run's ceilings before an operator resume.
+
+        A run's task identity is immutable. Only its operator-approved budget
+        ceilings may be raised; every call records previous/effective values so
+        a resume can bind the extension into the durable event stream.
         """
 
-        requested = int(max_steps)
+        requested_steps = int(max_steps) if max_steps is not None else None
+        requested_cost = float(max_cost_usd) if max_cost_usd is not None else None
+        requested_uncached = (
+            int(max_uncached_tokens) if max_uncached_tokens is not None else None
+        )
+        requested_tools = (
+            int(max_tool_calls) if max_tool_calls is not None else None
+        )
+        requested_total = (
+            int(max_total_tokens) if max_total_tokens is not None else None
+        )
+        supplied = {
+            "max_steps": requested_steps,
+            "max_cost_usd": requested_cost,
+            "max_uncached_tokens": requested_uncached,
+            "max_tool_calls": requested_tools,
+            "max_total_tokens": requested_total,
+        }
+        if not any(value is not None for value in supplied.values()):
+            raise ValueError("budget extension requires at least one higher ceiling")
+        if requested_steps is not None and requested_steps <= 0:
+            raise ValueError("max_steps must be positive")
+        if requested_cost is not None and (
+            not math.isfinite(requested_cost) or requested_cost <= 0
+        ):
+            raise ValueError("max_cost_usd must be a positive finite number")
+        for key, value in (
+            ("max_uncached_tokens", requested_uncached),
+            ("max_tool_calls", requested_tools),
+            ("max_total_tokens", requested_total),
+        ):
+            if value is not None and value <= 0:
+                raise ValueError(f"{key} must be positive")
+
         with self._lock, self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -332,20 +381,196 @@ class RuntimeV3SQLiteStore:
                         f"run {run_id} is not eligible for a budget extension"
                     )
                 task = TaskSpec.model_validate_json(row["task_json"])
-                current = int(task.metadata.get("max_steps") or 0)
-                if requested <= current:
-                    raise ValueError(
-                        f"max_steps must increase beyond the current bound {current}"
+                metadata = dict(task.metadata)
+                current_steps = int(metadata.get("max_steps") or 96)
+                previous: dict[str, int | float | None] = {
+                    "max_steps": current_steps,
+                    "max_cost_usd": None,
+                    "max_uncached_tokens": None,
+                    "max_tool_calls": None,
+                    "max_total_tokens": None,
+                }
+                effective = dict(previous)
+
+                manifest_raw = metadata.get("execution_budget")
+                manifest = (
+                    dict(manifest_raw) if isinstance(manifest_raw, Mapping) else {}
+                )
+                run_limits = dict(manifest.get("run_limits") or {})
+                role_limits_map = dict(manifest.get("agent_limits_by_role") or {})
+                root_role = str(manifest.get("root_role") or "")
+                root_limits = dict(role_limits_map.get(root_role) or {})
+                policy = dict(metadata.get("run_budget_policy") or {})
+
+                def positive_float(value: object) -> float:
+                    try:
+                        parsed = float(value)  # type: ignore[arg-type]
+                    except (TypeError, ValueError, OverflowError):
+                        return 0.0
+                    return parsed if math.isfinite(parsed) and parsed > 0 else 0.0
+
+                def positive_int(value: object) -> int:
+                    try:
+                        parsed = int(value)  # type: ignore[arg-type]
+                    except (TypeError, ValueError, OverflowError):
+                        return 0
+                    return parsed if parsed > 0 else 0
+
+                def effective_positive(
+                    run_value: object,
+                    role_value: object,
+                    policy_value: object = None,
+                    *,
+                    integer: bool,
+                ) -> int | float | None:
+                    parser = positive_int if integer else positive_float
+                    values = [
+                        parsed
+                        for parsed in (
+                            parser(run_value),
+                            parser(role_value),
+                            parser(policy_value),
+                        )
+                        if parsed > 0
+                    ]
+                    return min(values) if values else None
+
+                previous["max_cost_usd"] = effective_positive(
+                    run_limits.get("max_cost_usd"),
+                    root_limits.get("max_cost_usd"),
+                    policy.get("max_cost_usd"),
+                    integer=False,
+                )
+                previous["max_uncached_tokens"] = effective_positive(
+                    run_limits.get("max_uncached_tokens"),
+                    None,
+                    policy.get("max_uncached_tokens"),
+                    integer=True,
+                )
+                previous["max_tool_calls"] = effective_positive(
+                    run_limits.get("max_tool_calls"),
+                    root_limits.get("max_tool_calls"),
+                    policy.get("max_tool_calls"),
+                    integer=True,
+                )
+                previous["max_total_tokens"] = effective_positive(
+                    run_limits.get("max_total_tokens"),
+                    root_limits.get("max_total_tokens"),
+                    policy.get("max_total_tokens"),
+                    integer=True,
+                )
+
+                budget_fields_requested = any(
+                    value is not None
+                    for value in (
+                        requested_cost,
+                        requested_uncached,
+                        requested_tools,
+                        requested_total,
                     )
-                updated = task.model_copy(
-                    update={
-                        "metadata": {
-                            **task.metadata,
-                            "max_steps": requested,
-                            "max_steps_revised_from": current,
-                        }
+                )
+                if budget_fields_requested and not manifest:
+                    raise ValueError("run has no frozen execution budget to extend")
+
+                if requested_steps is not None:
+                    if requested_steps <= current_steps:
+                        raise ValueError(
+                            "max_steps must increase beyond the current bound "
+                            f"{current_steps}"
+                        )
+                    metadata["max_steps"] = requested_steps
+                    metadata["max_steps_revised_from"] = current_steps
+                    effective["max_steps"] = requested_steps
+
+                def extend_limited(
+                    *,
+                    key: str,
+                    requested_value: int | float,
+                    integer: bool,
+                ) -> None:
+                    current_value = previous[key]
+                    if current_value is None:
+                        raise ValueError(
+                            f"{key} is currently unlimited and cannot be extended"
+                        )
+                    if requested_value <= current_value:
+                        bound = (
+                            f"{current_value:g}"
+                            if isinstance(current_value, float)
+                            else str(current_value)
+                        )
+                        raise ValueError(
+                            f"{key} must increase beyond the current bound {bound}"
+                        )
+                    if integer:
+                        run_limits[key] = int(requested_value)
+                    else:
+                        run_limits[key] = round(float(requested_value), 6)
+                    effective[key] = requested_value
+
+                if requested_cost is not None:
+                    extend_limited(
+                        key="max_cost_usd",
+                        requested_value=requested_cost,
+                        integer=False,
+                    )
+                    local_cost = positive_float(root_limits.get("max_cost_usd"))
+                    if local_cost > 0 and local_cost < requested_cost:
+                        root_limits["max_cost_usd"] = requested_cost
+
+                if requested_uncached is not None:
+                    extend_limited(
+                        key="max_uncached_tokens",
+                        requested_value=requested_uncached,
+                        integer=True,
+                    )
+
+                if requested_tools is not None:
+                    extend_limited(
+                        key="max_tool_calls",
+                        requested_value=requested_tools,
+                        integer=True,
+                    )
+                    local_tools = positive_int(root_limits.get("max_tool_calls"))
+                    if local_tools > 0 and local_tools < requested_tools:
+                        root_limits["max_tool_calls"] = requested_tools
+
+                if requested_total is not None:
+                    extend_limited(
+                        key="max_total_tokens",
+                        requested_value=requested_total,
+                        integer=True,
+                    )
+                    local_total = positive_int(root_limits.get("max_total_tokens"))
+                    if local_total > 0 and local_total < requested_total:
+                        root_limits["max_total_tokens"] = requested_total
+
+                if budget_fields_requested:
+                    manifest["run_limits"] = run_limits
+                    if root_role and root_limits:
+                        role_limits_map[root_role] = root_limits
+                    manifest["agent_limits_by_role"] = role_limits_map
+                    metadata["execution_budget"] = manifest
+                    for key in (
+                        "max_cost_usd",
+                        "max_uncached_tokens",
+                        "max_tool_calls",
+                        "max_total_tokens",
+                    ):
+                        if effective[key] is not None:
+                            policy[key] = effective[key]
+                    metadata["run_budget_policy"] = policy
+
+                history = list(metadata.get("budget_extensions") or ())
+                history.append(
+                    {
+                        "extended_at": _utc_now().isoformat(),
+                        "previous": previous,
+                        "effective": effective,
                     }
                 )
+                metadata["budget_extensions"] = history[-20:]
+                updated = task.model_copy(update={"metadata": metadata})
                 connection.execute(
                     "UPDATE runtime_v3_runs SET task_json = ?, updated_at = ? WHERE run_id = ?",
                     (
@@ -499,21 +724,69 @@ class RuntimeV3SQLiteStore:
                             f"run {run_id} is already terminal: "
                             f"{last_state_event['event_type']}"
                         )
-                    if previous_reason == TerminationReason.BUDGET_EXHAUSTED.value:
+                    if (
+                        previous_reason == TerminationReason.BUDGET_EXHAUSTED.value
+                        or payload.get("budget_extension") is not None
+                    ):
                         task = TaskSpec.model_validate_json(current_run["task_json"])
-                        current_bound = int(task.metadata.get("max_steps") or 0)
-                        revised_from = int(
-                            task.metadata.get("max_steps_revised_from") or -1
-                        )
+                        current_bound = int(task.metadata.get("max_steps") or 96)
                         requested_bound = int(payload.get("max_steps") or 0)
-                        if (
-                            revised_from < 0
-                            or requested_bound <= revised_from
-                            or requested_bound != current_bound
+                        stored_history = task.metadata.get("budget_extensions")
+                        stored_extension = (
+                            stored_history[-1]
+                            if isinstance(stored_history, list)
+                            and stored_history
+                            and isinstance(stored_history[-1], Mapping)
+                            else None
+                        )
+                        event_extension = payload.get("budget_extension")
+                        previous_limits = (
+                            stored_extension.get("previous")
+                            if isinstance(stored_extension, Mapping)
+                            else None
+                        )
+                        effective_limits = (
+                            stored_extension.get("effective")
+                            if isinstance(stored_extension, Mapping)
+                            else None
+                        )
+                        increased = (
+                            isinstance(previous_limits, Mapping)
+                            and isinstance(effective_limits, Mapping)
+                            and any(
+                                isinstance(effective_limits.get(key), (int, float))
+                                and isinstance(previous_limits.get(key), (int, float))
+                                and effective_limits[key] > previous_limits[key]
+                                for key in (
+                                    "max_steps",
+                                    "max_cost_usd",
+                                    "max_uncached_tokens",
+                                    "max_tool_calls",
+                                    "max_total_tokens",
+                                )
+                            )
+                        )
+                        extension_valid = (
+                            stored_extension is not None
+                            and isinstance(event_extension, Mapping)
+                            and dict(event_extension) == dict(stored_extension)
+                            and increased
+                        )
+                        if previous_reason == TerminationReason.BUDGET_EXHAUSTED.value and (
+                            requested_bound != current_bound
+                            or not extension_valid
                         ):
                             raise TerminalStateConflict(
                                 "budget-exhausted resume requires an explicit "
-                                "task-bound extension"
+                                "budget extension"
+                            )
+                        if (
+                            previous_reason != TerminationReason.BUDGET_EXHAUSTED.value
+                            and not extension_valid
+                        ):
+                            raise TerminalStateConflict(
+                                "resume budget extension does not match the stored "
+                                "operator extension"
                             )
                 last = connection.execute(
                     """

@@ -207,11 +207,20 @@ def create_runtime_v3_router(
         if resume_controller is None:
             raise HTTPException(status_code=503, detail="resume authority is unavailable")
         try:
-            return resume_controller(
-                run_id,
-                reason=request.reason,
-                max_steps=request.max_steps,
-            ).model_dump(mode="json")
+            options: dict[str, Any] = {
+                "reason": request.reason,
+                "max_steps": request.max_steps,
+            }
+            for field in (
+                "max_cost_usd",
+                "max_uncached_tokens",
+                "max_tool_calls",
+                "max_total_tokens",
+            ):
+                value = getattr(request, field)
+                if value is not None:
+                    options[field] = value
+            return resume_controller(run_id, **options).model_dump(mode="json")
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
 

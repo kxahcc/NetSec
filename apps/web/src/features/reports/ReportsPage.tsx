@@ -5,6 +5,7 @@ import {
   Button,
   Collapse,
   Empty,
+  Pagination,
   Segmented,
   Skeleton,
   Space,
@@ -34,6 +35,7 @@ import { consumeSelectedRun, rememberSelectedRun } from "../../product/handoff";
 import { formatCount } from "../../product/number-format";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
+import { usePaging } from "../../product/table-paging";
 import { formatTimestamp } from "../../product/time-format";
 import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
@@ -428,6 +430,41 @@ function RunReportWorkspace({
   const { L } = useI18n();
   const reportMainRef = useRef<HTMLElement | null>(null);
   const shouldScrollReport = useRef(false);
+  const alignedSelectedRunId = useRef("");
+  const reportPaging = usePaging(
+    10,
+    (total) => L("v43.reports.runs.pagerTotal", { total }),
+    { showSizeChanger: false },
+  );
+  const {
+    clampTo: clampRuns,
+    page: reportPage,
+    pageSize: reportPageSize,
+    pagination: reportPagination,
+  } = reportPaging;
+  useEffect(() => {
+    clampRuns(runs.length);
+  }, [clampRuns, runs.length]);
+  useEffect(() => {
+    if (!selectedRunId || alignedSelectedRunId.current === selectedRunId) return;
+    const index = runs.findIndex((run) => run.run_id === selectedRunId);
+    if (index < 0) return;
+    alignedSelectedRunId.current = selectedRunId;
+    const targetPage = Math.floor(index / reportPageSize) + 1;
+    if (targetPage !== reportPage) {
+      reportPagination.onChange(targetPage, reportPageSize);
+    }
+  }, [
+    reportPage,
+    reportPageSize,
+    reportPagination.onChange,
+    runs,
+    selectedRunId,
+  ]);
+  const visibleRuns = runs.slice(
+    (reportPage - 1) * reportPageSize,
+    reportPage * reportPageSize,
+  );
   const selectReportRun = (runId: string) => {
     shouldScrollReport.current = true;
     onSelectRun(runId);
@@ -473,7 +510,7 @@ function RunReportWorkspace({
         <h2>{L("v43.reports.runs.title")}</h2>
         <Paragraph type="secondary">{L("v43.reports.runs.hint")}</Paragraph>
         <div className="v43-run-report-list-items">
-          {runs.map((run) => (
+          {visibleRuns.map((run) => (
             <button
               type="button"
               key={run.run_id}
@@ -494,6 +531,15 @@ function RunReportWorkspace({
             </button>
           ))}
         </div>
+        {runs.length > reportPageSize ? (
+          <div className="v43-run-report-pager">
+            <Pagination
+              {...reportPagination}
+              size="small"
+              total={runs.length}
+            />
+          </div>
+        ) : null}
       </aside>
       <section className="v43-run-report-main" ref={reportMainRef}>
         {!selectedRunId ? (

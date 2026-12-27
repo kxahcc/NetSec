@@ -1820,6 +1820,8 @@ class RunSummary(V3Model):
     max_cost_usd: float | None = None
     max_uncached_tokens: int | None = None
     max_tool_calls: int | None = None
+    max_total_tokens: int | None = None
+    max_steps: int = 0
     adapter_id: str = ""
     target_lifecycle: str = TargetLifecycleMode.PERSISTENT.value
     task_package: str = ""
@@ -1832,6 +1834,7 @@ class RunSummary(V3Model):
     provider_identity: str = ""
     model_identity: str = ""
     model_calls: int = 0
+    tool_call_count: int = 0
     prompt_tokens: int = 0
     cached_prompt_tokens: int = 0
     uncached_prompt_tokens: int = 0

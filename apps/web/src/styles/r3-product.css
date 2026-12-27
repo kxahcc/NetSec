@@ -119,8 +119,12 @@
 
 .r3-project-list-panel .r3-project-list {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  max-height: 330px;
-  overflow-y: auto;
+}
+
+.r3-project-list-pager {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.8rem;
 }
 
 .r3-project-detail-stack {

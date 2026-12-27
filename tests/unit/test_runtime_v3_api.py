@@ -219,6 +219,7 @@ def test_runtime_v3_approval_mutation_is_explicit(
 def test_runtime_v3_lifecycle_control_routes_are_explicit(tmp_path: Path) -> None:
     store = _store(tmp_path / "v3.sqlite3")
     calls: list[tuple[str, str, str]] = []
+    resumed_budget_calls: list[tuple[str, int, dict[str, object]]] = []
     summary = RunSummary(
         run_id="run-1",
         task_id="task-v3-api",
@@ -232,8 +233,10 @@ def test_runtime_v3_lifecycle_control_routes_are_explicit(tmp_path: Path) -> Non
             pause_controller=lambda run_id: (
                 calls.append(("pause", run_id, "")) or summary
             ),
-            resume_controller=lambda run_id, *, reason, max_steps: (
-                calls.append(("resume", run_id, f"{reason}:{max_steps}")) or summary
+            resume_controller=lambda run_id, *, reason, max_steps, **budgets: (
+                calls.append(("resume", run_id, reason))
+                or resumed_budget_calls.append((run_id, max_steps, budgets))
+                or summary
             ),
             cancel_controller=lambda run_id, *, reason: (
                 calls.append(("cancel", run_id, reason)) or summary
@@ -245,15 +248,34 @@ def test_runtime_v3_lifecycle_control_routes_are_explicit(tmp_path: Path) -> Non
     paused = client.post("/runtime-v3/runs/run-1:pause", json={"reason": "operator"})
     resumed = client.post(
         "/runtime-v3/runs/run-1:resume",
-        json={"reason": "operator", "max_steps": 120},
+        json={
+            "reason": "operator",
+            "max_steps": 120,
+            "max_cost_usd": 0.25,
+            "max_uncached_tokens": 2_000_000,
+            "max_tool_calls": 300,
+            "max_total_tokens": 8_000_000,
+        },
     )
     cancelled = client.post("/runtime-v3/runs/run-1:cancel", json={"reason": "operator"})
 
     assert [paused.status_code, resumed.status_code, cancelled.status_code] == [200, 200, 200]
     assert calls == [
         ("pause", "run-1", ""),
-        ("resume", "run-1", "operator:120"),
+        ("resume", "run-1", "operator"),
         ("cancel", "run-1", "operator"),
+    ]
+    assert resumed_budget_calls == [
+        (
+            "run-1",
+            120,
+            {
+                "max_cost_usd": 0.25,
+                "max_uncached_tokens": 2_000_000,
+                "max_tool_calls": 300,
+                "max_total_tokens": 8_000_000,
+            },
+        )
     ]
 
 

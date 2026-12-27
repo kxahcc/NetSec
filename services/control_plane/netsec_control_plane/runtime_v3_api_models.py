@@ -83,6 +83,10 @@ class RuntimeV3RunControlRequest(BaseModel):
 
     reason: str = Field(default="operator_request", max_length=800)
     max_steps: int | None = Field(default=None, ge=1, le=10000)
+    max_cost_usd: float | None = Field(default=None, gt=0)
+    max_uncached_tokens: int | None = Field(default=None, ge=1)
+    max_tool_calls: int | None = Field(default=None, ge=1)
+    max_total_tokens: int | None = Field(default=None, ge=1)
 
 
 class RuntimeV3CatalogCapability(BaseModel):
