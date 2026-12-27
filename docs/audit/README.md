@@ -7,6 +7,9 @@ This directory contains the maintained Runtime V3 audit trail:
 - `v3-final-stabilization-audit.md`: final V3 stabilization closure for release
   governance, project memory, remote workspace sync, onboarding, strict unseen
   holdout, Kali storage/tool governance and single-admin authentication;
+- `ci-storage-budget-extension-audit.md`: clean-checkout CI temp-dir repair,
+  same-Run operator budget continuation, onboarding and UI-density pagination,
+  Kali dangling-image/PostgreSQL retention cleanup and final clean gates;
 - `r4-baseline-gap-audit-2026-12-20.md`: R4 基线逐项对账、前序插入阶段复核与
   V4.1–V4.7 缺口清单；
 - `tool-credential-truth-and-settings-flow-audit.md`: 工具级 MCP 凭据真值、设置页操作流、

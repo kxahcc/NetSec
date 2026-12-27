@@ -1727,6 +1727,18 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   durable `runtime/{config,secrets,state}`、已安装工具、`skills/`、`knowledge/` 与最终
   `artifacts/final-release/` 保持完整。
 
+## 预算接续、CI 干净检出与 UI 密度收口
+
+状态：**VERIFIED**。完整证据见
+[ci-storage-budget-extension-audit.md](ci-storage-budget-extension-audit.md)。
+
+- 根 `conftest.py` 为干净 checkout 自动创建 pytest basetemp/cache 并解析绝对路径；模拟干净仓库 bootstrap 测试通过，解决 GitHub Actions 无历史 `.tmp/` 导致的 866 项间接失败根因。
+- 操作员可在 `partial / budget_exhausted` 的同一 Run 上补充五个执行上限并继续；扩展原子写入 manifest/根角色/policy/审计历史，事件层校验恢复证据，累计用量不重置。真实浏览器验证同一 `run_id` 从失败态恢复为 `running`，时间线保留耗尽与恢复事件。
+- 首次配置页修复自身网格约束；跳过、设置内重进、完成并打开首个项目抽屉均完成真实浏览器验证。环境能力问题改为结构化分页组件，首次配置每页 3 项、设置弹窗每页 5 项，并本地化已知缺失依赖原因；项目列表、运行报告列表与覆盖矩阵补齐显式分页，移除固定高度内滚动藏内容。
+- CI 首次完整门禁在 `a96d876c6` 上暴露 Windows 材料目录发布瞬时 `WinError 5`；根因修复提交 `311f5d13b` 使用有界退避重试、竞争目标不覆盖、持久错误不吞掉。
+- 最终干净提交 `311f5d13bde74c9d53a62e83c81c584930f334bf` 的 release gate 为 unit `1640 passed, 5 skipped`、guard `48 passed`、R1 `361 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；holdout gate `153 passed`、`dirty=false`。
+- Kali 删除 4 个 dangling 镜像回收 `793.4 MB`，旧 V2 PostgreSQL 表备份后移除并 `VACUUM FULL`，`netsec` 数据库 `4942 MB -> 106 MB`；Knowledge 四服务健康，根分区 `21 GB` 可用（73%）。root-owned journal `512.1 MB` 与 `/var/lib/libpostal` `1.9 GB` 因无免密 sudo 保留，活跃服务和工具缓存未盲删。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
