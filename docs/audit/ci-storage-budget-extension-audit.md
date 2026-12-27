@@ -14,7 +14,7 @@ GitHub Actions 失败根因已从运行日志确认：干净 checkout 不包含�
 
 ## 2. 预算耗尽后的同 Run 补充与接续
 
-实现提交包含在 `a96d876c6` 中，最终通过干净门禁的代码提交为 `311f5d13bde74c9d53a62e83c81c584930f334bf`。
+预算接续实现提交包含在 `a96d876c6` 中；后续 Windows 目录发布修复为 `311f5d13b`，最终 CI 兼容与干净门禁提交为 `73977ad5bff99064f5afd7cc9f35034547fe769b`。
 
 运行时不变量：
 
@@ -70,7 +70,7 @@ Knowledge 占用大的原因已厘清：它不是仓库代码或 BM25 词典，�
 
 未清理的 root-owned 项目已如实保留：systemd journal `512.1 MB`、`/var/lib/libpostal` `1.9 GB`；当前 Kali 用户没有无密码 sudo，无法在无交互授权下处理。Playwright 缓存 `656 MB`、BurpSuite `650 MB`、ZAP `265 MB`、Rust 工具链 `1.4 GB` 属于浏览器/工具能力保留项，不按低风险缓存清理。
 
-## 5. 最终门禁与首次失败修复
+## 5. 最终门禁与 CI 依赖兼容修复
 
 第一次在 `a96d876c6` 上运行完整 release gate 时，单元测试为 `1636 passed, 1 failed`：`test_project_material_git_https_credential_uses_child_environment_only` 在 Windows 上发布材料目录的 `os.replace(temp, final)` 遇到瞬时 `WinError 5`。该测试单独连续运行 10 次及整个文件运行 17 次均通过，确认不是业务断言失败；但完整套件证明目录发布缺少对瞬时共享占用的通用处理。
 
@@ -80,9 +80,26 @@ Knowledge 占用大的原因已厘清：它不是仓库代码或 BM25 词典，�
 - 目标在重试期间被其他写入者创建时立即转为 `FileExistsError`，绝不覆盖；
 - 持久权限错误在重试耗尽后原样抛出，源目录保持，目标不出现。
 
-最终干净提交 `311f5d13bde74c9d53a62e83c81c584930f334bf` 上：
+`311f5d13b` 上的本地干净门禁通过后，GitHub Actions 在 Ubuntu 上又如实暴露 4 个 CI 专属兼容问题：LiteLLM 新版内置价目表使价格测试依赖的旧快照假设失效；`tree-sitter-language-pack 2.3` 移除 `get_parser` 而改为 `get_language + tree_sitter.Parser`；runner 未安装 Playwright Chromium；runner 未安装 `nmap`。对应修复提交 `73977ad5b`：
 
-- `python tests/gates/release_regression_gate.py --output artifacts/final-release/v3-final-stabilization-release.json` 通过：unit `1640 passed, 5 skipped`、guard `48 passed`、R1 `361 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；
+- 价格回归测试显式模拟旧 LiteLLM 快照，不依赖上游安装版本碰巧保持旧价，仍验证审核配置价格优先；
+- JavaScript/TypeScript source graph 与 Knowledge 代码分块同时支持 tree-sitter pack v1 `get_parser` 与 v2 `get_language`，并在 Kali 的 v1 与本地隔离安装的 v2.3.0 分别通过真实 TypeScript 解析测试；
+- release workflow 显式安装 `nmap` 与 Playwright Chromium/系统依赖，不跳过真实浏览器或能力预检测试；
+- `test_knowledge_service_registry` 新增已安装 language pack 下的真实 TypeScript 分块回归。
+
+最终干净提交 `73977ad5bff99064f5afd7cc9f35034547fe769b` 上：
+
+- `python tests/gates/release_regression_gate.py --output artifacts/final-release/v3-final-stabilization-release.json` 通过：unit `1640 passed, 6 skipped`、guard `48 passed`、R1 `361 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；
 - `python tests/gates/holdout_gate.py --output artifacts/final-release/v3-final-stabilization-holdout.json` 通过：`153 passed`、`dirty=false`。
+- GitHub Actions 对同提交的 `main` 与 `release/v3` 运行均成功（run `52120113538` / `52120106561`）。
+
+## 6. Kali 最终部署回读
+
+Kali `/home/kali/netsec` 快进到 `73977ad5b` 后，以标准启动脚本重建/重启认证态控制面：
+
+- `/health`：`status=ok, build_revision=73977ad5b, auth_enabled=true`；`/app/` 返回 200；
+- 受控内嵌认证边界回读 `/tool-inventory?environment_profile=kali-full`：builtin `17/17`、adapter `106/107`、`missing_count=1`、受管安装 `81` 项；九项 W3 capability 全部 `callable=true`；
+- 同一边界执行 `readiness?probe=true`：process/browser 检查可用，能力计数 `121 available / 1 unverified / 1 unavailable`，唯一不可用项保持为 SageMath 缺失，不伪装为可用；
+- PostgreSQL、Neo4j、OpenSearch、reranker 四个 Knowledge 容器继续运行且健康，活跃数据卷未清理。
 
 本章节之后只允许文档证据提交；任何后续代码变更都必须重新跑同等门禁。
