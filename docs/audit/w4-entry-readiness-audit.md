@@ -1,6 +1,6 @@
 # W4 入口基线与外部阻塞审计
 
-状态：**BLOCKED（W4 入口已确认；外部 live/unseen 与发布冻结未执行）**。
+状态：**入口审计快照（后续操作员已接受外部 live 为可选扩展；见 §6，W4 进入发布冻结）**。
 基线提交：`680d88e4d235a2be7def0fb7cea795ff63523c52`（W3 clean closure）。
 
 ## 1. 收口切换确认
@@ -99,4 +99,20 @@ W4 入口审计和设计冻结已完成，但真实外部 live 与发布冻结�
 4. 云账户/订阅/区域/资源范围（如纳入本轮）；
 5. 未参与开发的严格 unseen 目标清单与官方反馈入口。
 
-未收到上述输入前，不执行任何未授权外部请求，也不把 W4 或 G5.5B 标记为通过。
+未收到上述输入前，不执行任何未授权外部请求，也不把任何具体外部连接器标记为 live 已验证。
+
+## 6. 操作员范围决定与后续动作
+
+操作员已明确确认：官方平台/云/OSINT/MCP 属于高级可选扩展；可 mock 验证或在本次不验证，
+普通竞赛/Benchmark/授权靶场不需要这些外部工具；只要系统保留配置后提供服务的路径，并在
+缺配置时诚实显示边界，即不阻塞本次核心发布。
+
+据此完成离线合同验证：`test_runtime_v3_task_adapters.py`、`test_runtime_v3_adapter_config.py`、
+`test_runtime_v3_competition_harness.py`、`test_runtime_v3_competition_h51.py`、
+`test_runtime_v3_settings_readback.py`、`test_mcp_secret_chain.py`、`test_mcp_probe.py`、
+`test_credential_providers.py` 共 **76 passed**。这证明 mock Adapter/Evaluator、凭据模板脱敏、
+缺凭据 fail-closed、MCP 工具可用性投影的合同成立；不代表真实外部 live 已执行。
+
+因此 W4 解除外部 live 阻塞并进入 clean release freeze。真实外部平台、云账户与 OSINT live 在
+最终报告中保持 `not_run / operator accepted optional boundary`；已配置的外部集成仍可按同一接口
+工作，但未被本次审计宣称 live 验证完成。

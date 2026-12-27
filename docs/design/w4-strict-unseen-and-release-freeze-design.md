@@ -59,16 +59,27 @@ W3 clean baseline
 - 新目标只允许通过 adapter、capability pack、Role/Skill、preset、provider 或 fixture 扩展。
   若必须修改 Kernel、Judge/Evaluator 权威、settlement 或前端业务分支，立即停止并回到根因修复。
 
-### 3.3 外部阻塞语义
+### 3.3 外部扩展边界（操作员已接受）
 
-以下任一情况使外部 live/unseen gate 保持 `blocked`：
+官方平台、云账户、OSINT/情报源与外部 MCP 连接器属于可选高级扩展能力；普通本地
+竞赛/Benchmark/授权靶场不依赖这些外部服务。核心发布的 G5.4B 门只需要：
 
-- 官方 `adapters.yaml` 没有已审核的真实官方 Adapter/Evaluator；
-- 必需凭据未保存到 SecretStore/受控环境，MCP provider 为 `blocked`；
-- 缺少云账户只读授权、账户/区域/资源范围或凭据；
-- 缺少 OSINT/外部情报源授权或必需凭据；
-- 未提供未参与开发的严格 unseen 目标或官方反馈入口；
-- 网络窗口未授权或外部 endpoint 不可达。
+- Adapter schema、Evaluator 状态映射、凭据占位符解析/脱敏、缺凭据 fail-closed、MCP 工具
+  可用性投影通过离线 mock/fixture 合同测试；
+- 没有外部配置时，相关能力在 UI、tool inventory 与 readiness 中诚实显示
+  `blocked`/`unavailable`，不暴露假调用、不进行外部请求；
+- 操作员明确接受“真实官方平台/云/OSINT live 不在本次核心发布范围”，并在审计账本记录边界。
+
+以下情况只阻塞对应外部集成，不阻塞核心竞赛/本地靶场发布：官方 `adapters.yaml` 没有真实
+Adapter；外部凭据未保存；云只读范围或 OSINT 授权未提供；网络窗口未授权。若后续配置并宣称
+启用某个外部集成，则该集成必须完成真实外部 live 才能标记为 VERIFIED；mock 不能证明外部权威。
+
+以下任一情况仍直接阻塞 W4 发布冻结：
+
+- 离线 mock/fixture 合同门或核心 unit/guard/contract/holdout 门失败；
+- 无配置的外部能力被伪装成 available 或产生未授权外部请求；
+- 操作员没有明确接受外部 live 边界，却要求把外部 live 计入本次发布完成度；
+- 核心任务的严格 unseen 证据缺失，且没有操作员明确接受的范围边界。
 
 公开源和本地靶场可以证明产品离线链路，但不能解除上述真实外部权威阻塞。
 
@@ -111,6 +122,7 @@ W3 clean baseline
 
 ## 5. W4 结论规则
 
-W4 只有在外部 live/unseen gate 和发布冻结门同时具备真实证据后才可标记 `VERIFIED`。
-若只完成入口审计、设计冻结与内部发布资产核对，而外部输入未提供，W4、G5.4B 和 G5.5B
-分别保持明确的 `BLOCKED`/`TODO`；不得以“内部准备完成”替代最终验收。
+W4 只有在离线/mock 合同门、内外部范围边界记录、发布冻结门和全部最终回读同时具备真实证据后
+才可标记 `VERIFIED`。外部 live 未执行时，最终报告必须逐项写明“未验、操作员接受为可选扩展”，
+不得把它描述成外部系统已真实验证；G5.5B 发布冻结仍不得跳过 clean gate、资产构建、Kali 回读
+与清理。
