@@ -156,6 +156,7 @@ def cleanup_temp(
     older_than_hours: float = 24.0,
     dry_run: bool = True,
     runtime_generated: bool = False,
+    scan_system_temp: bool = True,
 ) -> dict[str, Any]:
     root_path = Path(root).resolve()
     cutoff = datetime.now(timezone.utc) - timedelta(hours=max(0.0, float(older_than_hours)))
@@ -193,12 +194,13 @@ def cleanup_temp(
 
     # Bounded system-temp cleanup for NETSec-owned throwaway files/directories only.
     temp_path: Path | None = None
-    if system_temp is not None:
-        temp_path = Path(system_temp).resolve()
-    else:
-        candidate = Path(tempfile.gettempdir()).resolve()
-        if candidate.exists():
-            temp_path = candidate
+    if scan_system_temp:
+        if system_temp is not None:
+            temp_path = Path(system_temp).resolve()
+        else:
+            candidate = Path(tempfile.gettempdir()).resolve()
+            if candidate.exists():
+                temp_path = candidate
     if temp_path is not None and temp_path.is_dir():
         for child in temp_path.iterdir():
             if _matches(child.name, SYSTEM_TEMP_PATTERNS):
@@ -258,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         older_than_hours=args.older_than_hours,
         dry_run=not args.apply,
         runtime_generated=args.runtime_generated,
+        scan_system_temp=not args.no_system_temp,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if not result["errors"] else 1

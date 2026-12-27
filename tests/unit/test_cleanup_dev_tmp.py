@@ -4,7 +4,7 @@ import os
 import time
 from pathlib import Path
 
-from scripts.cleanup_dev_tmp import cleanup_temp
+from scripts.cleanup_dev_tmp import cleanup_temp, main
 
 
 def _age(path: Path, seconds: int) -> None:
@@ -134,3 +134,34 @@ def test_runtime_generated_cleanup_only_prunes_explicit_disposable_subdirs(
         assert not (runtime / removed).exists(), removed
     for preserved in ("config", "secrets", "state", "logs", "reports", "evidence"):
         assert (runtime / preserved).exists(), preserved
+
+
+def test_cli_no_system_temp_does_not_scan_the_default_temp_root(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    root = tmp_path / "repo"
+    system = tmp_path / "system-temp"
+    root.mkdir()
+    system.mkdir()
+    bundle = system / "netsec-cli-no-system-temp.bundle"
+    bundle.write_bytes(b"must-stay")
+    _age(bundle, 7200)
+
+    monkeypatch.setattr(
+        "scripts.cleanup_dev_tmp.tempfile.gettempdir",
+        lambda: str(system),
+    )
+    exit_code = main(
+        [
+            "--root",
+            str(root),
+            "--no-system-temp",
+            "--older-than-hours",
+            "0",
+            "--apply",
+        ]
+    )
+
+    assert exit_code == 0
+    assert bundle.exists()
