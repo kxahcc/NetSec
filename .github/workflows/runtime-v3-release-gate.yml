@@ -60,6 +60,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[control-plane,model-litellm,browser,knowledge,capabilities,dev]"
 
+      - name: Install OS test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nmap
+
+      - name: Install Playwright Chromium
+        run: python -m playwright install --with-deps chromium
+
       - name: Install Web dependencies
         run: npm --prefix apps/web ci
 

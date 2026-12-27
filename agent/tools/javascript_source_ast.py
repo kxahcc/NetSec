@@ -658,8 +658,17 @@ def parse_javascript_tree_sitter(
     parser_language, analysis_method = _parser_for_suffix(path.suffix)
     try:
         language_pack = importlib.import_module("tree_sitter_language_pack")
-        get_parser = getattr(language_pack, "get_parser")
-        parser = get_parser(parser_language)
+        get_parser = getattr(language_pack, "get_parser", None)
+        if callable(get_parser):
+            parser = get_parser(parser_language)
+        else:
+            get_language = getattr(language_pack, "get_language", None)
+            if not callable(get_language):
+                raise AttributeError(
+                    "tree_sitter_language_pack exposes neither get_parser nor get_language"
+                )
+            tree_sitter = importlib.import_module("tree_sitter")
+            parser = tree_sitter.Parser(get_language(parser_language))
     except (ImportError, ModuleNotFoundError) as exc:
         return None, f"optional tree_sitter_language_pack is unavailable: {type(exc).__name__}"
     except Exception as exc:  # noqa: BLE001 - optional parser boundary must fall back honestly

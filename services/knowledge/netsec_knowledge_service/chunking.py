@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -290,11 +291,22 @@ def _tree_sitter_sections(
     if not language:
         return ()
     try:
-        from tree_sitter_language_pack import get_parser
-    except ImportError:
+        language_pack = importlib.import_module("tree_sitter_language_pack")
+    except (ImportError, ModuleNotFoundError):
         return _langchain_code_sections(body, language=language, config=config)
     try:
-        tree = get_parser(language).parse(body.encode("utf-8"))
+        get_parser = getattr(language_pack, "get_parser", None)
+        if callable(get_parser):
+            parser = get_parser(language)
+        else:
+            get_language = getattr(language_pack, "get_language", None)
+            if not callable(get_language):
+                raise AttributeError(
+                    "tree_sitter_language_pack exposes neither get_parser nor get_language"
+                )
+            tree_sitter = importlib.import_module("tree_sitter")
+            parser = tree_sitter.Parser(get_language(language))
+        tree = parser.parse(body.encode("utf-8"))
     except Exception:
         return _langchain_code_sections(body, language=language, config=config)
     source_bytes = body.encode("utf-8")

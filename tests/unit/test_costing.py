@@ -41,9 +41,17 @@ def test_estimate_llm_cost_explicit_catalog_price_overrides_litellm(monkeypatch,
     monkeypatch.setenv("NETSEC_MODEL_PRICING_PATH", str(pricing))
     from netsec_control_plane.costing import estimate_llm_cost
 
-    entry = litellm.model_cost["deepseek-v4-flash"]
+    entry = dict(litellm.model_cost.get("deepseek-v4-flash") or {})
+    entry.update(
+        {
+            "input_cost_per_token": 0.14 / 1_000_000,
+            "output_cost_per_token": 0.28 / 1_000_000,
+            "cache_read_input_token_cost": 0.014 / 1_000_000,
+        }
+    )
+    monkeypatch.setitem(litellm.model_cost, "deepseek-v4-flash", entry)
     litellm_input = float(entry["input_cost_per_token"]) * 1_000_000
-    assert abs(litellm_input - 0.14) < 1e-9  # local bundled snapshot is the old price
+    assert abs(litellm_input - 0.14) < 1e-9  # simulated upstream snapshot has the old price
 
     cost = estimate_llm_cost(
         "deepseek_official",

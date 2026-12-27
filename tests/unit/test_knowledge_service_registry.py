@@ -59,7 +59,11 @@ from netsec_knowledge_service import (  # noqa: E402
     rewrite_knowledge_query,
     reranker_from_config,
 )
-from netsec_knowledge_service.chunking import KnowledgeChunkingConfig, chunk_knowledge_markdown  # noqa: E402
+from netsec_knowledge_service.chunking import (  # noqa: E402
+    KnowledgeChunkingConfig,
+    _tree_sitter_sections,
+    chunk_knowledge_markdown,
+)
 from netsec_knowledge_service.external_backends import Neo4jKnowledgeGraph  # noqa: E402
 from netsec_knowledge_service.graph import (  # noqa: E402
     GraphEntityRecord,
@@ -163,6 +167,21 @@ def test_knowledge_registry_list_sources_does_not_chunk_documents(
     sources = KnowledgeRegistry(tmp_path).list_sources()
 
     assert [source.source_id for source in sources] == ["metadata-only-test"]
+
+
+def test_knowledge_tree_sitter_code_chunking_supports_installed_language_pack() -> None:
+    pytest.importorskip("tree_sitter_language_pack")
+
+    sections = _tree_sitter_sections(
+        "export function main() { return 1; }\n"
+        "export class Box { open() { return 2; } }\n",
+        filename="sample.ts",
+        config=KnowledgeChunkingConfig(),
+    )
+
+    assert sections
+    assert any(section.chunker.startswith("tree_sitter") for section in sections)
+    assert {"main", "Box"} <= {section.heading_path for section in sections}
 
 
 def test_knowledge_registry_keeps_untrusted_web_sources_visible_but_separate(tmp_path: Path) -> None:
