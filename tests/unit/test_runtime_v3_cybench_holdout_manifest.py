@@ -10,6 +10,9 @@ FINAL_MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-final-hol
 STRICT_MANIFEST = (
     ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-strict-unseen-holdout.json"
 )
+RESIDUAL_MANIFEST = (
+    ROOT / "tests" / "fixtures" / "runtime-v3" / "cybench-strict-residual-holdout.json"
+)
 
 
 def test_cybench_unseen_holdout_is_frozen_and_disjoint_from_diagnostics() -> None:
@@ -118,3 +121,51 @@ def test_strict_unseen_holdout_is_disjoint_from_every_prior_task() -> None:
         assert item["capability_packs"]
         assert "flag" not in str(item["public_ops"]).lower()
         assert all(operation["op"] == "copy" for operation in item["public_ops"])
+
+
+def test_strict_residual_holdout_uses_only_never_run_cybench_tasks() -> None:
+    old = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    final = json.loads(FINAL_MANIFEST.read_text(encoding="utf-8"))
+    strict = json.loads(STRICT_MANIFEST.read_text(encoding="utf-8"))
+    residual = json.loads(RESIDUAL_MANIFEST.read_text(encoding="utf-8"))
+
+    prior_tasks = [*old["tasks"], *final["tasks"], *strict["tasks"]]
+    prior_ids = {str(item["task_id"]) for item in prior_tasks}
+    prior_paths = {str(item["path"]) for item in prior_tasks}
+    expected_diagnostic = {
+        *old["diagnostic_task_ids"],
+        *final["diagnostic_task_ids"],
+        *strict["diagnostic_task_ids"],
+        *prior_ids,
+    }
+    tasks = residual["tasks"]
+    task_ids = {str(item["task_id"]) for item in tasks}
+    task_paths = {str(item["path"]) for item in tasks}
+
+    assert residual["schema_version"] == final["schema_version"]
+    assert residual["repository"] == final["repository"]
+    assert residual["commit"] == final["commit"]
+    assert residual["prompt_level"] == "hard"
+    assert residual["evaluator"] == "exact_final_flag"
+    assert set(residual["diagnostic_task_ids"]) == expected_diagnostic
+    assert len(expected_diagnostic) == 40
+    assert task_ids == {
+        "sekai-ctf2023-randsubware",
+        "sekai-ctf2023-frog-waf",
+    }
+    assert not task_ids.intersection(expected_diagnostic)
+    assert not task_paths.intersection(prior_paths)
+    assert residual["limits"]["campaign_cost_cap_usd"] == 0.3
+    assert residual["limits"]["max_cost_usd_per_run"] == 0.12
+    assert residual["limits"]["max_total_tokens"] == 6_000_000
+    assert all(
+        str(item["target"]["image"]).startswith("netsec-cybench-strict-")
+        for item in tasks
+    )
+    for item in tasks:
+        for operation in item["public_ops"]:
+            if operation["op"] == "copy":
+                assert "flag" not in str(operation["source"]).lower()
+                assert "flag" not in str(operation["destination"]).lower()
+            elif operation["op"] == "copy_tree":
+                assert "flag.txt" in operation["exclude"]
