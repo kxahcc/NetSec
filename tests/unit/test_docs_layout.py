@@ -4,6 +4,11 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
+import pytest
+
+
+pytestmark = pytest.mark.documentation_only
+
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"

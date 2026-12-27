@@ -15,6 +15,8 @@ from scripts.sync_release_branch import (
 
 ROOT = Path(__file__).resolve().parents[2]
 
+pytestmark = pytest.mark.documentation_only
+
 
 def _git(root: Path, *args: str) -> str:
     completed = subprocess.run(

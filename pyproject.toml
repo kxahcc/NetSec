@@ -101,6 +101,7 @@ markers = [
     "slow: long-running or environment-dependent tests (excluded from the quick regression channel)",
     "integration: requires real services or network",
     "allow_model_provider: this test fakes its own model provider on purpose (see tests/conftest.py)",
+  "documentation_only: validates repository documentation and CI governance without product runtime dependencies",
 ]
 
 [tool.ruff]

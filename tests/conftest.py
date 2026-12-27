@@ -120,7 +120,13 @@ def _session_global_portal() -> object:
 
 def pytest_configure() -> None:
     global _original_testclient_init
-    from starlette.testclient import TestClient
+    try:
+        from starlette.testclient import TestClient
+    except ModuleNotFoundError:
+        # Documentation-only CI intentionally installs only pytest. Product
+        # tests still import their real dependencies and fail normally when
+        # those extras are absent.
+        return
 
     if _original_testclient_init is None:
         _original_testclient_init = TestClient.__init__
@@ -156,6 +162,9 @@ def _suite_does_not_use_a_model_provider(request, monkeypatch) -> None:
     ``allow_model_provider``.
     """
 
+    if request.node.get_closest_marker("documentation_only") is not None:
+        yield
+        return
     if "allow_model_provider" in request.keywords:
         # The marker is the documented escape hatch; a generator fixture has to yield
         # even on the branch that installs no tripwire, or the test errors instead of
@@ -178,7 +187,7 @@ def _suite_does_not_use_a_model_provider(request, monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _stable_host_capacity_for_unit_tests(monkeypatch) -> None:
+def _stable_host_capacity_for_unit_tests(request, monkeypatch) -> None:
     """Keep admission tests independent of transient workstation memory pressure.
 
     Production admission still probes the live VM/container. Tests that exercise
@@ -186,6 +195,10 @@ def _stable_host_capacity_for_unit_tests(monkeypatch) -> None:
     remaining API tests need a stable non-full host so they can verify product
     behavior instead of the developer machine's current memory pressure.
     """
+
+    if request.node.get_closest_marker("documentation_only") is not None:
+        yield
+        return
 
     from netsec_control_plane import runtime_v3_admission, runtime_v3_host_resources
 
@@ -209,6 +222,7 @@ def _stable_host_capacity_for_unit_tests(monkeypatch) -> None:
         "probe_host_resources",
         lambda _workspace: snapshot,
     )
+    yield
 
 
 @pytest.fixture(autouse=True)
