@@ -629,7 +629,7 @@ def test_product_schema_migrates_additively_from_v5_to_current(
     connection.commit()
     connection.close()
     store = RuntimeV3ProductStore(path)
-    assert store.schema_version() == "netsec.runtime_v3_product_schema/9"
+    assert store.schema_version() == "netsec.runtime_v3_product_schema/10"
     connection = sqlite3.connect(path)
     tables = {
         row[0]

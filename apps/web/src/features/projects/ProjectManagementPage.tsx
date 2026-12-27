@@ -1,7 +1,6 @@
 import {
   AppstoreOutlined,
   EditOutlined,
-  FileTextOutlined,
   FolderOpenOutlined,
   MessageOutlined,
   PlusOutlined,
@@ -9,13 +8,12 @@ import {
   ReloadOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
-import { Alert, App as AntApp, Button, Empty, Input, Space, Tag, Typography } from "antd";
+import { App as AntApp, Button, Empty, Input, Space, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
-import { ProductRunCard } from "../../components/product-run-card";
 import { ProductLoadingPanel, ProductMessagePanel, ProductRetryPanel } from "../../components/product-state-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import {
@@ -27,7 +25,6 @@ import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
-import { rememberSelectedRun } from "../../product/handoff";
 import { formatCount } from "../../product/number-format";
 import { formatTimestamp } from "../../product/time-format";
 import { useProductProjects } from "../../product/use-product-projects";
@@ -40,7 +37,7 @@ import { ProjectMemoryPanel } from "./ProjectMemoryPanel";
 import { ProjectOverviewPanel } from "./ProjectOverviewPanel";
 import { ProjectResourceMatrixPanel } from "./ProjectResourceMatrixPanel";
 import { ProjectResourcePolicyDrawer } from "./ProjectResourcePolicyDrawer";
-import { configReasonLabel } from "./project-config-reasons";
+import { ProjectSummaryCard } from "./ProjectSummaryCard";
 import { installPendingProjectMaterials, type MaterialInstallFailure } from "./project-material-install";
 
 const { Text, Paragraph } = Typography;
@@ -227,7 +224,6 @@ export function ProjectManagementPage({
   const roots = selected?.config_snapshot.scope_snapshot.allowed_roots || [];
   const defaultModel = selected?.config_snapshot.model_policy.default_model_route;
   const defaultEnvironment = selected?.config_snapshot.default_environment_profile;
-  const recentRuns = readModel?.runs.slice(0, 3) || [];
 
   return (
     <div className="span-12 r3-page r3-projects-page">
@@ -395,68 +391,16 @@ export function ProjectManagementPage({
                 />
                 <ProjectMaterialsPanel projectId={selected.project_id} />
                 <ProjectMemoryPanel projectId={selected.project_id} />
-
-                <section className="panel r3-project-overview-card">
-                  <div className="panel-head">
-                    <div>
-                      <p className="eyebrow">{L("r3.projects.overviewTitle")}</p>
-                      <h2>{L("r3.projects.overviewTitle")}</h2>
-                    </div>
-                    <Button icon={<FileTextOutlined />} onClick={() => onOpenWorkspace?.("reports")}>{L("r3.common.openReports")}</Button>
-                  </div>
-                  {readModelQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
-                  {readModelQuery.isError ? (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      title={L("r3.projects.overviewFailed")}
-                      description={userFacingErrorMessage(readModelQuery.error, L)}
-                      action={<Button size="small" onClick={() => void readModelQuery.refetch()}>{L("r3.common.retry")}</Button>}
-                    />
-                  ) : readModel ? (
-                    <>
-                      <div className="r3-metric-strip">
-                        <div><strong>{formatCount(readModel.assets.length)}</strong><span>{L("r3.projects.overviewAssets")}</span></div>
-                        <div><strong>{formatCount(readModel.findings.length)}</strong><span>{L("r3.projects.overviewFindings")}</span></div>
-                        <div><strong>{formatCount(readModel.reports.filter((item) => item.status === "final").length)}</strong><span>{L("r3.projects.overviewReports")}</span></div>
-                        <div><strong>{formatCount(readModel.run_count)}</strong><span>{L("r3.projects.overviewRuns")}</span></div>
-                      </div>
-                      <div className="r3-project-recent-runs">
-                        <Text strong>{L("r3.projects.overviewRuns")}</Text>
-                        {recentRuns.length ? recentRuns.map((run) => (
-                          <ProductRunCard
-                            key={run.run_id}
-                            run={run}
-                            onSelect={() => {
-                              rememberSelectedRun(run.run_id);
-                              onOpenWorkspace?.("project_tasks");
-                            }}
-                            compact
-                          />
-                        )) : <Text type="secondary">{L("r3.projects.overviewNoRuns")}</Text>}
-                      </div>
-                    </>
-                  ) : null}
-                  <div className="r3-config-history">
-                    <Text strong>{L("r3.projects.configTitle")}</Text>
-                    <Text type="secondary">{L("r3.projects.configHint")}</Text>
-                    {snapshotsQuery.isError ? (
-                      <Alert
-                        type="warning"
-                        showIcon
-                        title={L("r3.projects.configLoadFailed")}
-                        action={<Button size="small" onClick={() => void snapshotsQuery.refetch()}>{L("r3.common.retry")}</Button>}
-                      />
-                    ) : null}
-                    {snapshotsQuery.data?.slice(0, 5).map((snapshot) => (
-                      <div className="r3-config-row" key={snapshot.config_snapshot_id}>
-                        <Tag>{`v${snapshot.version}`}</Tag>
-                        <span>{snapshot.reason ? configReasonLabel(L, snapshot.reason) : snapshot.scope_snapshot.title}</span>
-                        <Text type="secondary">{formatTimestamp(snapshot.created_at)}</Text>
-                      </div>
-                    ))}
-                  </div>
-                </section>
+                <ProjectSummaryCard
+                  readModel={readModel}
+                  readModelLoading={readModelQuery.isLoading}
+                  readModelError={readModelQuery.error}
+                  snapshots={snapshotsQuery.data}
+                  snapshotsError={snapshotsQuery.isError}
+                  onRetryReadModel={() => void readModelQuery.refetch()}
+                  onRetrySnapshots={() => void snapshotsQuery.refetch()}
+                  onOpenWorkspace={onOpenWorkspace}
+                />
               </>
             )}
           </div>

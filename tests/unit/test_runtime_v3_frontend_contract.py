@@ -32,6 +32,7 @@ def test_product_navigation_is_project_and_v3_workspace_scoped() -> None:
         "resources",
         "knowledge",
         "skills",
+        "onboarding",
         "settings",
     }
     assert "host" not in ids and "deeptest" not in ids

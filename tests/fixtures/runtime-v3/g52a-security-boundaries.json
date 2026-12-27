@@ -99,7 +99,7 @@
         "tests/unit/test_runtime_v3_project_materials.py::test_project_material_git_import_rejects_unsafe_urls",
         "tests/unit/test_runtime_v3_material_artifact_security.py::test_project_material_seed_rejects_symlink_without_copying",
         "tests/unit/test_runtime_v3_material_artifact_security.py::test_git_material_import_rejects_symlink_before_commit",
-        "tests/unit/test_runtime_v3_scope_api.py::test_runtime_v3_task_package_upload_rejects_escape_and_non_owner"
+        "tests/unit/test_runtime_v3_scope_api.py::test_runtime_v3_task_package_upload_requires_single_admin_login_and_rejects_escape"
       ]
     },
     {
