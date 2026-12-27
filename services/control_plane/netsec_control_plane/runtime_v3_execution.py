@@ -81,7 +81,6 @@ from .runtime_v3_run_validation import (
     policy_resolution_metadata as _policy_resolution_metadata,
     validate_stored_run_request as _validate_stored_run_request,
 )
-
 from .runtime_v3_api_models import (
     RuntimeV3CatalogAdapter,
     RuntimeV3CatalogCapability,
@@ -1399,6 +1398,7 @@ class RuntimeV3RunManager:
                 target_context=request.target_context,
                 continuity_mode=request.continuity_mode,
                 adapter_id=request.adapter_id,
+                memory_limit=request.memory_policy,
             )
         except ValueError as exc:
             from .control_plane_errors import ControlPlaneContractError

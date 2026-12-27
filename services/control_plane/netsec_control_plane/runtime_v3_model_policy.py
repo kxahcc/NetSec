@@ -9,6 +9,7 @@ from agent.providers.llm.reasoning import normalize_reasoning_effort
 from .model_provider_catalog import model_provider_capability
 from .model_provider_types import ModelProviderRoute
 from .runtime_v3_model_bindings import freeze_model_binding, model_route_id
+from .runtime_v3_memory_policy import validate_memory_execution_defaults
 from .runtime_v3_product_models import ProjectConfigSnapshot, ProjectModelPolicy
 from .runtime_v3_resource_inventory import ResourceInventory
 from .runtime_v3_work_session_models import WorkSessionExecutionDefaults
@@ -55,6 +56,10 @@ def validate_work_session_execution_defaults(
     inventory: ResourceInventory,
     model_store: Any | None,
 ) -> None:
+    validate_memory_execution_defaults(
+        defaults.memory_policy,
+        project_config=project_config,
+    )
     configured = _configured_routes(model_store)
     if defaults.allowed_model_routes and model_store is None:
         raise ValueError("model configuration catalog is unavailable")

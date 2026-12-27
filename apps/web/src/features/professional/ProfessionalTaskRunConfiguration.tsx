@@ -2,6 +2,7 @@ import { Form } from "antd";
 import { useEffect } from "react";
 
 import type { RuntimeV3CatalogEnvironment } from "../../types/runtime-v3";
+import type { ProductMemoryMode } from "../../types/product-v3";
 import type { ModelProviderChoicesResponse } from "../../types/system";
 import { TaskRunConfigurationFields } from "../task-config/TaskRunConfigurationFields";
 import { taskModelRoute } from "../task-config/use-task-model-catalog";
@@ -13,6 +14,7 @@ export function ProfessionalTaskRunConfiguration({
   modelCatalog,
   modelLoading,
   modelError,
+  memoryPolicyCeiling,
 }: {
   environments: RuntimeV3CatalogEnvironment[];
   environmentOptions: Array<{ value: string; label: string }>;
@@ -20,6 +22,7 @@ export function ProfessionalTaskRunConfiguration({
   modelCatalog?: ModelProviderChoicesResponse;
   modelLoading?: boolean;
   modelError?: Error | null;
+  memoryPolicyCeiling?: ProductMemoryMode;
 }) {
   const form = Form.useFormInstance();
   const modelChoiceId = Form.useWatch("model_choice_id", form) || "";
@@ -29,6 +32,7 @@ export function ProfessionalTaskRunConfiguration({
   const maxCostUsd = Form.useWatch("max_cost_usd", form);
   const maxUncachedTokens = Form.useWatch("max_uncached_tokens", form);
   const maxToolCalls = Form.useWatch("max_tool_calls", form);
+  const memoryMode = Form.useWatch("memory_mode", form) || "";
 
   useEffect(() => {
     if (!modelCatalog) return;
@@ -72,6 +76,9 @@ export function ProfessionalTaskRunConfiguration({
         max_uncached_tokens: value.maxUncachedTokens,
         max_tool_calls: value.maxToolCalls,
       })}
+      memoryMode={memoryMode}
+      memoryModeCeiling={memoryPolicyCeiling}
+      onMemoryModeChange={(value) => form.setFieldValue("memory_mode", value)}
     />
   );
 }

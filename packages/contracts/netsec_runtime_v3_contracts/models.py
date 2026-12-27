@@ -576,6 +576,38 @@ class MemoryProfilePolicy(V3Model):
     )
     project_ttl_seconds: int = Field(default=15_552_000, ge=60, le=31_536_000)
 
+    def narrowed(self, limit: "MemoryProfilePolicy") -> "MemoryProfilePolicy":
+        """Return the strict intersection of two memory policies.
+
+        Memory authority is deliberately monotonic: a project, session or Run
+        limit may reduce recall/write/TTL behavior but can never elevate a more
+        restrictive agent profile. Keeping this operation on the typed
+        contract gives Harness composition and run-time freezing one semantic
+        definition.
+        """
+
+        rank = {"disabled": 0, "read": 1, "read_write": 2}
+        mode = min((self.mode, limit.mode), key=lambda item: rank[item])
+        max_records = min(self.max_records, limit.max_records)
+        if mode == "disabled":
+            max_records = 0
+        return MemoryProfilePolicy(
+            mode=mode,
+            max_records=max_records,
+            working_ttl_seconds=min(
+                self.working_ttl_seconds,
+                limit.working_ttl_seconds,
+            ),
+            work_session_ttl_seconds=min(
+                self.work_session_ttl_seconds,
+                limit.work_session_ttl_seconds,
+            ),
+            project_ttl_seconds=min(
+                self.project_ttl_seconds,
+                limit.project_ttl_seconds,
+            ),
+        )
+
 
 class DelegationPolicy(V3Model):
     enabled: bool = False

@@ -485,6 +485,79 @@ class RuntimeMemoryPort:
                 occurred_at=at,
             )
 
+    def list_project_records(
+        self,
+        *,
+        project_id: str,
+        work_session_id: str = "",
+        layers: Sequence[MemoryLayer | str] = (),
+        include_deleted: bool = False,
+        limit: int = 200,
+        now: datetime | None = None,
+    ) -> tuple[Mapping[str, Any], ...]:
+        project = _clean_id(project_id)
+        if not project:
+            return ()
+        at = _as_datetime(now)
+        normalized_layers = tuple(
+            dict.fromkeys(
+                layer if isinstance(layer, MemoryLayer) else MemoryLayer(str(layer))
+                for layer in layers
+                if str(layer)
+            )
+        )
+        with self._lock:
+            self._backend.expire_due(at)
+            records = self._backend.select_project(
+                project_id=project,
+                work_session_id=_clean_id(work_session_id),
+                layers=normalized_layers,
+                include_deleted=include_deleted,
+                now=at,
+            )
+        records.sort(
+            key=lambda record: (
+                -_as_datetime(record.created_at).timestamp(),
+                record.memory_id,
+            )
+        )
+        return tuple(
+            record.model_dump(mode="json")
+            for record in records[: max(0, int(limit))]
+        )
+
+    def delete_project_record(
+        self,
+        *,
+        project_id: str,
+        memory_id: str,
+        actor: str = "operator",
+        reason: str = "operator_delete",
+        now: datetime | None = None,
+    ) -> bool:
+        project = _clean_id(project_id)
+        if not project:
+            return False
+        at = _as_datetime(now)
+        reason_text = _sanitize_text(reason, 160) or "operator_delete"
+        with self._lock:
+            self._backend.expire_due(at)
+            record = self._backend.get(str(memory_id))
+            if (
+                record is None
+                or record.deleted_at is not None
+                or record.project_id != project
+            ):
+                return False
+            scrubbed = scrubbed_memory_record(record, now=at, reason=reason_text)
+            return self._backend.update(
+                scrubbed,
+                action=MemoryAuditAction.DELETED,
+                actor=_sanitize_text(actor, 80) or "operator",
+                reason=reason_text,
+                occurred_at=at,
+            )
+
     def purge_expired(self, *, now: datetime | None = None) -> int:
         at = _as_datetime(now)
         with self._lock:
@@ -518,7 +591,13 @@ class NullMemoryPort:
     def list_records(self, **_: Any) -> tuple[Mapping[str, Any], ...]:
         return ()
 
+    def list_project_records(self, **_: Any) -> tuple[Mapping[str, Any], ...]:
+        return ()
+
     def delete(self, **_: Any) -> bool:
+        return False
+
+    def delete_project_record(self, **_: Any) -> bool:
         return False
 
     def purge_expired(self, **_: Any) -> int:

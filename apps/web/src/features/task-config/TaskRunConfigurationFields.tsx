@@ -1,10 +1,12 @@
 import { Space, Typography } from "antd";
 
 import { useI18n } from "../../i18n";
+import type { ProductMemoryMode } from "../../types/product-v3";
 import type { ModelProviderChoicesResponse } from "../../types/system";
 import type { RuntimeV3CatalogEnvironment } from "../../types/runtime-v3";
 import { TaskRunModelFields } from "./TaskRunModelFields";
 import { TaskRunBudgetFields, type TaskRunBudgetValue } from "./TaskRunBudgetFields";
+import { TaskRunMemoryField } from "./TaskRunMemoryField";
 import { TaskRunScopeFields } from "./TaskRunScopeFields";
 
 const { Text } = Typography;
@@ -29,6 +31,9 @@ export interface TaskRunConfigurationFieldsProps {
   onMaxStepsChange?: (value: number) => void;
   budget?: TaskRunBudgetValue;
   onBudgetChange?: (value: TaskRunBudgetValue) => void;
+  memoryMode?: string;
+  memoryModeCeiling?: ProductMemoryMode;
+  onMemoryModeChange?: (value: "" | ProductMemoryMode) => void;
 }
 
 export function TaskRunConfigurationFields(props: TaskRunConfigurationFieldsProps) {
@@ -62,6 +67,13 @@ export function TaskRunConfigurationFields(props: TaskRunConfigurationFieldsProp
         onCapabilityPacksChange={props.onCapabilityPacksChange}
         onMaxStepsChange={props.onMaxStepsChange}
       />
+      {props.memoryModeCeiling && props.onMemoryModeChange ? (
+        <TaskRunMemoryField
+          value={props.memoryMode || ""}
+          ceiling={props.memoryModeCeiling}
+          onChange={props.onMemoryModeChange}
+        />
+      ) : null}
       {props.budget && props.onBudgetChange ? (
         <TaskRunBudgetFields
           value={props.budget}

@@ -19,5 +19,6 @@ export function professionalExecutionDefaults(
     allowed_model_routes: existing?.allowed_model_routes || [],
     allowed_environment_profiles: existing?.allowed_environment_profiles || [],
     allowed_capability_packs: existing?.allowed_capability_packs || [],
+    memory_policy: values.memory_mode ? { mode: values.memory_mode } : {},
   };
 }

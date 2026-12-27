@@ -7,6 +7,10 @@ import { ProjectAuthorizationFields } from "./ProjectAuthorizationFields";
 import { ProjectDefaultEnvironmentField } from "./ProjectDefaultEnvironmentField";
 import { ProjectIdentityFields } from "./ProjectIdentityFields";
 import { ProjectMaterialIntake } from "./ProjectMaterialIntake";
+import {
+  DEFAULT_PROJECT_MEMORY_POLICY,
+  ProjectMemoryPolicyFields,
+} from "./ProjectMemoryPolicyFields";
 import { ProjectModelPolicyFields } from "./ProjectModelPolicyFields";
 import { ProjectQuotaFields } from "./ProjectQuotaFields";
 import { ProjectRunContextDefaults } from "./ProjectRunContextDefaults";
@@ -71,6 +75,7 @@ export function ProjectFormDrawer({
         default_target_context: project.config_snapshot.scope_snapshot.default_target_context || "lab",
         default_continuity_mode: project.config_snapshot.scope_snapshot.default_continuity_mode || "single_run",
         default_environment_profile: project.config_snapshot.default_environment_profile || "",
+        memory_policy: project.config_snapshot.memory_policy || DEFAULT_PROJECT_MEMORY_POLICY,
         objectives: project.config_snapshot.scope_snapshot.objectives || "",
         roe_notes: project.config_snapshot.scope_snapshot.roe_notes || "",
         new_targets: "",
@@ -83,6 +88,7 @@ export function ProjectFormDrawer({
         default_target_context: "lab",
         default_continuity_mode: "single_run",
         default_environment_profile: "",
+        memory_policy: DEFAULT_PROJECT_MEMORY_POLICY,
         quotas: DEFAULT_PROJECT_QUOTAS,
       });
     }
@@ -140,6 +146,7 @@ export function ProjectFormDrawer({
               max_uncached_tokens: null,
               max_tool_calls: null,
             },
+            memoryPolicy: values.memory_policy || DEFAULT_PROJECT_MEMORY_POLICY,
             pendingFiles: mode === "create" ? pendingFiles : [],
             pendingGitRepositories: mode === "create" ? pendingRepositories : [],
           });
@@ -174,11 +181,14 @@ export function ProjectFormDrawer({
           <FormSection index="04" title={L("r3.projects.sectionModels")} hint={L("r3.projects.sectionModelsHint")}>
             <ProjectModelPolicyFields initialPolicy={mode === "edit" ? project?.config_snapshot.model_policy : undefined} />
           </FormSection>
-          <FormSection index="05" title={L("r3.projects.sectionQuota")} hint={L("r3.projects.sectionQuotaHint")}>
+          <FormSection index="05" title={L("r3.projects.sectionMemory")} hint={L("r3.projects.sectionMemoryHint")}>
+            <ProjectMemoryPolicyFields />
+          </FormSection>
+          <FormSection index="06" title={L("r3.projects.sectionQuota")} hint={L("r3.projects.sectionQuotaHint")}>
             <ProjectQuotaFields />
           </FormSection>
           {mode === "create" ? (
-            <FormSection index="06" title={L("r3.projects.sectionMaterials")} hint={L("r3.projects.sectionMaterialsHint")}>
+            <FormSection index="07" title={L("r3.projects.sectionMaterials")} hint={L("r3.projects.sectionMaterialsHint")}>
               <ProjectMaterialIntake
                 files={pendingFiles}
                 repositories={pendingRepositories}

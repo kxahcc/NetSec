@@ -193,6 +193,27 @@ class _InMemoryBackend:
             and _active(record, now=now, include_deleted=include_deleted)
         ]
 
+    def select_project(
+        self,
+        *,
+        project_id: str,
+        work_session_id: str = "",
+        layers: Sequence[MemoryLayer] = (),
+        include_deleted: bool = False,
+        now: datetime,
+    ) -> list[MemoryRecord]:
+        layer_set = set(layers)
+        with self._lock:
+            rows = [record for record in self._records.values()]
+        return [
+            record
+            for record in rows
+            if record.project_id == project_id
+            and (not work_session_id or record.work_session_id == work_session_id)
+            and (not layer_set or record.layer in layer_set)
+            and _active(record, now=now, include_deleted=include_deleted)
+        ]
+
     def expire_due(self, now: datetime) -> int:
         with self._lock:
             due = [
@@ -530,6 +551,42 @@ class _SQLiteBackend:
             for record in records
             if _target_matches(record, target_key)
             and _active(record, now=now, include_deleted=include_deleted)
+        ]
+
+    def select_project(
+        self,
+        *,
+        project_id: str,
+        work_session_id: str = "",
+        layers: Sequence[MemoryLayer] = (),
+        include_deleted: bool = False,
+        now: datetime,
+    ) -> list[MemoryRecord]:
+        layer_list = tuple(dict.fromkeys(layers))
+        clauses = ["project_id = ?"]
+        params: list[Any] = [project_id]
+        if work_session_id:
+            clauses.append("work_session_id = ?")
+            params.append(work_session_id)
+        if layer_list:
+            clauses.append("layer IN (" + ",".join("?" for _ in layer_list) + ")")
+            params.extend(layer.value for layer in layer_list)
+        if not include_deleted:
+            clauses.append("deleted_at IS NULL")
+            clauses.append("(expires_at IS NULL OR expires_at > ?)")
+            params.append(_iso(now))
+        query = (
+            "SELECT record_json FROM runtime_v3_memory WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY created_at DESC LIMIT 2048"
+        )
+        with self._connection() as connection:
+            rows = connection.execute(query, tuple(params)).fetchall()
+        records = [MemoryRecord.model_validate_json(row["record_json"]) for row in rows]
+        return [
+            record
+            for record in records
+            if _active(record, now=now, include_deleted=include_deleted)
         ]
 
     def expire_due(self, now: datetime) -> int:

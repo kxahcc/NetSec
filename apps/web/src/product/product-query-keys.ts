@@ -8,6 +8,11 @@ export const productQueryKeys = {
     ["product-v3", "resource-options", projectId] as const,
   configSnapshots: (projectId: string) =>
     ["product-v3", "config-snapshots", projectId] as const,
+  projectMemory: (
+    projectId: string,
+    layer = "",
+    includeDeleted = false,
+  ) => ["product-v3", "project-memory", projectId, layer, includeDeleted] as const,
   readModel: (projectId: string) => ["product-v3", "read-model", projectId] as const,
   capabilityResults: (projectId: string, runId = "", filters: Record<string, unknown> = {}) =>
     ["product-v3", "capability-results", projectId, runId || "all", filters] as const,

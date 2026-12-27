@@ -1,4 +1,5 @@
 import type { ModelProviderRoute } from "../../types/system";
+import type { ProductMemoryMode } from "../../types/product-v3";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 
 export type ProfessionalTaskSubmission = {
@@ -22,6 +23,7 @@ export type ProfessionalTaskSubmission = {
   model_choice_id: string;
   model_route: ModelProviderRoute | null;
   reasoning_effort: string;
+  memory_mode: "" | ProductMemoryMode;
   target: string;
   resource_scope_targets: string[];
 };
@@ -73,6 +75,7 @@ export function buildProfessionalTaskSubmission(
     model_choice_id: String(values.model_choice_id || ""),
     model_route: (values.model_route as ModelProviderRoute | null | undefined) || null,
     reasoning_effort: String(values.reasoning_effort || ""),
+    memory_mode: (values.memory_mode || "") as "" | ProductMemoryMode,
     target,
     resource_scope_targets: lines(values.resource_scope_targets),
   };

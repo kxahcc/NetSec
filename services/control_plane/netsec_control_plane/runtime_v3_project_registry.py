@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
+    ProjectMemoryPolicy,
     ProjectModelPolicy,
     ProjectRecord,
     ProjectResourcePolicy,
@@ -75,6 +76,7 @@ class ProjectRecordStoreMixin:
         assessment_focus: tuple[str, ...] = (),
         default_environment_profile: str = "",
         model_policy: ProjectModelPolicy | None = None,
+        memory_policy: ProjectMemoryPolicy | None = None,
         actor_id: str = "operator",
         reason: str = "project created",
     ) -> tuple[ProjectRecord, ProjectConfigSnapshot]:
@@ -115,6 +117,7 @@ class ProjectRecordStoreMixin:
                     assessment_focus=assessment_focus,
                     default_environment_profile=default_environment_profile,
                     model_policy=model_policy or ProjectModelPolicy(),
+                    memory_policy=memory_policy or ProjectMemoryPolicy(),
                     previous_config_snapshot_id="",
                     actor_id=actor_id,
                     reason=reason,
@@ -201,6 +204,7 @@ class ProjectRecordStoreMixin:
         assessment_focus: tuple[str, ...] | None = None,
         default_environment_profile: str | None = None,
         model_policy: ProjectModelPolicy | None = None,
+        memory_policy: ProjectMemoryPolicy | None = None,
         actor_id: str = "operator",
         reason: str = "project authorization updated",
     ) -> tuple[ProjectRecord, ProjectConfigSnapshot]:
@@ -252,6 +256,14 @@ class ProjectRecordStoreMixin:
                     if model_policy is not None
                     else current_model_policy
                 )
+                current_memory_policy = ProjectConfigStoreMixin._memory_policy_from_row(
+                    latest
+                )
+                effective_memory_policy = (
+                    memory_policy
+                    if memory_policy is not None
+                    else current_memory_policy
+                )
                 focus_json = canonical_json(effective_focus)
                 scope_json = canonical_json(scope_snapshot)
                 connection.execute(
@@ -275,6 +287,8 @@ class ProjectRecordStoreMixin:
                     == effective_default_environment
                     and canonical_json(current_model_policy)
                     == canonical_json(effective_model_policy)
+                    and canonical_json(current_memory_policy)
+                    == canonical_json(effective_memory_policy)
                 ):
                     snapshot = ProjectConfigStoreMixin._config_from_row(latest)
                 else:
@@ -287,6 +301,7 @@ class ProjectRecordStoreMixin:
                         assessment_focus=effective_focus,
                         default_environment_profile=effective_default_environment,
                         model_policy=effective_model_policy,
+                        memory_policy=effective_memory_policy,
                         previous_config_snapshot_id=str(
                             latest["config_snapshot_id"]
                         ),

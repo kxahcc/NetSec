@@ -173,27 +173,7 @@ def _compose_memory_policy(
     preset: MemoryProfilePolicy,
     role: MemoryProfilePolicy,
 ) -> MemoryProfilePolicy:
-    rank = {"disabled": 0, "read": 1, "read_write": 2}
-    mode = min((preset.mode, role.mode), key=lambda item: rank[item])
-    max_records = min(preset.max_records, role.max_records)
-    if mode == "disabled":
-        max_records = 0
-    return MemoryProfilePolicy(
-        mode=mode,
-        max_records=max_records,
-        working_ttl_seconds=min(
-            preset.working_ttl_seconds,
-            role.working_ttl_seconds,
-        ),
-        work_session_ttl_seconds=min(
-            preset.work_session_ttl_seconds,
-            role.work_session_ttl_seconds,
-        ),
-        project_ttl_seconds=min(
-            preset.project_ttl_seconds,
-            role.project_ttl_seconds,
-        ),
-    )
+    return preset.narrowed(role)
 
 
 def _compose_delegation_policy(
@@ -481,6 +461,7 @@ class RuntimeV3HarnessRegistry:
         target_context: TargetContext | str | None = None,
         continuity_mode: ContinuityMode | str | None = None,
         adapter_id: str = "",
+        memory_limit: MemoryProfilePolicy | None = None,
     ) -> TaskSpec:
         has_override = bool(
             agent_role
@@ -491,6 +472,18 @@ class RuntimeV3HarnessRegistry:
         )
         if task.agent_profile is not None or task.skills:
             if not has_override:
+                if memory_limit is not None and task.agent_profile is not None:
+                    return task.model_copy(
+                        update={
+                            "agent_profile": task.agent_profile.model_copy(
+                                update={
+                                    "memory_policy": task.agent_profile.memory_policy.narrowed(
+                                        memory_limit
+                                    )
+                                }
+                            )
+                        }
+                    )
                 return task
             if (
                 agent_role or agent_profile_id
@@ -516,6 +509,18 @@ class RuntimeV3HarnessRegistry:
                     raise ValueError(
                         "explicit agent role does not match the adapter task profile"
                     )
+            if memory_limit is not None and task.agent_profile is not None:
+                return task.model_copy(
+                    update={
+                        "agent_profile": task.agent_profile.model_copy(
+                            update={
+                                "memory_policy": task.agent_profile.memory_policy.narrowed(
+                                    memory_limit
+                                )
+                            }
+                        )
+                    }
+                )
             return task
 
         resolution = self.resolve_effective_profile(
@@ -538,9 +543,18 @@ class RuntimeV3HarnessRegistry:
                 else len(allowed_actions)
             )
             allowed_actions.insert(finish_index, ActionKind.DELEGATE)
+        effective_profile = resolution.profile
+        if memory_limit is not None:
+            effective_profile = effective_profile.model_copy(
+                update={
+                    "memory_policy": effective_profile.memory_policy.narrowed(
+                        memory_limit
+                    )
+                }
+            )
         return task.model_copy(
             update={
-                "agent_profile": resolution.profile,
+                "agent_profile": effective_profile,
                 "skills": resolution.skills,
                 "allowed_actions": tuple(allowed_actions),
             }

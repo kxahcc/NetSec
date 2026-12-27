@@ -5,7 +5,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent.providers.llm.reasoning import normalize_reasoning_effort
-from netsec_runtime_v3_contracts import ExecutionEnvironmentSpec, LiveContextPolicy
+from netsec_runtime_v3_contracts import (
+    ExecutionEnvironmentSpec,
+    LiveContextPolicy,
+    MemoryProfilePolicy,
+)
 from .model_provider_types import ModelProviderRoute
 
 
@@ -60,6 +64,7 @@ class RuntimeV3RunRequest(BaseModel):
     max_tool_calls: int | None = Field(default=None, ge=1)
     model_route: ModelProviderRoute | None = None
     reasoning_effort: str = Field(default="", max_length=32)
+    memory_policy: MemoryProfilePolicy | None = None
 
     @field_validator("reasoning_effort")
     @classmethod

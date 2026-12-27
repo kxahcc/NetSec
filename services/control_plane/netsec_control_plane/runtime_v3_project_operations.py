@@ -41,6 +41,7 @@ from .runtime_v3_run_resource_resolution import (
     resolve_run_resources,
 )
 from .runtime_v3_model_policy import resolve_run_model_policy
+from .runtime_v3_memory_policy import resolve_run_memory_policy
 
 
 class RuntimeV3ProjectOperationsMixin:
@@ -152,6 +153,7 @@ class RuntimeV3ProjectOperationsMixin:
                 assessment_focus=assessment_focus,
                 default_environment_profile=default_environment_profile,
                 model_policy=model_policy,
+                memory_policy=request.memory_policy,
             )
         except ValueError as exc:
             message = str(exc)
@@ -224,6 +226,11 @@ class RuntimeV3ProjectOperationsMixin:
             if request.model_policy is not None
             else config.model_policy
         )
+        effective_memory_policy = (
+            request.memory_policy
+            if request.memory_policy is not None
+            else config.memory_policy
+        )
         scope_changed = not (
             title == scope.title
             and risk_mode == scope.risk_mode
@@ -240,11 +247,13 @@ class RuntimeV3ProjectOperationsMixin:
             != config.default_environment_profile
         )
         model_policy_changed = effective_model_policy != config.model_policy
+        memory_policy_changed = effective_memory_policy != config.memory_policy
         if (
             not scope_changed
             and not focus_changed
             and not default_environment_changed
             and not model_policy_changed
+            and not memory_policy_changed
         ):
             return self.project_view(project_id)
         reason = request.reason or "project authorization updated"
@@ -256,6 +265,7 @@ class RuntimeV3ProjectOperationsMixin:
                 assessment_focus=effective_focus,
                 default_environment_profile=effective_default_environment,
                 model_policy=effective_model_policy,
+                memory_policy=effective_memory_policy,
                 actor_id=actor_id,
                 reason=reason,
             )
@@ -279,6 +289,7 @@ class RuntimeV3ProjectOperationsMixin:
             assessment_focus=effective_focus,
             default_environment_profile=effective_default_environment,
             model_policy=effective_model_policy,
+            memory_policy=effective_memory_policy,
             actor_id=actor_id,
             reason=reason,
         )
@@ -432,6 +443,20 @@ class RuntimeV3ProjectOperationsMixin:
             requested_max_cost_usd=requested_max_cost_usd,
             requested_max_uncached_tokens=requested_max_uncached_tokens,
             requested_max_tool_calls=requested_max_tool_calls,
+        )
+
+    def resolve_run_memory(
+        self,
+        project_id: str,
+        *,
+        session_defaults: Any | None = None,
+        requested: Any | None = None,
+    ):
+        _project, config = self.ensure_project(project_id)
+        return resolve_run_memory_policy(
+            project_config=config,
+            session_defaults=session_defaults,
+            requested=requested,
         )
 
     @staticmethod

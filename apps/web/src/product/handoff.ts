@@ -25,6 +25,7 @@ export type ProfessionalDraft = {
   max_tool_calls?: number | null;
   model_choice_id?: string;
   reasoning_effort?: string;
+  memory_mode?: "disabled" | "read" | "read_write" | "";
   target?: string;
   resource_scope_targets?: string[];
 };

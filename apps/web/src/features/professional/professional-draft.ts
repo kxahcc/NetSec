@@ -35,6 +35,7 @@ export function draftFromFormValues(
     max_tool_calls: typeof values.max_tool_calls === "number" ? values.max_tool_calls : null,
     model_choice_id: String(values.model_choice_id || ""),
     reasoning_effort: String(values.reasoning_effort || ""),
+    memory_mode: String(values.memory_mode || "") as ProfessionalDraft["memory_mode"],
     target: String(values.target || ""),
     resource_scope_targets: lines(values.resource_scope_targets),
   };
@@ -69,6 +70,7 @@ export function draftFromAssessmentTemplate(
     max_tool_calls: null,
     model_choice_id: "",
     reasoning_effort: "",
+    memory_mode: "",
     target: roots[0] || "",
     resource_scope_targets: [],
   };

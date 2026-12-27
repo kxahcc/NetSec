@@ -11,6 +11,7 @@ import { useI18n } from "../../i18n";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
 import type {
+  ProductMemoryMode,
   ProductResourceOptions,
   ProductView,
   WorkSessionExecutionDefaults,
@@ -62,6 +63,7 @@ export function useAgentRunContext({
     maxUncachedTokens: null,
     maxToolCalls: null,
   });
+  const [memoryMode, setMemoryMode] = useState<"" | ProductMemoryMode>("");
   const [overrideOnly, setOverrideOnly] = useState(false);
   const initializedKeyRef = useRef("");
 
@@ -80,6 +82,8 @@ export function useAgentRunContext({
   const modelCatalog = useTaskModelCatalog();
   const sessionDefaults = currentSession?.execution_defaults;
   const projectModelPolicy = currentProject?.config_snapshot.model_policy;
+  const projectMemoryPolicy = currentProject?.config_snapshot.memory_policy;
+  const memoryModeCeiling = projectMemoryPolicy?.mode || "read_write";
 
   const allowedModelRoutes = useMemo(() => {
     const sessionAllowed = sessionDefaults?.allowed_model_routes || [];
@@ -202,6 +206,7 @@ export function useAgentRunContext({
       maxUncachedTokens: sessionDefaults?.max_uncached_tokens ?? null,
       maxToolCalls: sessionDefaults?.max_tool_calls ?? null,
     });
+    setMemoryMode(sessionDefaults?.memory_policy?.mode || "");
   }, [
     catalogQuery.data,
     currentProject,
@@ -270,6 +275,17 @@ export function useAgentRunContext({
     }
   }, [allowedReasoning, reasoningEffort]);
 
+  useEffect(() => {
+    const rank: Record<ProductMemoryMode, number> = {
+      disabled: 0,
+      read: 1,
+      read_write: 2,
+    };
+    if (memoryMode && rank[memoryMode] > rank[memoryModeCeiling]) {
+      setMemoryMode("");
+    }
+  }, [memoryMode, memoryModeCeiling]);
+
   const changeTargetContext = (value: AgentTargetContext) => {
     setTargetContext(value);
     onContextChanged();
@@ -333,6 +349,7 @@ export function useAgentRunContext({
     allowed_model_routes: sessionDefaults?.allowed_model_routes || [],
     allowed_environment_profiles: sessionDefaults?.allowed_environment_profiles || [],
     allowed_capability_packs: sessionDefaults?.allowed_capability_packs || [],
+    memory_policy: memoryMode ? { mode: memoryMode } : {},
   };
   const taskConfig: TaskRunConfigurationFieldsProps = {
     modelCatalog: modelCatalogData,
@@ -363,6 +380,12 @@ export function useAgentRunContext({
       setBudget(value);
       onContextChanged();
     },
+    memoryMode,
+    memoryModeCeiling,
+    onMemoryModeChange: (value) => {
+      setMemoryMode(value);
+      onContextChanged();
+    },
   };
   const configRequest = {
     ...(environmentProfile ? { environment_profile: environmentProfile } : {}),
@@ -375,6 +398,7 @@ export function useAgentRunContext({
     ...(budget.maxCostUsd != null ? { max_cost_usd: budget.maxCostUsd } : {}),
     ...(budget.maxUncachedTokens != null ? { max_uncached_tokens: budget.maxUncachedTokens } : {}),
     ...(budget.maxToolCalls != null ? { max_tool_calls: budget.maxToolCalls } : {}),
+    ...(memoryMode ? { memory_policy: { mode: memoryMode } } : {}),
   };
 
   return {

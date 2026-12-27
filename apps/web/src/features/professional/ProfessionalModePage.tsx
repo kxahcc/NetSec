@@ -362,6 +362,7 @@ export function ProfessionalModePage({
                   catalog={catalogQuery.data}
                   resourceOptions={resourceOptionsQuery.data}
                   projectModelPolicy={currentProject?.config_snapshot.model_policy}
+                  projectMemoryPolicy={currentProject?.config_snapshot.memory_policy}
                   initialDraft={initialDraft}
                   onDraftChange={editing ? undefined : (draft) => writeProfessionalDraft(draft, { projectId: currentProjectId })}
                   initialSession={editing ? selectedSession : null}

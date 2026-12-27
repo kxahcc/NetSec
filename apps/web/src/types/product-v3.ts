@@ -35,6 +35,24 @@ export interface ProductModelPolicy {
   max_tool_calls: number | null;
 }
 
+export type ProductMemoryMode = "disabled" | "read" | "read_write";
+
+export interface ProductMemoryPolicy {
+  mode: ProductMemoryMode;
+  max_records: number;
+  working_ttl_seconds: number;
+  work_session_ttl_seconds: number;
+  project_ttl_seconds: number;
+}
+
+export interface MemoryExecutionPolicy {
+  mode?: ProductMemoryMode | null;
+  max_records?: number | null;
+  working_ttl_seconds?: number | null;
+  work_session_ttl_seconds?: number | null;
+  project_ttl_seconds?: number | null;
+}
+
 export interface WorkSessionExecutionDefaults {
   model_route: ModelProviderRoute | null;
   reasoning_effort: string;
@@ -47,6 +65,67 @@ export interface WorkSessionExecutionDefaults {
   allowed_model_routes: ModelProviderRoute[];
   allowed_environment_profiles: string[];
   allowed_capability_packs: string[];
+  memory_policy: MemoryExecutionPolicy;
+}
+
+export interface ProjectMemoryRecord {
+  schema_version: string;
+  memory_id: string;
+  layer: "agent_instance" | "work_session" | "project" | "global_knowledge" | string;
+  scope_key: string;
+  project_id: string;
+  work_session_id: string;
+  run_id: string;
+  agent_instance_id: string;
+  task_id: string;
+  kind: string;
+  target: string;
+  summary: string;
+  trust_status: "candidate" | "confirmed" | string;
+  confidence: number;
+  source_kind: string;
+  source_ref: string;
+  source_run_id: string;
+  source_observation_id: string;
+  source_agent_instance_id: string;
+  source_evidence_ids: string[];
+  artifact_refs: string[];
+  created_at: string;
+  updated_at: string;
+  expires_at: string | null;
+  promoted_at: string | null;
+  promoted_by: string;
+  promotion_reason: string;
+  deleted_at: string | null;
+  deletion_reason: string;
+  active: boolean;
+}
+
+export interface ProjectMemoryAudit {
+  audit_id: string;
+  memory_id: string;
+  layer: string;
+  action: "written" | "promoted" | "expired" | "deleted" | string;
+  actor: string;
+  reason: string;
+  occurred_at: string;
+}
+
+export interface ProjectMemoryView {
+  schema_version: string;
+  project_id: string;
+  work_session_id: string;
+  layers: string[];
+  backend_enabled: boolean;
+  backend: "sqlite" | "disabled";
+  policy: ProductMemoryPolicy;
+  include_deleted: boolean;
+  records: ProjectMemoryRecord[];
+  audit: ProjectMemoryAudit[];
+  total_count: number;
+  active_count: number;
+  tombstone_count: number;
+  generated_at: string;
 }
 
 export type ProjectMaterialKind = "file" | "archive" | "git_repository";
@@ -137,6 +216,7 @@ export interface ProductConfigSnapshot {
   assessment_focus: AssessmentPerspectiveId[];
   default_environment_profile: string;
   model_policy: ProductModelPolicy;
+  memory_policy: ProductMemoryPolicy;
   policy_sha256: string;
   config_sha256: string;
   previous_config_snapshot_id: string;
@@ -171,6 +251,7 @@ export interface ProductCreateRequest {
   assessment_focus?: AssessmentPerspectiveId[];
   default_environment_profile?: string;
   model_policy?: ProductModelPolicy;
+  memory_policy?: ProductMemoryPolicy;
 }
 
 export type WorkSessionKind = "agent_chat" | "professional_task";
@@ -300,6 +381,7 @@ export interface WorkSessionRunCreateRequest {
   max_tool_calls?: number | null;
   model_route?: ModelProviderRoute | null;
   reasoning_effort?: string;
+  memory_policy?: MemoryExecutionPolicy | null;
 }
 
 export interface ProjectRunLaunchResponse {

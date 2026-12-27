@@ -1,5 +1,8 @@
 import type { ScopeQuotas } from "../../types/system";
-import type { ProductModelPolicy } from "../../types/product-v3";
+import type {
+  ProductMemoryPolicy,
+  ProductModelPolicy,
+} from "../../types/product-v3";
 
 export interface PendingProjectFile {
   id: string;
@@ -29,6 +32,7 @@ export interface ProjectFormSubmission {
   roeNotes: string;
   quotas: ScopeQuotas;
   modelPolicy: ProductModelPolicy;
+  memoryPolicy: ProductMemoryPolicy;
   pendingFiles: PendingProjectFile[];
   pendingGitRepositories: PendingProjectGitRepository[];
 }

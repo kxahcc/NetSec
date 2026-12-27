@@ -42,7 +42,24 @@ Preset 和 19 个领域 Role 的配置均为 `read_write`、`max_records=8`。�
 Knowledge/RAG：`global_knowledge` 仍默认不自动召回，只在显式 `include_global` 检索时参与，
 且竞赛/评测的跨 Run 层仍由运行时关闭。Operator 可通过 profile 配置降为 `read` 或 `disabled`。
 
-### 2.1 竞赛/评测隔离
+### 2.1 项目、会话与 Run 的收窄边界
+
+产品层配置与 Agent Role 能力画像分开拥有。项目配置快照保存
+`ProjectMemoryPolicy`（默认模式、召回上限与三类 TTL）；WorkSession 的执行默认值和单次 Run
+可用 `MemoryExecutionPolicy` 只声明更小值。会话和 Run 都不能把 `disabled/read/read_write`
+提升到更高权限，也不能超过项目的记录数或 TTL 上限，越界请求在启动前拒绝。
+
+Run 启动时按项目默认、会话覆盖、Run 覆盖依次解析上限，再由 Harness 与 Preset/Role 的
+memory policy 取严格交集，最终值冻结在 `TaskSpec.agent_profile.memory_policy`。因此角色
+能力可以比项目更保守，项目和操作员不能借此提升角色权限；竞赛/评测的跨 Run 隔离仍在其上
+独立生效。
+
+项目记忆管理接口只读取同项目记录，默认隐藏已清除墓碑；显式请求可查看脱敏墓碑与按项目过滤
+的审计摘要。删除使用平台软删除，保留记录身份和审计但清空摘要、目标与来源引用；该项目下的
+任意层记录都只能由所属项目接口清除，跨项目 ID 返回未命中。运行后端关闭时接口明确返回
+`backend_enabled=false`，不假装已经持久化。
+
+### 2.2 竞赛/评测隔离
 
 当 `task_outcome_projection(task).requires_official_submission` 为真、任务 profile 的
 `target_context=competition`，或 Task metadata 声明 competition 时，默认关闭所有跨 Run 层

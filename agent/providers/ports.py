@@ -153,7 +153,26 @@ class MemoryPort(Protocol):
         limit: int = 200,
     ) -> tuple[Mapping[str, Any], ...]: ...
 
+    def list_project_records(
+        self,
+        *,
+        project_id: str,
+        work_session_id: str = "",
+        layers: tuple[MemoryLayer | str, ...] = (),
+        include_deleted: bool = False,
+        limit: int = 200,
+    ) -> tuple[Mapping[str, Any], ...]: ...
+
     def delete(self, *, memory_id: str, actor: str = "operator", reason: str = "") -> bool: ...
+
+    def delete_project_record(
+        self,
+        *,
+        project_id: str,
+        memory_id: str,
+        actor: str = "operator",
+        reason: str = "operator_delete",
+    ) -> bool: ...
 
     def purge_expired(self) -> int: ...
 

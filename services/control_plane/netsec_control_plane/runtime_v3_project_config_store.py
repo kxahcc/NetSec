@@ -7,11 +7,13 @@ from typing import Any, Callable, Mapping
 
 from .runtime_v3_project_config_codec import (
     insert_project_config_snapshot,
+    memory_policy_from_row,
     model_policy_from_row,
     project_config_from_row,
 )
 from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
+    ProjectMemoryPolicy,
     ProjectModelPolicy,
     ProjectResourcePolicy,
     ProjectScopeSnapshot,
@@ -31,6 +33,7 @@ CREATE TABLE IF NOT EXISTS runtime_v3_project_snapshots (
     assessment_focus_json TEXT NOT NULL DEFAULT '[]',
     default_environment_profile TEXT NOT NULL DEFAULT '',
     model_policy_json TEXT NOT NULL DEFAULT '{}',
+    memory_policy_json TEXT NOT NULL DEFAULT '{}',
     policy_sha256 TEXT NOT NULL,
     config_sha256 TEXT NOT NULL,
     previous_config_snapshot_id TEXT NOT NULL DEFAULT '',
@@ -51,6 +54,7 @@ class ProjectConfigStoreMixin:
         raise NotImplementedError
 
     _config_from_row = staticmethod(project_config_from_row)
+    _memory_policy_from_row = staticmethod(memory_policy_from_row)
     _model_policy_from_row = staticmethod(model_policy_from_row)
     _insert_config_snapshot = staticmethod(insert_project_config_snapshot)
 
@@ -127,6 +131,7 @@ class ProjectConfigStoreMixin:
                     policy = default_policy_factory()
                     assessment_focus: tuple[str, ...] = ()
                     model_policy = ProjectModelPolicy()
+                    memory_policy = ProjectMemoryPolicy()
                     version = 1
                     previous = ""
                 else:
@@ -137,6 +142,9 @@ class ProjectConfigStoreMixin:
                         latest
                     )
                     model_policy = ProjectConfigStoreMixin._model_policy_from_row(
+                        latest
+                    )
+                    memory_policy = ProjectConfigStoreMixin._memory_policy_from_row(
                         latest
                     )
                     version = int(latest["version"]) + 1
@@ -150,6 +158,7 @@ class ProjectConfigStoreMixin:
                     assessment_focus=assessment_focus,
                     default_environment_profile="",
                     model_policy=model_policy,
+                    memory_policy=memory_policy,
                     previous_config_snapshot_id=previous,
                     actor_id=actor_id,
                     reason=reason,
@@ -169,6 +178,7 @@ class ProjectConfigStoreMixin:
         assessment_focus: tuple[str, ...] | None = None,
         default_environment_profile: str | None = None,
         model_policy: ProjectModelPolicy | None = None,
+        memory_policy: ProjectMemoryPolicy | None = None,
         actor_id: str = "operator",
         reason: str = "project configuration updated",
     ) -> ProjectConfigSnapshot:
@@ -217,8 +227,19 @@ class ProjectConfigStoreMixin:
                     if model_policy is not None
                     else current_model_policy
                 )
+                current_memory_policy = (
+                    self._memory_policy_from_row(latest)
+                    if latest is not None
+                    else ProjectMemoryPolicy()
+                )
+                effective_memory_policy = (
+                    memory_policy
+                    if memory_policy is not None
+                    else current_memory_policy
+                )
                 focus_json = canonical_json(effective_focus)
                 model_policy_json = canonical_json(effective_model_policy)
+                memory_policy_json = canonical_json(effective_memory_policy)
                 if (
                     latest is not None
                     and str(latest["scope_json"]) == scope_json
@@ -228,6 +249,8 @@ class ProjectConfigStoreMixin:
                     == effective_default_environment
                     and canonical_json(current_model_policy)
                     == model_policy_json
+                    and canonical_json(current_memory_policy)
+                    == memory_policy_json
                 ):
                     connection.commit()
                     return self._config_from_row(latest)
@@ -242,6 +265,7 @@ class ProjectConfigStoreMixin:
                     assessment_focus=effective_focus,
                     default_environment_profile=effective_default_environment,
                     model_policy=effective_model_policy,
+                    memory_policy=effective_memory_policy,
                     previous_config_snapshot_id=previous,
                     actor_id=actor_id,
                     reason=reason,

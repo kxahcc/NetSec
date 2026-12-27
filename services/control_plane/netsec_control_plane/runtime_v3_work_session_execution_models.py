@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
@@ -26,6 +26,24 @@ def _model_route_identity(route: ModelProviderRoute) -> tuple[str, str, str, str
     )
 
 
+class MemoryExecutionPolicy(ProductModel):
+    """Optional session/Run memory narrowing applied to the project ceiling."""
+
+    mode: Literal["disabled", "read", "read_write"] | None = None
+    max_records: int | None = Field(default=None, ge=0, le=100)
+    working_ttl_seconds: int | None = Field(default=None, ge=60, le=31_536_000)
+    work_session_ttl_seconds: int | None = Field(
+        default=None,
+        ge=60,
+        le=31_536_000,
+    )
+    project_ttl_seconds: int | None = Field(
+        default=None,
+        ge=60,
+        le=31_536_000,
+    )
+
+
 class WorkSessionExecutionDefaults(ProductModel):
     """Versioned task/session defaults and optional narrowing bounds."""
 
@@ -42,6 +60,9 @@ class WorkSessionExecutionDefaults(ProductModel):
     )
     allowed_environment_profiles: tuple[str, ...] = Field(default_factory=tuple)
     allowed_capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    memory_policy: MemoryExecutionPolicy = Field(
+        default_factory=MemoryExecutionPolicy
+    )
 
     @field_validator("reasoning_effort")
     @classmethod

@@ -8,6 +8,7 @@ import {
 } from "../../components/runtime-v3-format";
 import type { RuntimeV3CatalogEnvironment, RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 import type { ModelProviderChoicesResponse } from "../../types/system";
+import type { ProductMemoryPolicy } from "../../types/product-v3";
 import { ProfessionalAdapterPreflight } from "./ProfessionalAdapterPreflight";
 import { ProfessionalExecutionTargetFields, type ProfessionalTargetAdapter } from "./ProfessionalExecutionTargetFields";
 import { ProfessionalPackageUpload } from "./ProfessionalPackageUpload";
@@ -28,6 +29,7 @@ export function ProfessionalAdvancedTaskFields({
   modelCatalog,
   modelLoading,
   modelError,
+  projectMemoryPolicy,
 }: {
   projectId: string;
   catalog: RuntimeV3CatalogResponse;
@@ -40,6 +42,7 @@ export function ProfessionalAdvancedTaskFields({
   modelCatalog?: ModelProviderChoicesResponse;
   modelLoading?: boolean;
   modelError?: Error | null;
+  projectMemoryPolicy?: ProductMemoryPolicy | null;
 }) {
   const { L } = useI18n();
   const form = Form.useFormInstance();
@@ -69,6 +72,7 @@ export function ProfessionalAdvancedTaskFields({
               modelCatalog={modelCatalog}
               modelLoading={modelLoading}
               modelError={modelError}
+              memoryPolicyCeiling={projectMemoryPolicy?.mode || "read_write"}
             />
             <Row gutter={16}>
               <Col xs={24} lg={12}>

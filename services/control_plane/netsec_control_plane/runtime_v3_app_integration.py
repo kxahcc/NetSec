@@ -268,6 +268,7 @@ def install_runtime_v3_product_surface(
         max_steps: int = 96,
         model_route: Any | None = None,
         reasoning_effort: str = "",
+        memory_policy: Any | None = None,
         session_execution_defaults: Any | None = None,
         max_cost_usd: float | None = None,
         max_uncached_tokens: int | None = None,
@@ -355,6 +356,11 @@ def install_runtime_v3_product_surface(
             requested_max_cost_usd=max_cost_usd,
             requested_max_uncached_tokens=max_uncached_tokens,
             requested_max_tool_calls=max_tool_calls,
+        )
+        resolved_memory = service.resolve_run_memory(
+            project_id,
+            session_defaults=session_execution_defaults,
+            requested=memory_policy,
         )
         model_route = resolved_model.model_route
         reasoning_effort = resolved_model.reasoning_effort
@@ -474,6 +480,10 @@ def install_runtime_v3_product_surface(
                 ),
                 "model_selection_source": resolved_model.selection_source,
                 "reasoning_selection_source": resolved_model.reasoning_source,
+                "project_memory_policy": config.memory_policy.model_dump(
+                    mode="json"
+                ),
+                "resolved_memory_policy": resolved_memory.metadata(),
                 "run_budget_policy": {
                     "max_cost_usd": resolved_model.max_cost_usd,
                     "max_uncached_tokens": resolved_model.max_uncached_tokens,
@@ -504,6 +514,7 @@ def install_runtime_v3_product_surface(
             max_tool_calls=resolved_model.max_tool_calls,
             model_route=model_route,
             reasoning_effort=reasoning_effort,
+            memory_policy=resolved_memory.policy,
         )
         manager.validate_request(run_id, run_request)
         with service.admission_service.hold_start():
@@ -633,6 +644,7 @@ def install_runtime_v3_product_surface(
         )
 
     from .runtime_v3_notification_service import RuntimeV3NotificationService
+    from .runtime_v3_memory_service import RuntimeV3MemoryService
     from .runtime_v3_runtime_policy_service import RuntimeV3RuntimePolicyService
 
     runtime_policy_service = RuntimeV3RuntimePolicyService(
@@ -673,6 +685,11 @@ def install_runtime_v3_product_surface(
         model_config_store=model_config_store,
     )
     service_holder["service"] = product_service
+    memory_service = RuntimeV3MemoryService(
+        memory_port=memory_port,
+        memory_enabled=active_settings.runtime_v3_memory_enabled,
+        product_service=product_service,
+    )
     manager.attach_admission_service(product_service.admission_service)
 
     def resolve_project_adapter_admission(
@@ -788,6 +805,7 @@ def install_runtime_v3_product_surface(
         trigger_service=trigger_service,
         runtime_policy_service=runtime_policy_service,
         notification_service=notification_service,
+        memory_service=memory_service,
     )
     from .route_runtime_v3_operations import register_runtime_v3_operation_routes
 

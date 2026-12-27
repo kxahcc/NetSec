@@ -35,6 +35,7 @@ import type { ProductResourcePolicy, ProductView } from "../../types/product-v3"
 import { ProjectFormDrawer, type ProjectFormSubmission } from "./ProjectFormDrawer";
 import { ProjectMaterialsPanel } from "./ProjectMaterialsPanel";
 import { ProjectMaterialFailureNotice } from "./ProjectMaterialFailureNotice";
+import { ProjectMemoryPanel } from "./ProjectMemoryPanel";
 import { ProjectOverviewPanel } from "./ProjectOverviewPanel";
 import { ProjectResourceMatrixPanel } from "./ProjectResourceMatrixPanel";
 import { ProjectResourcePolicyDrawer } from "./ProjectResourcePolicyDrawer";
@@ -42,6 +43,12 @@ import { configReasonLabel } from "./project-config-reasons";
 import { installPendingProjectMaterials, type MaterialInstallFailure } from "./project-material-install";
 
 const { Text, Paragraph } = Typography;
+
+function memoryModeLabel(L: (key: string) => string, mode: string): string {
+  const key = `r3.projects.memory.mode.${mode}`;
+  const label = L(key);
+  return label === key ? mode : label;
+}
 
 export function ProjectManagementPage({
   currentProjectId,
@@ -111,6 +118,7 @@ export function ProjectManagementPage({
       queryClient.invalidateQueries({ queryKey: productQueryKeys.resourceCatalog }),
       queryClient.invalidateQueries({ queryKey: productQueryKeys.configSnapshots(projectId) }),
       queryClient.invalidateQueries({ queryKey: ["netsec", "projects", projectId, "materials"] }),
+      queryClient.invalidateQueries({ queryKey: ["product-v3", "project-memory", projectId] }),
     ]);
   };
 
@@ -129,6 +137,7 @@ export function ProjectManagementPage({
         default_continuity_mode: values.defaultContinuityMode,
         default_environment_profile: values.defaultEnvironmentProfile,
         model_policy: values.modelPolicy,
+        memory_policy: values.memoryPolicy,
         objectives: values.objectives,
         roe_notes: values.roeNotes,
         quotas: values.quotas,
@@ -170,6 +179,7 @@ export function ProjectManagementPage({
         default_continuity_mode: values.defaultContinuityMode,
         default_environment_profile: values.defaultEnvironmentProfile,
         model_policy: values.modelPolicy,
+        memory_policy: values.memoryPolicy,
         quotas: values.quotas,
         roe_notes: values.roeNotes,
         objectives: values.objectives,
@@ -333,6 +343,7 @@ export function ProjectManagementPage({
                       <Tag>{L("r3.projects.defaultRunContext")}: {runtimeV3TargetContextLabel(L, selected.config_snapshot.scope_snapshot.default_target_context)} · {runtimeV3ContinuityModeLabel(L, selected.config_snapshot.scope_snapshot.default_continuity_mode)}</Tag>
                       <Tag>{L("r3.projects.defaultModelTag")}: {defaultModel ? `${defaultModel.provider} · ${defaultModel.model}` : L("r3.projects.inheritDefault")}</Tag>
                       <Tag>{L("r3.projects.defaultEnvironmentTag")}: {defaultEnvironment || L("r3.projects.inheritDefault")}</Tag>
+                      <Tag>{L("r3.projects.memoryTag")}: {memoryModeLabel(L, selected.config_snapshot.memory_policy.mode)}</Tag>
                     </Space>
                     <Text type="secondary">{L("r3.projects.scopeRoots")}</Text>
                     <div className="r3-tag-list">
@@ -372,6 +383,7 @@ export function ProjectManagementPage({
                   }}
                 />
                 <ProjectMaterialsPanel projectId={selected.project_id} />
+                <ProjectMemoryPanel projectId={selected.project_id} />
 
                 <section className="panel r3-project-overview-card">
                   <div className="panel-head">

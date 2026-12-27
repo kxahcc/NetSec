@@ -51,6 +51,7 @@ export async function startAgentRun({
     | "max_cost_usd"
     | "max_uncached_tokens"
     | "max_tool_calls"
+    | "memory_policy"
   >;
 }) {
   if (executionDefaults) {

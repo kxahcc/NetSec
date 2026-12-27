@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n";
 import { runtimeV3PackLabel, runtimeV3RoleDescription, runtimeV3RoleLabel, runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
 import type { ProfessionalDraft } from "../../product/handoff";
 import type {
+  ProductMemoryPolicy,
   ProductModelPolicy,
   ProductResourceOptions,
   WorkSessionRecord,
@@ -36,6 +37,7 @@ export function ProfessionalTaskForm({
   catalog,
   resourceOptions,
   projectModelPolicy,
+  projectMemoryPolicy,
   initialDraft,
   initialSession,
   submitLabel,
@@ -48,6 +50,7 @@ export function ProfessionalTaskForm({
   catalog: RuntimeV3CatalogResponse;
   resourceOptions: ProductResourceOptions;
   projectModelPolicy?: ProductModelPolicy | null;
+  projectMemoryPolicy?: ProductMemoryPolicy | null;
   initialDraft?: ProfessionalDraft | null;
   initialSession?: WorkSessionRecord | null;
   submitLabel?: string;
@@ -180,6 +183,7 @@ export function ProfessionalTaskForm({
       model_choice_id: taskModelChoiceIdForRoute(modelCatalog, desiredModelRoute) || String(initialDraft?.model_choice_id || metadata.model_choice_id || ""),
       model_route: desiredModelRoute,
       reasoning_effort: String(executionDefaults?.reasoning_effort || metadata.reasoning_effort || projectModelPolicy?.default_reasoning_effort || initialDraft?.reasoning_effort || ""),
+      memory_mode: String(executionDefaults?.memory_policy?.mode || initialDraft?.memory_mode || ""),
       target: String(metadata.target || initialDraft?.target || ""),
       resource_scope_targets: lines((metadata.resource_scope_targets as string[] | undefined) || initialDraft?.resource_scope_targets).join("\n"),
     });
@@ -383,6 +387,7 @@ export function ProfessionalTaskForm({
         modelCatalog={modelCatalog}
         modelLoading={modelCatalogState.loading || modelCatalogState.fetching}
         modelError={modelCatalogState.error as Error | null}
+        projectMemoryPolicy={projectMemoryPolicy}
       />
       <div className="r3-form-actions">
         <Button type="primary" htmlType="submit" loading={submitting} disabled={noEnvironment || evaluatorBlocked} size="large">

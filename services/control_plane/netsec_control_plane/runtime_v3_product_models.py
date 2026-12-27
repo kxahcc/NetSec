@@ -46,6 +46,12 @@ from .runtime_v3_work_session_models import (
     WorkSessionUpdateRequest as WorkSessionUpdateRequest,
     WorkSessionVersion as WorkSessionVersion,
 )
+from .runtime_v3_work_session_execution_models import (
+    MemoryExecutionPolicy as MemoryExecutionPolicy,
+)
+from .runtime_v3_project_memory_models import (
+    ProjectMemoryPolicy as ProjectMemoryPolicy,
+)
 
 
 PROJECT_CONFIG_SNAPSHOT_SCHEMA_VERSION = (
@@ -182,6 +188,7 @@ class ProjectConfigSnapshot(ProductModel):
     assessment_focus: tuple[str, ...] = Field(default_factory=tuple)
     default_environment_profile: str = Field(default="", max_length=200)
     model_policy: ProjectModelPolicy = Field(default_factory=ProjectModelPolicy)
+    memory_policy: ProjectMemoryPolicy = Field(default_factory=ProjectMemoryPolicy)
     policy_sha256: str = Field(min_length=64, max_length=64)
     config_sha256: str = Field(min_length=64, max_length=64)
     previous_config_snapshot_id: str = ""
@@ -224,6 +231,7 @@ class ProjectCreateRequest(ProductModel):
     assessment_focus: tuple[str, ...] = Field(default_factory=tuple)
     default_environment_profile: str = Field(default="", max_length=200)
     model_policy: ProjectModelPolicy = Field(default_factory=ProjectModelPolicy)
+    memory_policy: ProjectMemoryPolicy = Field(default_factory=ProjectMemoryPolicy)
 
     @field_validator("targets", mode="before")
     @classmethod
@@ -274,6 +282,7 @@ class ProjectUpdateRequest(ProductModel):
     assessment_focus: tuple[str, ...] | None = None
     default_environment_profile: str | None = Field(default=None, max_length=200)
     model_policy: ProjectModelPolicy | None = None
+    memory_policy: ProjectMemoryPolicy | None = None
     reason: str = Field(default="project updated", max_length=1000)
 
     @field_validator("title", mode="before")
@@ -563,6 +572,7 @@ class WorkSessionRunCreateRequest(ProductModel):
     material_ids: tuple[str, ...] | None = None
     model_route: ModelProviderRoute | None = None
     reasoning_effort: str = Field(default="", max_length=32)
+    memory_policy: MemoryExecutionPolicy | None = None
 
     @field_validator("reasoning_effort")
     @classmethod

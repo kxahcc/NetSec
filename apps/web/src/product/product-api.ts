@@ -19,6 +19,7 @@ import type {
   ProjectResourceMatrixView,
   ProductResourceOptions,
   ProductResourcePolicy,
+  ProjectMemoryView,
   ProjectRunLaunchResponse,
   ProjectTaskListResponse,
   ProductTriggerDispatchBatchView,
@@ -95,6 +96,7 @@ export const productApi = {
       assessment_focus?: AssessmentPerspectiveId[];
       default_environment_profile?: string;
       model_policy?: unknown;
+      memory_policy?: unknown;
       reason?: string;
     },
   ) =>
@@ -128,6 +130,36 @@ export const productApi = {
       method: "PUT",
       body: JSON.stringify({ policy, reason }),
     }),
+
+  getProjectMemory: (
+    projectId: string,
+    options: {
+      workSessionId?: string;
+      layer?: string;
+      includeDeleted?: boolean;
+      auditMemoryId?: string;
+      limit?: number;
+    } = {},
+  ) =>
+    requestJson<ProjectMemoryView>(
+      `/runtime-v3/projects/${enc(projectId)}/memory${queryString({
+        work_session_id: options.workSessionId,
+        layer: options.layer,
+        include_deleted: options.includeDeleted ? "true" : undefined,
+        audit_memory_id: options.auditMemoryId,
+        limit: options.limit,
+      })}`,
+    ),
+
+  deleteProjectMemory: (
+    projectId: string,
+    memoryId: string,
+    reason = "operator_delete",
+  ) =>
+    requestJson<{ project_id: string; memory_id: string; deleted: boolean }>(
+      `/runtime-v3/projects/${enc(projectId)}/memory/${enc(memoryId)}${queryString({ reason })}`,
+      { method: "DELETE" },
+    ),
 
   listWorkSessions: (options: { projectId?: string; kind?: WorkSessionKind } = {}) =>
     requestJson<WorkSessionListResponse>(

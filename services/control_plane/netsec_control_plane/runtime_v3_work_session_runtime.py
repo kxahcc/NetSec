@@ -219,6 +219,7 @@ class RuntimeV3WorkSessionRuntimeMixin:
             max_steps=max_steps,
             model_route=request.model_route,
             reasoning_effort=request.reasoning_effort,
+            memory_policy=request.memory_policy,
             session_execution_defaults=session_defaults,
             max_cost_usd=request.max_cost_usd,
             max_uncached_tokens=request.max_uncached_tokens,
