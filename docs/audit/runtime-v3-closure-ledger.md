@@ -1651,6 +1651,31 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   自动 heap exploitation、whole-program taint、自动 fuzz harness 生成、完整第三方 C2 框架、
   多主机/多跳攻击链与官方外部拓扑仍由 `post_R5_extension` / `G5.4B` 明确拥有。
 
+### V3.1 W4 入口审计
+
+状态：**BLOCKED（W4 入口已确认；外部 live/unseen 与发布冻结未执行）**。基线提交为 W3
+clean closure `680d88e4d`；W4 设计卡和入口审计分别为
+`docs/design/w4-strict-unseen-and-release-freeze-design.md` 与
+`docs/audit/w4-entry-readiness-audit.md`。
+
+- 本机与 origin 均位于 `680d88e4d`，worktree clean；Kali 位于 `680d88e4d` 且 clean，
+  控制面 `/health` 为 `ok / build_revision=680d88e4d`。W3 已在仅文档提交后完成全部 clean gate、
+  真实工具链、Kali 回读与清理，W3 退出条件无未决项。
+- 内部发布资产存在并可进入最终冻结检查：`release_regression_gate.py`、`holdout_gate.py`、
+  8-wheel 构建脚本、portable bundle builder、SBOM generator 和 Kali 部署/升级/回滚指南；
+  `NETSEC_PACKAGE_MANIFEST.json` 尚未生成，冻结 wheel/SBOM/portable bundle 尚未产出。
+- W4 入口外部只读回读（不含密钥值）：`configs/runtime-v3/adapters.yaml` 为 `adapters: []`；
+  `/credential-providers` 的 9 个 provider 全部 `configured=false`，其中 NVD `degraded`、其余
+  8 个 `blocked`；`/mcp-connectors` 的 3 个服务器已批准，117 个工具 schema 中 53 available、
+  12 degraded、64 blocked by credentials；`/model-provider` 为已配置的
+  `deepseek_official/deepseek-flash`，但模型配置不能替代官方 Evaluator/外部授权。
+- Kali 已安装 `aws/az/gcloud/kubectl/docker`，但 AWS/Azure/GCP/Kubernetes 凭据环境变量未显式
+  配置，且没有操作员提供的云账户、区域、资源范围与 RoE；本轮未调用任何云或外部 OSINT
+  endpoint。没有未参与开发的 W4 严格 unseen 目标清单与官方反馈合同。
+- 因此 W4 保持 `BLOCKED`，G5.4B 保持 `BLOCKED`，G5.5B 保持 `TODO`；未生成发布 manifest/SBOM/
+  wheel/portable freeze 产物，也未执行任何外部 live。解除阻塞需要真实授权/RoE、官方 Adapter/
+  Evaluator 非敏感配置与凭据变量、云/OSINT 范围、真实凭据和严格 unseen 目标输入。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
