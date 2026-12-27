@@ -9,7 +9,7 @@ Runtime V3 的唯一设计与验收权威是仓库根目录的
 | --- | --- | --- |
 | `docs/design/` | 当前 V3 架构、系统设计、产品蓝图和模块设计 | maintained; update with code changes |
 | `docs/audit/` | V3 审计记录与 [runtime-v3-closure-ledger.md](audit/runtime-v3-closure-ledger.md) | maintained; append V3 history |
-| `docs/guides/` | V3 使用入口索引 | index only |
+| `docs/guides/` | V3 使用入口、运行时生命周期与发布分支规则 | index/maintained |
 | `docs/deployment/` | Runtime V3 Kali 部署、人工验证与故障排查 | maintained |
 | `docs/runtime-v3-contracts/` | V3 可执行合同与 requirement ledger | maintained; contract authority |
 | `docs/assets/` | README 和文档使用的受控图片 | maintained |

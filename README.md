@@ -41,7 +41,7 @@ netsec doctor --probe
 netsec serve
 ```
 
-打开 `http://127.0.0.1:8000/app/`，在设置页配置模型 Provider、Role 模型路由和控制面凭据，再创建授权 Project 并配置 Scope、Rules of Engagement、环境档位和 WorkSession 目标。
+打开 `http://127.0.0.1:8000/app/`。首次访问时设置管理员密码并登录；随后在设置页配置模型 Provider、Role 模型路由和控制面凭据，再创建授权 Project 并配置 Scope、Rules of Engagement、环境档位和 WorkSession 目标。认证仅保留单一本机管理员登录，不包含注册、用户角色或租户管理。
 
 完整的跨平台初始化、SSH/Docker/Remote MCP 配置、后台 worker 和诊断流程见
 [Runtime V3 Getting Started](docs/guides/getting-started.md)。
@@ -65,6 +65,7 @@ netsec serve
 - [Runtime V3 ADR](docs/runtime-v3-contracts/29-runtime-v3-adr.md)
 - [Runtime 架构图](docs/runtime-v3-contracts/21-runtime-architecture-map.md)
 - [跨平台启动与环境配置](docs/guides/getting-started.md)
+- [发布分支与版本管理](docs/guides/release-branching.md)
 - [独立分发单元与依赖图](packages/README.md)
 - [仓库生命周期与清理规则](docs/guides/repository-lifecycle.md)
 - [能力与环境边界](docs/runtime-v3-contracts/04-capability-and-environment.md)

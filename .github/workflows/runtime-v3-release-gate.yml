@@ -1,0 +1,79 @@
+name: Runtime V3 release gate
+
+on:
+  pull_request:
+    branches:
+      - main
+      - release/v2
+      - release/v2.5
+      - release/v3
+  push:
+    branches:
+      - main
+      - release/v2
+      - release/v2.5
+      - release/v3
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-v3-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-gate:
+    name: Full Runtime V3 release gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.txt
+            packages/*/pyproject.toml
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[control-plane,model-litellm,browser,knowledge,capabilities,dev]"
+
+      - name: Install Web dependencies
+        run: npm --prefix apps/web ci
+
+      - name: Run full release regression gate
+        run: python tests/gates/release_regression_gate.py --output artifacts/final-release/release-regression-gate.json
+
+      - name: Run holdout gate
+        run: python tests/gates/holdout_gate.py --output artifacts/final-release/release-holdout-gate.json
+
+      - name: Upload release gate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-v3-release-gate-${{ github.sha }}
+          path: artifacts/final-release/
+          if-no-files-found: ignore
+          retention-days: 14
