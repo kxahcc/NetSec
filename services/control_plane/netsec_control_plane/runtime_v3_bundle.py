@@ -30,6 +30,7 @@ class RuntimeV3ExecutionBundle:
     delegation_port: Any = None
     execution_budget: Any = None
     workspace_sync: Any = None
+    workspace_live_sync: Any = None
 
 
 def default_capability_packs() -> tuple[str, ...]:

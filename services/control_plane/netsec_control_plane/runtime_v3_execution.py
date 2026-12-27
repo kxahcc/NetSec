@@ -126,7 +126,8 @@ from .runtime_v3_task_admission import (
 from .runtime_v3_task_manifests import TASK_MANIFEST_FILENAME
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
 from .runtime_v3_workspace_sync import (
-    build_terminal_cleanup_with_workspace_sync as _build_terminal_cleanup_with_workspace_sync,
+    build_workspace_sync_runtime as _build_workspace_sync_runtime,
+    stage_remote_workspace as _stage_remote_workspace,
 )
 from .runtime_v3_environment_registry import build_runtime_v3_environment_registry
 from .runtime_v3_budget_policy import (
@@ -1160,6 +1161,7 @@ class RuntimeV3RunManager:
         terminal_persisted = False
         terminal_status = RunStatus.FAILED
         runtime: Any = None
+        workspace_mirror: Any = None
         try:
             environment = self._environment_for_task(task=task, request=request)
             task, _provisioned = self.target_lifecycle.materialize(
@@ -1184,8 +1186,16 @@ class RuntimeV3RunManager:
             if runtime is not None:
                 with self._lock:
                     self._runtimes[spec.run_id] = runtime
-            terminal_cleanup = _build_terminal_cleanup_with_workspace_sync(base_cleanup=self.target_lifecycle.cleanup_before_terminal,
-                workspace_sync=bundle.workspace_sync, store=self.store, runtime=runtime)
+            workspace_mirror, terminal_cleanup = _build_workspace_sync_runtime(
+                run_id=spec.run_id,
+                base_cleanup=self.target_lifecycle.cleanup_before_terminal,
+                terminal_sync=bundle.workspace_sync,
+                live_sync=bundle.workspace_live_sync,
+                store=self.store,
+                runtime=runtime,
+            )
+            if workspace_mirror is not None:
+                workspace_mirror.start()
             kernel = AgentKernel(
                 model=bundle.model,
                 tools=bundle.tools,
@@ -1267,6 +1277,8 @@ class RuntimeV3RunManager:
             )
             terminal_status = outcome.status
         finally:
+            if workspace_mirror is not None:
+                workspace_mirror.stop()
             with self._lock:
                 runtime = self._runtimes.pop(spec.run_id, None)
             if runtime is not None:
@@ -1769,6 +1781,7 @@ class RuntimeV3RunManager:
                 task=task,
             )
         workspace_sync = (lambda: process_runner.pull_workspace()) if callable(getattr(process_runner, "pull_workspace", None)) else None
+        workspace_live_sync = process_runner.sync_workspace if callable(getattr(process_runner, "sync_workspace", None)) else None
         stored_scope_targets = task.metadata.get("scope_targets") or ()
         scope_targets = tuple(
             dict.fromkeys(
@@ -1936,6 +1949,7 @@ class RuntimeV3RunManager:
             delegation_port=delegation_port,
             execution_budget=execution_budget,
             workspace_sync=workspace_sync,
+            workspace_live_sync=workspace_live_sync,
         )
 
     @staticmethod
@@ -2074,61 +2088,12 @@ class RuntimeV3RunManager:
         workspace: Path,
         task: TaskSpec,
     ) -> None:
-        stage_workspace = getattr(process_runner, "stage_workspace", None)
-        if not callable(stage_workspace):
-            return
-        marker_directory = self.workspace_directory / ".remote-staging"
-        marker = marker_directory / f"{_spec_safe(task.task_id)}.json"
-        identity = {
-            "schema_version": "netsec.runtime_v3_remote_staging/1",
-            "task_id": task.task_id,
-            "environment_id": task.environment_id,
-            "local_workspace": str(workspace),
-            "runner": f"{type(process_runner).__module__}.{type(process_runner).__qualname__}",
-            "host": str(getattr(process_runner, "host", "") or ""),
-            "user": str(getattr(process_runner, "user", "") or ""),
-            "port": int(getattr(process_runner, "port", 0) or 0),
-            "remote_workspace": str(
-                getattr(process_runner, "remote_workspace", "") or ""
-            ),
-        }
-        if marker.is_symlink():
-            raise ValueError("remote staging marker must not be a symbolic link")
-        if marker.exists():
-            try:
-                existing = json.loads(marker.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                raise ValueError("remote staging marker is unreadable") from exc
-            if existing != identity:
-                raise ValueError("remote staging identity mismatch")
-            return
-        stage_workspace()
-        self._write_staging_marker(marker, identity)
-
-    @staticmethod
-    def _write_staging_marker(path: Path, identity: Mapping[str, Any]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(
-            prefix=f".{path.name}.",
-            dir=path.parent,
+        _stage_remote_workspace(
+            process_runner=process_runner,
+            workspace_directory=self.workspace_directory,
+            workspace=workspace,
+            task=task,
         )
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(
-                    json.dumps(
-                        identity,
-                        ensure_ascii=False,
-                        sort_keys=True,
-                        indent=2,
-                    )
-                    + "\n"
-                )
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
 
     def _provider_from_binding(
         self,

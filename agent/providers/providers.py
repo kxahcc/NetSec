@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import gzip
 import os
 import hashlib
 import json
@@ -301,6 +302,85 @@ def _extract_staging_archive(archive_path: Path, destination: Path) -> None:
                     stream.write(chunk)
 
 
+def _remote_relative_parts(relative: str) -> tuple[str, ...]:
+    text = str(relative or "")
+    if (
+        not text
+        or text.startswith("/")
+        or "\\" in text
+        or any(ord(character) < 32 for character in text)
+    ):
+        raise ValueError("remote workspace contains an unsafe relative path")
+    path = PurePosixPath(text)
+    if path.is_absolute() or ".." in path.parts or "." in path.parts:
+        raise ValueError("remote workspace contains an unsafe relative path")
+    if path.as_posix() != text:
+        raise ValueError("remote workspace contains a non-canonical path")
+    return path.parts
+
+
+def _mtime_to_ns(text: str) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        raise ValueError("remote workspace mtime is missing")
+    whole, separator, fraction = raw.partition(".")
+    if not whole.isdigit() or (separator and not fraction.isdigit()):
+        raise ValueError("remote workspace mtime is invalid")
+    nanoseconds = fraction[:9].ljust(9, "0") if separator else "000000000"
+    return str(int(whole) * 1_000_000_000 + int(nanoseconds))
+
+
+def _parse_remote_manifest(blob: bytes, *, total_limit: int) -> dict[str, tuple[int, str]]:
+    parts = blob.split(b"\0")
+    if parts and parts[-1] == b"":
+        parts.pop()
+    if len(parts) % 3 != 0:
+        raise ValueError("remote workspace manifest is malformed")
+    manifest: dict[str, tuple[int, str]] = {}
+    total_bytes = 0
+    for index in range(0, len(parts), 3):
+        try:
+            relative = parts[index].decode("utf-8")
+            size = int(parts[index + 1].decode("ascii"))
+            mtime = _mtime_to_ns(parts[index + 2].decode("ascii"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError("remote workspace manifest entry is invalid") from exc
+        _remote_relative_parts(relative)
+        if size < 0 or not mtime:
+            raise ValueError("remote workspace manifest entry is invalid")
+        if relative in manifest:
+            raise ValueError("remote workspace manifest contains duplicate paths")
+        total_bytes += size
+        if total_bytes > total_limit:
+            raise ValueError("remote workspace exceeds the configured byte limit")
+        manifest[relative] = (size, mtime)
+        if len(manifest) > 50_000:
+            raise ValueError("remote workspace exceeds the file-count limit")
+    return manifest
+
+
+def _parse_remote_hashes(blob: bytes) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for entry in blob.split(b"\0"):
+        if not entry:
+            continue
+        digest_raw, separator, path_raw = entry.partition(b"  ")
+        if separator != b"  ":
+            raise ValueError("remote workspace checksum manifest is malformed")
+        try:
+            digest = digest_raw.decode("ascii")
+            relative = path_raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("remote workspace checksum entry is invalid") from exc
+        if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
+            raise ValueError("remote workspace checksum entry is invalid")
+        _remote_relative_parts(relative)
+        if relative in hashes:
+            raise ValueError("remote workspace checksum manifest contains duplicates")
+        hashes[relative] = digest
+    return hashes
+
+
 class SshProcessRunner:
     """Execute an argv command through strict, non-interactive SSH."""
 
@@ -348,6 +428,10 @@ class SshProcessRunner:
         self.identities_only = bool(identities_only)
         self.workspace = Path(workspace).resolve() if workspace else None
         self.workspace_limit_bytes = max(1, int(workspace_limit_bytes))
+        self._mirror_lock = threading.RLock()
+        self._mirror_manifest: dict[str, tuple[int, str]] | None = None
+        self._mirror_hashes: dict[str, str] | None = None
+        self._mirror_revision = 0
         self._baseline_path = (
             self.workspace.parent / f".{self.workspace.name}.remote-baseline.json"
             if self.workspace is not None
@@ -565,9 +649,12 @@ class SshProcessRunner:
                     "SSH workspace verification/extraction failed: "
                     + (detail or "remote command failed")
                 )
-            self._write_workspace_baseline(
-                self._workspace_file_hashes(self.workspace)
-            )
+            hashes = self._workspace_file_hashes(self.workspace)
+            self._write_workspace_baseline(hashes)
+            with self._mirror_lock:
+                self._mirror_hashes = dict(hashes)
+                self._mirror_manifest = self._workspace_fingerprints(self.workspace)
+                self._mirror_revision = max(1, self._mirror_revision)
 
     @staticmethod
     def _workspace_file_hashes(root: Path) -> dict[str, str]:
@@ -586,6 +673,21 @@ class SshProcessRunner:
                         digest.update(chunk)
                 hashes[relative] = digest.hexdigest()
         return hashes
+
+    @staticmethod
+    def _workspace_fingerprints(root: Path) -> dict[str, tuple[int, str]]:
+        fingerprints: dict[str, tuple[int, str]] = {}
+        for current_root, directories, files in os.walk(root, followlinks=False):
+            directories.sort()
+            current = Path(current_root)
+            for name in sorted(files):
+                path = current / name
+                if path.is_symlink() or not path.is_file():
+                    continue
+                relative = path.relative_to(root).as_posix()
+                stat = path.stat()
+                fingerprints[relative] = (int(stat.st_size), str(stat.st_mtime_ns))
+        return fingerprints
 
     @staticmethod
     def _workspace_tree_digest(hashes: Mapping[str, str]) -> str:
@@ -631,6 +733,16 @@ class SshProcessRunner:
         }
 
     def pull_workspace(self, *, timeout_seconds: float = 180.0) -> dict[str, Any]:
+        """Return remote workspace changes with verified local readback."""
+
+        with self._mirror_lock:
+            return self._pull_workspace_locked(timeout_seconds=timeout_seconds)
+
+    def _pull_workspace_locked(
+        self,
+        *,
+        timeout_seconds: float = 180.0,
+    ) -> dict[str, Any]:
         """Return remote workspace changes with verified local readback."""
 
         if self.workspace is None or not self.workspace.is_dir():
@@ -690,9 +802,12 @@ class SshProcessRunner:
                 extracted.mkdir()
                 _extract_staging_archive(local_archive, extracted)
                 summary = self._merge_remote_workspace(extracted)
-                self._write_workspace_baseline(
-                    self._workspace_file_hashes(self.workspace)
-                )
+                remote_hashes = self._workspace_file_hashes(extracted)
+                self._write_workspace_baseline(remote_hashes)
+                self._mirror_manifest = None
+                self._mirror_hashes = dict(remote_hashes)
+                self._mirror_revision += 1
+                summary["revision"] = self._mirror_revision
                 return summary
         finally:
             try:
@@ -799,6 +914,7 @@ class SshProcessRunner:
             "schema_version": "netsec.runtime_v3_remote_workspace_sync/1",
             "status": "completed",
             "verified": True,
+            "sync_mode": "full",
             "remote_workspace": self.remote_workspace,
             "local_workspace": str(self.workspace),
             "baseline_tree_sha256": self._workspace_tree_digest(baseline),
@@ -815,6 +931,490 @@ class SshProcessRunner:
             },
             "truncated": any(len(values) > 200 for values in (added, modified, deleted, conflicts)),
             "conflict_backup_directory": str(backup_root) if backup_root else "",
+        }
+
+    def sync_workspace(self, *, timeout_seconds: float = 180.0) -> dict[str, Any]:
+        """Incrementally mirror remote-generated files into the local workspace."""
+
+        with self._mirror_lock:
+            return self._sync_workspace_locked(timeout_seconds=timeout_seconds)
+
+    def _sync_workspace_locked(self, *, timeout_seconds: float) -> dict[str, Any]:
+        assert self.workspace is not None
+        if not self.workspace.is_dir():
+            raise ValueError("SSH workspace sync requires a local workspace directory")
+        manifest = self._read_remote_workspace_manifest(
+            timeout_seconds=timeout_seconds
+        )
+        previous = self._mirror_manifest or self._workspace_fingerprints(
+            self.workspace
+        )
+        baseline = dict(
+            self._mirror_hashes
+            or self._read_workspace_baseline()
+            or self._workspace_file_hashes(self.workspace)
+        )
+        changed = sorted(
+            relative
+            for relative, fingerprint in manifest.items()
+            if previous.get(relative) != fingerprint
+        )
+        deleted = sorted(
+            relative
+            for relative in previous
+            if relative in baseline and relative not in manifest
+        )
+        if not changed and not deleted:
+            self._mirror_manifest = manifest
+            self._mirror_hashes = baseline
+            return self._workspace_sync_summary(
+                status="unchanged",
+                baseline=baseline,
+                remote_hashes=baseline,
+                added=[],
+                modified=[],
+                deleted=[],
+                conflicts=[],
+                backup_root=None,
+                revision=self._mirror_revision,
+            )
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="netsec-workspace-sync-") as temporary:
+                remote_hashes: dict[str, str] = {}
+                remote_root = Path(temporary) / "remote"
+                remote_root.mkdir()
+                if changed:
+                    remote_hashes = self._fetch_changed_remote_files(
+                        changed,
+                        remote_root,
+                        timeout_seconds=timeout_seconds,
+                    )
+                result = self._merge_remote_changes(
+                    remote_root,
+                    remote_hashes=remote_hashes,
+                    deleted=deleted,
+                    baseline=baseline,
+                )
+                updated_baseline = dict(baseline)
+                updated_baseline.update(remote_hashes)
+                for relative in deleted:
+                    updated_baseline.pop(relative, None)
+                self._write_workspace_baseline(updated_baseline)
+                self._mirror_manifest = manifest
+                self._mirror_hashes = updated_baseline
+                applied_any = bool(
+                    result["added"]
+                    or result["modified"]
+                    or result["deleted"]
+                    or result["conflicts"]
+                )
+                if applied_any:
+                    self._mirror_revision += 1
+                return self._workspace_sync_summary(
+                    status="completed" if applied_any else "unchanged",
+                    baseline=baseline,
+                    remote_hashes=updated_baseline,
+                    revision=self._mirror_revision,
+                    **result,
+                )
+        except Exception:
+            self._mirror_manifest = None
+            self._mirror_hashes = None
+            raise
+
+    def _workspace_sync_summary(
+        self,
+        *,
+        status: str,
+        baseline: Mapping[str, str],
+        remote_hashes: Mapping[str, str],
+        added: Sequence[str],
+        modified: Sequence[str],
+        deleted: Sequence[str],
+        conflicts: Sequence[Mapping[str, str]],
+        backup_root: Path | None,
+        revision: int,
+        local_tree_sha256: str = "",
+    ) -> dict[str, Any]:
+        assert self.workspace is not None
+        return {
+            "schema_version": "netsec.runtime_v3_remote_workspace_sync/1",
+            "status": status,
+            "verified": True,
+            "sync_mode": "incremental",
+            "revision": revision,
+            "remote_workspace": self.remote_workspace,
+            "local_workspace": str(self.workspace),
+            "baseline_tree_sha256": self._workspace_tree_digest(baseline),
+            "remote_tree_sha256": self._workspace_tree_digest(remote_hashes),
+            "local_tree_sha256": local_tree_sha256,
+            "added": list(added[:200]),
+            "modified": list(modified[:200]),
+            "deleted": list(deleted[:200]),
+            "conflicts": [dict(item) for item in conflicts[:200]],
+            "counts": {
+                "added": len(added),
+                "modified": len(modified),
+                "deleted": len(deleted),
+                "conflicts": len(conflicts),
+            },
+            "truncated": any(
+                len(values) > 200 for values in (added, modified, deleted, conflicts)
+            ),
+            "conflict_backup_directory": str(backup_root) if backup_root else "",
+        }
+
+    def _workspace_destination(self, relative: str) -> Path:
+        assert self.workspace is not None
+        parts = _remote_relative_parts(relative)
+        current = self.workspace
+        for part in parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError("SSH workspace path traverses a symbolic link")
+        if not current.parent.resolve().is_relative_to(self.workspace.resolve()):
+            raise ValueError("SSH workspace path escaped the local workspace")
+        return current
+
+    def _read_remote_workspace_manifest(
+        self,
+        *,
+        timeout_seconds: float,
+    ) -> dict[str, tuple[int, str]]:
+        target = f"{self.user}@{self.host}" if self.user else self.host
+        remote_manifest = f"/tmp/netsec-workspace-manifest-{uuid.uuid4().hex}.gz"
+        quoted_root = shlex.quote(self.remote_workspace)
+        quoted_manifest = shlex.quote(remote_manifest)
+        remote_command = (
+            "set -e; umask 077; "
+            f"test -d {quoted_root}; "
+            f"bad=$(find -P {quoted_root} -mindepth 1 ! -type d ! -type f -print -quit); "
+            "test -z \"$bad\" || { echo 'unsupported remote workspace entry' >&2; exit 27; }; "
+            f"find -P {quoted_root} -mindepth 1 -type f -printf '%P\\0%s\\0%T@\\0' "
+            f"| gzip -c > {quoted_manifest}; "
+            f"chmod 600 {quoted_manifest}"
+        )
+        try:
+            listed = self.runner.run(
+                [
+                    "ssh",
+                    "-T",
+                    *self._connection_args(),
+                    "--",
+                    target,
+                    remote_command,
+                ]
+            )
+            if int(listed.exit_code) != 0:
+                detail = str(listed.stderr or listed.stdout or "").strip()[:500]
+                raise RuntimeError(
+                    "SSH workspace manifest failed: "
+                    + (detail or "remote command failed")
+                )
+            with tempfile.TemporaryDirectory(prefix="netsec-workspace-manifest-") as temporary:
+                local_manifest = Path(temporary) / "manifest.gz"
+                copied = self.runner.run(
+                    [
+                        "scp",
+                        "-q",
+                        *self._connection_args(scp=True),
+                        f"{target}:{remote_manifest}",
+                        str(local_manifest),
+                    ]
+                )
+                if int(copied.exit_code) != 0 or not local_manifest.is_file():
+                    detail = str(copied.stderr or copied.stdout or "").strip()[:500]
+                    raise RuntimeError(
+                        "SSH workspace manifest transfer failed: "
+                        + (detail or "scp failed")
+                    )
+                if local_manifest.stat().st_size > 16 * 1024 * 1024:
+                    raise ValueError("remote workspace manifest exceeds the size limit")
+                with gzip.open(local_manifest, "rb") as stream:
+                    blob = stream.read(16 * 1024 * 1024 + 1)
+                if len(blob) > 16 * 1024 * 1024:
+                    raise ValueError("remote workspace manifest exceeds the size limit")
+                return _parse_remote_manifest(
+                    blob,
+                    total_limit=self.workspace_limit_bytes,
+                )
+        finally:
+            try:
+                self.runner.run(
+                    [
+                        "ssh",
+                        "-T",
+                        *self._connection_args(),
+                        "--",
+                        target,
+                        f"rm -f -- {quoted_manifest}",
+                    ]
+                )
+            except Exception:
+                pass
+
+    def _fetch_changed_remote_files(
+        self,
+        paths: Sequence[str],
+        destination: Path,
+        *,
+        timeout_seconds: float,
+    ) -> dict[str, str]:
+        normalized = [PurePosixPath(path).as_posix() for path in sorted(set(paths))]
+        for relative in normalized:
+            _remote_relative_parts(relative)
+        if not normalized:
+            return {}
+        payload = "\0".join(normalized) + "\0"
+        if len(payload.encode("utf-8")) > 8 * 1024 * 1024:
+            raise ValueError("remote workspace change manifest is too large")
+        target = f"{self.user}@{self.host}" if self.user else self.host
+        suffix = uuid.uuid4().hex
+        remote_paths = f"/tmp/netsec-workspace-paths-{suffix}"
+        remote_hashes = f"/tmp/netsec-workspace-hashes-{suffix}.gz"
+        remote_archive = f"/tmp/netsec-workspace-changes-{suffix}.tar.gz"
+        quoted_root = shlex.quote(self.remote_workspace)
+        quoted_paths = shlex.quote(remote_paths)
+        quoted_hashes = shlex.quote(remote_hashes)
+        quoted_archive = shlex.quote(remote_archive)
+        remote_command = (
+            "set -e; umask 077; "
+            f"cat > {quoted_paths}; "
+            f"cd {quoted_root}; "
+            f"xargs -0 -r sha256sum -z -- < {quoted_paths} > {quoted_hashes}.raw; "
+            f"gzip -c {quoted_hashes}.raw > {quoted_hashes}; "
+            f"rm -f -- {quoted_hashes}.raw; "
+            f"tar -czf {quoted_archive} --null --verbatim-files-from -T {quoted_paths}; "
+            f"rm -f -- {quoted_paths}; "
+            f"chmod 600 {quoted_hashes} {quoted_archive}"
+        )
+        try:
+            archived = self.runner.run(
+                [
+                    "ssh",
+                    "-T",
+                    *self._connection_args(),
+                    "--",
+                    target,
+                    remote_command,
+                ],
+                input_text=payload,
+            )
+            if int(archived.exit_code) != 0:
+                detail = str(archived.stderr or archived.stdout or "").strip()[:500]
+                raise RuntimeError(
+                    "SSH incremental workspace archive failed: "
+                    + (detail or "remote command failed")
+                )
+            with tempfile.TemporaryDirectory(prefix="netsec-workspace-change-") as temporary:
+                root = Path(temporary)
+                local_hashes = root / "hashes.gz"
+                local_archive = root / "changes.tar.gz"
+                for remote_path, local_path in (
+                    (remote_hashes, local_hashes),
+                    (remote_archive, local_archive),
+                ):
+                    copied = self.runner.run(
+                        [
+                            "scp",
+                            "-q",
+                            *self._connection_args(scp=True),
+                            f"{target}:{remote_path}",
+                            str(local_path),
+                        ]
+                    )
+                    if int(copied.exit_code) != 0 or not local_path.is_file():
+                        detail = str(copied.stderr or copied.stdout or "").strip()[:500]
+                        raise RuntimeError(
+                            "SSH incremental workspace transfer failed: "
+                            + (detail or "scp failed")
+                        )
+                if local_hashes.stat().st_size > 32 * 1024 * 1024:
+                    raise ValueError("remote workspace checksum manifest is too large")
+                with gzip.open(local_hashes, "rb") as stream:
+                    hash_blob = stream.read(32 * 1024 * 1024 + 1)
+                if len(hash_blob) > 32 * 1024 * 1024:
+                    raise ValueError("remote workspace checksum manifest is too large")
+                expected_hashes = _parse_remote_hashes(hash_blob)
+                if set(expected_hashes) != set(normalized):
+                    raise RuntimeError(
+                        "remote workspace checksum manifest does not match requested paths"
+                    )
+                _validate_staging_archive(
+                    local_archive,
+                    max_bytes=self.workspace_limit_bytes,
+                )
+                destination.mkdir(parents=True, exist_ok=True)
+                _extract_staging_archive(local_archive, destination)
+                extracted_hashes = self._workspace_file_hashes(destination)
+                if extracted_hashes != expected_hashes:
+                    raise RuntimeError(
+                        "SSH workspace transfer checksum verification failed"
+                    )
+                return expected_hashes
+        finally:
+            try:
+                self.runner.run(
+                    [
+                        "ssh",
+                        "-T",
+                        *self._connection_args(),
+                        "--",
+                        target,
+                        f"rm -f -- {quoted_paths} {quoted_hashes} {quoted_hashes}.raw {quoted_archive}",
+                    ]
+                )
+            except Exception:
+                pass
+
+    def _merge_remote_changes(
+        self,
+        remote_root: Path,
+        *,
+        remote_hashes: Mapping[str, str],
+        deleted: Sequence[str],
+        baseline: Mapping[str, str],
+    ) -> dict[str, Any]:
+        assert self.workspace is not None
+        local_hashes = self._workspace_file_hashes(self.workspace)
+        added: list[str] = []
+        modified: list[str] = []
+        deleted_paths: list[str] = []
+        conflicts: list[dict[str, str]] = []
+        backup_root: Path | None = None
+
+        def backup(relative: str) -> str:
+            nonlocal backup_root
+            source = self._workspace_destination(relative)
+            if not source.exists() or source.is_symlink():
+                return ""
+            if backup_root is None:
+                backup_root = (
+                    self.workspace.parent
+                    / f".{self.workspace.name}.sync-conflicts"
+                    / uuid.uuid4().hex
+                )
+            destination = backup_root.joinpath(
+                *_remote_relative_parts(relative)
+            )
+            if source.is_file():
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+            else:
+                raise RuntimeError(
+                    "remote workspace conflict cannot replace a non-file path: "
+                    + relative
+                )
+            return str(destination)
+
+        for relative, remote_hash in sorted(remote_hashes.items()):
+            source = remote_root.joinpath(*_remote_relative_parts(relative))
+            if source.is_symlink() or not source.is_file():
+                raise RuntimeError(
+                    "remote workspace changed file is not a regular file: " + relative
+                )
+            destination = self._workspace_destination(relative)
+            if destination.exists() and not destination.is_file():
+                raise RuntimeError(
+                    "remote workspace file conflicts with a local directory: "
+                    + relative
+                )
+            local_hash = local_hashes.get(relative)
+            baseline_hash = baseline.get(relative)
+            if baseline_hash is None:
+                if local_hash == remote_hash:
+                    continue
+                if local_hash is not None:
+                    conflicts.append(
+                        {
+                            "path": relative,
+                            "resolution": "local_collision",
+                            "local_backup": backup(relative),
+                        }
+                    )
+                applied = local_hash is not None
+            else:
+                if remote_hash == baseline_hash:
+                    # Only local metadata/content changed; a read-only mirror
+                    # must not overwrite an unchanged remote baseline.
+                    continue
+                if local_hash == remote_hash:
+                    continue
+                applied = True
+                if local_hash is None:
+                    conflicts.append(
+                        {
+                            "path": relative,
+                            "resolution": "remote_restored",
+                            "local_backup": "",
+                        }
+                    )
+                elif local_hash != baseline_hash:
+                    conflicts.append(
+                        {
+                            "path": relative,
+                            "resolution": "remote_applied",
+                            "local_backup": backup(relative),
+                        }
+                    )
+            try:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+            except OSError as exc:
+                raise RuntimeError(
+                    "SSH workspace local write failed: "
+                    + relative
+                    + f" ({type(exc).__name__})"
+                ) from exc
+            if local_hash is None:
+                added.append(relative)
+            elif applied:
+                modified.append(relative)
+            local_hashes[relative] = remote_hash
+
+        for relative in sorted(set(deleted)):
+            destination = self._workspace_destination(relative)
+            if not destination.exists():
+                local_hashes.pop(relative, None)
+                continue
+            if destination.is_symlink() or destination.is_dir():
+                raise RuntimeError(
+                    "remote workspace deletion conflicts with a non-file path: "
+                    + relative
+                )
+            local_hash = local_hashes.get(relative)
+            if local_hash != baseline.get(relative):
+                conflicts.append(
+                    {
+                        "path": relative,
+                        "resolution": "remote_deleted",
+                        "local_backup": backup(relative),
+                    }
+                )
+            destination.unlink()
+            local_hashes.pop(relative, None)
+            deleted_paths.append(relative)
+
+        verified = self._workspace_file_hashes(self.workspace)
+        for relative in (*added, *modified):
+            expected = remote_hashes.get(relative)
+            if expected and verified.get(relative) != expected:
+                raise RuntimeError(
+                    "SSH workspace local readback verification failed: " + relative
+                )
+        for relative in deleted_paths:
+            if self._workspace_destination(relative).exists():
+                raise RuntimeError(
+                    "SSH workspace deletion readback verification failed: " + relative
+                )
+        return {
+            "added": added,
+            "modified": modified,
+            "deleted": deleted_paths,
+            "conflicts": conflicts,
+            "backup_root": backup_root,
+            "local_tree_sha256": self._workspace_tree_digest(verified),
         }
 
     def open_shell(

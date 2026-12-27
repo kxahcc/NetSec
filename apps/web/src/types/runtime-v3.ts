@@ -407,6 +407,28 @@ export interface RuntimeV3Report {
   generated_at: string | null;
 }
 
+export interface RuntimeV3WorkspaceSync {
+  schema_version: string;
+  status: "synced" | "failed";
+  revision: number;
+  sequence: number;
+  verified: boolean;
+  sync_mode: "full" | "incremental" | "unknown";
+  added: number;
+  modified: number;
+  deleted: number;
+  conflicts: number;
+  added_paths: string[];
+  modified_paths: string[];
+  deleted_paths: string[];
+  conflict_paths: string[];
+  conflict_backup_available: boolean;
+  remote_tree_sha256: string;
+  local_workspace_sha256: string;
+  error: string;
+  last_synced_at: string | null;
+}
+
 export interface RuntimeV3RunViewModel {
   summary: RuntimeV3RunSummary;
   timeline: RuntimeV3TimelineEvent[];
@@ -422,6 +444,7 @@ export interface RuntimeV3RunViewModel {
   evaluator_feedback: RuntimeV3EvaluatorFeedback[];
   report: RuntimeV3Report;
   harness_metrics?: RuntimeV3HarnessMetrics | null;
+  workspace_sync?: RuntimeV3WorkspaceSync | null;
 }
 
 export interface RuntimeV3CatalogCapability {

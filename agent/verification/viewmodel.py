@@ -27,6 +27,7 @@ from netsec_runtime_v3_contracts import (
     RunViewModel,
     TerminationReason,
     VerdictView,
+    WorkspaceSyncView,
 )
 
 from agent.verification.evidence_redaction import redact_evidence_text
@@ -77,6 +78,7 @@ class RuntimeV3ViewModelProjector:
         accepted_tool_signatures: set[str] = set()
         repeatable_tool_signatures: set[str] = set()
         accepted_tool_signature_by_step: dict[int, str] = {}
+        workspace_sync: WorkspaceSyncView | None = None
 
         for event in events:
             if event.event_type == RunEventType.MODEL_DECISION:
@@ -270,6 +272,73 @@ class RuntimeV3ViewModelProjector:
                 report = ReportView(
                     report_id=f"report-{run_id}",
                     status="pending",
+                )
+            elif event.event_type == RunEventType.WORKSPACE_SYNCED:
+                counts = event.payload.get("counts")
+                counts = counts if isinstance(counts, Mapping) else {}
+                conflicts = event.payload.get("conflicts")
+                conflict_rows = (
+                    conflicts if isinstance(conflicts, list) else []
+                )
+                added_raw = event.payload.get("added", ())
+                modified_raw = event.payload.get("modified", ())
+                deleted_raw = event.payload.get("deleted", ())
+                added_raw = added_raw if isinstance(added_raw, (list, tuple)) else ()
+                modified_raw = modified_raw if isinstance(modified_raw, (list, tuple)) else ()
+                deleted_raw = deleted_raw if isinstance(deleted_raw, (list, tuple)) else ()
+                mode = str(event.payload.get("sync_mode") or "").strip()
+                if mode not in {"incremental", "full"}:
+                    mode = "incremental" if counts else "full"
+                workspace_sync = WorkspaceSyncView(
+                    status="synced",
+                    revision=max(0, int(event.payload.get("revision") or 0)),
+                    sequence=event.sequence,
+                    verified=bool(event.payload.get("verified", True)),
+                    sync_mode=mode,
+                    added=max(0, int(counts.get("added") or 0)),
+                    modified=max(0, int(counts.get("modified") or 0)),
+                    deleted=max(0, int(counts.get("deleted") or 0)),
+                    conflicts=max(0, int(counts.get("conflicts") or 0)),
+                    added_paths=tuple(
+                        _redact(str(item))
+                        for item in added_raw
+                        if str(item)
+                    ),
+                    modified_paths=tuple(
+                        _redact(str(item))
+                        for item in modified_raw
+                        if str(item)
+                    ),
+                    deleted_paths=tuple(
+                        _redact(str(item))
+                        for item in deleted_raw
+                        if str(item)
+                    ),
+                    conflict_paths=tuple(
+                        _redact(str(item.get("path") or ""))
+                        for item in conflict_rows
+                        if isinstance(item, Mapping) and item.get("path")
+                    ),
+                    conflict_backup_available=bool(
+                        event.payload.get("conflict_backup_directory")
+                    ),
+                    remote_tree_sha256=str(
+                        event.payload.get("remote_tree_sha256") or ""
+                    ),
+                    local_workspace_sha256=str(
+                        event.payload.get("local_tree_sha256") or ""
+                    ),
+                    last_synced_at=event.occurred_at,
+                )
+            elif event.event_type == RunEventType.WORKSPACE_SYNC_FAILED:
+                previous = workspace_sync or WorkspaceSyncView()
+                workspace_sync = previous.model_copy(
+                    update={
+                        "status": "failed",
+                        "sequence": event.sequence,
+                        "verified": False,
+                        "error": _redact(str(event.payload.get("error") or "")),
+                    }
                 )
             elif event.event_type == RunEventType.APPROVAL_REQUESTED:
                 raw_expires_at = str(event.payload.get("expires_at") or "")
@@ -602,6 +671,7 @@ class RuntimeV3ViewModelProjector:
             evaluator_feedback=tuple(evaluator_feedback),
             report=report,
             harness_metrics=harness_metrics,
+            workspace_sync=workspace_sync,
         )
 
     @staticmethod

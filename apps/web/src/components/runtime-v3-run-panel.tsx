@@ -32,6 +32,7 @@ import { actorLabel } from "./agent-conversation-labels";
 import { RuntimeV3RunControls } from "./runtime-v3-run-controls";
 import { RunCapabilityResultsPanel } from "./capability-results-workspace";
 import { ProductRunProvenance } from "./product-run-provenance";
+import { RuntimeV3WorkspaceSyncPanel } from "./runtime-v3-workspace-sync-panel";
 import {
   formatRuntimeV3Bytes,
   formatRuntimeV3Cost,
@@ -592,6 +593,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
           </div>
         ))}
       </div>
+      <RuntimeV3WorkspaceSyncPanel sync={view.workspace_sync} />
 
       <Collapse
         ghost

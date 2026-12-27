@@ -622,3 +622,67 @@ def test_summary_counts_outcome_verifier_usage(tmp_path: Path) -> None:
     assert summary.estimated_cost_usd == 0.001
     assert summary.provider_identity == "judge-provider"
     assert summary.model_identity == "objective-verifier"
+
+
+def test_viewmodel_projects_workspace_sync_status_and_redacts_errors(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-sync.sqlite3")
+    store.create_run(
+        "run-workspace-view",
+        TaskSpec(
+            task_id="task-workspace-view",
+            objective="Mirror remote workspace changes.",
+        ),
+    )
+    store.append_event(
+        "run-workspace-view",
+        RunEventType.WORKSPACE_SYNCED,
+        {
+            "schema_version": "netsec.runtime_v3_remote_workspace_sync/1",
+            "status": "completed",
+            "verified": True,
+            "sync_mode": "incremental",
+            "revision": 2,
+            "added": ["out/finding.txt"],
+            "modified": ["out/report.md"],
+            "deleted": [],
+            "conflicts": [],
+            "counts": {
+                "added": 1,
+                "modified": 1,
+                "deleted": 0,
+                "conflicts": 0,
+            },
+            "remote_tree_sha256": "a" * 64,
+        },
+        idempotency_key="workspace-sync-view-2",
+    )
+    synced = RuntimeV3ViewModelProjector().project(
+        "run-workspace-view",
+        store,
+    ).workspace_sync
+    assert synced is not None
+    assert synced.status == "synced"
+    assert synced.verified is True
+    assert synced.revision == 2
+    assert synced.added_paths == ("out/finding.txt",)
+
+    store.append_event(
+        "run-workspace-view",
+        RunEventType.WORKSPACE_SYNC_FAILED,
+        {
+            "status": "failed",
+            "verified": False,
+            "error": "connect failed token=super-secret-value",
+        },
+        idempotency_key="workspace-sync-view-failed",
+    )
+    failed = RuntimeV3ViewModelProjector().project(
+        "run-workspace-view",
+        store,
+    ).workspace_sync
+    assert failed is not None
+    assert failed.status == "failed"
+    assert failed.verified is False
+    assert "super-secret-value" not in failed.error

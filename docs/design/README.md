@@ -11,6 +11,8 @@ This directory contains maintained design documents that support the root
 - `operator-environment-and-external-tool-registry-design.md`: operator
   execution-environment overlay, SSH competition VMs, declarative external CLI
   capability packs, tool inventory projection and environment-specific probes.
+- `remote-kali-workspace-sync-design.md`: continuous incremental remote-to-local
+  workspace mirroring, checksum/readback/conflict boundaries and Run lifecycle.
 - `product-blueprint.md`: overall product entity, page, navigation, resource
   layering and capability-result collection blueprint. It is the maintained
   product/UI baseline under the root plan; module-level detailed designs follow

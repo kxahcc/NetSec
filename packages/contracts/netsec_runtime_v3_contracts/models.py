@@ -1973,6 +1973,32 @@ class ReportView(V3Model):
     generated_at: datetime | None = None
 
 
+class WorkspaceSyncView(V3Model):
+    """Latest auditable remote-workspace mirror state for one Run."""
+
+    schema_version: Literal["netsec.runtime_v3_workspace_sync_view/1"] = (
+        "netsec.runtime_v3_workspace_sync_view/1"
+    )
+    status: Literal["synced", "failed"] = "synced"
+    revision: int = Field(default=0, ge=0)
+    sequence: int = Field(default=0, ge=0)
+    verified: bool = True
+    sync_mode: Literal["full", "incremental", "unknown"] = "unknown"
+    added: int = Field(default=0, ge=0)
+    modified: int = Field(default=0, ge=0)
+    deleted: int = Field(default=0, ge=0)
+    conflicts: int = Field(default=0, ge=0)
+    added_paths: tuple[str, ...] = Field(default_factory=tuple)
+    modified_paths: tuple[str, ...] = Field(default_factory=tuple)
+    deleted_paths: tuple[str, ...] = Field(default_factory=tuple)
+    conflict_paths: tuple[str, ...] = Field(default_factory=tuple)
+    conflict_backup_available: bool = False
+    remote_tree_sha256: str = ""
+    local_workspace_sha256: str = ""
+    error: str = ""
+    last_synced_at: datetime | None = None
+
+
 class RunViewModel(V3Model):
     summary: RunSummary
     timeline: tuple[RunTimelineEvent, ...] = Field(default_factory=tuple)
@@ -1988,3 +2014,4 @@ class RunViewModel(V3Model):
     evaluator_feedback: tuple[EvaluatorFeedbackView, ...] = Field(default_factory=tuple)
     report: ReportView
     harness_metrics: HarnessMetricsReport | None = None
+    workspace_sync: WorkspaceSyncView | None = None

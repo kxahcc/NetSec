@@ -1007,6 +1007,31 @@
   border-bottom: 1px solid #eef1f5;
 }
 
+.runtime-v3-workspace-sync {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0.2rem 0 0.85rem;
+}
+
+.runtime-v3-workspace-sync-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.runtime-v3-workspace-sync-paths {
+  display: grid;
+  gap: 0.3rem;
+  max-height: 16rem;
+  overflow: auto;
+}
+
+.runtime-v3-workspace-sync-paths .ant-typography {
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 760px) {
   .product-status-grid .header-status-label,
   .product-status-grid .user-status-name {
