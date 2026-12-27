@@ -1682,8 +1682,9 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   领域 pack 位于 `agent/tools` 且核心不反向依赖；环境状态统一经 `environment_readiness`
   投影到 CLI/API/UI 且远端能力不回退本机；首次使用已有 `netsec init/doctor/env/serve/worker`、
   profile 表单、readiness 修复提示和项目默认环境回填，但不宣称存在零配置自动向导。
-- 本机最终清理输出 `system_temp=""`、回收 `6,190,295` bytes，两轮合计
-  `84,575,849` bytes；13 个旧零字节 Windows ACL 目录保持 `protected` 且无 error。
+- 本机收口清理三轮回收 `78,385,554`、`6,190,295` 与 `1,021` bytes，合计
+  `84,576,870` bytes；末次验证输出 `system_temp=""`；13 个旧零字节 Windows ACL 目录保持
+  `protected` 且无 error。
   Kali 复验后清理输出 `freed_bytes=0`、`errors=[]`；删除旧部署与验证临时文件
   `669,892,232` bytes，另旧语义误扫删除的传输 bundle 为 `72,195,446` bytes。
   durable `runtime/{config,secrets,state}`、已安装工具、`skills/`、`knowledge/` 与最终

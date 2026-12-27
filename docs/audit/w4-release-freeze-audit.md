@@ -81,9 +81,10 @@ Kali `/home/kali/netsec` 是 clean Git 检出并同步到 `c46c1ad4a`；标准�
 
 ## 6. 清理与剩余边界
 
-- 本机使用 `cleanup_dev_tmp.py --no-system-temp --older-than-hours 0 --apply`；最终一轮
-  输出 `system_temp=""`，回收 `6,190,295` bytes。两轮合计回收 `84,575,849` bytes；
-  `skills/`、`knowledge/`、`runtime/` 与最终 `artifacts/final-release/` 未清理。
+- 本机使用 `cleanup_dev_tmp.py --no-system-temp --older-than-hours 0 --apply`；三轮分别
+  回收 `78,385,554`、`6,190,295` 与 `1,021` bytes，合计 `84,576,870` bytes；末次验证
+  输出 `system_temp=""`。`skills/`、`knowledge/`、`runtime/` 与最终
+  `artifacts/final-release/` 未清理。
 - 本机 `.tmp/` 仍保留 13 个零字节且 Windows ACL 拒绝删除的旧测试目录；清理工具已如实
   列入 `protected` 且 `errors=[]`，不影响仓库跟踪状态或运行。
 - Kali 清理工具修复后执行 `--no-system-temp --runtime-generated`：`system_temp=""`、
