@@ -1,7 +1,8 @@
 # Runtime V3 Distribution Units
 
 Runtime V3 is developed in one repository but built as independently versioned
-distribution units. The root `pyproject.toml` remains the development and
+distribution units at the product version in root `VERSION` (3.1.0 on the V3.1
+development line). The root `pyproject.toml` remains the development and
 all-in-one compatibility package; release builds use the subprojects here so
 that the minimal Runtime core does not acquire control-plane, capability-pack,
 browser, knowledge or CLI dependencies.
@@ -45,14 +46,15 @@ behavioural extras from that directory:
 
 ```bash
 python scripts/build_runtime_v3_distributions.py --output .tmp/wheels
-python -m pip install --no-index --find-links .tmp/wheels \
-  'netsec-control-plane[browser,model-litellm]'
-python -m pip install --no-index --find-links .tmp/wheels \
-  'netsec-runtime-v3-capabilities[parsers,solvers,external]'
+python -m pip install --find-links .tmp/wheels \
+  'netsec-control-plane[browser,model-litellm]==3.1.0'
+python -m pip install --find-links .tmp/wheels \
+  'netsec-runtime-v3-capabilities[parsers,solvers,external]==3.1.0'
 ```
 
 The build script uses only standard setuptools build metadata and `pip wheel`;
 it does not implement a custom wheel format. The core-only deployment installs
 `netsec-runtime-v3-core` without any of the other units or optional extras.
-The root repository package remains supported for local source development and
-compatibility tests.
+For an air-gapped host, place every third-party dependency wheel in the same
+wheelhouse and add `--no-index`. The root repository package remains supported
+for local source development and compatibility tests.

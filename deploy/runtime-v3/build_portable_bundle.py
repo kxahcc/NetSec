@@ -13,10 +13,10 @@ from pathlib import Path
 
 
 SCHEMA_VERSION = "netsec.runtime_v3.portable_bundle/1"
-BUNDLE_VERSION = "3.0.0"
 BUNDLE_ROOT = "netsec-runtime-v3-portable"
 SIZE_BUDGET_BYTES = 8 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[2]
+BUNDLE_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
 
 _DIRECTORIES = {

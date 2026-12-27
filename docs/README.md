@@ -1,34 +1,41 @@
-# Documentation Map
+# NetSec Agent Runtime V3 文档中心
 
-Runtime V3 的唯一设计与验收权威是仓库根目录的
-[最终改进方案.md](../最终改进方案.md)。本目录只承载 V3 设计、合同、部署说明和当前有效审计记录。
+本目录是产品文档与工程权威文档的统一入口。产品文档按
+[Diátaxis](https://diataxis.fr/) 的四类需求组织；工程合同、设计与审计记录保留在各自维护目录，
+避免用户文档和规范源形成两套相互漂移的真值。
 
-## Maintained directories
+当前发布基线为 `V3.0.0`；`V3.1` 是正在进行的文档与产品化迭代。版本语义见
+[发布与版本管理](how-to/release-and-versioning.md)，变更记录见根目录
+[CHANGELOG.md](../CHANGELOG.md)。
 
-| Path | Purpose | Git policy |
+## 按使用目的选择文档
+
+| 你的需要 | 文档类型 | 从哪里开始 | 特点 |
+| --- | --- | --- | --- |
+| 第一次把系统完整跑通 | [教程](tutorials/README.md) | [首次本地启动](tutorials/first-local-run.md) | 有明确起点、步骤和每一步的验收点 |
+| 完成一个具体运维或使用任务 | [操作指南](how-to/README.md) | [安装、构建与运行](how-to/install-build-and-run.md) | 面向有目标的读者，给出决策、命令和故障边界 |
+| 查询命令、配置、接口或目录 | [参考资料](reference/README.md) | [CLI 参考](reference/cli.md) | 以准确事实为主，便于按字段查阅 |
+| 理解系统为什么这样设计 | [原理解释](explanation/README.md) | [产品与架构](explanation/architecture.md) | 解释所有权、边界、取舍与运行模型 |
+
+## 维护者入口
+
+| 文档 | 作用 | 更新规则 |
 | --- | --- | --- |
-| `docs/design/` | 当前 V3 架构、系统设计、产品蓝图和模块设计 | maintained; update with code changes |
-| `docs/audit/` | V3 审计记录与 [runtime-v3-closure-ledger.md](audit/runtime-v3-closure-ledger.md) | maintained; append V3 history |
-| `docs/guides/` | V3 使用入口、运行时生命周期与发布分支规则 | index/maintained |
-| `docs/deployment/` | Runtime V3 Kali 部署、人工验证与故障排查 | maintained |
-| `docs/runtime-v3-contracts/` | V3 可执行合同与 requirement ledger | maintained; contract authority |
-| `docs/assets/` | README 和文档使用的受控图片 | maintained |
+| [最终改进方案.md](../最终改进方案.md) | V3 根级设计与验收权威 | 只保存当前有效设计，不追加日期化补记 |
+| [工程设计与方案](design/README.md) | 产品、Runtime、UI、模块与阶段设计 | 当前 truth；实现证据写入审计 |
+| [Runtime V3 可执行合同](runtime-v3-contracts/README.md) | API、事件、动作、上下文与验收合同 | 变更必须同步测试和合同版本 |
+| [审计与收口账本](audit/README.md) | 提交、门禁、Kali 回读、失败与修复证据 | 唯一可追加历史的区域 |
+| [仓库与文档维护](how-to/maintain-repository.md) | 目录归属、构建、清理和贡献规则 | 随仓库生命周期调整 |
+| [版本与发布](how-to/release-and-versioning.md) | 分支、快速前进同步、标签与发布门禁 | 发布流程发生事实变化时更新 |
 
-## Non-Git local archive
+## 目录约定
 
-`ref/docs-archive/` 保存本机旧 v1/v2/interview 资料，以及从 V3 分支移出的 V2 白皮书、V2 审计台账、V2 用户手册、V2 历史 run/legacy 证据和 V2 专用门禁。`ref/` 已被 Git 忽略，不属于产品文档，也不得被代码、门禁或测试引用。
+- `docs/tutorials/`：面向学习的完整路径，不承担完整参数清单；
+- `docs/how-to/`：面向目标的实操步骤，必要时说明前置条件和边界；
+- `docs/reference/`：稳定、可查阅的命令、配置、接口、路径与门禁事实；
+- `docs/explanation/`：概念模型、所有权、设计理由与约束取舍；
+- `docs/design/`、`docs/runtime-v3-contracts/`：工程内部权威，不得被用户文档复制成第二份规范；
+- `docs/audit/`：只记录可复核的历史证据，不写未来计划；
+- `docs/assets/`：文档引用图片与受控静态资源。
 
-## Rules
-
-1. 根目录最终方案是唯一 V3 设计权威；本目录不得产生第二份同义权威文档。
-2. 根方案与 `docs/design/` 只保存当前有效设计。不得在主设计正文追加日期化 amendment、
-   提交号、测试流水、实现结果或聊天摘录；新结论必须归并回所属章节或具名模块设计。
-3. `docs/design/r0-implementation-roadmap.md` 是当前路线与任务状态表；状态在原地更新，
-   不在文末堆叠“补记”。每个 `VERIFIED` 行只链接到审计账本，不复制执行日志。
-4. `docs/audit/runtime-v3-closure-ledger.md` 是唯一可追加的实施与验收历史台账，记录
-   exact commit、clean gate、Kali 回读、live 证据、失败分类和阻塞解除条件。
-5. 门禁工具放 `tests/gates/`，验收工具放 `tests/tools/`，机器消费的验收产物、门禁清单、
-   fixture 与预算基线放 `tests/fixtures/runtime-v3/`；不得混入 `configs/`、`docs/` 或产品目录。
-6. 不向 `docs/` 添加 V2 历史运行记录、V2 台账或 V2 门禁；它们属于旧分支或 `ref/`。
-7. 新文档必须选择上述目录之一，不允许继续堆在 `docs/` 根层。每份设计文档必须在开头说明
-   它拥有的设计范围，且正文禁止写当前实现状态、clean gate 计数或提交哈希。
+所有文档都必须通过 [文档布局与链接门禁](../tests/unit/test_docs_layout.py) 与公开索引完整性测试。

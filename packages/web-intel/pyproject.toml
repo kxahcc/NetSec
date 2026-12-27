@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netsec-web-intel-service"
-version = "0.1.0"
+version = "3.1.0"
 description = "Runtime V3 domain-intelligence parsing and result normalization"
 requires-python = ">=3.13"
-dependencies = ["netsec-runtime-v3-core==0.1.0"]
+dependencies = ["netsec-runtime-v3-core==3.1.0"]
 
 [tool.setuptools]
 packages = ["netsec_web_intel_service"]

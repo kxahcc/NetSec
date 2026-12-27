@@ -97,6 +97,10 @@ mechanism are incomplete.
 - Every maintained design document must declare its canonical current-design
   status. `tests/unit/test_docs_layout.py` enforces the separation; do not weaken
   that guard to make a polluted edit pass.
+- User and product documentation follows Diátaxis under
+  `docs/{tutorials,how-to,reference,explanation}/`. Link to canonical engineering
+  truth instead of duplicating it; add product versions, contributor, security and
+  changelog entry points at the repository root when product behavior changes.
 
 ## Workspace hygiene
 

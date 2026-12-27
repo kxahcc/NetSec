@@ -1554,7 +1554,7 @@ Kernel/Harness/Judge/终态归属，也不把 benchmark 或领域流程写进控
 
 状态：**VERIFIED**。
 
-- 新增 `docs/guides/repository-lifecycle.md`，明确源码、配置、durable 状态、生成物、缓存、
+- 新增 `docs/how-to/maintain-repository.md`，明确源码、配置、durable 状态、生成物、缓存、
   归档与发布包的 Git 归属和清理时点；路线图登记 W0–W4 及退出条件。
 - `scripts/cleanup_dev_tmp.py` 新增显式 `--runtime-generated` 模式，仅允许清理
   `runtime/{gates,tmp,diagnostics,ui-audit,ui-audit-*}`，不触碰
@@ -1634,7 +1634,7 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   external-tool/secrets/database/workspace/artifact/knowledge 路径。`serve --check` 可无监听验证完整
   product surface；`worker --once` 可执行一次 recovery、sustained-operation tick 与 trigger dispatch；
   持续 worker 复用相同 lifespan，并在关闭时停止 supervisor。
-- 跨平台启动与诊断写入 [getting-started.md](../guides/getting-started.md)，README、CLI、
+- 跨平台启动与诊断写入 [首次本地启动](../tutorials/first-local-run.md)，README、CLI、
   portable bundle 和 Phase 7 CLI 合同同步；portable archive 的 init/doctor/env/headless 可独立运行，
   对缺失的控制面明确给出安装命令。
 - 本地相关回归 `134 passed`（CLI/onboarding、便携包、headless、环境、设置、MCP、架构、文档、
@@ -1738,8 +1738,17 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - CI 首次完整门禁在 `a96d876c6` 上暴露 Windows 材料目录发布瞬时 `WinError 5`；根因修复提交 `311f5d13b` 使用有界退避重试、竞争目标不覆盖、持久错误不吞掉。
 - GitHub Actions 首次在 Ubuntu 上暴露 LiteLLM 价目表快照、tree-sitter-language-pack 2.3 API、缺少 Chromium 与 `nmap` 四项 CI 兼容问题；`73977ad5b` 通过模拟旧价、实现 tree-sitter v1/v2 兼容并在 workflow 安装真实浏览器与 `nmap` 修复，相关回归覆盖 v1（Kali）与 v2.3.0（隔离目标目录）。
 - 最终干净提交 `73977ad5bff99064f5afd7cc9f35034547fe769b` 的 release gate 为 unit `1640 passed, 6 skipped`、guard `48 passed`、R1 `361 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；holdout gate `153 passed`、`dirty=false`；GitHub Actions 的 `main` 与 `release/v3` 两次运行均成功（`52120113538` / `52120106561`）。
-- Kali 正式服务部署确认 `build_revision=73977ad5b`、`status=ok`、`auth_enabled=true`、`/app/` 200；受控回读 builtin `17/17`、adapter `106/107`、九项 W3 capability 全部 callable、readiness `121 available / 1 unverified / 1 unavailable`，Knowledge 四容器健康。
+- Kali 正式服务最终部署确认 `build_revision=75fb920c1`（代码等价于 clean gate 提交 `73977ad5b`，仅后接纯文档证据提交）、`status=ok`、`auth_enabled=true`、`/app/` 200；受控回读 builtin `17/17`、adapter `106/107`、九项 W3 capability 全部 callable、readiness `121 available / 1 unverified / 1 unavailable`，Knowledge 四容器健康。
 - Kali 删除 4 个 dangling 镜像回收 `793.4 MB`，旧 V2 PostgreSQL 表备份后移除并 `VACUUM FULL`，`netsec` 数据库 `4942 MB -> 106 MB`；Knowledge 四服务健康，根分区 `21 GB` 可用（73%）。root-owned journal `512.1 MB` 与 `/var/lib/libpostal` `1.9 GB` 因无免密 sudo 保留，活跃服务和工具缓存未盲删。
+
+## V3.0.0 稳定发布锚点
+
+状态：**VERIFIED**。详细审计见
+[v3.0.0-release-baseline-audit.md](v3.0.0-release-baseline-audit.md)。
+
+- 不可变 annotated tag：`v3.0.0`，目标提交 `75fb920c126cfca72a3774ce6b624d046b686ada`；`main`、`release/v3` 与标签 CI（run `52123595819`）均成功。
+- V3.0 范围内的功能、安全、上下文、预算、证据、产品面和部署在已定义边界内未发现已知阻断缺陷；“稳定”不表示对未知场景的数学式零缺陷保证。
+- 外部 live、可选重型依赖、宿主管理员权限清理和严格未见集能力分数继续按真实边界记录，不以工程稳定状态冒充能力通过。
 
 ## 当前仓库约束
 

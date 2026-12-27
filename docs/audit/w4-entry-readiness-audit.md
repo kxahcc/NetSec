@@ -22,7 +22,7 @@
 | 独立 wheel 构建 | `scripts/build_runtime_v3_distributions.py` 存在；W4 冻结点尚未构建 |
 | 便携包 | `deploy/runtime-v3/build_portable_bundle.py` 存在；W4 冻结点尚未打包 |
 | SBOM 生成 | `deploy/scripts/host/generate_sbom.py` 存在；尚未生成冻结 SBOM |
-| 部署与升级/回滚 | `docs/deployment/Kali部署与人工验证指南.md` 包含升级与回滚步骤 |
+| 部署与升级/回滚 | `docs/how-to/deploy-and-operate-kali.md` 包含升级与回滚步骤 |
 | 发布 manifest | 根目录 `NETSEC_PACKAGE_MANIFEST.json` 尚不存在，发布冻结尚未开始 |
 | 官方 Adapter | `configs/runtime-v3/adapters.yaml` 为 `adapters: []` |
 

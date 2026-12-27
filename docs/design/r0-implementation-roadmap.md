@@ -34,10 +34,11 @@ R5 的本地扩展 live 证据不能替代真实外部 live；本次 G5.4B 仅�
 live 为可选边界、离线合同通过且缺配置保持 blocked/unverified 的范围内关闭，未执行项保持
 `not_run`。
 
-## V3.1 收口波次（W0–W4）
+## V3.0 发布前收口波次（W0–W4）
 
-以下波次是对现有 R5 收口工作的执行分解，不是新的并行路线。每波都使用同一 DoD、
-clean gate、Kali 同步和审计账本；在上一波退出条件满足前不开始依赖它的后续工作。
+以下波次是对现有 R5 收口工作的执行分解，并已纳入 V3.0.0 稳定基线；它们不是新增的 V3.1
+功能路线。每波都使用同一 DoD、clean gate、Kali 同步和审计账本；在上一波退出条件满足前不开始
+依赖它的后续工作。
 
 | 波次 | 当前状态 | 任务范围 | 退出条件 |
 | --- | --- | --- | --- |
@@ -47,7 +48,7 @@ clean gate、Kali 同步和审计账本；在上一波退出条件满足前不�
 | W3 | VERIFIED | 四个 partial 能力域深度、真实工具链和远端 browser 后续能力面 | 每项新增能力具备真实 producer/normalizer/read-model/UI/测试；矩阵按证据更新，partial 有明确 owner 或关闭 |
 | W4 | VERIFIED | 严格 unseen 边界、G5.4B 离线合同与可选外部接受、发布冻结、最终文档迁移与清理 | 所有内部缺口关闭；外部 live 按操作员边界记录为 not_run；最终设计与 wheel/部署包一致 |
 
-W0/W1/W3/W4 的执行细节和证据由 `docs/guides/repository-lifecycle.md`、能力矩阵、
+W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、能力矩阵、
 `docs/audit/runtime-v3-closure-ledger.md`、`docs/audit/w3-domain-depth-live-audit.md` 与
 `docs/audit/w4-release-freeze-audit.md` 维护。
 

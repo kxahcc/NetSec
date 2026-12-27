@@ -4,17 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netsec-control-plane"
-version = "0.1.0"
+version = "3.1.0"
 description = "Runtime V3 product API, projects, sessions, settings, storage and orchestration"
 requires-python = ">=3.13"
 dependencies = [
   "argon2-cffi>=23.1.0",
-  "netsec-runtime-v3-core==0.1.0",
-  "netsec-runtime-v3-capabilities==0.1.0",
-  "netsec-runtime-v3-execution==0.1.0",
-  "netsec-web-intel-service==0.1.0",
-  "netsec-skill-service==0.1.0",
-  "netsec-knowledge-service==0.1.0",
+  "netsec-runtime-v3-core==3.1.0",
+  "netsec-runtime-v3-capabilities==3.1.0",
+  "netsec-runtime-v3-execution==3.1.0",
+  "netsec-web-intel-service==3.1.0",
+  "netsec-skill-service==3.1.0",
+  "netsec-knowledge-service==3.1.0",
   "fastapi==0.139.2",
   "starlette==1.0.0",
   "uvicorn[standard]>=0.46.0",
@@ -32,7 +32,7 @@ dependencies = [
 model-litellm = ["litellm>=1.75.0"]
 browser = ["playwright>=1.40,<2"]
 knowledge-full = [
-  "netsec-knowledge-service[full]==0.1.0",
+  "netsec-knowledge-service[full]==3.1.0",
 ]
 full = [
   "litellm>=1.75.0",

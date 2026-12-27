@@ -22,6 +22,20 @@ def _project(name: str) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
+def test_release_version_is_aligned_across_root_and_distribution_units() -> None:
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    root_project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+    assert version == "3.1.0"
+    assert root_project["project"]["version"] == version
+    for name in DISTRIBUTIONS:
+        project = _project(name)["project"]
+        assert project["version"] == version, name
+        for dependency in project.get("dependencies", ()):
+            if dependency.startswith("netsec-"):
+                assert dependency.endswith(f"=={version}"), (name, dependency)
+
+
 def test_distribution_units_have_non_overlapping_package_ownership() -> None:
     owners: dict[str, str] = {}
     for name in DISTRIBUTIONS:
@@ -51,17 +65,17 @@ def test_core_distribution_stays_minimal_and_services_depend_downward() -> None:
     assert (ROOT / "agent" / "providers" / "model_tools.py").is_file()
 
     capabilities = _project("netsec-runtime-v3-capabilities")["project"]
-    assert "netsec-runtime-v3-core==0.1.0" in capabilities["dependencies"]
+    assert "netsec-runtime-v3-core==3.1.0" in capabilities["dependencies"]
     assert "tree-sitter-language-pack>=0.10.0" in capabilities["optional-dependencies"]["parsers"]
 
     control = _project("netsec-control-plane")["project"]
     for dependency in (
-        "netsec-runtime-v3-core==0.1.0",
-        "netsec-runtime-v3-capabilities==0.1.0",
-        "netsec-runtime-v3-execution==0.1.0",
-        "netsec-web-intel-service==0.1.0",
-        "netsec-skill-service==0.1.0",
-        "netsec-knowledge-service==0.1.0",
+        "netsec-runtime-v3-core==3.1.0",
+        "netsec-runtime-v3-capabilities==3.1.0",
+        "netsec-runtime-v3-execution==3.1.0",
+        "netsec-web-intel-service==3.1.0",
+        "netsec-skill-service==3.1.0",
+        "netsec-knowledge-service==3.1.0",
         "fastapi==0.139.2",
         "SQLAlchemy>=2.0.0",
     ):
@@ -69,8 +83,8 @@ def test_core_distribution_stays_minimal_and_services_depend_downward() -> None:
 
     cli = _project("netsec-runtime-v3-cli")
     assert cli["project"]["scripts"]["netsec"] == "netsec_runtime_v3_cli.cli:main"
-    assert "netsec-runtime-v3-core==0.1.0" in cli["project"]["dependencies"]
-    assert "netsec-runtime-v3-capabilities==0.1.0" in cli["project"]["dependencies"]
+    assert "netsec-runtime-v3-core==3.1.0" in cli["project"]["dependencies"]
+    assert "netsec-runtime-v3-capabilities==3.1.0" in cli["project"]["dependencies"]
 
 
 def test_knowledge_and_external_tool_profiles_remain_optional() -> None:

@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netsec-runtime-v3-execution"
-version = "0.1.0"
+version = "3.1.0"
 description = "Runtime V3 execution-environment profiles and adapter selection"
 requires-python = ">=3.13"
 dependencies = [
-  "netsec-runtime-v3-core==0.1.0",
+  "netsec-runtime-v3-core==3.1.0",
   "PyYAML>=6",
 ]
 

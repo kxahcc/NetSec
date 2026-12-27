@@ -10,19 +10,29 @@ DOCS = ROOT / "docs"
 MAINTAINED_DIRS = {
     "assets",
     "audit",
-    "deployment",
     "design",
-    "guides",
+    "explanation",
+    "how-to",
+    "reference",
     "runtime-v3-contracts",
+    "tutorials",
 }
+DIATAXIS_QUADRANTS = ("tutorials", "how-to", "reference", "explanation")
 ACTIVE_LINK_ROOTS = (
     ROOT / "README.md",
+    ROOT / "CONTRIBUTING.md",
+    ROOT / "SECURITY.md",
+    ROOT / "CHANGELOG.md",
+    ROOT / "deploy" / "README.md",
+    ROOT / "packages" / "README.md",
     ROOT / "最终改进方案.md",
     DOCS / "README.md",
+    DOCS / "tutorials",
+    DOCS / "how-to",
+    DOCS / "reference",
+    DOCS / "explanation",
     DOCS / "design",
     DOCS / "audit",
-    DOCS / "guides",
-    DOCS / "deployment",
     DOCS / "runtime-v3-contracts",
 )
 MARKDOWN_LINK = re.compile(r"(?<!!!)\[[^\]]*\]\(([^)]+)\)")
@@ -56,6 +66,33 @@ def test_docs_root_contains_only_the_index_and_controlled_directories() -> None:
     assert not (DOCS / "gates").exists()
     for retired in ("v1", "v2", "v3", "interview"):
         assert not (DOCS / retired).exists()
+    for retired in ("guides", "deployment"):
+        assert not (DOCS / retired).exists()
+
+
+def test_diataxis_quadrants_have_indexes_and_real_pages() -> None:
+    docs_index = (DOCS / "README.md").read_text(encoding="utf-8-sig")
+    for quadrant in DIATAXIS_QUADRANTS:
+        directory = DOCS / quadrant
+        index = directory / "README.md"
+        assert index.is_file(), quadrant
+        pages = sorted(path for path in directory.glob("*.md") if path != index)
+        assert pages, f"{quadrant} must contain at least one user-facing page"
+        index_text = index.read_text(encoding="utf-8-sig")
+        assert f"{quadrant}/README.md" in docs_index
+        assert ".md" in index_text
+        for page in pages:
+            text = page.read_text(encoding="utf-8-sig").strip()
+            assert text.startswith("# "), page
+            assert "TODO" not in text, page
+            assert page.name in index_text, f"{page.relative_to(ROOT)} is not linked from {index}"
+
+
+def test_root_product_governance_files_exist() -> None:
+    for filename in ("README.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "VERSION"):
+        path = ROOT / filename
+        assert path.is_file(), filename
+        assert path.read_text(encoding="utf-8-sig").strip(), filename
 
 
 def test_active_markdown_local_links_resolve() -> None:

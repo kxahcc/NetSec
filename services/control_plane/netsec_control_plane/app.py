@@ -225,7 +225,7 @@ def create_app(
 
     app = FastAPI(
         title="NetSec Runtime V3 Control Plane",
-        version="3.0.0",
+        version="3.1.0",
         lifespan=lifespan,
     )
     app.add_middleware(

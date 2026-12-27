@@ -1,0 +1,56 @@
+# 测试与发布门禁
+
+## 命令分层
+
+| 目的 | 命令 | 典型耗时 |
+| --- | --- | --- |
+| 受影响单测 | `python -m pytest <files> -q` | 秒级 |
+| 快速 Runtime 门禁 | `python tests/gates/runtime_v3_fast_gate.py` | 分钟级 |
+| 完整发布回归 | `python tests/gates/release_regression_gate.py --output artifacts/release-regression-gate.json` | 较长 |
+| Holdout/反过拟合 | `python tests/gates/holdout_gate.py --output artifacts/release-holdout-gate.json` | 分钟级 |
+| 文档布局与链接 | `python -m pytest tests/unit/test_docs_layout.py -q` | 秒级 |
+| 分发边界 | `python -m pytest tests/unit/test_runtime_v3_distribution_boundaries.py -q` | 秒级 |
+
+不要在 live 运行中调试集成问题；先用离线合同、golden replay、fault injection 和 holdout 收敛。
+
+## 完整发布门禁包含
+
+`release_regression_gate.py` 运行：
+
+1. `tests/unit`；
+2. `tests/guard`；
+3. `tests/gates/runtime_v3_r1_gate.py`；
+4. 前端 TypeScript typecheck 与 Vite build。
+
+输出的 JSON 记录 commit、dirty 状态、套件通过数、失败原因和日志尾部。发布要求：
+
+```text
+passed = true
+dirty = false
+failures = []
+```
+
+## 测试环境依赖
+
+完整 CI 需要：
+
+- Python 3.13+ 与项目 Python extras（`control-plane`、`model-litellm`、`browser`、`knowledge`、`capabilities`、`dev`）；
+- Node.js 22+ 与 npm；
+- Playwright Chromium；
+- `nmap` 及基础系统工具。
+
+缺少真实依赖时，对应测试应失败或明确 skip，不能把“工具不存在”写成成功，也不能删除 oracle 以绕过门禁。
+
+## CI 触发与证据
+
+`.github/workflows/runtime-v3-release-gate.yml` 在 PR、`main`/`release/*` 推送和 `v*` 标签上运行。
+它重复本地 release/holdout 逻辑，并上传 `artifacts/final-release/` 作为构建证据。
+
+## 门禁不变量
+
+- 禁止为让实现通过而放宽 guard、验收期望、golden trace 或能力基线；
+- `dirty=true`、失败或缺少证据的提交不能同步到稳定分支；
+- 缓存命中、上下文水位、压缩目标和预算边界必须在变更前后对账；
+- 对外部 live 未执行的项记录为 `not_run`/边界，不冒充通过；
+- 失败记录写审计，而不是改写成成功。
+

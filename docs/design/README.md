@@ -18,6 +18,9 @@ This directory contains maintained design documents that support the root
 - `runtime-v3-operator-budget-extension-design.md`: atomic same-Run budget
   extension after exhaustion, preserved usage counters, operator audit and the
   bilingual Run-panel top-up interaction.
+- `v3.1-productization-design.md`: V3.0.0 stable baseline, V3.1 compatibility
+  scope, Diátaxis documentation architecture, root product governance and
+  reproducible distribution-build acceptance.
 - `product-blueprint.md`: overall product entity, page, navigation, resource
   layering and capability-result collection blueprint. It is the maintained
   product/UI baseline under the root plan; module-level detailed designs follow

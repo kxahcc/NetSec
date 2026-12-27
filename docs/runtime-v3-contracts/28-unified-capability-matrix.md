@@ -132,7 +132,7 @@ live boundaries are recorded in `docs/audit/v4.6-implementation-audit-2026-12-21
 Wave 9 (V4.7) adds `cloud.readonly.inventory`,
 `cloud.iam.relationship.analyze`, `cloud.exposure.graph`,
 `supply_chain.entity.project`, `supply_chain.relation.dependsOn` and
-`supply_chain.build.provenance`. V3.1 W3 adds `reverse-depth`,
+`supply_chain.build.provenance`. V3.0 stabilization wave W3 adds `reverse-depth`,
 `vulnerability-active`, `adversarial-live` and `network-pivot`, with bounded
 producer output persisted under the task workspace `.netsec-output/` and
 canonical normalizers into shared assets, coverage, signals and relations.

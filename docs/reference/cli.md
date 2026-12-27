@@ -1,0 +1,99 @@
+# CLI 参考
+
+入口命令为 `netsec`。`--help` 是运行时参数真值，本页列出稳定的命令分组和常用参数。
+
+```bash
+netsec --help
+netsec <command> --help
+```
+
+## 通用参数
+
+大多数需要运行目录的命令支持：
+
+- `--home <path>`：durable home，默认 `NETSEC_HOME` 或仓库 `runtime/`；
+- `--json`：输出机器可读 JSON。
+
+## 初始化与诊断
+
+### `netsec init [--home PATH] [--json]`
+
+创建版本化 durable 布局；不覆盖已有配置、密钥、状态或构建物。
+
+### `netsec doctor [--home PATH] [--probe] [--environment PROFILE] [--strict] [--json]`
+
+检查 Python、核心依赖、目录、profile、控制面、Web 构建、SSH/Docker 等启动条件。
+
+- `--probe`：执行有界进程、浏览器或选定环境的探测；
+- `--environment <profile>`：为指定 profile 运行环境 readiness；
+- `--strict`：将必要项缺失作为失败返回。
+
+## 运行服务
+
+### `netsec serve [--home PATH] [--host HOST] [--port PORT] [--auth|--no-auth]`
+
+额外参数：
+
+- `--database-url`：覆盖控制面数据库 URL；
+- `--no-auto-recover`：关闭启动时恢复；
+- `--no-background-services`：关闭自动恢复、持续任务和触发器后台服务；
+- `--check`：校验并构建应用后退出，不绑定端口。
+
+默认 `--auth` 开启，`--no-auth` 仅用于可信本机调试。
+
+### `netsec worker [--home PATH] [--once] [--no-auto-recover]`
+
+执行恢复、持续任务 tick 和触发器调度。`--once` 用于单次有界维护。
+
+## 执行环境
+
+### `netsec env list|show|check|remove`
+
+```bash
+netsec env list
+netsec env show kali-full
+netsec env check kali-full --probe
+netsec env remove local-dev
+```
+
+### `netsec env add local|ssh|docker|mcp`
+
+`add` 写入操作员覆盖并取代同 ID 的旧覆盖。常用参数：
+
+| 子命令 | 关键参数 |
+| --- | --- |
+| `local` | `--browser`、`--browser-executable`、`--workspace`、`--network-policy` |
+| `ssh` | `--host`、`--user`、`--port`、`--known-hosts`、`--identity`、`--remote-workspace`、`--capability-worker`、`--browser-worker` |
+| `docker` | `--image`、`--network-mode`、`--memory`、`--cpus`、`--pids-limit`、`--workspace-mb` |
+| `mcp` | profile 仅声明远端 MCP 执行边界 |
+
+公共参数包括 `--pack`（可重复）、`--approval-policy manual|auto`、`--timeout-seconds`。
+
+### `netsec env mcp add|list|probe|remove`
+
+```bash
+netsec env mcp add organizer-tools --transport http --url https://example/mcp --credential-env ORGANIZER_MCP_TOKEN
+netsec env mcp probe organizer-tools
+```
+
+`--transport` 为 `stdio` 或 `http`；stdio 用 `--command-json` 传递 argv 数组。
+
+## Headless 与竞赛
+
+### `netsec run --task FILE [--resume] [--max-steps N]`
+
+执行声明式 challenge YAML。`--resume` 恢复相同任务。
+
+### `netsec status|pause|cancel|resume --task FILE`
+
+检查或控制 headless Run；`resume` 可附 `--max-steps`。
+
+### `netsec competition --task FILE [--sessions-dir DIR] [--session-id ID] [--resume]`
+
+为竞赛任务使用隔离的 durable session 生命周期。
+
+## 退出码与输出
+
+CLI 的成功/失败由进程退出码表达；机器可读数据优先使用 `--json`。不要把 `unavailable` 能力状态误当成
+命令执行异常，也不要忽略真实非零退出码。
+

@@ -74,7 +74,7 @@ Kali `/home/kali/netsec` 是 clean Git 检出并同步到 `c46c1ad4a`；标准�
    显示原因、受影响能力与修复提示；远端 Python/browser 不允许静默回退到控制面本机。
    本次 Kali 真实回读已确认该模型按实际依赖工作。
 3. **首次使用配置分散**：已收敛为可操作的引导链路。已有 `netsec init/doctor/env/serve/worker`、
-   `docs/guides/getting-started.md`、环境 profile 表单与远端 SSH 字段、readiness 修复提示、
+   `docs/tutorials/first-local-run.md`、环境 profile 表单与远端 SSH 字段、readiness 修复提示、
    工具设置中的配置顺序入口，以及新建项目默认执行环境回填。该结论不等同于“零配置全自动
    wizard”；目前没有把 environment、MCP、凭据和项目材料串成单页自动向导，也不将其冒充为
    已存在。
