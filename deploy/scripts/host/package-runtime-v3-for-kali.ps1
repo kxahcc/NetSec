@@ -77,7 +77,6 @@ try {
         "configs/runtime-v3/adapters.yaml",
         "configs/shared/model-pricing.json",
         "configs/shared/provider-probes.yaml",
-        "configs/shared/tool-registry.yaml",
         "apps/web/dist/index.html",
         "deploy/README.md",
         "deploy/scripts/host/generate_sbom.py",

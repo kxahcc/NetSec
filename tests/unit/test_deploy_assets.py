@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -67,6 +68,19 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert "ref/" in script
     assert "netsec_agent.egg-info/" in script
     assert ".venv/" in script
+
+    required_block = script.split("$requiredPaths = @(", 1)[1].split(
+        "$requiredPaths += ", 1
+    )[0]
+    required_paths = re.findall(r'^\s*"([^"]+)",?\s*$', required_block, re.MULTILINE)
+    assert len(required_paths) >= 40
+    missing = [
+        relative
+        for relative in required_paths
+        if relative != "apps/web/dist/index.html"
+        and not (REPO_ROOT / relative).is_file()
+    ]
+    assert missing == [], f"release package manifest includes missing paths: {missing}"
 
 
 def test_windows_kali_release_preflight_script_groups_windows_checks() -> None:
