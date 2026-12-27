@@ -1752,14 +1752,17 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 
 ## V3.1 文档与产品化基线
 
-状态：**VERIFIED（V3.1 文档/构建基线；V3.1.0 标签仍为 TODO）**。完整证据见
+状态：**VERIFIED（V3.1 文档/构建与仓库产品化基线；V3.1.0 标签仍待发布负责人确认）**。完整证据见
 [v3.1-productization-baseline-audit.md](v3.1-productization-baseline-audit.md)，设计见
 [v3.1-productization-design.md](../design/v3.1-productization-design.md)。
 
-- 产品文档按 Diátaxis 重组为 `tutorials/`、`how-to/`、`reference/`、`explanation/` 四个受控象限；旧 `guides/` 与 `deployment/` 内容迁移并更新全部链接；根目录新增 `CONTRIBUTING.md`、`SECURITY.md`、`CHANGELOG.md`、`VERSION`。
+- 产品文档按 Diátaxis 重组为 `tutorials/`、`how-to/`、`reference/`、`explanation/` 四个受控象限；旧 `guides/` 与 `deployment/` 内容迁移并更新全部链接；根目录 `最终改进方案.md` 迁入 `docs/design/runtime-v3-authoritative-design.md`，并新增/重写 `README.md`、`README.en.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CHANGELOG.md`、`VERSION` 与仓库治理模板。
 - 版本元数据统一为 `3.1.0`，并完成真实构建：8 个 wheel、便携包 `bundle_version=3.1.0`；隔离安装后 CLI 帮助、初始化与 doctor 回读成功。
-- 最终干净提交 `b9b636cd788978231db6c0e600184b1c4ed1e349` 上 release gate 通过：unit `1643 passed, 6 skipped`、guard `48 passed`、R1 `361 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；holdout gate `153 passed`、`dirty=false`。
-- V3.1.0 尚未创建发布标签；后续 V3.1 里程碑完成时必须再次执行同等门禁与 Kali 回读。
+- 最终干净门禁提交 `2760b4590371226f7baf62aded4ea04dea10b849` 上 release gate 通过：unit `1646 passed, 6 skipped`、guard `48 passed`、R1 `361 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；holdout gate `153 passed`、`dirty=false`。
+- CI 已按改动范围分层：文档/治理改动运行轻量文档与发布治理检查；源码、配置、测试、版本、构建、CI 改动及 `v*` 标签继续运行完整 release/holdout 门禁。
+- 测试临时工作区不再写入根目录 `.tmp-g51b-*`；文档治理、链接检查、版本与分发构建、干净检出和独立 wheel/便携包证据均已补齐。
+- 中间提交 `24d003455` 的本地完整单测出现一次 API domain holdout 瞬态失败，未放宽期望；最终完整单测、holdout 与干净提交门禁均通过，并已加强失败 Observation 诊断。
+- V3.1.0 尚未创建发布标签；Kali 同步、GitHub Actions 最终运行及标签由发布负责人确认后固化。
 
 ## 当前仓库约束
 
