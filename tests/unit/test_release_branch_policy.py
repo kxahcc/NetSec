@@ -113,6 +113,9 @@ def test_release_governance_assets_are_present() -> None:
     workflow = (
         ROOT / ".github" / "workflows" / "runtime-v3-release-gate.yml"
     ).read_text(encoding="utf-8")
+    docs_workflow = (
+        ROOT / ".github" / "workflows" / "docs-quality.yml"
+    ).read_text(encoding="utf-8")
     assert "release/v1" in guide
     assert "release/v2.5" in guide
     assert "scripts/sync_release_branch.py" in guide
@@ -125,3 +128,23 @@ def test_release_governance_assets_are_present() -> None:
     assert "release/v3" in workflow
     assert "v*" in workflow
     assert "workflow_dispatch" in workflow
+    assert "paths-ignore:" in workflow
+    for documentation_path in (
+        "docs/**",
+        "README.md",
+        "README.en.md",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "AGENTS.md",
+        ".github/ISSUE_TEMPLATE/**",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+    ):
+        assert f'"{documentation_path}"' in workflow
+    assert "Documentation quality" in docs_workflow
+    assert "paths:" in docs_workflow
+    assert "test_docs_layout.py" in docs_workflow
+    assert "test_release_branch_policy.py" in docs_workflow
+    assert "release_regression_gate.py" not in docs_workflow
+    assert "holdout_gate.py" not in docs_workflow
+    assert "playwright" not in docs_workflow.casefold()

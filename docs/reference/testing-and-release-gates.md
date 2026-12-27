@@ -43,8 +43,13 @@ failures = []
 
 ## CI 触发与证据
 
-`.github/workflows/runtime-v3-release-gate.yml` 在 PR、`main`/`release/*` 推送和 `v*` 标签上运行。
-它重复本地 release/holdout 逻辑，并上传 `artifacts/final-release/` 作为构建证据。
+`.github/workflows/runtime-v3-release-gate.yml` 对源码、配置、测试、版本、构建和 CI 改动运行，
+也在 `v*` 标签上无条件运行；它重复本地 release/holdout 逻辑，并上传
+`artifacts/final-release/` 作为构建证据。
+
+`.github/workflows/docs-quality.yml` 只处理文档与仓库治理变更，运行
+`tests/unit/test_docs_layout.py` 与 `tests/unit/test_release_branch_policy.py`，不安装浏览器或
+运行完整回归。文档工作流是快速反馈层，不能替代正式标签、代码改动或发布前的完整门禁。
 
 ## 门禁不变量
 

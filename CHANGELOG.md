@@ -14,6 +14,7 @@
 - 增加根级 `README.en.md`、`CONTRIBUTING.md`、`SECURITY.md`、`VERSION`、`CHANGELOG.md` 与 Issue/PR 模板；
 - README 使用当前 V3.1 真实浏览器截图展示 Agent 对话与配置中心，并加入语言切换、产品能力、快速开始、架构和文档导航；
 - 增加文档索引、图片引用、孤页和链接完整性门禁，防止根目录文档污染和失效链接。
+- 增加 docs-only CI 检查，并让完整 release/holdout 门禁按源码、配置、测试、版本、构建和发布标签范围触发。
 
 ### Changed
 

@@ -59,18 +59,21 @@ python scripts/sync_release_branch.py --version v3 --apply
 
 ## GitHub Actions 触发条件
 
-`.github/workflows/runtime-v3-release-gate.yml` 在以下情况运行：
+CI 按改动范围分为两层：
 
-- 针对 `main`、`release/v2`、`release/v2.5`、`release/v3` 的 pull request；
-- 推送到上述分支；
-- 推送 `v*` 标签；
-- 手工 `workflow_dispatch`。
+- 仅修改文档、根 README/治理文本或 Issue/PR 模板时，
+  `.github/workflows/docs-quality.yml` 运行文档布局、链接和发布治理检查；
+- 修改源码、配置、测试、版本、构建脚本、CI 配置，或推送 `v*` 标签时，
+  `.github/workflows/runtime-v3-release-gate.yml` 运行完整门禁。
 
-工作流安装完整 Python/Node 依赖、`nmap` 与 Playwright Chromium，执行：
+完整工作流安装 Python/Node 依赖、`nmap` 与 Playwright Chromium，执行：
 
 1. `release_regression_gate.py`；
 2. `holdout_gate.py`；
 3. 上传 `artifacts/final-release/` 证据。
+
+文档工作流只需 Python 与 `pytest`，不安装 Playwright 或运行完整回归。发布标签不受路径过滤影响，
+仍始终执行完整门禁；`workflow_dispatch` 可手工触发任一层。
 
 ## 发布包与部署
 

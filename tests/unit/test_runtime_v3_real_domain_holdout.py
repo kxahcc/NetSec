@@ -58,7 +58,8 @@ def _evidence_model(capability_id: str, arguments: dict[str, object]):
                     arguments=arguments,
                 )
             if self.phase == 1:
-                assert context.latest_observations[-1]["has_evidence"] is True
+                latest = context.latest_observations[-1]
+                assert latest["has_evidence"] is True, latest
                 self.phase = 2
                 return AgentAction(
                     kind=ActionKind.OBSERVATION,

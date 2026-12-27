@@ -474,13 +474,15 @@ def _prepare_role_fixture(
     }
 
 
-def test_g51b_domain_matrix_matches_installed_registry_and_roles() -> None:
+def test_g51b_domain_matrix_matches_installed_registry_and_roles(
+    tmp_path: Path,
+) -> None:
     manifest = _manifest()
     assert manifest["schema_version"] == "netsec.runtime_v3_g51b_domain_holdout_manifest/1"
     assert manifest["mode"] == "offline_only"
     assert tuple(item["domain_id"] for item in manifest["domains"]) == REQUIRED_DOMAIN_IDS
 
-    registry = build_domain_pack_registry(workspace=ROOT / ".tmp-g51b-matrix")
+    registry = build_domain_pack_registry(workspace=tmp_path / "matrix")
     pack_capabilities = {
         capability.capability_id: pack_id
         for pack_id, pack in registry._packs.items()
@@ -545,8 +547,10 @@ def test_g51b_domain_matrix_matches_installed_registry_and_roles() -> None:
     assert len({role for roles in roles_by_domain.values() for role in roles}) == 19
 
 
-def test_g51b_installed_capabilities_have_handlers_and_normalizers() -> None:
-    registry = build_domain_pack_registry(workspace=ROOT / ".tmp-g51b-normalizers")
+def test_g51b_installed_capabilities_have_handlers_and_normalizers(
+    tmp_path: Path,
+) -> None:
+    registry = build_domain_pack_registry(workspace=tmp_path / "normalizers")
     environment = ExecutionEnvironmentSpec(
         environment_id="g51b-normalizer-preflight",
         kind=ExecutionEnvironmentKind.LOCAL_VM,
@@ -708,8 +712,10 @@ def test_g51b_role_surface_real_agent_path_holdout(
         assert normalized.assets or normalized.signals
 
 
-def test_g51b_adversarial_malformed_telemetry_is_truthful() -> None:
-    workspace = ROOT / ".tmp-g51b-adversarial"
+def test_g51b_adversarial_malformed_telemetry_is_truthful(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "adversarial"
     registry = build_domain_pack_registry(workspace=workspace)
     task = TaskSpec(
         task_id="task-g51b-adversarial-negative",
