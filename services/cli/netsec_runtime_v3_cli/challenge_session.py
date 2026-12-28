@@ -28,7 +28,13 @@ from .headless import (
     build_provider_bundle,
     load_challenge,
 )
-from .headless_budget import persisted_budget_state
+from .challenge_session_budget import (
+    apply_limit_overrides,
+    current_session_record,
+    finalize_budget_partial_session,
+    resume_budget_session,
+    resume_session_record,
+)
 from .headless_controls import request_control
 from .challenge_session_models import (
     SESSION_SCHEMA_VERSION,
@@ -191,42 +197,7 @@ class ChallengeSessionManager:
     ) -> ChallengeSessionRecord:
         source = Path(source_path).expanduser().resolve()
         loaded = load_challenge(source)
-        if limit_overrides:
-            overrides: dict[str, int | float] = {}
-            for key in (
-                "max_steps",
-                "wall_time_seconds",
-                "max_cost_usd",
-                "max_uncached_tokens",
-                "max_total_tokens",
-                "max_tool_calls",
-            ):
-                raw = limit_overrides.get(key)
-                if raw is None:
-                    continue
-                if key == "max_cost_usd":
-                    parsed = float(raw)
-                    if not math.isfinite(parsed) or parsed <= 0:
-                        raise ValueError(f"{key} must be a positive finite number")
-                    overrides[key] = round(parsed, 6)
-                else:
-                    parsed_int = int(raw)
-                    if parsed_int <= 0:
-                        raise ValueError(f"{key} must be positive")
-                    overrides[key] = parsed_int
-            if overrides:
-                loaded = LoadedHeadlessChallenge(
-                    config=loaded.config.model_copy(
-                        update={
-                            "limits": loaded.config.limits.model_copy(
-                                update=overrides
-                            )
-                        }
-                    ),
-                    base_dir=loaded.base_dir,
-                    secret_values=loaded.secret_values,
-                    source_path=loaded.source_path,
-                )
+        loaded = apply_limit_overrides(loaded, limit_overrides)
         challenge_id = loaded.config.task.adapter_id or loaded.config.run_id
         chosen_id = session_id or f"{loaded.config.run_id}-{uuid.uuid4().hex[:8]}"
         session_dir = self._session_dir(chosen_id)
@@ -472,18 +443,7 @@ class ChallengeSessionManager:
             shutil.rmtree(session_dir / "state", ignore_errors=True)
 
     def finalize_budget_partial(self, session_id: str) -> ChallengeSessionRecord:
-        """Apply normal terminal retention after continuation is no longer possible."""
-
-        current = self.get(session_id)
-        if (
-            current.status is SessionStatus.PARTIAL
-            and str(current.result.get("run_reason") or "") == "budget_exhausted"
-        ):
-            self._cleanup_terminal(
-                session_id,
-                retention=current.retention,
-            )
-        return current
+        return finalize_budget_partial_session(self, session_id)
 
     def _seed_workspace(
         self,
@@ -643,92 +603,15 @@ class ChallengeSessionManager:
                     )
                     self._records[session_id] = current
                     self._write_record(current, self._manifest_path(session_id))
-        return self._resume_record(current)
+        return resume_session_record(self, current)
 
     def resume_for_budget(
         self,
         session_id: str,
         limit_overrides: Mapping[str, Any],
     ) -> ChallengeSessionRecord:
-        """Resume one terminal budget-exhausted session with finite extensions."""
-
-        with self._lock:
-            current = self._records.get(session_id)
-            if current is None:
-                current = self._read_record(self._manifest_path(session_id))
-                self._records[session_id] = current
-        if (
-            current.status is not SessionStatus.PARTIAL
-            or str(current.result.get("run_reason") or "") != "budget_exhausted"
-        ):
-            raise ValueError(
-                "only partial/budget_exhausted sessions can be resumed with more budget"
-            )
-        run_id = str(current.result.get("run_id") or "")
-        database = (
-            Path(current.isolation_root) / "state" / "runtime-v3.sqlite3"
-        )
-        state = persisted_budget_state(database, run_id)
-        snapshot = state.get("snapshot") if isinstance(state, Mapping) else None
-        run_snapshot = snapshot.get("run") if isinstance(snapshot, Mapping) else None
-        current_limits = (
-            run_snapshot.get("limits")
-            if isinstance(run_snapshot, Mapping)
-            else None
-        )
-        if not isinstance(current_limits, Mapping):
-            raise ValueError("cannot read the persisted Run budget before continuation")
-        increased = False
-        for key in (
-            "max_steps",
-            "max_cost_usd",
-            "max_uncached_tokens",
-            "max_total_tokens",
-            "max_tool_calls",
-        ):
-            raw = limit_overrides.get(key)
-            if raw is None:
-                continue
-            current_value = float(current_limits.get(key) or 0.0)
-            if current_value <= 0:
-                raise ValueError(
-                    f"cannot convert unlimited persisted budget field to finite: {key}"
-                )
-            new_value = float(raw)
-            if new_value + 1e-12 < current_value:
-                raise ValueError(
-                    f"budget continuation cannot lower {key}: {new_value:g} < {current_value:g}"
-                )
-            if new_value > current_value + 1e-12:
-                increased = True
-        if not increased:
-            raise ValueError("budget continuation must increase at least one finite limit")
-        return self._resume_record(current, limit_overrides=limit_overrides)
-
-    def _resume_record(
-        self,
-        current: ChallengeSessionRecord,
-        *,
-        limit_overrides: Mapping[str, Any] | None = None,
-    ) -> ChallengeSessionRecord:
-        source = Path(current.source_path)
-        if not source.is_file():
-            self._cleanup_terminal(
-                current.session_id,
-                retention=current.retention,
-            )
-            return self._update(
-                current.session_id,
-                status=SessionStatus.FAILED,
-                error=f"resume source is unavailable: {source}",
-            )
-        return self.submit(
-            source,
-            session_id=current.session_id,
-            retention=current.retention,
-            resume=True,
-            limit_overrides=limit_overrides,
-        )
+        current = current_session_record(self, session_id)
+        return resume_budget_session(self, current, limit_overrides)
 
     def wait(
         self,

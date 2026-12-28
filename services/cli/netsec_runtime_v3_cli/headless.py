@@ -66,7 +66,6 @@ from .headless_providers import (  # noqa: E402
 )
 from .headless_target_lifecycle import (  # noqa: E402
     prepare_headless_target,
-    verified_ephemeral_target_disposal,
 )
 from .headless_controls import (  # noqa: E402
     _atomic_write,
@@ -77,8 +76,12 @@ from .headless_controls import (  # noqa: E402
 from .headless_budget import (  # noqa: E402
     execution_budget_ledger as build_execution_budget_ledger,
     prepare_initial_task,
-    reconcile_resume_budget,
-    resume_event_payload,
+)
+from .headless_resume import (  # noqa: E402
+    PreparedHeadlessResume,
+    complete_headless_resume,
+    prepare_headless_resume,
+    target_generation,
 )
 
 __all__ = [
@@ -273,49 +276,6 @@ def apply_execution_selection(
     return resolved
 
 
-def _target_generation(task: TaskSpec) -> int:
-    raw = task.metadata.get("target_lifecycle_handle")
-    if not isinstance(raw, Mapping):
-        return 1
-    try:
-        return max(1, int(raw.get("generation") or 1))
-    except (TypeError, ValueError):
-        return 1
-
-
-def _with_persisted_target(task: TaskSpec, persisted: TaskSpec) -> TaskSpec:
-    if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
-        return task
-    metadata = dict(task.metadata)
-    for key in ("target_lifecycle_handle", "scope_targets", "environment"):
-        if key in persisted.metadata:
-            metadata[key] = persisted.metadata[key]
-    return task.model_copy(
-        update={
-            "target": persisted.target,
-            "metadata": metadata,
-        }
-    )
-
-
-def _merge_rebound_target(
-    extended: TaskSpec,
-    prepared: TaskSpec,
-) -> TaskSpec:
-    if prepared.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
-        return extended
-    metadata = dict(extended.metadata)
-    for key in ("target_lifecycle_handle", "scope_targets", "environment"):
-        if key in prepared.metadata:
-            metadata[key] = prepared.metadata[key]
-    return extended.model_copy(
-        update={
-            "target": prepared.target,
-            "metadata": metadata,
-        }
-    )
-
-
 class HeadlessRunner:
     def status(self, challenge: LoadedHeadlessChallenge) -> dict[str, Any]:
         config = challenge.config
@@ -403,23 +363,18 @@ class HeadlessRunner:
             raise HeadlessInfrastructureError(
                 f"event store initialization failed: {exc}"
             ) from exc
-        resume_events: tuple[Any, ...] = ()
-        persisted_task: TaskSpec | None = None
-        allow_target_reprovision = False
+        prepared_resume: PreparedHeadlessResume | None = None
         if resume and database_path.is_file():
             try:
-                resume_events = tuple(store.events(config.run_id))
-                persisted_task = store.task(config.run_id)
-            except (KeyError, ValueError, OSError, sqlite3.Error):
+                prepared_resume = prepare_headless_resume(
+                    store,
+                    task,
+                    run_id=config.run_id,
+                )
+            except ValueError:
                 store.close()
-                raise ValueError(
-                    f"cannot resume missing headless run: {config.run_id}"
-                ) from None
-            task = _with_persisted_target(task, persisted_task)
-            allow_target_reprovision = verified_ephemeral_target_disposal(
-                persisted_task,
-                resume_events,
-            )
+                raise
+            task = prepared_resume.task
         context_builder = RuntimeV3ContextBuilder().with_role_catalog(
             agent_registry.role_catalog()
         )
@@ -430,7 +385,10 @@ class HeadlessRunner:
                 provider=config.provider,
                 workspace=workspace,
                 manager=ephemeral_target_manager,
-                allow_reprovision=allow_target_reprovision,
+                allow_reprovision=bool(
+                    prepared_resume is not None
+                    and prepared_resume.allow_target_reprovision
+                ),
             )
         except Exception as exc:  # noqa: BLE001 - infrastructure boundary
             store.close()
@@ -482,87 +440,16 @@ class HeadlessRunner:
         try:
             rebound_target = False
             if resume:
-                if not resume_events:
-                    raise ValueError(
-                        f"cannot resume missing headless run: {config.run_id}"
-                    )
-                latest_state = next(
-                    (
-                        event
-                        for event in reversed(resume_events)
-                        if event.event_type
-                        in {
-                            RunEventType.RUN_PAUSED,
-                            RunEventType.RUN_FINISHED,
-                            RunEventType.RUN_CANCELLED,
-                            RunEventType.RUN_RESUMED,
-                        }
-                    ),
-                    None,
-                )
-                if (
-                    latest_state is not None
-                    and latest_state.event_type == RunEventType.RUN_RESUMED
-                ):
-                    raise ValueError("headless run is already active")
-                mark_resumed = False
-                if latest_state is not None:
-                    if latest_state.event_type == RunEventType.RUN_CANCELLED:
-                        raise ValueError("cancelled headless run cannot be resumed")
-                    if latest_state.event_type == RunEventType.RUN_PAUSED:
-                        mark_resumed = True
-                    elif latest_state.event_type == RunEventType.RUN_FINISHED:
-                        finished_status = str(
-                            latest_state.payload.get("status") or ""
-                        )
-                        if finished_status == RunStatus.SUCCEEDED.value:
-                            mark_resumed = False
-                        elif finished_status == RunStatus.PARTIAL.value:
-                            mark_resumed = True
-                        else:
-                            raise ValueError(
-                                "headless run is terminal and cannot be resumed"
-                            )
-                (
-                    task,
-                    budget_extension,
-                    current_max_steps,
-                ) = reconcile_resume_budget(
+                assert prepared_resume is not None
+                task, rebound_target = complete_headless_resume(
                     store,
-                    config.run_id,
-                    task,
-                    requested_budget_manifest,
+                    run_id=config.run_id,
+                    task=task,
+                    prepared=prepared_resume,
+                    materialized_task=materialized_task,
+                    requested_budget_manifest=requested_budget_manifest,
                     configured_max_steps=configured_max_steps,
-                    mark_resumed=mark_resumed,
                 )
-                rebound_target = bool(
-                    persisted_task is not None
-                    and materialized_task.target_lifecycle
-                    is TargetLifecycleMode.EPHEMERAL
-                    and _target_generation(materialized_task)
-                    > _target_generation(persisted_task)
-                )
-                if rebound_target:
-                    task = _merge_rebound_target(task, materialized_task)
-                if mark_resumed:
-                    assert latest_state is not None
-                    store.append_event(
-                        config.run_id,
-                        RunEventType.RUN_RESUMED,
-                        resume_event_payload(
-                            latest_state,
-                            task,
-                            current_max_steps=current_max_steps,
-                            budget_extension=budget_extension,
-                        ),
-                        actor="operator",
-                        idempotency_key=f"headless-resume:{latest_state.sequence}",
-                    )
-                if rebound_target:
-                    task = store.rebind_run_ephemeral_target(
-                        config.run_id,
-                        task,
-                    )
                 clear_control(challenge, "pause")
 
             execution_budget_ledger = build_execution_budget_ledger(
@@ -578,7 +465,7 @@ class HeadlessRunner:
                 if materialization.handle is not None and (
                     not resume or rebound_target
                 ):
-                    generation = _target_generation(task)
+                    generation = target_generation(task)
                     store.append_event(
                         config.run_id,
                         RunEventType.TARGET_PROVISIONED,
