@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ from netsec_runtime_v3_cli.competition_campaign import (  # noqa: E402
     CompetitionCampaignHarness,
     load_competition_campaign,
 )
+from netsec_runtime_v3_cli.competition_results import CompetitionRunResult  # noqa: E402
 from netsec_runtime_v3_cli.headless import ProviderBundle  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
@@ -333,3 +335,261 @@ def test_campaign_task_path_cannot_escape_manifest_directory(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match="stay under the campaign directory"):
         load_competition_campaign(campaign_path)
+
+
+def test_campaign_time_slices_rotate_and_resume_a_long_task(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    campaign_path = _write_campaign(tmp_path, fail_first=False, max_parallel=1)
+    payload = yaml.safe_load(campaign_path.read_text(encoding="utf-8"))
+    payload["time_slice_seconds"] = 0.05
+    payload["pending_retry_seconds"] = 0.01
+    payload["wall_time_seconds"] = 30
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    calls: list[tuple[str, bool]] = []
+    sessions_root = tmp_path / "slice-sessions"
+
+    def fake_run(
+        self,
+        task_path,
+        *,
+        session_id="",
+        resume=False,
+        limit_overrides=None,
+    ):
+        del self, task_path, limit_overrides
+        calls.append((session_id, bool(resume)))
+        count = sum(1 for called_session, _resumed in calls if called_session == session_id)
+        if session_id.endswith("-first") and count == 1:
+            time.sleep(0.12)
+            session_dir = sessions_root / session_id
+            session_dir.mkdir(parents=True, exist_ok=True)
+            (session_dir / "session.json").write_text("{}", encoding="utf-8")
+            return CompetitionRunResult(
+                challenge_id="first-challenge",
+                session_id=session_id,
+                status="paused",
+                accepted=False,
+                answer="",
+                exit_code=10,
+                target="",
+                database_path="",
+                result_path="",
+                report_path="",
+                artifact_paths=(),
+                attachment_paths=(),
+                run_id=session_id,
+                terminal_reason="awaiting_user",
+            )
+        return CompetitionRunResult(
+            challenge_id=f"{session_id}-challenge",
+            session_id=session_id,
+            status="succeeded",
+            accepted=True,
+            answer=f"FLAG{{{session_id}}}",
+            exit_code=0,
+            target="",
+            database_path="",
+            result_path="",
+            report_path="",
+            artifact_paths=(),
+            attachment_paths=(),
+            run_id=session_id,
+            terminal_reason="evaluator_accepted",
+        )
+
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign.CompetitionHarness.run",
+        fake_run,
+    )
+    manager = ChallengeSessionManager(
+        sessions_root,
+        max_workers=1,
+        recover_on_start=False,
+    )
+    manager.request_pause = lambda _session_id, **_kwargs: None
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path)
+    finally:
+        manager.close()
+
+    first_id = "campaign-test-first"
+    second_id = "campaign-test-second"
+    assert calls == [
+        (first_id, False),
+        (second_id, False),
+        (first_id, True),
+    ]
+    assert result.status == "completed"
+    assert result.requeued_count >= 1
+    assert result.accepted_count == 2
+    assert [item.entry_id for item in result.results] == ["first", "second"]
+    assert result.results[0].attempt_count == 2
+    assert result.results[1].attempt_count == 1
+
+
+def test_campaign_real_slice_pause_rotates_to_easy_task_then_resumes(
+    tmp_path: Path,
+) -> None:
+    campaign_path = _write_campaign(
+        tmp_path,
+        fail_first=False,
+        max_parallel=1,
+    )
+    payload = yaml.safe_load(campaign_path.read_text(encoding="utf-8"))
+    payload["time_slice_seconds"] = 0.1
+    payload["pending_retry_seconds"] = 0.01
+    payload["wall_time_seconds"] = 20
+    payload["limits"] = {}
+    payload["default_task_limits"] = {
+        "max_steps": 4,
+        "wall_time_seconds": 30,
+    }
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    class SlowFirstTaskModel:
+        def __init__(self) -> None:
+            self.last_usage = {}
+
+        def decide(self, context, capabilities):
+            del capabilities
+            if context.step >= 1:
+                return AgentAction(
+                    kind=ActionKind.SUBMIT_SOLUTION,
+                    solution="FLAG{long-task}",
+                )
+            time.sleep(0.15)
+            return AgentAction(
+                kind=ActionKind.OBSERVATION,
+                observation="long task still working",
+            )
+
+    call_order: list[str] = []
+
+    def provider_builder(provider, *, task, secrets, mcp_tools):
+        del provider, secrets, mcp_tools
+        call_order.append(task.adapter_id)
+        model = (
+            SlowFirstTaskModel()
+            if task.adapter_id == "first-adapter"
+            else SubmitModel("FLAG{easy-task}")
+        )
+        return ProviderBundle(
+            model=model,
+            tools=NoTools(),
+            verifier=AcceptedVerifier(),
+            evaluator=AcceptedEvaluator(),
+            evidence_ledger=EvidenceLedger(),
+        )
+
+    manager = ChallengeSessionManager(
+        tmp_path / "real-slice-sessions",
+        max_workers=1,
+        provider_builder=provider_builder,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path)
+    finally:
+        manager.close()
+
+    first_position = call_order.index("first-adapter")
+    second_position = call_order.index("second-adapter")
+    assert first_position < second_position
+    assert call_order[:2] == ["first-adapter", "second-adapter"]
+    assert "first-adapter" in call_order[2:]
+    assert result.status == "completed"
+    assert result.accepted_count == 2
+    assert result.requeued_count == 1
+    assert result.results[0].attempt_count >= 2
+    assert result.results[0].accepted is True
+    assert result.results[1].accepted is True
+
+
+def test_campaign_prioritizes_agent_progress_only_after_fair_first_wave(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    campaign_path = _write_campaign(tmp_path, fail_first=False, max_parallel=1)
+    payload = yaml.safe_load(campaign_path.read_text(encoding="utf-8"))
+    payload["time_slice_seconds"] = 1
+    payload["pending_retry_seconds"] = 0.01
+    payload["wall_time_seconds"] = 30
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    calls: list[str] = []
+
+    def fake_run(
+        self,
+        task_path,
+        *,
+        session_id="",
+        resume=False,
+        limit_overrides=None,
+    ):
+        del self, task_path, resume, limit_overrides
+        calls.append(session_id)
+        attempt = calls.count(session_id)
+        if attempt == 1:
+            return CompetitionRunResult(
+                challenge_id=f"{session_id}-challenge",
+                session_id=session_id,
+                status="paused",
+                accepted=False,
+                answer="",
+                exit_code=10,
+                target="",
+                database_path="",
+                result_path="",
+                report_path="",
+                artifact_paths=(),
+                attachment_paths=(),
+                run_id=session_id,
+                terminal_reason="evaluator_pending",
+            )
+        return CompetitionRunResult(
+            challenge_id=f"{session_id}-challenge",
+            session_id=session_id,
+            status="succeeded",
+            accepted=True,
+            answer=f"FLAG{{{session_id}}}",
+            exit_code=0,
+            target="",
+            database_path="",
+            result_path="",
+            report_path="",
+            artifact_paths=(),
+            attachment_paths=(),
+            run_id=session_id,
+            terminal_reason="evaluator_accepted",
+        )
+
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign.CompetitionHarness.run",
+        fake_run,
+    )
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign._progress_score",
+        lambda outcome: 10.0 if outcome.session_id.endswith("-second") else 0.0,
+    )
+    manager = ChallengeSessionManager(
+        tmp_path / "progress-sessions",
+        max_workers=1,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path)
+    finally:
+        manager.close()
+
+    assert calls == [
+        "campaign-test-first",
+        "campaign-test-second",
+        "campaign-test-second",
+        "campaign-test-first",
+    ]
+    assert result.status == "completed"
+    assert result.accepted_count == 2
+    assert result.requeued_count == 2

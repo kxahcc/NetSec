@@ -32,6 +32,8 @@ Each session writes `session.json` with:
 - retention policy;
 - created/updated timestamps;
 - persisted absolute wall deadline (`wall_deadline_at`);
+- the last pause time and whether a campaign slice pause should compensate
+  paused wall time on resume;
 - normalized run result paths and status;
 - truthful error text.
 
@@ -91,6 +93,14 @@ time; an already-expired session becomes failed with `deadline_exceeded` before
 another model call is started. A non-cancelled run that returns after the
 persisted deadline is normalized to failed with exit code 20 and the same
 truthful reason rather than preserving a stale paused or partial exit code.
+
+A campaign scheduler may explicitly request a compensated slice pause, or mark
+a paused task for compensation before requeueing it. For that mode, elapsed time
+while the session is paused is added back to
+`wall_deadline_at` when the same session resumes, so the per-task wall limit
+measures active execution rather than queue wait. Pauses outside an explicit
+compensation request keep the absolute deadline semantics. The campaign's own
+wall deadline is never extended by this compensation.
 
 Cancellation first cancels a queued future. Production session execution uses a
 killable child process: a blocked model/provider/tool cannot outlive the session

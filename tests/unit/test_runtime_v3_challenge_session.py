@@ -4,6 +4,7 @@ import json
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -24,6 +25,8 @@ from netsec_runtime_v3_cli.challenge_session import (  # noqa: E402
 from netsec_runtime_v3_cli.headless import (  # noqa: E402
     HeadlessResult,
     ProviderBundle,
+    clear_control,
+    control_file,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
@@ -135,6 +138,135 @@ def test_queued_and_running_sessions_can_be_cancelled(tmp_path: Path) -> None:
 
     assert queued.status == SessionStatus.CANCELLED
     assert running.status == SessionStatus.CANCELLED
+
+
+def test_request_pause_targets_the_isolated_session_control_file(
+    tmp_path: Path,
+) -> None:
+    source = _challenge(tmp_path / "pausable.yaml", run_id="pausable-session")
+
+    class PauseAwareRunner:
+        def run(self, challenge, *, provider_builder, cancel_event, resume=False):
+            del provider_builder, resume
+            marker = control_file(challenge, "pause")
+            deadline = time.monotonic() + 5
+            while not marker.exists() and time.monotonic() < deadline:
+                if cancel_event.is_set():
+                    return HeadlessResult(
+                        run_id=challenge.config.run_id,
+                        status=RunStatus.CANCELLED,
+                        reason=TerminationReason.CANCELLED,
+                        exit_code=20,
+                        database_path=str(Path(challenge.base_dir) / "state" / "runtime.sqlite3"),
+                        result_path=str(Path(challenge.base_dir) / "artifacts" / "result.json"),
+                        report_path=str(Path(challenge.base_dir) / "artifacts" / "report.md"),
+                        report_status="failed",
+                    )
+                time.sleep(0.01)
+            assert marker.exists()
+            clear_control(challenge, "pause")
+            return HeadlessResult(
+                run_id=challenge.config.run_id,
+                status=RunStatus.PAUSED,
+                reason=TerminationReason.AWAITING_USER,
+                exit_code=10,
+                database_path=str(Path(challenge.base_dir) / "state" / "runtime.sqlite3"),
+                result_path=str(Path(challenge.base_dir) / "artifacts" / "result.json"),
+                report_path=str(Path(challenge.base_dir) / "artifacts" / "report.md"),
+                report_status="pending",
+            )
+
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=1,
+        runner=PauseAwareRunner(),
+        recover_on_start=False,
+    )
+    try:
+        manager.submit(source, session_id="pausable")
+        deadline = time.monotonic() + 5
+        while manager.get("pausable").status != SessionStatus.RUNNING:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert manager.request_pause("pausable") is not None
+        paused = manager.wait("pausable", timeout=5)
+    finally:
+        manager.close()
+
+    assert paused.status == SessionStatus.PAUSED
+
+
+def test_compensated_slice_pause_preserves_active_task_wall_budget(
+    tmp_path: Path,
+) -> None:
+    source = _challenge(
+        tmp_path / "compensated.yaml",
+        run_id="compensated-session",
+        wall_time=30,
+    )
+
+    class PauseThenSucceedRunner:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def run(self, challenge, *, provider_builder, cancel_event, resume=False):
+            del provider_builder, cancel_event, resume
+            self.calls += 1
+            if self.calls == 1:
+                marker = control_file(challenge, "pause")
+                deadline = time.monotonic() + 5
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert marker.exists()
+                clear_control(challenge, "pause")
+                status = RunStatus.PAUSED
+                reason = TerminationReason.AWAITING_USER
+                exit_code = 10
+            else:
+                status = RunStatus.SUCCEEDED
+                reason = TerminationReason.OBJECTIVE_VERIFIED
+                exit_code = 0
+            return HeadlessResult(
+                run_id=challenge.config.run_id,
+                status=status,
+                reason=reason,
+                exit_code=exit_code,
+                database_path=str(Path(challenge.base_dir) / "state" / "runtime.sqlite3"),
+                result_path=str(Path(challenge.base_dir) / "artifacts" / "result.json"),
+                report_path=str(Path(challenge.base_dir) / "artifacts" / "report.md"),
+                report_status="pending" if status == RunStatus.PAUSED else "final",
+            )
+
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=1,
+        runner=PauseThenSucceedRunner(),
+        recover_on_start=False,
+    )
+    try:
+        manager.submit(source, session_id="compensated")
+        deadline = time.monotonic() + 5
+        while manager.get("compensated").status != SessionStatus.RUNNING:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        manager.request_pause("compensated", compensate_wall_time=True)
+        paused = manager.wait("compensated", timeout=5)
+        original_deadline = datetime.fromisoformat(paused.wall_deadline_at)
+        assert paused.status == SessionStatus.PAUSED
+        assert paused.compensate_paused_wall_time is True
+        assert paused.paused_at
+
+        time.sleep(0.15)
+        manager.resume("compensated")
+        completed = manager.wait("compensated", timeout=5)
+    finally:
+        manager.close()
+
+    assert completed.status == SessionStatus.SUCCEEDED
+    assert completed.compensate_paused_wall_time is False
+    assert completed.paused_at == ""
+    compensated_deadline = datetime.fromisoformat(completed.wall_deadline_at)
+    assert (compensated_deadline - original_deadline).total_seconds() >= 0.1
 
 
 def test_session_deadline_is_recorded_as_failed_lifecycle(tmp_path: Path) -> None:

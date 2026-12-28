@@ -114,7 +114,8 @@ netsec competition \
 
 The campaign manifest declares `campaign_id`, `max_parallel`, an optional
 campaign-wide `wall_time_seconds`, aggregate `limits`, optional
-`default_task_limits`, and one or more task-relative entries. Each entry is
+`default_task_limits`, `time_slice_seconds`, `pending_retry_seconds`, and one or
+more task-relative entries. Each entry is
 staged as its own deterministic `ChallengeSession`; sessions have isolated
 workspace, SQLite, artifacts and Run budgets. When aggregate cost/token/tool
 ceilings are present, preflight requires every task to have a finite effective
@@ -122,6 +123,29 @@ cap and rejects a campaign whose total is below the sum of those per-task caps.
 One task's timeout, budget exhaustion or failure is recorded in its own entry
 and does not prevent other entries from running. A persisted campaign result is
 written beside the session directories.
+
+The scheduler dispatches in rounds with at most `max_parallel` active tasks.
+Each slice requests a cooperative pause at the next safe checkpoint and requeues
+an unfinished paused task at the tail, so every task receives an initial slice
+before a hard task retries. Slice expiry is not a failure and does not discard a
+solvable task. Only a terminal budget/deadline/failure condition removes it.
+Pause time caused by a scheduler slice is added back to the task's active wall
+budget on resume; the campaign-wide wall deadline remains absolute. A task that
+pauses outside the slice timer (for example `evaluator_pending`) is likewise
+marked for pause compensation and retried after `pending_retry_seconds` while
+campaign time remains. A hard wall kill remains the final bound for a provider
+or tool call that does not reach a safe pause checkpoint.
+
+The scheduler is agent-aware rather than operator-micro-managed. Every
+unfinished task receives one slice per fair wave; after a wave, next-wave order
+is informed by coarse durable progress signals produced by the Agent itself
+(evidence binding, artifact creation, claims, verdicts, evaluator feedback, with
+penalties for rejected actions and failed tools). No hidden expected answer,
+benchmark name or target-specific heuristic participates in ordering. The model
+still owns challenge strategy and tool choice; the scheduler only orders bounded
+resources and cannot expand budgets or scope. When a campaign-wide wall deadline
+is present, slice size is automatically capped so every task can receive a first
+turn whenever the deadline permits it.
 
 ## Persistence and recovery
 

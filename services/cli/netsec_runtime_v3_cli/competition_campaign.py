@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import os
 import re
+import sqlite3
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -87,6 +89,22 @@ class CompetitionCampaignSpec(_CampaignModel):
         le=7 * 86400,
         description="Optional overall wall deadline for the whole campaign.",
     )
+    time_slice_seconds: float = Field(
+        default=300.0,
+        ge=0.05,
+        le=86400.0,
+        allow_inf_nan=False,
+        description=(
+            "Preferred time slice per task before cooperative pause and rotation."
+        ),
+    )
+    pending_retry_seconds: float = Field(
+        default=30.0,
+        ge=0.0,
+        le=86400.0,
+        allow_inf_nan=False,
+        description="Backoff before re-checking a task paused outside the slice timer.",
+    )
     limits: CompetitionCampaignLimits = Field(
         default_factory=CompetitionCampaignLimits,
         description="Aggregate ceilings that are reserved across task caps.",
@@ -117,6 +135,7 @@ class CompetitionCampaignTaskResult(_CampaignModel):
     terminal_reason: str = ""
     official_status: str = ""
     error: str = ""
+    attempt_count: int = 0
     effective_limits: dict[str, int | float | None] = Field(default_factory=dict)
     result: dict[str, Any] | None = None
 
@@ -135,6 +154,11 @@ class CompetitionCampaignResult(_CampaignModel):
     failed_count: int
     error_count: int
     skipped_count: int
+    requeued_count: int = 0
+    time_slice_seconds: float = 0.0
+    scheduling_policy: Literal["evidence_progress_round_robin"] = (
+        "evidence_progress_round_robin"
+    )
     limits: dict[str, int | float] = Field(default_factory=dict)
     results: tuple[CompetitionCampaignTaskResult, ...]
     result_path: str = ""
@@ -202,6 +226,62 @@ def _effective_task_limits(
                 )
         values[field] = current
     return CompetitionLimits.model_validate(values)
+
+
+def _effective_time_slice(spec: CompetitionCampaignSpec, task_count: int) -> float:
+    """Cap a slice so every task can receive a first turn before the deadline."""
+
+    requested = float(spec.time_slice_seconds)
+    if spec.wall_time_seconds is None:
+        return requested
+    waves = max(1, math.ceil(max(1, task_count) / max(1, spec.max_parallel)))
+    fair_slice = max(0.05, float(spec.wall_time_seconds) / waves)
+    return round(min(requested, fair_slice), 6)
+
+
+def _progress_score(outcome: CompetitionCampaignTaskResult) -> float:
+    """Derive a coarse progress signal from durable model/tool outcomes.
+
+    This is intentionally not a second LLM decision. The agent remains free to
+    choose its strategy; only its canonical evidence and verdict progress affects
+    the order of the next fair scheduling wave.
+    """
+
+    payload = outcome.result if isinstance(outcome.result, dict) else {}
+    database_path = str(payload.get("database_path") or "")
+    run_id = str(payload.get("run_id") or "")
+    if not database_path or not run_id:
+        return 0.0
+    path = Path(database_path)
+    if not path.is_file():
+        return 0.0
+    try:
+        connection = sqlite3.connect(
+            path.resolve().as_uri() + "?mode=ro",
+            uri=True,
+            timeout=1.0,
+        )
+        try:
+            rows = connection.execute(
+                "SELECT event_type, COUNT(*) FROM runtime_v3_events "
+                "WHERE run_id = ? GROUP BY event_type",
+                (run_id,),
+            ).fetchall()
+        finally:
+            connection.close()
+    except (OSError, sqlite3.Error):
+        return 0.0
+    counts = {str(event_type): int(count) for event_type, count in rows}
+    score = (
+        3.0 * counts.get("evidence.bound", 0)
+        + 2.0 * counts.get("artifact.created", 0)
+        + 4.0 * counts.get("verdict.recorded", 0)
+        + 1.0 * counts.get("claim.submitted", 0)
+        + 1.0 * counts.get("evaluator.feedback", 0)
+        - 0.5 * counts.get("action.rejected", 0)
+        - 0.5 * counts.get("tool.failed", 0)
+    )
+    return round(max(0.0, score), 6)
 
 
 def _validate_aggregate_budgets(
@@ -295,60 +375,208 @@ class CompetitionCampaignHarness:
             else None
         )
 
-        def run_one(item: LoadedCompetitionCampaignTask) -> CompetitionCampaignTaskResult:
-            remaining: int | None = None
-            if deadline is not None:
-                remaining = max(0, int(math.floor(deadline - time.monotonic())))
-                if remaining < 1:
-                    return CompetitionCampaignTaskResult(
-                        entry_id=item.entry_id,
-                        challenge_id=item.task.spec.challenge_id,
-                        session_id=f"{spec.campaign_id}-{item.entry_id}",
-                        status="skipped",
-                        exit_code=20,
-                        error="campaign wall deadline exceeded",
-                        effective_limits=item.effective_limits.model_dump(mode="json"),
-                    )
-            limits = item.effective_limits
-            if remaining is not None:
-                per_task_wall = _positive(limits.wall_time_seconds)
-                bounded_wall = (
-                    int(min(per_task_wall, remaining))
-                    if per_task_wall is not None
-                    else remaining
-                )
-                limits = limits.model_copy(
-                    update={"wall_time_seconds": max(1, bounded_wall)}
-                )
-            session_id = f"{spec.campaign_id}-{item.entry_id}"
+        def session_id_for(item: LoadedCompetitionCampaignTask) -> str:
+            return f"{spec.campaign_id}-{item.entry_id}"
+
+        slice_seconds = _effective_time_slice(spec, len(campaign.tasks))
+
+        def error_result(
+            item: LoadedCompetitionCampaignTask,
+            exc: Exception,
+            attempt_count: int,
+        ) -> CompetitionCampaignTaskResult:
+            return CompetitionCampaignTaskResult(
+                entry_id=item.entry_id,
+                challenge_id=item.task.spec.challenge_id,
+                session_id=session_id_for(item),
+                status="error",
+                exit_code=20,
+                error=f"{type(exc).__name__}: {exc}"[:4000],
+                attempt_count=attempt_count,
+                effective_limits=item.effective_limits.model_dump(mode="json"),
+            )
+
+        def run_slice(
+            item: LoadedCompetitionCampaignTask,
+            attempt_count: int,
+        ) -> tuple[CompetitionCampaignTaskResult, bool]:
+            session_id = session_id_for(item)
             session_exists = (
                 self.sessions.root / session_id / "session.json"
             ).is_file()
+            stop_timer = threading.Event()
+            slice_triggered = threading.Event()
+
+            def pause_when_due() -> None:
+                wait_seconds = slice_seconds
+                if deadline is not None:
+                    wait_seconds = min(wait_seconds, max(0.0, deadline - time.monotonic()))
+                if wait_seconds <= 0 or stop_timer.wait(wait_seconds):
+                    return
+                slice_triggered.set()
+                try:
+                    self.sessions.request_pause(
+                        session_id,
+                        compensate_wall_time=True,
+                    )
+                except Exception:  # noqa: BLE001 - completion may race the timer
+                    pass
+
+            timer = threading.Thread(
+                target=pause_when_due,
+                name=f"netsec-slice-{item.entry_id}",
+                daemon=True,
+            )
+            timer.start()
             try:
                 result = CompetitionHarness(self.sessions).run(
                     item.task_path,
                     session_id=session_id,
-                    resume=bool(resume and session_exists),
-                    limit_overrides=limits,
+                    resume=bool(
+                        session_exists and (resume or attempt_count > 1)
+                    ),
+                    limit_overrides=item.effective_limits,
                 )
             except Exception as exc:  # noqa: BLE001 - isolate one task failure
-                return CompetitionCampaignTaskResult(
-                    entry_id=item.entry_id,
-                    challenge_id=item.task.spec.challenge_id,
-                    session_id=session_id,
-                    status="error",
-                    exit_code=20,
-                    error=f"{type(exc).__name__}: {exc}"[:4000],
-                    effective_limits=limits.model_dump(mode="json"),
-                )
-            return _task_result(item, session_id, limits, result)
+                return error_result(item, exc, attempt_count), False
+            finally:
+                stop_timer.set()
+                timer.join(timeout=1.0)
+            return (
+                _task_result(
+                    item,
+                    session_id,
+                    item.effective_limits,
+                    result,
+                    attempt_count=attempt_count,
+                ),
+                slice_triggered.is_set(),
+            )
+
+        remaining = {item.entry_id: item for item in campaign.tasks}
+        manifest_index = {
+            item.entry_id: index for index, item in enumerate(campaign.tasks)
+        }
+        attempts = {item.entry_id: 0 for item in campaign.tasks}
+        next_ready: dict[str, float] = {}
+        progress_scores: dict[str, float] = {}
+        latest_results: dict[str, CompetitionCampaignTaskResult] = {}
+        final_results: dict[str, CompetitionCampaignTaskResult] = {}
+        requeued_count = 0
+        deadline_stopped = False
+
+        def waiting_order() -> list[LoadedCompetitionCampaignTask]:
+            return sorted(
+                remaining.values(),
+                key=lambda item: (
+                    -progress_scores.get(item.entry_id, 0.0),
+                    manifest_index[item.entry_id],
+                ),
+            )
 
         with ThreadPoolExecutor(
             max_workers=spec.max_parallel,
             thread_name_prefix="competition-campaign",
         ) as executor:
-            futures = [executor.submit(run_one, item) for item in campaign.tasks]
-            results = tuple(future.result() for future in futures)
+            while remaining:
+                now = time.monotonic()
+                if deadline is not None and now >= deadline:
+                    deadline_stopped = True
+                    break
+                ready = [
+                    item
+                    for item in waiting_order()
+                    if next_ready.get(item.entry_id, 0.0) <= now
+                ]
+                if not ready:
+                    ready_times = [
+                        next_ready[entry_id]
+                        for entry_id in remaining
+                        if entry_id in next_ready
+                    ]
+                    wait_until = min(ready_times) if ready_times else now + 0.25
+                    wait_seconds = max(0.01, wait_until - now)
+                    if deadline is not None:
+                        wait_seconds = min(wait_seconds, max(0.0, deadline - now))
+                        if wait_seconds <= 0:
+                            deadline_stopped = True
+                            break
+                    time.sleep(min(wait_seconds, 0.25))
+                    continue
+                for offset in range(0, len(ready), spec.max_parallel):
+                    if deadline is not None and time.monotonic() >= deadline:
+                        deadline_stopped = True
+                        break
+                    batch = ready[offset : offset + spec.max_parallel]
+                    futures = []
+                    for item in batch:
+                        attempts[item.entry_id] += 1
+                        futures.append(
+                            (
+                                item,
+                                executor.submit(
+                                    run_slice,
+                                    item,
+                                    attempts[item.entry_id],
+                                ),
+                            )
+                        )
+                    for item, future in futures:
+                        try:
+                            outcome, slice_triggered = future.result()
+                        except Exception as exc:  # noqa: BLE001 - campaign boundary
+                            outcome = error_result(
+                                item,
+                                exc,
+                                attempts[item.entry_id],
+                            )
+                            slice_triggered = False
+                        latest_results[item.entry_id] = outcome
+                        if outcome.status != "paused":
+                            final_results[item.entry_id] = outcome
+                            remaining.pop(item.entry_id, None)
+                            progress_scores.pop(item.entry_id, None)
+                            next_ready.pop(item.entry_id, None)
+                            continue
+                        try:
+                            self.sessions.enable_pause_compensation(
+                                session_id_for(item)
+                            )
+                        except Exception:  # noqa: BLE001 - fake/isolated managers may not persist
+                            pass
+                        progress_scores[item.entry_id] = _progress_score(outcome)
+                        now = time.monotonic()
+                        if deadline is not None and now >= deadline:
+                            deadline_stopped = True
+                            continue
+                        delay = (
+                            0.0 if slice_triggered else spec.pending_retry_seconds
+                        )
+                        next_ready[item.entry_id] = now + delay
+                        requeued_count += 1
+                    if deadline_stopped:
+                        break
+                if deadline_stopped:
+                    break
+
+        for item in campaign.tasks:
+            if item.entry_id in final_results:
+                continue
+            existing = latest_results.get(item.entry_id)
+            if existing is not None:
+                final_results[item.entry_id] = existing
+                continue
+            final_results[item.entry_id] = CompetitionCampaignTaskResult(
+                entry_id=item.entry_id,
+                challenge_id=item.task.spec.challenge_id,
+                session_id=session_id_for(item),
+                status="skipped",
+                exit_code=20,
+                error="campaign wall deadline exceeded",
+                attempt_count=attempts[item.entry_id],
+                effective_limits=item.effective_limits.model_dump(mode="json"),
+            )
+        results = tuple(final_results[item.entry_id] for item in campaign.tasks)
 
         succeeded_count = sum(item.exit_code == 0 for item in results)
         accepted_count = sum(item.accepted for item in results)
@@ -356,7 +584,7 @@ class CompetitionCampaignHarness:
         failed_count = sum(item.status in {"failed", "error"} for item in results)
         error_count = sum(item.status == "error" for item in results)
         skipped_count = sum(item.status == "skipped" for item in results)
-        if skipped_count:
+        if skipped_count or deadline_stopped:
             exit_code = 20
             status: Literal[
                 "completed", "completed_with_failures", "deadline_exceeded"
@@ -382,6 +610,8 @@ class CompetitionCampaignHarness:
             failed_count=failed_count,
             error_count=error_count,
             skipped_count=skipped_count,
+            requeued_count=requeued_count,
+            time_slice_seconds=slice_seconds,
             limits={
                 key: value
                 for key, value in spec.limits.model_dump(mode="json").items()
@@ -413,6 +643,8 @@ def _task_result(
     session_id: str,
     limits: CompetitionLimits,
     result: CompetitionRunResult,
+    *,
+    attempt_count: int = 1,
 ) -> CompetitionCampaignTaskResult:
     return CompetitionCampaignTaskResult(
         entry_id=item.entry_id,
@@ -424,6 +656,7 @@ def _task_result(
         terminal_reason=result.terminal_reason,
         official_status=result.official_status,
         error=result.error,
+        attempt_count=attempt_count,
         effective_limits=limits.model_dump(mode="json"),
         result=competition_result_payload(result),
     )

@@ -93,6 +93,15 @@ The same portable CLI can schedule a bounded multi-task campaign with
 `netsec competition --campaign campaign.yaml --sessions-dir runtime/competitions`.
 Aggregate campaign ceilings are checked against the sum of per-task ceilings
 before any task starts, so a single task cannot starve later tasks.
+Campaign execution uses bounded parallelism plus round-robin
+`time_slice_seconds`: a slice pause is a resumable `paused` checkpoint, not a
+failed submission, and its paused duration is compensated against the per-task
+active wall budget. Only real terminal conditions remove a task from later
+rounds; `pending_retry_seconds` spaces retries for evaluator-pending pauses.
+After each wave, ordering uses the Agent's durable progress signals (evidence,
+artifacts, claims, verdicts and evaluator feedback) while preserving one slice
+per unfinished task per wave; no benchmark-specific or hidden-answer heuristic
+is used.
 
 `PORTABLE_MANIFEST.json` records the exact file hashes, dependencies, exclusions
 and expected runtime modes. The build is deterministic; rebuilding identical

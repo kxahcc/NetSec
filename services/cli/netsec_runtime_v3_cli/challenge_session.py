@@ -8,14 +8,12 @@ import os
 import re
 import shutil
 import threading
+import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from enum import StrEnum
 from pathlib import Path
 from typing import Any, Mapping
-
-from pydantic import BaseModel, ConfigDict, Field
 
 from .challenge_process_runner import (
     SubprocessHeadlessRunner as SubprocessHeadlessRunner,
@@ -30,6 +28,14 @@ from .headless import (
     build_provider_bundle,
     load_challenge,
 )
+from .headless_controls import request_control
+from .challenge_session_models import (
+    SESSION_SCHEMA_VERSION,
+    TERMINAL_SESSION_STATUSES,
+    ChallengeSessionRecord,
+    SessionRetention,
+    SessionStatus,
+)
 
 __all__ = [
     "ChallengeSessionManager",
@@ -40,7 +46,6 @@ __all__ = [
 ]
 
 
-SESSION_SCHEMA_VERSION = "netsec.runtime_v3_challenge_session/1"
 _SAFE_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
 
 
@@ -63,53 +68,6 @@ def _parse_timestamp(value: str) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
-
-
-class SessionStatus(StrEnum):
-    QUEUED = "queued"
-    RUNNING = "running"
-    PAUSED = "paused"
-    CANCELLING = "cancelling"
-    SUCCEEDED = "succeeded"
-    PARTIAL = "partial"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-
-
-TERMINAL_SESSION_STATUSES = frozenset(
-    {
-        SessionStatus.SUCCEEDED,
-        SessionStatus.PARTIAL,
-        SessionStatus.FAILED,
-        SessionStatus.CANCELLED,
-    }
-)
-
-
-class SessionRetention(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    keep_workspace_on_terminal: bool = False
-    keep_artifacts_on_terminal: bool = True
-    keep_database_on_terminal: bool = True
-
-
-class ChallengeSessionRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    schema_version: str = SESSION_SCHEMA_VERSION
-    session_id: str
-    challenge_id: str
-    source_path: str
-    status: SessionStatus
-    isolation_root: str
-    retention: SessionRetention = Field(default_factory=SessionRetention)
-    created_at: str
-    updated_at: str
-    wall_deadline_at: str = ""
-    result: dict[str, Any] = Field(default_factory=dict)
-    error: str = ""
-    workspace_seed: dict[str, str] = Field(default_factory=dict)
 
 
 class ChallengeSessionManager:
@@ -156,13 +114,20 @@ class ChallengeSessionManager:
     @staticmethod
     def _write_record(record: ChallengeSessionRecord, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".json.tmp")
+        temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
         temporary.write_text(
             json.dumps(record.model_dump(mode="json"), ensure_ascii=False, indent=2)
             + "\n",
             encoding="utf-8",
         )
-        os.replace(temporary, path)
+        for attempt in range(5):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02)
 
     def _update(
         self,
@@ -171,16 +136,26 @@ class ChallengeSessionManager:
         status: SessionStatus | None = None,
         result: dict[str, Any] | None = None,
         error: str | None = None,
+        wall_deadline_at: str | None = None,
+        paused_at: str | None = None,
+        compensate_paused_wall_time: bool | None = None,
     ) -> ChallengeSessionRecord:
         with self._lock:
             current = self._records[session_id]
+            changes: dict[str, Any] = {
+                "status": status or current.status,
+                "result": current.result if result is None else result,
+                "error": current.error if error is None else error,
+                "updated_at": _now(),
+            }
+            if wall_deadline_at is not None:
+                changes["wall_deadline_at"] = wall_deadline_at
+            if paused_at is not None:
+                changes["paused_at"] = paused_at
+            if compensate_paused_wall_time is not None:
+                changes["compensate_paused_wall_time"] = compensate_paused_wall_time
             updated = current.model_copy(
-                update={
-                    "status": status or current.status,
-                    "result": current.result if result is None else result,
-                    "error": current.error if error is None else error,
-                    "updated_at": _now(),
-                }
+                update=changes
             )
             self._records[session_id] = updated
             self._write_record(updated, self._manifest_path(session_id))
@@ -359,6 +334,8 @@ class ChallengeSessionManager:
                 status=SessionStatus.FAILED,
                 result=failed_result,
                 error=f"{type(exc).__name__}: {exc}",
+                paused_at="",
+                compensate_paused_wall_time=False,
             )
         except Exception as exc:  # noqa: BLE001 - session boundary records truthfully
             self._cleanup_terminal(session_id, retention=retention)
@@ -375,6 +352,8 @@ class ChallengeSessionManager:
                 status=SessionStatus.FAILED,
                 result=failed_result,
                 error=f"{type(exc).__name__}: {exc}",
+                paused_at="",
+                compensate_paused_wall_time=False,
             )
         status = self._status_for_result(result)
         error = ""
@@ -395,6 +374,13 @@ class ChallengeSessionManager:
             )
         if status is not SessionStatus.PAUSED:
             self._cleanup_terminal(session_id, retention=retention)
+            paused_at = ""
+            compensate_paused_wall_time = False
+        else:
+            with self._lock:
+                latest = self._records.get(session_id, current)
+            compensate_paused_wall_time = bool(latest.compensate_paused_wall_time)
+            paused_at = _now()
         return self._update(
             session_id,
             status=status,
@@ -410,6 +396,8 @@ class ChallengeSessionManager:
                 "answer": result.answer,
             },
             error=error,
+            paused_at=paused_at,
+            compensate_paused_wall_time=compensate_paused_wall_time,
         )
 
     @staticmethod
@@ -487,6 +475,8 @@ class ChallengeSessionManager:
                 return self._update(
                     session_id,
                     status=SessionStatus.CANCELLED,
+                    paused_at="",
+                    compensate_paused_wall_time=False,
                 )
             event = self._cancel_events.setdefault(session_id, threading.Event())
             event.set()
@@ -494,6 +484,73 @@ class ChallengeSessionManager:
             if future is not None and future.cancel():
                 return self._update(session_id, status=SessionStatus.CANCELLED)
         return self._update(session_id, status=SessionStatus.CANCELLING)
+
+    def request_pause(
+        self,
+        session_id: str,
+        *,
+        compensate_wall_time: bool = False,
+    ) -> ChallengeSessionRecord | None:
+        """Ask an active session to pause at its next safe checkpoint."""
+
+        with self._lock:
+            current = self._records.get(session_id)
+            if current is None:
+                manifest = self._manifest_path(session_id)
+                if not manifest.is_file():
+                    return None
+                current = self._read_record(manifest)
+                self._records[session_id] = current
+            if current.status not in {
+                SessionStatus.QUEUED,
+                SessionStatus.RUNNING,
+            }:
+                return current
+            loaded = self._loaded.get(session_id)
+            if loaded is None:
+                source = Path(current.source_path)
+                if not source.is_file():
+                    return current
+                loaded = self._isolated_challenge(
+                    load_challenge(source),
+                    self._session_dir(session_id),
+                )
+                self._loaded[session_id] = loaded
+            if compensate_wall_time and not current.compensate_paused_wall_time:
+                current = current.model_copy(
+                    update={
+                        "compensate_paused_wall_time": True,
+                        "updated_at": _now(),
+                    }
+                )
+                self._records[session_id] = current
+                self._write_record(current, self._manifest_path(session_id))
+            request_control(loaded, "pause")
+            return current
+
+    def enable_pause_compensation(self, session_id: str) -> ChallengeSessionRecord | None:
+        """Treat the time spent in the current PAUSED state as inactive time."""
+
+        with self._lock:
+            current = self._records.get(session_id)
+            if current is None:
+                manifest = self._manifest_path(session_id)
+                if not manifest.is_file():
+                    return None
+                current = self._read_record(manifest)
+                self._records[session_id] = current
+            if current.status != SessionStatus.PAUSED or not current.paused_at:
+                return current
+            if not current.compensate_paused_wall_time:
+                current = current.model_copy(
+                    update={
+                        "compensate_paused_wall_time": True,
+                        "updated_at": _now(),
+                    }
+                )
+                self._records[session_id] = current
+                self._write_record(current, self._manifest_path(session_id))
+            return current
 
     def resume(self, session_id: str) -> ChallengeSessionRecord:
         with self._lock:
@@ -507,6 +564,26 @@ class ChallengeSessionManager:
                 )
             if current.status != SessionStatus.PAUSED:
                 return current
+            if current.compensate_paused_wall_time and current.paused_at:
+                paused_at = _parse_timestamp(current.paused_at)
+                deadline_at = _parse_timestamp(current.wall_deadline_at)
+                if paused_at is not None and deadline_at is not None:
+                    paused_seconds = max(
+                        0.0,
+                        (datetime.now(timezone.utc) - paused_at).total_seconds(),
+                    )
+                    current = current.model_copy(
+                        update={
+                            "wall_deadline_at": (
+                                deadline_at + timedelta(seconds=paused_seconds)
+                            ).isoformat(),
+                            "paused_at": "",
+                            "compensate_paused_wall_time": False,
+                            "updated_at": _now(),
+                        }
+                    )
+                    self._records[session_id] = current
+                    self._write_record(current, self._manifest_path(session_id))
         source = Path(current.source_path)
         if not source.is_file():
             self._cleanup_terminal(

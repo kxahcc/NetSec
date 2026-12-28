@@ -89,6 +89,8 @@ schema_version: netsec.runtime_v3_competition_campaign/1
 campaign_id: hosted-round-1
 max_parallel: 2
 wall_time_seconds: 7200
+time_slice_seconds: 300
+pending_retry_seconds: 30
 limits:
   max_cost_usd: 1.20
   max_uncached_tokens: 10000000
@@ -116,6 +118,22 @@ netsec competition --campaign campaign.yaml --sessions-dir runtime/competitions 
 或工具上限，预检会要求每题都有有限上限，并要求 `sum(单题上限) <= 整套上限`，预算不足时直接拒绝
 启动，而不是让第一题把后面题目的额度花光。每题有独立 Session、workspace、SQLite 与 artifacts；
 `--resume` 复用已完成 Session，并从暂停点恢复未完成项。
+
+调度采用轮转时间片：调度器先让所有题获得首轮时间片，再回到未完成题；宽限结束后仍只把
+`partial / failed / cancelled` 视为终止。`time_slice_seconds` 到期发送协作式暂停，Session 在下一个安全
+checkpoint 进入 `paused`，随后排到队尾等待下一次接续，不会因为“这一片没做完”被判失败。因时间片
+暂停或外部 `pending` 而重新排队的时长在恢复时补回单题活动墙钟预算，因此排队等待不会偷走单题真正可用的执行时间；比赛总
+`wall_time_seconds` 仍是不可补偿的硬截止。`pending_retry_seconds` 用于外部 Evaluator 已返回
+`pending` 等情况，避免立即热循环，也保留后续接续机会。
+
+这不需要用户逐题编排优先级。每个公平波次中所有未完成题至少获得一片执行机会；波次结束后，
+调度顺序会根据 Agent 自己产生的持久进展信号调整（证据绑定、artifact、claim、verdict、Evaluator
+反馈，被拒绝的动作或失败工具会降权）。因此模型继续负责“这题怎么解”，平台只根据真实进展安排
+下一波先后，不会因为预置 benchmark 名称或隐藏答案偏向某题。存在比赛总 `wall_time_seconds` 时，
+调度器还会自动收紧单片长度，让所有题尽可能在截止前获得首轮尝试，用户不必手工推算切片。
+
+一条模型或工具调用若正在阻塞，暂停只能在调用返回后的安全点生效；最终仍有单题硬墙钟、总
+wall deadline 和子进程终止作为兜底，因此单题不会无限占用调度器。
 
 ## 预算耗尽后的接续
 

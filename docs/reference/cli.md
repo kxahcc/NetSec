@@ -93,7 +93,8 @@ netsec env mcp probe organizer-tools
 
 为竞赛任务使用隔离的 durable session 生命周期。竞赛 task YAML 的 `limits` 同样接受上述预算上限；
 `--campaign` 会按 `max_parallel` 调度多道题，先按单题与整套预算做预留校验，再让每题运行于独立
-Session；单题预算耗尽、超时或失败不会吞掉其他任务的预算，也不会阻止后续题启动。
+Session；调度按 `time_slice_seconds` 轮转，切片到期是协作式暂停并重新排队，不是判题失败。单题预算
+耗尽、超时或失败不会吞掉其他任务的预算，也不会阻止后续题启动。
 
 ## 退出码与输出
 
