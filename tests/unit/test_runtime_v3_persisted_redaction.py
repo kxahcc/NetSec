@@ -15,8 +15,12 @@ for relative in (
 
 from agent.verification.persisted_redaction import (  # noqa: E402
     redact_action_for_persistence,
+    redact_persisted_value,
 )
-from agent.verification.evidence_redaction import redact_evidence_text  # noqa: E402
+from agent.verification.evidence_redaction import (  # noqa: E402
+    redact_evidence_text,
+    redact_model_visible_value,
+)
 from agent.harness.context import _redact as _redact_context_text  # noqa: E402
 from agent.runtime import (  # noqa: E402
     AgentKernel,
@@ -38,9 +42,14 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     EvaluatorFeedback,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
+    Finding,
+    Observation,
     OutcomeContract,
     OutcomeKind,
+    RunStatus,
     TaskSpec,
+    TerminationReason,
+    VerificationResult,
 )
 
 
@@ -285,3 +294,238 @@ def test_rejected_submission_never_persists_raw_answer(tmp_path: Path) -> None:
     assert result.status.value != "succeeded"
     assert "solution-secret-marker" not in stored
     assert "solution-secret-marker".encode("utf-8") not in _database_bytes(tmp_path)
+
+
+def test_model_visible_redaction_preserves_target_flags_but_persistence_redacts_them() -> None:
+    sample = (
+        "Verification token: flag{v3_agent_browser_verified} "
+        "password=context-secret api_key=sk-1234567890"
+    )
+
+    model_text = _redact_context_text(sample)
+    assert "flag{v3_agent_browser_verified}" in model_text
+    assert "context-secret" not in model_text
+    assert "sk-1234567890" not in model_text
+    assert "flag{v3_agent_browser_verified}" in redact_evidence_text(
+        sample,
+        preserve_flags=True,
+    )
+
+    visible = redact_model_visible_value(
+        {
+            "token": "flag{v3_agent_browser_verified}",
+            "password": "context-secret",
+            "output_excerpt": sample,
+            "headers": {"Authorization": "Bearer bearer-secret"},
+        }
+    )
+    visible_text = json.dumps(visible, ensure_ascii=False)
+    assert visible["token"] == "flag{v3_agent_browser_verified}"
+    assert "flag{v3_agent_browser_verified}" in visible["output_excerpt"]
+    assert "context-secret" not in visible_text
+    assert "bearer-secret" not in visible_text
+
+    persisted = redact_persisted_value(
+        {
+            "token": "flag{v3_agent_browser_verified}",
+            "output_excerpt": sample,
+        }
+    )
+    persisted_text = json.dumps(persisted, ensure_ascii=False)
+    assert "flag{v3_agent_browser_verified}" not in persisted_text
+    assert "context-secret" not in persisted_text
+    assert persisted["token"] == "[REDACTED]"
+
+
+def test_kernel_model_context_receives_target_flag_while_event_store_redacts_it(
+    tmp_path: Path,
+) -> None:
+    class FlagTools:
+        def __init__(self) -> None:
+            descriptor = CapabilityDescriptor(
+                capability_id="fixture.flag",
+                domains=("fixture",),
+                description="Flag exposure fixture.",
+                input_schema={
+                    "url": {"type": "string", "required": True},
+                },
+                scope_type="network",
+                requires_scope=True,
+                effect_class=EffectClass.READ_ONLY,
+                risk="low",
+                provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            )
+            self.registry = CapabilityRegistry((descriptor,), {})
+            self.registry.register_handler(
+                "fixture.flag",
+                CapabilityProviderKind.PYTHON_RUNTIME,
+                lambda arguments, task, provider: {
+                    "kind": "fixture_flag",
+                    "status": "ok",
+                    "summary": (
+                        "Verification token: flag{v3_kernel_visible} "
+                        "password=context-secret"
+                    ),
+                    "payload": {
+                        "output_excerpt": (
+                            "Verification token: flag{v3_kernel_visible} "
+                            "password=context-secret"
+                        ),
+                    },
+                },
+            )
+            self.runtime = ToolRuntime(
+                registry=self.registry,
+                environment=ExecutionEnvironmentSpec(
+                    environment_id="flag-local",
+                    kind=ExecutionEnvironmentKind.LOCAL_VM,
+                    network_policy="operator_trusted",
+                ),
+                policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+                artifacts=ArtifactStore(tmp_path / "artifacts"),
+                approvals=InMemoryApprovalGate(auto_approve=True),
+            )
+
+    class CaptureModel:
+        def __init__(self) -> None:
+            self.contexts: list[object] = []
+
+        def decide(self, context, capabilities):
+            del capabilities
+            self.contexts.append(context)
+            if len(self.contexts) == 1:
+                return AgentAction(
+                    kind=ActionKind.TOOL,
+                    tool_id="fixture.flag",
+                    arguments={"url": "https://target.test"},
+                )
+            return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+    class AcceptingVerifier:
+        def verify(self, task, action, observations) -> VerificationResult:
+            del task, action, observations
+            return VerificationResult(status="accepted")
+
+    tools = FlagTools()
+    model = CaptureModel()
+    task = TaskSpec(
+        task_id="task-flag-visible",
+        objective="Read the target token.",
+        task_type="general",
+        target="https://target.test",
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    kernel = AgentKernel(
+        model=model,
+        tools=ToolRuntimeAdapter(tools.runtime),
+        capabilities=tools.registry.capabilities_for_task(task),
+        event_store=store,
+        verifier=AcceptingVerifier(),
+        max_steps=4,
+    )
+    try:
+        kernel.run(task, run_id="run-flag-visible")
+        event_rows = [
+            (
+                str(getattr(event.event_type, "value", event.event_type)),
+                event.model_dump(mode="json"),
+            )
+            for event in store.events("run-flag-visible")
+        ]
+    finally:
+        store.close()
+
+    assert len(model.contexts) >= 2
+    second_context = json.dumps(
+        model.contexts[1].model_dump(mode="json"),
+        ensure_ascii=False,
+    )
+    assert "flag{v3_kernel_visible}" in second_context
+    assert "context-secret" not in second_context
+    report_text = json.dumps(
+        [
+            payload
+            for event_type, payload in event_rows
+            if event_type in {"report.started", "report.completed"}
+        ],
+        ensure_ascii=False,
+    )
+    durable_event_text = json.dumps(
+        [
+            payload
+            for event_type, payload in event_rows
+            if event_type not in {"report.started", "report.completed"}
+        ],
+        ensure_ascii=False,
+    )
+    assert "flag{v3_kernel_visible}" in report_text
+    assert "flag{v3_kernel_visible}" not in durable_event_text
+    assert "context-secret" not in durable_event_text
+    assert "context-secret" not in report_text
+    assert "context-secret".encode("utf-8") not in _database_bytes(tmp_path)
+
+
+def test_judge_evidence_projection_preserves_target_flag_and_redacts_credentials() -> None:
+    from types import SimpleNamespace
+
+    from agent.kernel.evidence_projection import judge_evidence_payload
+    from agent.verification.evidence import EvidenceLedger
+
+    observation = Observation(
+        observation_id="obs-flag-judge",
+        run_id="run-flag-judge",
+        step=0,
+        kind="http_response",
+        status="ok",
+        target="https://target.test",
+        trust_level="capability",
+        source_capability="web.http.request",
+        summary="Verification token: flag{v3_judge_visible} password=judge-secret",
+        payload={
+            "output_excerpt": (
+                "Verification token: flag{v3_judge_visible} "
+                "password=judge-secret"
+            ),
+            "headers": {"Authorization": "Bearer judge-bearer-secret"},
+        },
+    )
+    ledger = EvidenceLedger()
+    records = ledger.record_observation(observation)
+    assert records
+    claim = SimpleNamespace(evidence_refs=(records[0].evidence_id,))
+    rows = judge_evidence_payload(ledger, claim, (observation,))
+    rendered = json.dumps(rows, ensure_ascii=False)
+
+    assert "flag{v3_judge_visible}" in rendered
+    assert "judge-secret" not in rendered
+    assert "judge-bearer-secret" not in rendered
+
+
+def test_report_preserves_target_flag_and_redacts_credentials() -> None:
+    from agent.verification.reporting import RuntimeReportBuilder
+
+    task = TaskSpec(
+        task_id="task-report-flag",
+        objective="Report the target token.",
+        task_type="general",
+    )
+    finding = Finding(
+        finding_id="finding-report-flag",
+        summary=(
+            "Verification token: flag{v3_report_visible} "
+            "password=report-secret"
+        ),
+        evidence_refs=("evidence-1",),
+        verdict_ids=("verdict-1",),
+    )
+    report = RuntimeReportBuilder().build(
+        run_id="run-report-flag",
+        task=task,
+        status=RunStatus.SUCCEEDED,
+        reason=TerminationReason.OBJECTIVE_VERIFIED,
+        observations=(),
+        findings=(finding,),
+    )
+
+    assert "flag{v3_report_visible}" in report.markdown
+    assert "report-secret" not in report.markdown

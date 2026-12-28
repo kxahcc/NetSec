@@ -52,6 +52,9 @@ _SECRET_VALUE_PATTERNS = (
         re.DOTALL,
     ),
 )
+_MODEL_VISIBLE_FLAG_LITERAL = re.compile(
+    r"(?i)\b(?:flag|ctf|picoctf|htb)\{[^}\r\n]{1,256}\}"
+)
 _SENSITIVE_KEY_PARTS = (
     "apikey",
     "accesskey",
@@ -70,6 +73,11 @@ _SENSITIVE_KEY_PARTS = (
 def is_sensitive_key(value: Any) -> bool:
     normalized = re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
     return any(part in normalized for part in _SENSITIVE_KEY_PARTS)
+
+
+def is_model_flag_literal(value: Any) -> bool:
+    text = str(value or "").strip()
+    return bool(text and _MODEL_VISIBLE_FLAG_LITERAL.fullmatch(text))
 
 
 def _redact_url(match: re.Match[str]) -> str:
@@ -92,10 +100,7 @@ def _quoted_replacement(match: re.Match[str]) -> str:
     return match.group("prefix") + replacement
 
 
-def redact_evidence_text(value: Any, limit: int = 1024) -> str:
-    text = str(value or "")
-    if not text:
-        return ""
+def _redact_evidence_text_base(text: str, limit: int) -> str:
     text = _URL_PATTERN.sub(_redact_url, text)
     text = _QUOTED_SECRET_ASSIGNMENT.sub(_quoted_replacement, text)
     text = _ESCAPED_QUOTED_SECRET_ASSIGNMENT.sub(
@@ -125,6 +130,41 @@ def redact_evidence_text(value: Any, limit: int = 1024) -> str:
     return str(text or "")[:limit]
 
 
+def redact_evidence_text(
+    value: Any,
+    limit: int = 1024,
+    *,
+    preserve_flags: bool = False,
+) -> str:
+    text = str(value or "")
+    if not text:
+        return ""
+    if not preserve_flags:
+        return _redact_evidence_text_base(text, limit)
+    chunks: list[str] = []
+    cursor = 0
+    for match in _MODEL_VISIBLE_FLAG_LITERAL.finditer(text):
+        if match.start() > cursor:
+            segment = text[cursor : match.start()]
+            chunks.append(
+                _redact_evidence_text_base(
+                    segment,
+                    max(1024, len(segment) + 1),
+                )
+            )
+        chunks.append(match.group(0))
+        cursor = match.end()
+    if cursor < len(text):
+        segment = text[cursor:]
+        chunks.append(
+            _redact_evidence_text_base(
+                segment,
+                max(1024, len(segment) + 1),
+            )
+        )
+    return "".join(chunks)[: max(0, int(limit))]
+
+
 def redact_evidence_value(
     value: Any,
     *,
@@ -132,13 +172,24 @@ def redact_evidence_value(
     max_items: int = 32,
     max_text: int = 1024,
     depth: int = 0,
+    preserve_flags: bool = False,
 ) -> Any:
     if key and is_sensitive_key(key):
+        if preserve_flags and isinstance(value, str) and is_model_flag_literal(value):
+            return redact_evidence_text(
+                value,
+                max(max_text, len(value) + 1),
+                preserve_flags=True,
+            )
         return "[REDACTED]"
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
-        return redact_evidence_text(value, max_text)
+        return redact_evidence_text(
+            value,
+            max_text,
+            preserve_flags=preserve_flags,
+        )
     if isinstance(value, Mapping):
         if depth >= 4:
             return {"truncated": True, "field_count": len(value)}
@@ -155,6 +206,7 @@ def redact_evidence_value(
                 max_items=max_items,
                 max_text=max_text,
                 depth=depth + 1,
+                preserve_flags=preserve_flags,
             )
         if len(keys) > max_items:
             result["_omitted_fields"] = len(keys) - max_items
@@ -166,10 +218,55 @@ def redact_evidence_value(
                 max_items=max_items,
                 max_text=max_text,
                 depth=depth + 1,
+                preserve_flags=preserve_flags,
             )
             for item in value[:max_items]
         ]
         if len(value) > max_items:
             return {"items": projected, "omitted_items": len(value) - max_items}
         return projected
-    return redact_evidence_text(value, max_text)
+    return redact_evidence_text(
+        value,
+        max_text,
+        preserve_flags=preserve_flags,
+    )
+
+
+def redact_model_visible_value(value: Any, *, key: str = "") -> Any:
+    """Redact credentials for live model context while preserving target flags."""
+
+    if key and is_sensitive_key(key):
+        if isinstance(value, str) and is_model_flag_literal(value):
+            return redact_evidence_text(
+                value,
+                max(4096, len(value) + 1),
+                preserve_flags=True,
+            )
+        return "[REDACTED]"
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return redact_evidence_text(
+            value,
+            max(4096, len(value) + 1),
+            preserve_flags=True,
+        )
+    if isinstance(value, (bytes, bytearray)):
+        return f"[BINARY:{len(value)}]"
+    if isinstance(value, Mapping):
+        return {
+            str(child_key): redact_model_visible_value(
+                child,
+                key=str(child_key),
+            )
+            for child_key, child in value.items()
+        }
+    if isinstance(value, Sequence) and not isinstance(
+        value, (str, bytes, bytearray)
+    ):
+        return [redact_model_visible_value(item) for item in value]
+    return redact_evidence_text(
+        str(value),
+        4096,
+        preserve_flags=True,
+    )

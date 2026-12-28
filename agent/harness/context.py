@@ -36,26 +36,12 @@ from agent.runtime.task_context_projection import (
     task_outcome_projection,
     task_scope_values,
 )
+from agent.verification.evidence_redaction import (
+    is_model_flag_literal,
+    redact_evidence_text,
+)
 
 
-_SECRET_NAME = (
-    r"(?<![A-Za-z0-9_.-])"
-    r"[A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|private[_-]?key|"
-    r"secret[_-]?key|authorization|cookie|password|passwd|secret|token|"
-    r"credential|credentials)\b"
-)
-_SECRET_PATTERN = re.compile(
-    rf"(?i)({_SECRET_NAME})(\s*[:=]\s*)([^\s,;]+)"
-)
-_SCHEME_SECRET_PATTERN = re.compile(
-    rf"(?i)({_SECRET_NAME})(\s*[:=]\s*)(?:bearer|basic)\s+\S+"
-)
-_QUOTED_SECRET_PATTERN = re.compile(
-    r"(?i)([\"'][A-Za-z0-9_.-]*(?:api[_-]?key|apikey|access[_-]?key|"
-    r"private[_-]?key|secret[_-]?key|authorization|cookie|cookies|set-cookie|"
-    r"password|passwd|secret|token|credential|credentials)[\"']"
-    r"\s*:\s*)(?:[\"'](?:\\.|[^\"'])*[\"']|\[[^\]]*\]|\{[^}]*\}|-?\d[\d.eE+-]*)"
-)
 _SENSITIVE_KEYS = frozenset(
     {
         "access_key",
@@ -88,7 +74,10 @@ def _canonical_sha256(value: Mapping[str, Any]) -> str:
 
 
 def _redact(text: str) -> str:
-    stripped = str(text).strip()
+    raw = str(text or "")
+    stripped = raw.strip()
+    if not stripped:
+        return raw
     if stripped.startswith(("{", "[")):
         try:
             parsed = json.loads(stripped)
@@ -101,22 +90,21 @@ def _redact(text: str) -> str:
                 sort_keys=True,
                 separators=(",", ":"),
             )
-    scheme_redacted = _SCHEME_SECRET_PATTERN.sub(
-        lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]",
-        text,
-    )
-    plain_redacted = _SECRET_PATTERN.sub(
-        lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]",
-        scheme_redacted,
-    )
-    return _QUOTED_SECRET_PATTERN.sub(
-        lambda match: f'{match.group(1)}"[REDACTED]"',
-        plain_redacted,
+    return redact_evidence_text(
+        raw,
+        max(4096, len(raw) * 2),
+        preserve_flags=True,
     )
 
 
 def _redact_payload(value: Any, *, key: str = "") -> Any:
     if key and _sensitive_key(key):
+        if isinstance(value, str) and is_model_flag_literal(value):
+            return redact_evidence_text(
+                value,
+                max(4096, len(value) * 2),
+                preserve_flags=True,
+            )
         return "[REDACTED]"
     if isinstance(value, Mapping):
         return {

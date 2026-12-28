@@ -74,6 +74,7 @@ from agent.kernel.errors import (
     ToolTimeoutError,
 )
 from agent.verification.evidence import EvidenceLedger, redact_action, redact_event, redact_observation
+from agent.verification.evidence_redaction import redact_model_visible_value
 from agent.providers.provider import decode_model_action
 from agent.verification.reporting import RuntimeReportBuilder
 from agent.kernel.termination import RuntimeTerminationEvaluator
@@ -299,7 +300,7 @@ class AgentKernel:
                 "_id": action_id,
                 "entry_type": "action",
                 "turn": step,
-                "action": redact_action(action),
+                "action": redact_model_visible_value(action.model_dump(mode="json")),
             }
         )
 
@@ -316,7 +317,9 @@ class AgentKernel:
                 "_id": observation.observation_id,
                 "entry_type": "observation",
                 "turn": observation.step,
-                "observation": redact_observation(observation),
+                "observation": redact_model_visible_value(
+                    observation.model_dump(mode="json")
+                ),
             }
         )
 

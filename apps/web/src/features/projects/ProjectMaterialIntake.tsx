@@ -1,6 +1,6 @@
 import { CloudUploadOutlined, DeleteOutlined, GithubOutlined, PlusOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Input, Space, Tag, Typography, Upload } from "antd";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { formatRuntimeV3Bytes } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
@@ -34,6 +34,14 @@ export function ProjectMaterialIntake({
     username: "",
     secret: "",
   });
+  const filesRef = useRef(files);
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
+  const commitFiles = (next: PendingProjectFile[]) => {
+    filesRef.current = next;
+    onFilesChange(next);
+  };
   const totalBytes = files.reduce((sum, item) => sum + item.file.size, 0);
   const archiveCount = files.filter((item) => (
     /\.(zip|tar|tgz|tar\.gz)$/i.test(item.file.name)
@@ -41,8 +49,8 @@ export function ProjectMaterialIntake({
 
   const addFile = (file: File) => {
     const id = `${file.name}-${file.size}-${file.lastModified}`;
-    if (files.some((item) => item.id === id)) return;
-    onFilesChange([...files, { id, file }]);
+    if (filesRef.current.some((item) => item.id === id)) return;
+    commitFiles([...filesRef.current, { id, file }]);
   };
 
   const addRepository = () => {
@@ -128,7 +136,7 @@ export function ProjectMaterialIntake({
                   danger
                   icon={<DeleteOutlined />}
                   aria-label={L("r3.common.remove")}
-                  onClick={() => onFilesChange(files.filter((entry) => entry.id !== item.id))}
+                  onClick={() => commitFiles(filesRef.current.filter((entry) => entry.id !== item.id))}
                 />
               </Space>
             </div>

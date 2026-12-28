@@ -71,6 +71,7 @@ def judge_evidence_payload(
                 visible_payload,
                 max_items=16,
                 max_text=800,
+                preserve_flags=True,
             )
             if (
                 len(
@@ -91,11 +92,19 @@ def judge_evidence_payload(
                     )
                 projected_payload = {
                     "truncated": True,
-                    "output_excerpt": redact_evidence_text(excerpt, 2500),
+                    "output_excerpt": redact_evidence_text(
+                        excerpt,
+                        2500,
+                        preserve_flags=True,
+                    ),
                 }
             row["observed"] = {
                 "status": observation.status,
-                "summary": observation.summary[:1000],
+                "summary": redact_evidence_text(
+                    observation.summary,
+                    1000,
+                    preserve_flags=True,
+                ),
                 "error_code": (
                     observation.error_code.value
                     if observation.error_code is not None

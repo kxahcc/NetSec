@@ -20,7 +20,11 @@ from agent.verification.evidence_redaction import redact_evidence_text
 
 def _redact(value: object, limit: int = 4000) -> str:
     text = str(value or "")
-    return redact_evidence_text(text, max(limit, len(text) * 2))
+    return redact_evidence_text(
+        text,
+        max(limit, len(text) * 2),
+        preserve_flags=True,
+    )
 
 
 _ZH_STATUS_LABELS = {

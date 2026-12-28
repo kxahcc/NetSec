@@ -515,6 +515,7 @@ def test_model_catalog_and_project_materials_are_product_driven() -> None:
     controller = _read("features/settings/use-settings-controller.ts")
     projects = _read("features/projects/ProjectManagementPage.tsx")
     materials = _read("features/projects/ProjectMaterialsPanel.tsx")
+    intake = _read("features/projects/ProjectMaterialIntake.tsx")
     run_panel = _read("components/runtime-v3-run-panel.tsx")
     provenance = _read("components/product-run-provenance.tsx")
 
@@ -530,6 +531,9 @@ def test_model_catalog_and_project_materials_are_product_driven() -> None:
     assert "api.uploadProjectMaterial(" in materials
     assert "api.importProjectGitMaterial(" in materials
     assert "formatRuntimeV3Bytes" in materials
+    assert "filesRef.current" in intake
+    assert "commitFiles([...filesRef.current, { id, file }])" in intake
+    assert "onFilesChange([...files," not in intake
     assert "ProductRunProvenance" in run_panel
     assert "summary.project_materials" in provenance
 
