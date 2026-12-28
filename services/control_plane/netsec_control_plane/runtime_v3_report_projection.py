@@ -594,6 +594,7 @@ def build_project_dossier_view(
 
 
 REPORT_LANGUAGES = ("zh-CN", "en-US")
+REPORT_EVIDENCE_PREVIEW_LIMIT = 6
 
 
 def _path_segment(value: Any, *, fallback: str) -> str:
@@ -615,6 +616,24 @@ def _one_line(value: Any, *, limit: int = 240) -> str:
 
 def _markdown_cell(value: Any, *, limit: int = 180) -> str:
     return _one_line(value, limit=limit).replace("|", "\\|")
+
+
+def _finding_heading(
+    *,
+    title: Any,
+    summary: Any,
+    index: int,
+    language: str,
+) -> str:
+    normalized_title = _one_line(title, limit=180)
+    normalized_summary = _one_line(summary, limit=240)
+    if (
+        not normalized_title
+        or not normalized_summary
+        or normalized_title.rstrip("…") in normalized_summary
+    ):
+        return f"发现 {index}" if language == "zh-CN" else f"Finding {index}"
+    return normalized_title
 
 
 def _verified_run_outcome(outcome: Any) -> Any | None:
@@ -754,9 +773,9 @@ def _run_report_document(
         )
     lines.extend(("", f"## {'确认发现与证明链' if zh else 'Findings and proof chains'}", ""))
     if chains:
-        for chain in chains:
+        for index, chain in enumerate(chains, start=1):
             lines.extend((
-                f"### {_one_line(chain.finding_title or chain.finding_id, limit=180)}",
+                f"### {_finding_heading(title=chain.finding_title or chain.finding_id, summary=chain.finding_summary, index=index, language=language)}",
                 "",
                 _clean_text(chain.finding_summary, limit=360)
                 or ("未记录摘要。" if zh else "No summary was recorded."),
@@ -777,7 +796,27 @@ def _run_report_document(
         lines.append("")
     lines.extend((f"## {'证据概览' if zh else 'Evidence overview'}", ""))
     if model.evidence:
-        for item in model.evidence:
+        evidence_by_id = {item.evidence_id: item for item in model.evidence}
+        preferred_ids = [
+            evidence.evidence_id
+            for chain in chains
+            for evidence in chain.evidence
+        ]
+        preview_ids = list(dict.fromkeys(preferred_ids))
+        preview_evidence = [
+            evidence_by_id[evidence_id]
+            for evidence_id in preview_ids
+            if evidence_id in evidence_by_id
+        ][:REPORT_EVIDENCE_PREVIEW_LIMIT]
+        if len(preview_evidence) < REPORT_EVIDENCE_PREVIEW_LIMIT:
+            selected_ids = {item.evidence_id for item in preview_evidence}
+            preview_evidence.extend(
+                item
+                for item in model.evidence
+                if item.evidence_id not in selected_ids
+            )
+            preview_evidence = preview_evidence[:REPORT_EVIDENCE_PREVIEW_LIMIT]
+        for item in preview_evidence:
             summary = _one_line(item.summary, limit=180) or (
                 "无摘要" if zh else "no summary"
             )
@@ -787,6 +826,14 @@ def _run_report_document(
             lines.append(
                 f"- **{_one_line(item.kind, limit=48) or 'evidence'}** · "
                 f"`{target}` — {summary}"
+            )
+        remaining = len(model.evidence) - len(preview_evidence)
+        if remaining > 0:
+            lines.append("")
+            lines.append(
+                f"另有 **{remaining}** 条规范化证据保留在“证据与证明”视图与 JSON 技术导出中。"
+                if zh
+                else f"The remaining **{remaining}** normalized evidence item(s) remain in the Evidence and proof view and JSON technical export."
             )
     else:
         lines.append("未记录规范化证据。" if zh else "No normalized evidence was recorded.")
@@ -956,7 +1003,7 @@ def _dossier_report_document(
     lines.extend(("", f"## {'确认发现' if zh else 'Confirmed findings'}", ""))
     if model.confirmed_findings:
         chains = {chain.finding_id: chain for chain in model.proof_chains}
-        for finding in model.confirmed_findings:
+        for index, finding in enumerate(model.confirmed_findings, start=1):
             chain = chains.get(finding.finding_id)
             proof_label = (
                 "未记录"
@@ -972,7 +1019,7 @@ def _dossier_report_document(
                 else "incomplete"
             )
             lines.extend((
-                f"### {_one_line(finding.title or finding.finding_id, limit=180)}",
+                f"### {_finding_heading(title=finding.title or finding.finding_id, summary=finding.summary, index=index, language=language)}",
                 "",
                 _clean_text(finding.summary, limit=360)
                 or ("未记录摘要。" if zh else "No summary was recorded."),
