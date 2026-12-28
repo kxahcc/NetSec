@@ -1363,3 +1363,85 @@ def test_web_and_browser_sessions_isolate_subject_identities_in_one_task(
         },
     )
     assert invalid.status == "error"
+
+
+def test_transient_http_unavailable_retries_reads_but_not_mutations(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    def transport(method: str, url: str, **kwargs: Any):
+        del url, kwargs
+        calls.append(method)
+        if method == "POST":
+            return {
+                "status": 503,
+                "headers": {"Retry-After": "1"},
+                "body": b'{"code":"resource_unavailable"}',
+                "url": "https://target.test/challenge",
+            }
+        if len(calls) == 1:
+            return {
+                "status": 503,
+                "headers": {"Retry-After": "1"},
+                "body": b'{"code":"resource_unavailable"}',
+                "url": "https://target.test/challenges",
+            }
+        return {
+            "status": 200,
+            "headers": {},
+            "body": b'{"challenges":[]}',
+            "url": "https://target.test/challenges",
+        }
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        http_transport=transport,
+    )
+    task = TaskSpec(
+        task_id="task-http-transient",
+        objective="Reconcile a transient hosted target response.",
+        task_type="web",
+        target="https://target.test",
+        capability_packs=("web-api",),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+    )
+
+    read = registry.execute(
+        run_id="run-http-transient",
+        step=0,
+        task=task,
+        environment=environment,
+        capability_id="web.http.request",
+        arguments={"url": "https://target.test/challenges", "method": "GET"},
+    )
+    assert read.status == "ok"
+    assert read.payload["status"] == 200
+    assert [item["status"] for item in read.payload["provider_attempts"]] == [
+        "error",
+        "ok",
+    ]
+
+    calls.clear()
+    mutation = registry.execute(
+        run_id="run-http-transient",
+        step=1,
+        task=task,
+        environment=environment,
+        capability_id="web.http.request",
+        arguments={
+            "url": "https://target.test/challenge",
+            "method": "POST",
+            "body": "action=start",
+        },
+    )
+    assert calls == ["POST"]
+    assert mutation.status == "error"
+    assert mutation.retryable is True
+    assert mutation.payload["status"] == 503
+    assert mutation.payload["headers"]["Retry-After"] == "1"

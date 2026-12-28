@@ -694,9 +694,18 @@ def build_domain_pack_registry(
             for name, value in response.headers.items()
             if name.casefold() not in {"cookie", "set-cookie"}
         }
+        transient = not response.ok and response.status in {
+            408,
+            425,
+            429,
+            502,
+            503,
+            504,
+        }
         return {
             "kind": "http_response",
             "status": "ok" if response.ok else "error",
+            "retryable": transient,
             "target": str(arguments["url"]),
             "summary": f"HTTP {response.status}",
             "payload": {

@@ -86,6 +86,13 @@ unknown side-effect outcomes are never blindly retried. Every attempt remains
 visible in `provider_attempts` and the final Observation remains truthfully
 `error` or `unknown` when the bounded retry budget is exhausted.
 
+HTTP observations for `408`, `425`, `429`, `502`, `503` and `504` carry
+`retryable=true` because resource allocation and rate-limited hosted services
+may fail transiently. This does not by itself authorize an automatic mutation
+retry: read-only requests may use the bounded provider loop, while a write such
+as target start/stop may be retried only after the caller reconciles state and
+the provider contract declares that operation idempotent.
+
 Dynamic or lease-bound targets are not stable identities across reset. A
 platform-owned ephemeral target uses the existing monotonic generation handle;
 a provider-assigned endpoint is valid only for the lease instance returned by
