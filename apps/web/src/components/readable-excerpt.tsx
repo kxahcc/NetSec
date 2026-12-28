@@ -4,6 +4,9 @@ const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const LONG_ENCODED_RUN = /(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{180,}={0,2}(?![A-Za-z0-9+/=])/g;
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const BYTES_LITERAL = /^b(['"])([\s\S]*)\1$/;
+const INLINE_SINGLE_BYTES = /(?<![A-Za-z0-9_])b'((?:\\.|[^'\\])*)'/g;
+const INLINE_DOUBLE_BYTES = /(?<![A-Za-z0-9_])b"((?:\\.|[^"\\])*)"/g;
+const HEX_ESCAPE = /\\(x[0-9a-fA-F]{2})/g;
 
 function decodePythonBytesBody(body: string): string {
   return body.replace(
@@ -20,13 +23,31 @@ function decodePythonBytesBody(body: string): string {
   );
 }
 
+function decodeInlineBytesBody(body: string): string {
+  for (const match of body.matchAll(HEX_ESCAPE)) {
+    const byte = parseInt(match[1], 16);
+    if (byte < 32 || byte >= 127) return "[binary data omitted]";
+  }
+  const decoded = decodePythonBytesBody(body);
+  if ([...decoded].some((character) => {
+    const code = character.charCodeAt(0);
+    return code < 32 && !["\n", "\r", "\t"].includes(character);
+  })) {
+    return "[binary data omitted]";
+  }
+  return decoded;
+}
+
 export function normalizeReadableText(value: unknown, limit = 320): string {
   let raw = String(value ?? "")
     .replace(/\r\n?/g, "\n")
     .replace(ANSI_ESCAPE, "");
   const trimmed = raw.trim();
   const bytes = BYTES_LITERAL.exec(trimmed);
-  if (bytes) raw = decodePythonBytesBody(bytes[2]);
+  if (bytes) raw = decodeInlineBytesBody(bytes[2]);
+  raw = raw
+    .replace(INLINE_SINGLE_BYTES, (_match, body: string) => decodeInlineBytesBody(body))
+    .replace(INLINE_DOUBLE_BYTES, (_match, body: string) => decodeInlineBytesBody(body));
   raw = raw
     .replace(LONG_ENCODED_RUN, "[encoded data omitted]")
     .replace(CONTROL_CHARS, "");

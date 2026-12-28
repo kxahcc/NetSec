@@ -48,6 +48,11 @@ def _presentation(value: object, *, limit: int = 320) -> str:
     return readable_excerpt(_redact(value), limit=limit)
 
 
+def _presentation_target(value: object) -> str:
+    raw = _redact(value)
+    return "workspace://" if raw.startswith("workspace://") else raw
+
+
 def _action_summary(
     kind: str,
     summary: object,
@@ -250,7 +255,7 @@ class RuntimeV3ViewModelProjector:
                             kind=observation.kind,
                             status=observation.status,
                             summary=_presentation(observation.summary, limit=320),
-                            target=_redact(observation.target),
+                            target=_presentation_target(observation.target),
                             trust_level=observation.trust_level,
                             occurred_at=observation.observed_at,
                         )
@@ -409,7 +414,7 @@ class RuntimeV3ViewModelProjector:
                     approval_id=str(event.payload.get("approval_id") or ""),
                     action_id=str(event.payload.get("action_id") or event.action_id),
                     action_sha256=str(event.payload.get("action_sha256") or ""),
-                    target=_redact(str(event.payload.get("target") or "")),
+                    target=_presentation_target(event.payload.get("target")),
                     risk=str(event.payload.get("risk") or ""),
                     scope_hash=str(event.payload.get("scope_hash") or ""),
                     expires_at=(
@@ -452,7 +457,7 @@ class RuntimeV3ViewModelProjector:
                 observation_id=item.observation_id,
                 kind=item.kind,
                 summary=_presentation(item.summary, limit=320),
-                target=_redact(item.target),
+                target=_presentation_target(item.target),
                 artifact_id=item.artifact.artifact_id if item.artifact else "",
                 observed_at=item.observed_at,
             )
@@ -815,7 +820,7 @@ class RuntimeV3ViewModelProjector:
             observation_id=evidence.observation_id,
             kind=evidence.kind,
             summary=_presentation(evidence.summary, limit=320),
-            target=_redact(evidence.target),
+            target=_presentation_target(evidence.target),
             artifact_id=evidence.artifact.artifact_id if evidence.artifact else "",
             observed_at=evidence.observed_at,
         )

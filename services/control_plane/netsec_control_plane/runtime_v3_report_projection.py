@@ -758,7 +758,7 @@ def _run_report_document(
             lines.extend((
                 f"### {_one_line(chain.finding_title or chain.finding_id, limit=180)}",
                 "",
-                _clean_text(chain.finding_summary, limit=720)
+                _clean_text(chain.finding_summary, limit=360)
                 or ("未记录摘要。" if zh else "No summary was recorded."),
                 "",
                 f"- **{'证明链' if zh else 'Proof chain'}:** "
@@ -974,7 +974,7 @@ def _dossier_report_document(
             lines.extend((
                 f"### {_one_line(finding.title or finding.finding_id, limit=180)}",
                 "",
-                _clean_text(finding.summary, limit=720)
+                _clean_text(finding.summary, limit=360)
                 or ("未记录摘要。" if zh else "No summary was recorded."),
                 "",
                 f"- **{'来源运行' if zh else 'Source Run'}:** `{finding.run_id}`",

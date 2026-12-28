@@ -161,7 +161,7 @@ def test_viewmodel_exposes_accepted_result_and_normalizes_raw_evidence(tmp_path:
         kind="shell_result",
         trust_level="capability",
         summary=raw_bytes_summary,
-        target="workspace://",
+        target="workspace:///home/kali/netsec/runtime/runtime-v3-workspaces/task-accepted-result",
     )
     store.append_event(
         "run-accepted-result",
@@ -193,6 +193,7 @@ def test_viewmodel_exposes_accepted_result_and_normalizes_raw_evidence(tmp_path:
     assert len(view.observations[0].summary) <= 320
     assert "b'" not in view.observations[0].summary
     assert "A" * 300 not in view.observations[0].summary
+    assert view.observations[0].target == "workspace://"
 
     rejected_task = task.model_copy(update={"task_id": "task-rejected-result"})
     store.create_run("run-rejected-result", rejected_task)

@@ -83,4 +83,10 @@ def test_readable_excerpt_removes_byte_reprs_and_large_encoded_blocks() -> None:
     assert "b'" not in excerpt
     assert "A" * 200 not in excerpt
     assert "[encoded data omitted]" in excerpt or "from Crypto.Cipher import AES" in excerpt
+    inline = "rc=0 err=b'' out=b'HTB\\xbbw3lL\\x0b\\x0b' plaintext b'[REDACTED]'"
+    inline_excerpt = readable_excerpt(inline, limit=320)
+    assert "b'" not in inline_excerpt
+    assert "\\x" not in inline_excerpt
+    assert "[binary data omitted]" in inline_excerpt
+    assert "[REDACTED]" in inline_excerpt
     assert readable_excerpt("HTTP 200", limit=320) == "HTTP 200"

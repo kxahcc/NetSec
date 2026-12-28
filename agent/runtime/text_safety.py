@@ -30,7 +30,12 @@ _LONG_ENCODED_RUN = re.compile(
     r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{180,}={0,2}(?![A-Za-z0-9+/=])"
 )
 _BYTES_LITERAL = re.compile(r"^b(['\"])(.*)\1$", re.DOTALL)
+_INLINE_BYTES_LITERAL = re.compile(
+    r"(?<![A-Za-z0-9_])b(['\"])((?:\\.|(?!\1).)*?)\1",
+    re.DOTALL,
+)
 _ESCAPED_BYTE = re.compile(r"\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|n|r|t|\\|'|\")")
+_HEX_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
 
 
 def bounded_text(value: Any, limit: int = 512) -> str:
@@ -62,11 +67,33 @@ def _unwrap_byte_literal(text: str) -> str:
         except (SyntaxError, ValueError, MemoryError):
             value = None
         if isinstance(value, bytes):
-            return value.decode("utf-8", errors="replace")
+            decoded = value.decode("utf-8", errors="replace")
+            if "\ufffd" in decoded or any(
+                ord(character) < 32 and character not in "\n\r\t"
+                for character in decoded
+            ):
+                return "[binary data omitted]"
+            return decoded
     match = _BYTES_LITERAL.fullmatch(stripped)
     if match is None:
         return text
     return _ESCAPED_BYTE.sub(_decode_escape_sequence, match.group(2))
+
+
+def _replace_inline_byte_literal(match: re.Match[str]) -> str:
+    body = match.group(2)
+    if any(
+        int(token.group(1), 16) < 32 or int(token.group(1), 16) >= 127
+        for token in _HEX_ESCAPE.finditer(body)
+    ):
+        return "[binary data omitted]"
+    decoded = _ESCAPED_BYTE.sub(_decode_escape_sequence, body)
+    if any(
+        ord(character) < 32 and character not in "\n\r\t"
+        for character in decoded
+    ):
+        return "[binary data omitted]"
+    return decoded
 
 
 def readable_excerpt(
@@ -83,6 +110,7 @@ def readable_excerpt(
 
     ceiling = max(32, int(limit))
     raw = _unwrap_byte_literal(str(value or ""))
+    raw = _INLINE_BYTES_LITERAL.sub(_replace_inline_byte_literal, raw)
     raw = raw.replace("\r\n", "\n").replace("\r", "\n")
     raw = _ANSI_ESCAPE.sub("", raw)
     raw = _LONG_ENCODED_RUN.sub("[encoded data omitted]", raw)
