@@ -445,4 +445,40 @@
   .r3-agent-session-toolbar {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .workspace-overview-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-x: visible;
+  }
+
+  .workspace-overview-metrics .overview-metric {
+    min-width: 0;
+    flex: initial;
+  }
+
+  .r3-project-context-meta {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .r3-project-context-meta > * {
+    flex: 0 1 auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .r3-project-context-actions,
+  .r3-project-context-select {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .r3-project-context-select .ant-select-content {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
