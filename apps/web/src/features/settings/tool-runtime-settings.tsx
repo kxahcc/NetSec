@@ -393,6 +393,7 @@ export function ToolRuntimeSettings({
                       pageSize={6}
                       className="mcp-server-grid"
                       pagerClassName="product-list-pager"
+                      resetKey={activeMcpServerId}
                       getKey={(server) => server.item_id}
                       renderItem={(server) => {
                         const serverId = server.external_mcp_server_id || server.title;

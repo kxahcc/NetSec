@@ -1,29 +1,36 @@
 #!/bin/bash
-# Lightweight watchdog for the Kali control plane and msfrpcd.
-# Restarts the control plane when the health endpoint stops responding,
-# preserving optional env overrides from runtime/config/host-loop.env
-# (e.g. NETSEC_HOST_LOOP=autonomous).
+# Lightweight watchdog for the Kali control plane.
+# Restarts the control plane after consecutive authenticated health failures,
+# preserving optional env overrides from runtime/config/host-loop.env.
 # Usage: nohup bash deploy/scripts/kali/watch-control-plane.sh > /tmp/netsec-watchdog.log 2>&1 &
 set -u
 INTERVAL="${NETSEC_WATCH_INTERVAL:-15}"
-LOG="/tmp/netsec-watchdog.log"
-ENV_FILE="/home/kali/netsec/runtime/config/host-loop.env"
+FAILURE_THRESHOLD="${NETSEC_WATCH_FAILURE_THRESHOLD:-2}"
+HEALTH_URL="${NETSEC_HEALTH_URL:-http://127.0.0.1:8000/health}"
+LOG="${NETSEC_WATCH_LOG:-/tmp/netsec-watchdog.log}"
+ROOT="${NETSEC_ROOT:-/home/kali/netsec}"
+ENV_FILE="$ROOT/runtime/config/host-loop.env"
+failures=0
+
 while true; do
-  # msfrpcd persistence (password is the lab default netsec-pass).
-  if ! pgrep -f '^msfrpcd ' >/dev/null 2>&1; then
-    echo "$(date -Is) msfrpcd down; restarting" >> "$LOG"
-    nohup msfrpcd -n -a 127.0.0.1 -p 55552 -P netsec-pass -S -U msf -t 300 > /tmp/msfrpcd.log 2>&1 &
-  fi
-  if ! curl -fsS -m 5 http://127.0.0.1:8000/ >/dev/null 2>&1; then
-    echo "$(date -Is) control-plane down; restarting" >> "$LOG"
-    cd /home/kali/netsec || exit 1
-    if [ -f "$ENV_FILE" ]; then
-      set -a
-      # shellcheck disable=SC1090
-      . "$ENV_FILE"
-      set +a
+  if curl -fsS -m 5 "$HEALTH_URL" 2>/dev/null | grep -q '"status":"ok"'; then
+    failures=0
+  else
+    failures=$((failures + 1))
+    if [ "$failures" -ge "$FAILURE_THRESHOLD" ]; then
+      echo "$(date -Is) control-plane health failed $failures consecutive checks; restarting" >> "$LOG"
+      cd "$ROOT" || exit 1
+      if [ -f "$ENV_FILE" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "$ENV_FILE"
+        set +a
+      fi
+      if ! bash deploy/scripts/kali/start-control-plane.sh >> "$LOG" 2>&1; then
+        echo "$(date -Is) control-plane restart failed; will retry" >> "$LOG"
+      fi
+      failures=0
     fi
-    bash deploy/scripts/kali/start-control-plane.sh >> "$LOG" 2>&1
   fi
   sleep "$INTERVAL"
 done

@@ -76,6 +76,17 @@ bash deploy/scripts/kali/start-control-plane.sh
 停止前先在 Web 中暂停/取消活跃 Run，再停止控制面；需要时再停止 Knowledge 栈。状态在 SQLite 与
 workspace 中，重启不会重放已完成副作用。
 
+需要无人值守进程守护时，运行轻量 watchdog：
+
+```bash
+nohup bash deploy/scripts/kali/watch-control-plane.sh > /tmp/netsec-watchdog.log 2>&1 &
+```
+
+它每 15 秒请求一次公开的 `/health`，仅在连续两次失败后调用受保护的重启脚本，避免单次网络抖动引发
+重启风暴。它不会读取 `/`（认证启用后该路径会合法返回 401），也不会管理或写入任何外部工具的默认
+凭据；可用 `NETSEC_WATCH_INTERVAL`、`NETSEC_WATCH_FAILURE_THRESHOLD` 与 `NETSEC_HEALTH_URL` 调整
+巡检条件。
+
 认证默认启用。知识同步需要一次性环境变量，不写盘：
 
 ```bash

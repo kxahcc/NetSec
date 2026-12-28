@@ -95,6 +95,7 @@ export function PlanProposalInbox({
         pageSize={3}
         className="r4-proposal-paged-list"
         pagerClassName="product-list-pager"
+        resetKey={`${projectId}:${workSessionId}`}
         getKey={(item) => item.proposal.proposal_id}
         renderItem={(item) => {
         const requirements = item.blocked_reason_key === "assessment.proposal.reason.targetMissing"

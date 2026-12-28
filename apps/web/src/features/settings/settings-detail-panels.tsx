@@ -425,6 +425,7 @@ export function McpServiceCatalog({
         pageSize={6}
         className="credential-provider-list"
         pagerClassName="product-list-pager"
+        resetKey={services[0]?.provider_id || ""}
         getKey={(service) => service.provider_id}
         renderItem={(service) => (
           <div className="credential-provider-row">

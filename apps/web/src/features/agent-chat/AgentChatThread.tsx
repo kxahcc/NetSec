@@ -73,53 +73,55 @@ export function AgentChatThread({
           action={<Button size="small" onClick={onRetry}>{L("r3.common.retry")}</Button>}
         />
       ) : null}
-      {runs.length ? (
-        <PagedItems
-          items={runs}
-          pageSize={6}
-          className="r3-chat-thread"
-          pagerClassName="product-list-pager"
-          resetKey={sessionView?.session.work_session_id || ""}
-          getKey={(run) => run.run_id}
-          renderItem={(run) => (
-            <div className="r3-chat-turn">
-              <div className="r3-chat-user-message">
-                <span className="r3-chat-avatar" aria-hidden><UserOutlined /></span>
-                <div>
-                  <Text type="secondary">{formatTimestamp(run.created_at || "")}</Text>
-                  <Paragraph>{run.objective || run.title}</Paragraph>
-                </div>
-              </div>
-              <ProductRunCard
-                run={run}
-                selected={run.run_id === activeRunId}
-                onSelect={onSelectRun}
-                compact
-              />
-              {run.run_id === activeRunId && runView ? (
-                <div className="r3-chat-agent-message">
-                  <span className="r3-chat-avatar agent" aria-hidden><RobotOutlined /></span>
-                  <div>
-                    <Space wrap>
-                      <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(runView.summary.status))}>
-                        {runtimeV3StatusLabel(L, runView.summary.status)}
-                      </Tag>
-                      <Text type="secondary">
-                        {formatTimestamp(runView.observations.slice(-1)[0]?.occurred_at || "")}
-                      </Text>
-                    </Space>
-                    <Paragraph>{latestAgentMessage}</Paragraph>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          )}
-        />
-      ) : showWelcome ? (
+      {runs.length || showWelcome ? (
         <div className="r3-chat-thread">
-          {projectTitle
-            ? <AgentChatWelcome projectTitle={projectTitle} />
-            : <AgentChatWelcome />}
+          {!runs.length ? (
+            projectTitle
+              ? <AgentChatWelcome projectTitle={projectTitle} />
+              : <AgentChatWelcome />
+          ) : (
+            <PagedItems
+              items={runs}
+              pageSize={6}
+              className="r3-chat-thread-paged"
+              pagerClassName="product-list-pager"
+              resetKey={sessionView?.session.work_session_id || ""}
+              getKey={(run) => run.run_id}
+              renderItem={(run) => (
+                <div className="r3-chat-turn">
+                  <div className="r3-chat-user-message">
+                    <span className="r3-chat-avatar" aria-hidden><UserOutlined /></span>
+                    <div>
+                      <Text type="secondary">{formatTimestamp(run.created_at || "")}</Text>
+                      <Paragraph>{run.objective || run.title}</Paragraph>
+                    </div>
+                  </div>
+                  <ProductRunCard
+                    run={run}
+                    selected={run.run_id === activeRunId}
+                    onSelect={onSelectRun}
+                    compact
+                  />
+                  {run.run_id === activeRunId && runView ? (
+                    <div className="r3-chat-agent-message">
+                      <span className="r3-chat-avatar agent" aria-hidden><RobotOutlined /></span>
+                      <div>
+                        <Space wrap>
+                          <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(runView.summary.status))}>
+                            {runtimeV3StatusLabel(L, runView.summary.status)}
+                          </Tag>
+                          <Text type="secondary">
+                            {formatTimestamp(runView.observations.slice(-1)[0]?.occurred_at || "")}
+                          </Text>
+                        </Space>
+                        <Paragraph>{latestAgentMessage}</Paragraph>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            />
+          )}
         </div>
       ) : null}
       {children}

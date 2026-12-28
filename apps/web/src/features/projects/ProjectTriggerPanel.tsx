@@ -348,6 +348,7 @@ export function ProjectTriggerPanel({
             pageSize={4}
             className="r4-trigger-rule-grid"
             pagerClassName="product-list-pager"
+            resetKey={projectId}
             getKey={(view) => view.rule.rule_id}
             renderItem={(view) => {
               const rule = view.rule;
@@ -476,6 +477,7 @@ export function ProjectTriggerPanel({
             pageSize={6}
             className="r4-trigger-dispatch-grid"
             pagerClassName="product-list-pager"
+            resetKey={projectId}
             getKey={(view) => view.dispatch.dispatch_id}
             renderItem={(view) => {
               const dispatch = view.dispatch;

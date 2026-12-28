@@ -336,6 +336,7 @@ function MemoryDetailDrawer({
               pageSize={5}
               className="r3-project-memory-audit-list"
               pagerClassName="product-list-pager"
+              resetKey={record?.memory_id || ""}
               getKey={(item) => item.audit_id}
               renderItem={(item) => (
                 <div className="r3-project-memory-audit-row">
