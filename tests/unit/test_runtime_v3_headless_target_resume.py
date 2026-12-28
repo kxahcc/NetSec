@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "cli"))
+sys.path.insert(0, str(ROOT / "services" / "execution"))
+
+from netsec_runtime_v3_cli.headless_target_lifecycle import (  # noqa: E402
+    verified_ephemeral_target_disposal,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    RunEventType,
+    TargetLifecycleMode,
+    TaskSpec,
+)
+
+
+def _ephemeral_task(generation: int = 2) -> TaskSpec:
+    return TaskSpec(
+        task_id="task-ephemeral-resume",
+        objective="Recover the isolated target safely.",
+        task_type="benchmark",
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+        metadata={
+            "target_lifecycle_handle": {
+                "schema_version": "netsec.runtime_v3_target_handle/1",
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "run_id": "run-ephemeral-resume",
+                "adapter_id": "fixture",
+                "container_name": "fixture-container",
+                "network_name": "fixture-network",
+                "spec_sha256": "abc",
+                "generation": generation,
+            }
+        },
+    )
+
+
+def _event(event_type: RunEventType, payload: dict) -> SimpleNamespace:
+    return SimpleNamespace(event_type=event_type, payload=payload)
+
+
+def test_headless_resume_requires_latest_verified_disposal_for_same_generation() -> None:
+    task = _ephemeral_task(generation=2)
+    events = (
+        _event(
+            RunEventType.TARGET_PROVISIONED,
+            {"handle": {"generation": 2}},
+        ),
+        _event(
+            RunEventType.TARGET_DISPOSED,
+            {
+                "generation": 2,
+                "cleanup_verified": True,
+                "container_absent": True,
+                "network_absent": True,
+            },
+        ),
+    )
+
+    assert verified_ephemeral_target_disposal(task, events) is True
+    assert verified_ephemeral_target_disposal(
+        task,
+        events
+        + (
+            _event(
+                RunEventType.TARGET_PROVISIONED,
+                {"handle": {"generation": 3}},
+            ),
+        ),
+    ) is False
+    assert verified_ephemeral_target_disposal(
+        task,
+        (
+            _event(
+                RunEventType.TARGET_DISPOSED,
+                {"generation": 2, "cleanup_verified": False},
+            ),
+        ),
+    ) is False

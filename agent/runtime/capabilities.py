@@ -45,6 +45,89 @@ CapabilityHandler = Callable[
 ]
 
 
+def _retry_policy(
+    capability: CapabilityDescriptor,
+    effect_is_read_only: bool,
+) -> tuple[int, float]:
+    raw = capability.metadata.get("retry_policy")
+    if not isinstance(raw, Mapping):
+        return 1, 0.0
+    if raw.get("read_only_only") is True and not effect_is_read_only:
+        return 1, 0.0
+    if not effect_is_read_only and raw.get("idempotent") is not True:
+        return 1, 0.0
+    try:
+        max_attempts = max(1, min(5, int(raw.get("max_attempts") or 1)))
+    except (TypeError, ValueError, OverflowError):
+        max_attempts = 1
+    try:
+        backoff_ms = max(0, min(5000, int(raw.get("backoff_ms") or 0)))
+    except (TypeError, ValueError, OverflowError):
+        backoff_ms = 0
+    return max_attempts, round(backoff_ms / 1000.0, 3)
+
+
+def _raw_observation_is_retryable(result: Any) -> bool:
+    if isinstance(result, Observation):
+        return bool(
+            result.retryable
+            and result.status in {"error", "unknown"}
+            and not result.side_effect_possible
+            and result.kind != "baseline_required"
+        )
+    if not isinstance(result, Mapping):
+        return False
+    return bool(
+        result.get("retryable")
+        and str(result.get("status") or "") in {"error", "unknown"}
+        and not result.get("side_effect_possible")
+        and str(result.get("kind") or "") != "baseline_required"
+    )
+
+
+def _wait_before_retry(backoff_seconds: float) -> None:
+    if backoff_seconds <= 0:
+        return
+    if remaining_timeout_seconds() <= backoff_seconds:
+        raise TimeoutError("retry backoff exceeds the remaining operation deadline")
+    time.sleep(backoff_seconds)
+
+
+def _retry_attempt_record(
+    provider: CapabilityProviderKind,
+    *,
+    attempt: int,
+    max_attempts: int,
+    exception: Exception | None = None,
+    result: Any | None = None,
+) -> dict[str, Any]:
+    record: dict[str, Any] = {"provider": provider.value}
+    if exception is not None:
+        timeout = isinstance(exception, (TimeoutError, ToolTimeoutError))
+        record["status"] = "timeout" if timeout else "transport_error"
+        record["error"] = (
+            str(exception) or "capability timed out"
+            if timeout
+            else f"{type(exception).__name__}: {exception}"
+        )
+    elif isinstance(result, Observation):
+        record["status"] = result.status
+        record["error_code"] = (
+            result.error_code.value if result.error_code is not None else ""
+        )
+    elif isinstance(result, Mapping):
+        record["status"] = str(result.get("status") or "unknown")
+        record["error_code"] = str(result.get("error_code") or "")
+        detail = str(result.get("error") or result.get("summary") or "")
+        if detail:
+            record["error"] = detail[:500]
+    else:
+        record["status"] = "unknown"
+    if max_attempts > 1:
+        record["attempt"] = attempt
+    return record
+
+
 PLATFORM_RESERVED_PAYLOAD_FIELDS = frozenset(
     {
         "approval_action_hash",
@@ -965,6 +1048,10 @@ class CapabilityRegistry:
             resolve_effect_class(capability, arguments)
             == EffectClass.READ_ONLY
         )
+        max_provider_attempts, retry_backoff_seconds = _retry_policy(
+            capability,
+            effect_is_read_only,
+        )
         allow_provider_fallback = (
             environment.limits.get("allow_provider_fallback", True) is not False
         )
@@ -986,7 +1073,42 @@ class CapabilityRegistry:
         for index, (provider, handler) in enumerate(candidates):
             has_fallback = index + 1 < len(candidates)
             try:
-                result = handler(arguments, task, provider)
+                retry_attempt = 1
+                while True:
+                    try:
+                        result = handler(arguments, task, provider)
+                    except (TimeoutError, ToolTimeoutError, OSError) as exc:
+                        if retry_attempt >= max_provider_attempts:
+                            raise
+                        remaining_timeout_seconds()
+                        attempts.append(
+                            _retry_attempt_record(
+                                provider,
+                                attempt=retry_attempt,
+                                max_attempts=max_provider_attempts,
+                                exception=exc,
+                            )
+                        )
+                        _wait_before_retry(retry_backoff_seconds)
+                        retry_attempt += 1
+                        continue
+                    if (
+                        retry_attempt < max_provider_attempts
+                        and _raw_observation_is_retryable(result)
+                    ):
+                        remaining_timeout_seconds()
+                        attempts.append(
+                            _retry_attempt_record(
+                                provider,
+                                attempt=retry_attempt,
+                                max_attempts=max_provider_attempts,
+                                result=result,
+                            )
+                        )
+                        _wait_before_retry(retry_backoff_seconds)
+                        retry_attempt += 1
+                        continue
+                    break
                 remaining_timeout_seconds()
             except (TimeoutError, ToolTimeoutError) as exc:
                 attempts.append(

@@ -73,6 +73,37 @@ Each error declares retryability, budget consumption, possible mutation, cleanup
 requirement and whether provider fallback is allowed. Runtime control may not
 branch on arbitrary natural-language error strings.
 
+## Operational resilience
+
+Retries are a declared capability property, not an ad-hoc loop around the
+Agent. A capability may set `metadata.retry_policy` with bounded
+`max_attempts`, `backoff_ms`, `read_only_only` and `idempotent` declarations.
+Automatic provider retry is allowed only for transient timeout/transport
+failures, only inside the remaining operation deadline, and only when the
+resolved effect is read-only or the capability explicitly declares the
+operation idempotent. Validation, policy, scope, unavailable dependency and
+unknown side-effect outcomes are never blindly retried. Every attempt remains
+visible in `provider_attempts` and the final Observation remains truthfully
+`error` or `unknown` when the bounded retry budget is exhausted.
+
+Dynamic or lease-bound targets are not stable identities across reset. A
+platform-owned ephemeral target uses the existing monotonic generation handle;
+a provider-assigned endpoint is valid only for the lease instance returned by
+that provider. After stop, reset, replacement, or an ambiguous timeout, the
+model must reconcile through an authoritative status/list operation and discard
+the previous endpoint before reusing an address. Evidence and findings retain
+the target value proven at the time of observation, while recovery must not
+silently attach old evidence to a newly provisioned endpoint.
+
+When a provider operation may have applied despite a missing response, the
+runtime guidance must tell the model to reconcile state before retrying. If the
+environment itself may have been damaged by the Agent's actions, recovery uses
+the provider/platform reset, reprovision or cleanup path and verifies readiness
+before further mutation. If no supported reset/readiness proof exists, the Run
+stops with an explicit blocker instead of mutating an unverifiable environment.
+These rules are generic to every dynamic target provider and contain no
+benchmark-name or product-specific branching.
+
 Schema validation errors name the rejected field and, for numeric bounds, the
 declared minimum or maximum. Directory-vs-file misuse is an
 `invalid_argument` error with an actionable next capability, not a

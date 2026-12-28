@@ -996,6 +996,7 @@ def build_domain_pack_registry(
             supports_cleanup=True,
             metadata={
                 "implicit_session": True,
+                "retry_policy": {"max_attempts": 2, "backoff_ms": 100, "read_only_only": True},
                 "effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]},
             },
             input_schema={
@@ -1016,6 +1017,7 @@ def build_domain_pack_registry(
             supports_cleanup=True,
             metadata={
                 "implicit_session": True,
+                "retry_policy": {"max_attempts": 2, "backoff_ms": 100, "read_only_only": True},
                 "effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]},
             },
             input_schema={

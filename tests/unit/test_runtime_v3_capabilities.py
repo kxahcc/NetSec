@@ -784,3 +784,85 @@ def test_invalid_provider_ordering_and_environment_claims_fail_closed() -> None:
             environment_id="invalid-provider",
             limits={"available_providers": ["imaginary_provider"]},
         )
+
+
+def test_configured_read_only_capability_retries_transient_transport_failures() -> None:
+    calls: list[int] = []
+    capability = CapabilityDescriptor(
+        capability_id="fixture.retry-read",
+        domains=("fixture",),
+        description="Retry a transient read failure.",
+        metadata={
+            "retry_policy": {
+                "max_attempts": 3,
+                "backoff_ms": 0,
+                "read_only_only": True,
+            }
+        },
+    )
+
+    def handler(arguments, task, provider):
+        del arguments, task, provider
+        calls.append(len(calls) + 1)
+        if len(calls) < 3:
+            raise OSError("temporary reset")
+        return {"kind": "fixture", "status": "ok", "summary": "recovered"}
+
+    registry = CapabilityRegistry((capability,), {CapabilityProviderKind.NATIVE_PROCESS: handler})
+    observation = registry.execute(
+        run_id="run-retry-read",
+        step=1,
+        task=_task(capability_packs=("fixture",)),
+        environment=_environment(ExecutionEnvironmentKind.LOCAL_VM),
+        capability_id="fixture.retry-read",
+        arguments={},
+    )
+
+    assert calls == [1, 2, 3]
+    assert observation.status == "ok"
+    assert observation.payload["provider_attempts"][0]["attempt"] == 1
+    assert observation.payload["provider_attempts"][1]["attempt"] == 2
+    assert observation.payload["provider_attempts"][2]["status"] == "ok"
+
+
+def test_mutating_capability_retries_only_when_declared_idempotent() -> None:
+    for idempotent, expected_calls in ((False, 1), (True, 3)):
+        calls: list[int] = []
+        capability = CapabilityDescriptor(
+            capability_id=f"fixture.write-{idempotent}",
+            domains=("fixture",),
+            description="Apply one explicit mutation.",
+            effect_class=EffectClass.MUTATING,
+            metadata={
+                "retry_policy": {
+                    "max_attempts": 3,
+                    "backoff_ms": 0,
+                    "idempotent": idempotent,
+                }
+            },
+        )
+
+        def handler(arguments, task, provider, *, _calls=calls):
+            del arguments, task, provider
+            _calls.append(len(_calls) + 1)
+            if len(_calls) < 3:
+                raise OSError("connection reset")
+            return {"kind": "mutation", "status": "ok", "summary": "applied"}
+
+        registry = CapabilityRegistry(
+            (capability,),
+            {CapabilityProviderKind.NATIVE_PROCESS: handler},
+        )
+        observation = registry.execute(
+            run_id=f"run-write-{idempotent}",
+            step=1,
+            task=_task(capability_packs=("fixture",)),
+            environment=_environment(ExecutionEnvironmentKind.LOCAL_VM),
+            capability_id=f"fixture.write-{idempotent}",
+            arguments={},
+        )
+
+        assert len(calls) == expected_calls
+        assert observation.status == ("ok" if idempotent else "error")
+        if not idempotent:
+            assert observation.error_code == ActionErrorCode.TRANSPORT_ERROR

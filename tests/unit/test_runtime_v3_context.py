@@ -253,6 +253,51 @@ def test_context_repeated_non_progress_guides_reflection_and_delegation() -> Non
     assert context.stable_prefix_sha256 == baseline.stable_prefix_sha256
 
 
+def test_context_guides_dynamic_endpoint_lease_reconciliation_and_reset() -> None:
+    observations = (
+        Observation(
+            observation_id="obs-ambiguous-start",
+            run_id="run-resilience",
+            step=0,
+            kind="tool_error",
+            status="unknown",
+            error_code="transport_error",
+            retryable=True,
+            side_effect_possible=True,
+            source_capability="web.http.request",
+            summary="provider response timed out after start request",
+        ),
+        Observation(
+            observation_id="obs-followup-failure",
+            run_id="run-resilience",
+            step=1,
+            kind="tool_error",
+            status="error",
+            source_capability="web.http.request",
+            summary="old endpoint no longer responds",
+        ),
+    )
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-resilience",
+        step=2,
+        task=TaskSpec(
+            task_id="task-resilience",
+            objective="Run a dynamic benchmark safely.",
+            task_type="benchmark",
+            target="https://oracle.test",
+            metadata={"target_mode": "dynamic"},
+        ),
+        observations=observations,
+        capabilities=(),
+    )
+
+    guidance = "\n".join(context.workboard.capability_guidance)
+    assert "valid only for that provisioned lease or generation" in guidance
+    assert "Reconcile state with an authoritative read" in guidance
+    assert "bounded attempts and backoff" in guidance
+    assert "platform/provider reset" in guidance
+
+
 def test_context_guides_claim_revision_after_rejected_verdict() -> None:
     observation = Observation(
         observation_id="obs-rejected",

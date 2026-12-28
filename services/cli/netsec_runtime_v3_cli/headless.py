@@ -65,8 +65,8 @@ from .headless_providers import (  # noqa: E402
     build_provider_bundle,
 )
 from .headless_target_lifecycle import (  # noqa: E402
-    HeadlessTargetContext,
     prepare_headless_target,
+    verified_ephemeral_target_disposal,
 )
 from .headless_controls import (  # noqa: E402
     _atomic_write,
@@ -273,6 +273,49 @@ def apply_execution_selection(
     return resolved
 
 
+def _target_generation(task: TaskSpec) -> int:
+    raw = task.metadata.get("target_lifecycle_handle")
+    if not isinstance(raw, Mapping):
+        return 1
+    try:
+        return max(1, int(raw.get("generation") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _with_persisted_target(task: TaskSpec, persisted: TaskSpec) -> TaskSpec:
+    if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
+        return task
+    metadata = dict(task.metadata)
+    for key in ("target_lifecycle_handle", "scope_targets", "environment"):
+        if key in persisted.metadata:
+            metadata[key] = persisted.metadata[key]
+    return task.model_copy(
+        update={
+            "target": persisted.target,
+            "metadata": metadata,
+        }
+    )
+
+
+def _merge_rebound_target(
+    extended: TaskSpec,
+    prepared: TaskSpec,
+) -> TaskSpec:
+    if prepared.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
+        return extended
+    metadata = dict(extended.metadata)
+    for key in ("target_lifecycle_handle", "scope_targets", "environment"):
+        if key in prepared.metadata:
+            metadata[key] = prepared.metadata[key]
+    return extended.model_copy(
+        update={
+            "target": prepared.target,
+            "metadata": metadata,
+        }
+    )
+
+
 class HeadlessRunner:
     def status(self, challenge: LoadedHeadlessChallenge) -> dict[str, Any]:
         config = challenge.config
@@ -350,6 +393,33 @@ class HeadlessRunner:
             max_steps=configured_max_steps,
             source_path=challenge.source_path,
         )
+        if resume and not database_path.is_file():
+            raise ValueError(
+                f"cannot resume missing headless run: {config.run_id}"
+            )
+        try:
+            store = RuntimeV3SQLiteStore(database_path)
+        except (OSError, sqlite3.Error) as exc:
+            raise HeadlessInfrastructureError(
+                f"event store initialization failed: {exc}"
+            ) from exc
+        resume_events: tuple[Any, ...] = ()
+        persisted_task: TaskSpec | None = None
+        allow_target_reprovision = False
+        if resume and database_path.is_file():
+            try:
+                resume_events = tuple(store.events(config.run_id))
+                persisted_task = store.task(config.run_id)
+            except (KeyError, ValueError, OSError, sqlite3.Error):
+                store.close()
+                raise ValueError(
+                    f"cannot resume missing headless run: {config.run_id}"
+                ) from None
+            task = _with_persisted_target(task, persisted_task)
+            allow_target_reprovision = verified_ephemeral_target_disposal(
+                persisted_task,
+                resume_events,
+            )
         context_builder = RuntimeV3ContextBuilder().with_role_catalog(
             agent_registry.role_catalog()
         )
@@ -360,16 +430,20 @@ class HeadlessRunner:
                 provider=config.provider,
                 workspace=workspace,
                 manager=ephemeral_target_manager,
+                allow_reprovision=allow_target_reprovision,
             )
         except Exception as exc:  # noqa: BLE001 - infrastructure boundary
+            store.close()
             raise HeadlessInfrastructureError(str(exc)) from exc
         task = target_context.apply(task)
+        materialized_task = task
         provider_config = target_context.provider_config
 
         try:
             memory_port = SQLiteMemoryPort(database_path.with_name("memory.sqlite3"))
         except (OSError, sqlite3.Error) as exc:
             target_context.cleanup_unused(config.run_id, task)
+            store.close()
             raise HeadlessInfrastructureError(
                 f"memory store initialization failed: {exc}"
             ) from exc
@@ -391,6 +465,7 @@ class HeadlessRunner:
             )
         except Exception:
             target_context.cleanup_unused(config.run_id, task)
+            store.close()
             raise
         runtime_memory = bundle.memory or memory_port
         evaluator = (
@@ -405,15 +480,8 @@ class HeadlessRunner:
             deadline=time.monotonic() + config.limits.wall_time_seconds,
         )
         try:
-            store = RuntimeV3SQLiteStore(database_path)
-        except (OSError, sqlite3.Error) as exc:
-            target_context.cleanup_unused(config.run_id, task)
-            raise HeadlessInfrastructureError(
-                f"event store initialization failed: {exc}"
-            ) from exc
-        try:
+            rebound_target = False
             if resume:
-                resume_events = store.events(config.run_id)
                 if not resume_events:
                     raise ValueError(
                         f"cannot resume missing headless run: {config.run_id}"
@@ -467,6 +535,15 @@ class HeadlessRunner:
                     configured_max_steps=configured_max_steps,
                     mark_resumed=mark_resumed,
                 )
+                rebound_target = bool(
+                    persisted_task is not None
+                    and materialized_task.target_lifecycle
+                    is TargetLifecycleMode.EPHEMERAL
+                    and _target_generation(materialized_task)
+                    > _target_generation(persisted_task)
+                )
+                if rebound_target:
+                    task = _merge_rebound_target(task, materialized_task)
                 if mark_resumed:
                     assert latest_state is not None
                     store.append_event(
@@ -481,6 +558,11 @@ class HeadlessRunner:
                         actor="operator",
                         idempotency_key=f"headless-resume:{latest_state.sequence}",
                     )
+                if rebound_target:
+                    task = store.rebind_run_ephemeral_target(
+                        config.run_id,
+                        task,
+                    )
                 clear_control(challenge, "pause")
 
             execution_budget_ledger = build_execution_budget_ledger(
@@ -491,8 +573,12 @@ class HeadlessRunner:
 
             materialization = target_context.materialization
             if materialization is not None and materialization.provisioned:
-                store.create_run(config.run_id, task)
-                if materialization.handle is not None:
+                if not resume:
+                    store.create_run(config.run_id, task)
+                if materialization.handle is not None and (
+                    not resume or rebound_target
+                ):
+                    generation = _target_generation(task)
                     store.append_event(
                         config.run_id,
                         RunEventType.TARGET_PROVISIONED,
@@ -503,7 +589,9 @@ class HeadlessRunner:
                             "summary": "platform provisioned an isolated disposable target",
                         },
                         actor="platform",
-                        idempotency_key=f"target-provisioned:{config.run_id}",
+                        idempotency_key=(
+                            f"target-provisioned:{config.run_id}:{generation}"
+                        ),
                     )
 
             def requested_control(_run_id: str, _step: int) -> str | None:

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from netsec_runtime_v3_contracts import ActionKind, Observation, TaskSpec
+from netsec_runtime_v3_contracts import (
+    ActionKind,
+    AdapterTargetMode,
+    Observation,
+    TaskSpec,
+)
 
 from agent.runtime.task_context_projection import task_scope_values
 
@@ -18,14 +23,70 @@ def append_operational_guidance(
     """Add generic, contract-derived reminders without prescribing a workflow."""
 
     values = list(guidance)
+
+    def add(message: str) -> None:
+        if message not in values:
+            values.append(message)
+
     has_network_scope = bool(str(task.target or "").strip()) or bool(
         task_scope_values(task, "scope_targets", fallback="")
     )
     if not has_network_scope:
-        values.append(
+        add(
             "No network target is declared for this task. Work only with the "
             "supplied workspace materials and local capabilities; do not probe, "
             "guess or invent a network target."
+        )
+    if (
+        str(task.metadata.get("target_mode") or "")
+        == AdapterTargetMode.DYNAMIC.value
+        or task.target_lifecycle.value == "ephemeral"
+    ):
+        add(
+            "Endpoints assigned by a dynamic target provider are valid only for "
+            "that provisioned lease or generation. After stop, reset, replacement "
+            "or an ambiguous timeout, discard the old endpoint and reconcile the "
+            "current state through the provider's authoritative listing/status "
+            "operation before reusing any address."
+        )
+    retryable = [
+        item
+        for item in recent
+        if item.retryable and item.status in {"error", "unknown"}
+    ]
+    uncertain_external = [
+        item
+        for item in retryable
+        if item.side_effect_possible
+        or item.status == "unknown"
+        or (
+            getattr(item.error_code, "value", str(item.error_code or ""))
+            in {"timeout", "transport_error"}
+        )
+    ]
+    if uncertain_external:
+        add(
+            "An external operation may have completed even though its response "
+            "was missing or unknown. Reconcile state with an authoritative read, "
+            "status or list call before retrying. Retry only an idempotent operation "
+            "with bounded attempts and backoff, and never keep using a stale "
+            "endpoint until the provider confirms the current lease."
+        )
+    elif retryable:
+        add(
+            "Transient read-only failures may be retried with bounded backoff. "
+            "If the same call still fails, change approach or use an authoritative "
+            "status/list operation instead of repeating it in a tight loop."
+        )
+    recent_failures = [
+        item for item in recent if item.status in {"blocked", "error", "unknown"}
+    ]
+    if len(recent_failures) >= 2:
+        add(
+            "If repeated failures may be caused by damage your own actions left "
+            "in an isolated target or workspace, use the platform/provider reset, "
+            "reprovision or cleanup path and verify readiness before continuing. "
+            "Do not keep mutating an environment whose state cannot be verified."
         )
     recent_non_progress = [
         item
@@ -53,5 +114,5 @@ def append_operational_guidance(
                 " Use delegate for a bounded specialist subtask when additional "
                 "domain depth or an independent check would close the gap."
             )
-        values.append(message)
+        add(message)
     return tuple(values)

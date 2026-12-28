@@ -9,6 +9,7 @@ from typing import Any
 
 from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentSpec,
+    RunEventType,
     RunStatus,
     TargetLifecycleMode,
     TaskSpec,
@@ -21,6 +22,42 @@ from netsec_execution_service import (
 )
 
 
+def verified_ephemeral_target_disposal(
+    task: TaskSpec,
+    events: tuple[Any, ...],
+) -> bool:
+    """Allow reprovision only after a newer verified disposal event."""
+
+    if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
+        return False
+    raw_handle = task.metadata.get("target_lifecycle_handle")
+    if not isinstance(raw_handle, Mapping):
+        return False
+    try:
+        stored_generation = max(1, int(raw_handle.get("generation") or 1))
+    except (TypeError, ValueError):
+        return False
+    latest = None
+    for event in reversed(events):
+        if event.event_type in {
+            RunEventType.TARGET_PROVISIONED,
+            RunEventType.TARGET_DISPOSED,
+        }:
+            latest = event
+            break
+    if latest is None or latest.event_type is not RunEventType.TARGET_DISPOSED:
+        return False
+    proof: Mapping[str, Any] = latest.payload
+    nested = proof.get("target_lifecycle")
+    if isinstance(nested, Mapping):
+        proof = nested
+    if proof.get("cleanup_verified") is not True:
+        return False
+    try:
+        disposed_generation = max(1, int(proof.get("generation") or 1))
+    except (TypeError, ValueError):
+        return False
+    return disposed_generation >= stored_generation
 @dataclass(frozen=True)
 class HeadlessTargetContext:
     manager: DockerEphemeralTargetManager
@@ -67,6 +104,7 @@ def prepare_headless_target(
     provider: Mapping[str, Any],
     workspace: Path,
     manager: DockerEphemeralTargetManager | None = None,
+    allow_reprovision: bool = False,
 ) -> HeadlessTargetContext:
     target_manager = manager or DockerEphemeralTargetManager()
     provider_config = dict(provider)
@@ -87,10 +125,15 @@ def prepare_headless_target(
         raise ValueError("ephemeral target requires an isolated execution environment")
     if not environment.workspace:
         environment = environment.model_copy(update={"workspace": str(workspace)})
+    materialize_kwargs: dict[str, Any] = {
+        "run_id": run_id,
+        "task": task,
+        "environment": environment,
+    }
+    if allow_reprovision:
+        materialize_kwargs["allow_reprovision"] = True
     materialization = target_manager.materialize(
-        run_id=run_id,
-        task=task,
-        environment=environment,
+        **materialize_kwargs,
     )
     provider_config["environment"] = materialization.environment.model_dump(
         mode="json"
