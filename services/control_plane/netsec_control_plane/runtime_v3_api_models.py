@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent.providers.llm.reasoning import normalize_reasoning_effort
 from netsec_runtime_v3_contracts import (
+    MAX_TASK_OBJECTIVE_CHARS,
     ExecutionEnvironmentSpec,
     LiveContextPolicy,
     MemoryProfilePolicy,
@@ -17,7 +18,7 @@ class RuntimeV3RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     project_id: str = ""
-    objective: str = Field(min_length=1, max_length=10000)
+    objective: str = Field(min_length=1, max_length=MAX_TASK_OBJECTIVE_CHARS)
     response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
     target: str = ""
     task_type: Literal[

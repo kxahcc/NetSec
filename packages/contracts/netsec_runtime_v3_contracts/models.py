@@ -30,6 +30,8 @@ _WORKFLOW_METADATA_KEYS = frozenset(
 _TARGET_SAFE_CAPABILITIES = frozenset(
     {"CHOWN", "DAC_OVERRIDE", "SETUID", "SETGID", "NET_BIND_SERVICE"}
 )
+MAX_TASK_OBJECTIVE_CHARS = 32_000
+MAX_DELEGATED_OBJECTIVE_CHARS = 16_000
 
 
 def _reject_workflow_metadata(value: Any) -> None:
@@ -658,7 +660,7 @@ class DelegationBudget(V3Model):
 
 class DelegationRequest(V3Model):
     role: str = Field(min_length=1, max_length=160)
-    objective: str = Field(min_length=1, max_length=8000)
+    objective: str = Field(min_length=1, max_length=MAX_DELEGATED_OBJECTIVE_CHARS)
     context: str = Field(default="", max_length=8000)
     preset_id: str = Field(default="", max_length=160)
     reasoning_effort: str = Field(default="", max_length=32)
@@ -713,7 +715,7 @@ class AgentInstanceSpec(V3Model):
     continuity_mode: ContinuityMode = ContinuityMode.SINGLE_RUN
     effective_profile_hash: str = Field(min_length=1, max_length=128)
     registry_version: str = Field(default="", max_length=128)
-    objective: str = Field(min_length=1, max_length=8000)
+    objective: str = Field(min_length=1, max_length=MAX_DELEGATED_OBJECTIVE_CHARS)
     task_type: str = Field(default="general", max_length=80)
     max_steps: int = Field(default=12, ge=1, le=256)
     reasoning_effort: str = Field(default="", max_length=32)
@@ -890,7 +892,7 @@ class AvailableModelRoute(V3Model):
 
 class TaskSpec(V3Model):
     task_id: str = Field(min_length=1, max_length=200)
-    objective: str = Field(min_length=1, max_length=10000)
+    objective: str = Field(min_length=1, max_length=MAX_TASK_OBJECTIVE_CHARS)
     # The operator-facing output language is frozen with the task so model
     # narrative, observations and the deterministic report stay consistent
     # across pause/resume and child delegations. Technical identifiers,
@@ -1140,7 +1142,7 @@ class TaskManifestSpec(V3Model):
     )
     title: str = Field(default="", max_length=300)
     adapter_id: str = Field(min_length=1, max_length=160)
-    objective: str = Field(min_length=1, max_length=10000)
+    objective: str = Field(min_length=1, max_length=MAX_TASK_OBJECTIVE_CHARS)
     target: str = Field(default="", max_length=4000)
     managed_target: ManagedTargetSpec | None = None
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
@@ -1191,8 +1193,8 @@ class TaskAdapterSpec(V3Model):
         "repair",
         "general",
     ]
-    objective: str = Field(default="", max_length=10000)
-    operator_context: str = Field(default="", max_length=10000)
+    objective: str = Field(default="", max_length=MAX_TASK_OBJECTIVE_CHARS)
+    operator_context: str = Field(default="", max_length=MAX_TASK_OBJECTIVE_CHARS)
     target: str = ""
     target_mode: AdapterTargetMode = AdapterTargetMode.DYNAMIC
     target_lifecycle: TargetLifecycleMode = TargetLifecycleMode.PERSISTENT
@@ -1569,7 +1571,7 @@ class AgentAction(V3Model):
     observation: str = Field(default="", max_length=4000)
     reflection: str = Field(default="", max_length=4000)
     role: str = Field(default="", max_length=160)
-    objective: str = Field(default="", max_length=8000)
+    objective: str = Field(default="", max_length=MAX_DELEGATED_OBJECTIVE_CHARS)
     context: str = Field(default="", max_length=8000)
     preset_id: str = Field(default="", max_length=160)
     reasoning_effort: str = Field(default="", max_length=32)

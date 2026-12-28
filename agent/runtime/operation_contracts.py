@@ -6,7 +6,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from netsec_runtime_v3_contracts import RunStatus, TerminationReason
+from netsec_runtime_v3_contracts import (
+    MAX_TASK_OBJECTIVE_CHARS,
+    RunStatus,
+    TerminationReason,
+)
 
 
 def utc_now() -> datetime:
@@ -106,7 +110,7 @@ class SustainedOperationSpec(OperationModel):
     operation_id: str = Field(min_length=1, max_length=240)
     project_id: str = Field(min_length=1, max_length=240)
     work_session_id: str = Field(min_length=1, max_length=240)
-    objective: str = Field(min_length=1, max_length=10000)
+    objective: str = Field(min_length=1, max_length=MAX_TASK_OBJECTIVE_CHARS)
     run_template: dict[str, Any]
     policy: SustainedOperationPolicy = Field(
         default_factory=SustainedOperationPolicy

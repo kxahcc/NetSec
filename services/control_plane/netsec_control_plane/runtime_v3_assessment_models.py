@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
+from netsec_runtime_v3_contracts import MAX_TASK_OBJECTIVE_CHARS
 
 from .runtime_v3_product_base import ProductModel, utc_now
 from .runtime_v3_product_models import (
@@ -366,7 +367,7 @@ class AssessmentTemplateView(ProductModel):
 class AssessmentPlanCreateRequest(ProductModel):
     plan_id: str = Field(default="", max_length=200)
     title: str = Field(min_length=1, max_length=240)
-    objective: str = Field(default="", max_length=10000)
+    objective: str = Field(default="", max_length=MAX_TASK_OBJECTIVE_CHARS)
     assessment_focus: tuple[str, ...] = Field(default_factory=tuple)
     coverage_blueprint_refs: tuple[str, ...] = Field(default_factory=tuple)
     default_delivery_contract: WorkSessionDeliveryContract | None = None
@@ -391,7 +392,7 @@ class AssessmentPlanCreateRequest(ProductModel):
 
 class AssessmentPlanUpdateRequest(ProductModel):
     title: str | None = Field(default=None, min_length=1, max_length=240)
-    objective: str | None = Field(default=None, max_length=10000)
+    objective: str | None = Field(default=None, max_length=MAX_TASK_OBJECTIVE_CHARS)
     assessment_focus: tuple[str, ...] | None = None
     coverage_blueprint_refs: tuple[str, ...] | None = None
     default_delivery_contract: WorkSessionDeliveryContract | None = None
@@ -442,7 +443,7 @@ class WorkItemCreateRequest(ProductModel):
     work_item_id: str = Field(default="", max_length=200)
     plan_id: str = Field(default="", max_length=200)
     title: str = Field(min_length=1, max_length=240)
-    objective: str = Field(default="", max_length=10000)
+    objective: str = Field(default="", max_length=MAX_TASK_OBJECTIVE_CHARS)
     assessment_focus: tuple[str, ...] = Field(default_factory=tuple)
     coverage_blueprint_refs: tuple[str, ...] = Field(default_factory=tuple)
     origin: WorkItemOrigin = WorkItemOrigin.MANUAL
@@ -477,7 +478,7 @@ class WorkItemCreateRequest(ProductModel):
 class WorkItemUpdateRequest(ProductModel):
     plan_id: str | None = Field(default=None, max_length=200)
     title: str | None = Field(default=None, min_length=1, max_length=240)
-    objective: str | None = Field(default=None, max_length=10000)
+    objective: str | None = Field(default=None, max_length=MAX_TASK_OBJECTIVE_CHARS)
     assessment_focus: tuple[str, ...] | None = None
     coverage_blueprint_refs: tuple[str, ...] | None = None
     agent_profile_id: str | None = Field(default=None, max_length=160)
@@ -605,7 +606,7 @@ class PlanProposalCreateRequest(ProductModel):
     intent: PlanProposalIntent = PlanProposalIntent.SAVE_WORK_ITEM
     target_plan_id: str = ""
     title: str = Field(min_length=1, max_length=240)
-    objective: str = Field(default="", max_length=10000)
+    objective: str = Field(default="", max_length=MAX_TASK_OBJECTIVE_CHARS)
     assessment_focus: tuple[str, ...] = Field(default_factory=tuple)
     template_id: str = ""
     coverage_blueprint_refs: tuple[str, ...] = Field(default_factory=tuple)

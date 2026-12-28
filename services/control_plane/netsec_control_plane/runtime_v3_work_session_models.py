@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
+from netsec_runtime_v3_contracts import MAX_TASK_OBJECTIVE_CHARS
 
 from .runtime_v3_product_base import ProductModel, utc_now
 from .runtime_v3_work_session_execution_models import WorkSessionExecutionDefaults
@@ -69,7 +70,7 @@ class WorkSessionCreateRequest(ProductModel):
     project_id: str = Field(default="", max_length=200)
     kind: WorkSessionKind
     title: str = Field(min_length=1, max_length=200)
-    objective: str = Field(default="", max_length=10000)
+    objective: str = Field(default="", max_length=MAX_TASK_OBJECTIVE_CHARS)
     delivery_contract: WorkSessionDeliveryContract | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     execution_defaults: WorkSessionExecutionDefaults = Field(
@@ -102,7 +103,7 @@ class WorkSessionCreateRequest(ProductModel):
 class ProjectWorkSessionCreateRequest(ProductModel):
     kind: WorkSessionKind
     title: str = Field(min_length=1, max_length=200)
-    objective: str = Field(default="", max_length=10000)
+    objective: str = Field(default="", max_length=MAX_TASK_OBJECTIVE_CHARS)
     delivery_contract: WorkSessionDeliveryContract | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     execution_defaults: WorkSessionExecutionDefaults = Field(
@@ -131,7 +132,7 @@ class ProjectWorkSessionCreateRequest(ProductModel):
 
 class WorkSessionUpdateRequest(ProductModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
-    objective: str | None = Field(default=None, max_length=10000)
+    objective: str | None = Field(default=None, max_length=MAX_TASK_OBJECTIVE_CHARS)
     delivery_contract: WorkSessionDeliveryContract | None = None
     metadata: dict[str, Any] | None = None
     execution_defaults: WorkSessionExecutionDefaults | None = None

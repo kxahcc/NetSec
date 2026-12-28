@@ -11,6 +11,7 @@ from pydantic import Field, field_validator, model_validator
 from agent.providers.llm.reasoning import normalize_reasoning_effort
 from agent.runtime import SustainedOperationPolicy
 from netsec_runtime_v3_contracts import (
+    MAX_TASK_OBJECTIVE_CHARS,
     CAPABILITY_RESULT_SCHEMA_VERSION as CAPABILITY_RESULT_SCHEMA_VERSION,
     CapabilityAsset as CapabilityAsset,
     CapabilityCoverage as CapabilityCoverage,
@@ -548,7 +549,7 @@ class WorkSessionListResponse(ProductModel):
 
 class WorkSessionRunCreateRequest(ProductModel):
     project_id: str = Field(default="", max_length=200)
-    objective: str = Field(default="", max_length=10000)
+    objective: str = Field(default="", max_length=MAX_TASK_OBJECTIVE_CHARS)
     response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
     task_type: str = Field(default="", max_length=80)
     target: str = Field(default="", max_length=2000)

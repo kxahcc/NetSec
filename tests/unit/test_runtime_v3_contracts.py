@@ -232,3 +232,23 @@ def test_task_action_closure_is_derived_from_task_type() -> None:
     assert benchmark.allowed_actions == default_allowed_actions("benchmark")
     assert ActionKind.SUBMIT_SOLUTION in benchmark.allowed_actions
     validate_action_registry()
+
+
+def test_long_operator_brief_is_accepted_as_one_generic_task_prompt() -> None:
+    from netsec_control_plane.runtime_v3_api_models import RuntimeV3RunRequest
+    from netsec_runtime_v3_contracts import MAX_TASK_OBJECTIVE_CHARS
+
+    prompt = "Evaluate the authorized benchmark using its supplied API brief.\n" * 220
+    assert 10_000 < len(prompt) < MAX_TASK_OBJECTIVE_CHARS
+
+    task = TaskSpec(task_id="long-brief", objective=prompt, task_type="benchmark")
+    request = RuntimeV3RunRequest(objective=prompt)
+
+    assert task.objective == prompt
+    assert request.objective == prompt
+    with pytest.raises(ValueError):
+        TaskSpec(
+            task_id="oversized-brief",
+            objective="x" * (MAX_TASK_OBJECTIVE_CHARS + 1),
+            task_type="benchmark",
+        )

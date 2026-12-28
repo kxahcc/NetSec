@@ -52,7 +52,7 @@ def assessment_planning_pack_definition() -> CapabilityPackDefinition:
                         },
                         "target_plan_id": {"type": "string", "maxLength": 200},
                         "title": {"type": "string", "minLength": 1, "maxLength": 240},
-                        "objective": {"type": "string", "maxLength": 10000},
+                        "objective": {"type": "string", "maxLength": 32000},
                         "assessment_focus": {
                             "type": "array",
                             "maxItems": 8,
