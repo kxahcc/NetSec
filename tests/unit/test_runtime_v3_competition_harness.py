@@ -21,11 +21,17 @@ from netsec_runtime_v3_cli.competition import (  # noqa: E402
     competition_result_payload,
     load_competition_task,
 )
-from netsec_runtime_v3_cli.headless import ProviderBundle  # noqa: E402
+from netsec_runtime_v3_cli.headless import (  # noqa: E402
+    ExecutionSelection,
+    ProviderBundle,
+    load_challenge,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
+    ContinuityMode,
     EvaluatorFeedback,
+    TargetContext,
     VerificationResult,
 )
 
@@ -304,3 +310,39 @@ def test_regex_extraction_can_derive_flag_from_official_solution(tmp_path: Path)
 
     assert result.accepted is True
     assert result.answer == "FLAG{competition-fixture}"
+
+
+def test_competition_limits_apply_headless_budget_caps(tmp_path: Path) -> None:
+    task_path, _model, _attachment = _write_competition(tmp_path)
+    payload = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    payload["limits"] = {
+        "max_steps": 77,
+        "wall_time_seconds": 1200,
+        "max_cost_usd": 0.12,
+        "max_uncached_tokens": 1_000_000,
+        "max_total_tokens": 6_000_000,
+        "max_tool_calls": 256,
+    }
+    task_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    loaded_task = load_competition_task(task_path)
+    loaded_challenge = load_challenge(loaded_task.challenge_path)
+
+    hydrated = CompetitionHarness._hydrated_config(
+        task=loaded_task,
+        loaded_challenge=loaded_challenge,
+        session_id="budget-session",
+        execution=ExecutionSelection(
+            preset_id="main",
+            role="main_agent",
+            target_context=TargetContext.COMPETITION,
+            continuity_mode=ContinuityMode.SINGLE_RUN,
+        ),
+        attachment_lines=[],
+    )
+
+    assert hydrated.limits.max_steps == 77
+    assert hydrated.limits.wall_time_seconds == 1200
+    assert hydrated.limits.max_cost_usd == 0.12
+    assert hydrated.limits.max_uncached_tokens == 1_000_000
+    assert hydrated.limits.max_total_tokens == 6_000_000
+    assert hydrated.limits.max_tool_calls == 256

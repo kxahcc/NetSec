@@ -45,10 +45,77 @@ Run 可以约束五项上限：
 | `max_cost_usd` | 估算与已报告成本累计上限；未定价模型不凭空估算成本 |
 | `max_uncached_tokens` | 未命中缓存提示词 + 生成 Token 上限 |
 | `max_tool_calls` | 实际执行的工具调用上限 |
-| `max_total_tokens` | 根角色总 Token 上限 |
+| `max_total_tokens` | Run/根角色累计输入与输出 Token 上限，按最紧约束生效 |
 | `max_steps` | 模型决策步数上限 |
 
 预算在 Run 创建时冻结。项目、会话与 Run 只可收紧上游上限；`0` 表示对应全局字段不限制。
+
+硬预算不是“按历史平均花费继续跑”：运行时按调用前投影保留 5% 收尾余量，并使用保守的成本投影。
+因此如果一道题历史上平均花费 `$0.05`，应给它配置高于峰值的单题上限，而不是只给 `$0.05`。达到硬上限会
+成为 `partial / budget_exhausted`，不会伪装成完成。
+
+## Headless 与竞赛预算
+
+`netsec run` 的 challenge YAML 和 `netsec competition` 的 task YAML 都可以在 `limits` 中声明：
+
+```yaml
+limits:
+  max_steps: 96
+  wall_time_seconds: 3600
+  max_cost_usd: 0.12
+  max_uncached_tokens: 1000000
+  max_total_tokens: 6000000
+  max_tool_calls: 256
+```
+
+这些上限会进入同一个 `ExecutionBudgetLedger`，覆盖主模型、Judge/Verifier、子 Agent 和工具调用。便携
+OpenAI-compatible provider 使用内置 reviewed pricing；模型未知但没有成本上限时可以运行，一旦配置
+`max_cost_usd`，就必须在 `provider.pricing` 中给出 `input_usd_per_million`、
+`output_usd_per_million`（及可选 `cached_input_usd_per_million`），避免把未知模型误当成免费模型。
+
+多题竞赛应按成熟 Agent 的做法使用两层边界：
+
+1. 每题独立 `ChallengeSession`，各自拥有 workspace、SQLite、artifacts、单题预算和墙钟硬截止；
+2. 外层比赛预算至少覆盖各题上限之和，且不要把同一个有限总预算无分区地交给第一题；
+3. 一题进入 `partial / budget_exhausted`、超时或失败只结束该 Session，后续题继续按自己的边界运行。
+
+这样“给足预算”是指比赛总预算足够覆盖每题上限；单题仍必须保留有限上限，避免某题无限探索或提前
+吞掉后面题目的额度。
+
+批量运行可直接使用声明式 campaign：
+
+```yaml
+schema_version: netsec.runtime_v3_competition_campaign/1
+campaign_id: hosted-round-1
+max_parallel: 2
+wall_time_seconds: 7200
+limits:
+  max_cost_usd: 1.20
+  max_uncached_tokens: 10000000
+  max_total_tokens: 60000000
+  max_tool_calls: 2560
+default_task_limits:
+  max_steps: 96
+  wall_time_seconds: 3600
+  max_cost_usd: 0.12
+  max_uncached_tokens: 1000000
+  max_total_tokens: 6000000
+  max_tool_calls: 256
+tasks:
+  - id: task-01
+    task: tasks/task-01.yaml
+  - id: task-02
+    task: tasks/task-02.yaml
+```
+
+```bash
+netsec competition --campaign campaign.yaml --sessions-dir runtime/competitions --resume
+```
+
+`limits` 是整套比赛的硬上限；`default_task_limits` 是每题默认边界。若同时声明了整套成本、Token
+或工具上限，预检会要求每题都有有限上限，并要求 `sum(单题上限) <= 整套上限`，预算不足时直接拒绝
+启动，而不是让第一题把后面题目的额度花光。每题有独立 Session、workspace、SQLite 与 artifacts；
+`--resume` 复用已完成 Session，并从暂停点恢复未完成项。
 
 ## 预算耗尽后的接续
 

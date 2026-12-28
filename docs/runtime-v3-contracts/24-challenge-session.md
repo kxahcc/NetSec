@@ -80,7 +80,11 @@ or shell workspaces, artifacts or reports.
 
 ## Limits and cancellation
 
-Each challenge retains its own `max_steps` and wall-time limit. The manager
+Each challenge retains its own `max_steps`, wall-time and finite budget limits
+(`max_cost_usd`, `max_uncached_tokens`, `max_total_tokens`, `max_tool_calls`).
+Those limits are frozen into the headless Run's execution-budget manifest and
+enforced through the shared ledger across root, delegated, Judge and Verifier
+model calls. The manager
 writes an absolute UTC `wall_deadline_at` when a session is created and preserves
 it through pauses and process restarts. Resume receives only the remaining
 time; an already-expired session becomes failed with `deadline_exceeded` before
@@ -94,6 +98,10 @@ wall deadline. Cancellation sends the normal cooperative signal first and kills
 the child if needed. The run closes through the terminal/cancellation path and
 the session manifest records the normalized result. Cancelling a terminal session
 is a no-op and cannot overwrite its terminal status.
+
+Session budgets are isolated. A task that reaches its own budget, wall deadline
+or cancellation boundary returns its truthful terminal or paused record and
+does not transfer an unbounded obligation to another ChallengeSession.
 
 ## Retention
 

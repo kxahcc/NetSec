@@ -588,7 +588,14 @@ def test_manifest_execution_validation_and_limit_override(tmp_path: Path) -> Non
         item.skill_id for item in root_model.contexts[0].skills
     }
     hydrated = yaml.safe_load(Path(record.source_path).read_text(encoding="utf-8"))
-    assert hydrated["limits"] == {"max_steps": 2, "wall_time_seconds": 12}
+    assert hydrated["limits"] == {
+        "max_steps": 2,
+        "wall_time_seconds": 12,
+        "max_cost_usd": None,
+        "max_uncached_tokens": None,
+        "max_total_tokens": None,
+        "max_tool_calls": None,
+    }
 
     invalid_manifest = yaml.safe_load(task_path.read_text(encoding="utf-8"))
     invalid_manifest["execution"] = {

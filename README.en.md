@@ -98,6 +98,10 @@ python tests/gates/holdout_gate.py --output artifacts/release-holdout-gate.json
 
 ## License
 
-No open-source or commercial license has been declared yet. The repository owner must add a `LICENSE` before public
-redistribution or external contribution; until then it must not be assumed redistributable.
+NetSec-owned source code and documentation are licensed under the
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+
+Vendored third-party Skill packages keep their own licenses: `skills/cyberstrike/` is
+[AGPL-3.0-only](skills/cyberstrike/LICENSE), and three Trail of Bits Skill packages are CC BY-SA 4.0;
+see [skills/TRAILOFBITS_NOTICE.md](skills/TRAILOFBITS_NOTICE.md).
 

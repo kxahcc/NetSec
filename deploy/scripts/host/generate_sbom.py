@@ -40,6 +40,7 @@ def build_sbom(*, repo_root: Path, branch: str = "", commit: str = "") -> dict[s
                 "name": "netsec-agent-runtime-v3",
                 "version": commit[:12] if commit else "workspace",
                 "bom-ref": "pkg:netsec/netsec-agent-runtime-v3",
+                "licenses": [{"license": {"id": "Apache-2.0"}}],
                 "properties": [
                     {"name": "netsec:branch", "value": branch},
                     {"name": "netsec:commit", "value": commit},

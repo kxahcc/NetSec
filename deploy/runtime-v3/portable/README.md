@@ -60,6 +60,40 @@ provider:
 The API key is read from the process environment and is never written into the
 run database or result files.
 
+For a cost-bounded hosted run, add reviewed per-million-token prices and finite
+execution ceilings:
+
+```yaml
+provider:
+  type: openai_compatible
+  provider_name: chat
+  base_url: "https://model-endpoint.example/v1"
+  api_path: "/chat/completions"
+  model: "your-model"
+  api_key_env: "MODEL_API_KEY"
+  pricing:
+    input_usd_per_million: 0.30
+    output_usd_per_million: 1.20
+    cached_input_usd_per_million: 0.006
+limits:
+  max_steps: 96
+  wall_time_seconds: 3600
+  max_cost_usd: 0.12
+  max_uncached_tokens: 1000000
+  max_total_tokens: 6000000
+  max_tool_calls: 256
+```
+
+When `max_cost_usd` is set, an unknown model without `provider.pricing` fails
+closed instead of being treated as free. Each competition task is a separate
+durable session with isolated workspace, SQLite, artifacts and limits; a
+ceiling exhaustion or timeout in one task ends only that task.
+
+The same portable CLI can schedule a bounded multi-task campaign with
+`netsec competition --campaign campaign.yaml --sessions-dir runtime/competitions`.
+Aggregate campaign ceilings are checked against the sum of per-task ceilings
+before any task starts, so a single task cannot starve later tasks.
+
 `PORTABLE_MANIFEST.json` records the exact file hashes, dependencies, exclusions
 and expected runtime modes. The build is deterministic; rebuilding identical
 sources produces byte-identical archives.

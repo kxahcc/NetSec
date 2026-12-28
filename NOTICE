@@ -1,0 +1,24 @@
+NetSec Agent Runtime V3
+Copyright 2026 NetSec contributors
+
+The original source code and project documentation in this repository are
+licensed under the Apache License, Version 2.0. A copy of that license is
+provided in the root LICENSE file.
+
+Vendored third-party materials are not relicensed by this notice or by the
+root Apache-2.0 license. They retain the licenses stated in their own files:
+
+- `skills/cyberstrike/`: CyberStrike Skill collection, Copyright (C) 2026
+  Cyberstrike, licensed under GNU AGPL v3 (AGPL-3.0-only). See
+  `skills/cyberstrike/LICENSE` and the upstream source
+  https://github.com/CyberStrikeus/CyberStrike.
+- `skills/fp-check/`, `skills/insecure-defaults/`, and
+  `skills/variant-analysis/`: unmodified Skill packages vendored from
+  https://github.com/trailofbits/skills at commit
+  `cfe5d7b1619e47fb5b38b7e2561dad7e5f1e89af`, licensed under Creative Commons
+  Attribution-ShareAlike 4.0 International (CC BY-SA 4.0). See
+  `skills/TRAILOFBITS_LICENSE` and `skills/TRAILOFBITS_NOTICE.md`.
+
+Python, npm and optional service dependencies remain under their respective
+upstream licenses. See the generated software bill of materials for dependency
+identification.

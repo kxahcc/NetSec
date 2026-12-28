@@ -359,6 +359,9 @@ def test_generate_sbom_from_python_and_web_manifests(tmp_path: Path) -> None:
     assert any(item.get("purl", "").startswith("pkg:pypi/") for item in components)
     assert any(item.get("purl", "").startswith("pkg:npm/") for item in components)
     assert payload["metadata"]["component"]["version"] == "abcdef123456"
+    assert payload["metadata"]["component"]["licenses"] == [
+        {"license": {"id": "Apache-2.0"}}
+    ]
 
 
 def test_kali_bootstrap_does_not_require_tests_in_release_package() -> None:

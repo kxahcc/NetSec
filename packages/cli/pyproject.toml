@@ -6,6 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "netsec-runtime-v3-cli"
 version = "3.1.0"
 description = "Runtime V3 headless, competition and portable CLI"
+license = { text = "Apache-2.0" }
+classifiers = ["License :: OSI Approved :: Apache Software License"]
 requires-python = ">=3.13"
 dependencies = [
   "netsec-runtime-v3-core==3.1.0",

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import re
+import tomllib
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -289,3 +291,34 @@ def test_roadmap_tracks_current_status_not_appended_execution_history() -> None:
     assert "| V3.1 产品化 | VERIFIED（发布候选） |" in text
     assert "| P3 V3.1.0 发布候选收口 | VERIFIED |" in text
     assert "| P4 创建 `v3.1.0` 发布标签 | TODO |" in text
+
+
+def test_license_notice_and_distribution_metadata_are_aligned() -> None:
+    license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert "Apache License" in license_text
+    assert "Version 2.0" in license_text
+    for required in (
+        "skills/cyberstrike",
+        "AGPL-3.0-only",
+        "CC BY-SA 4.0",
+        "TRAILOFBITS_LICENSE",
+    ):
+        assert required in notice
+
+    projects = [ROOT / "pyproject.toml", *sorted((ROOT / "packages").glob("*/pyproject.toml"))]
+    for path in projects:
+        project = tomllib.loads(path.read_text(encoding="utf-8"))["project"]
+        assert project["license"] == {"text": "Apache-2.0"}
+        assert "License :: OSI Approved :: Apache Software License" in project["classifiers"]
+
+    package = json.loads((ROOT / "apps" / "web" / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((ROOT / "apps" / "web" / "package-lock.json").read_text(encoding="utf-8"))
+    assert package["license"] == "Apache-2.0"
+    assert lock["packages"][""]["license"] == "Apache-2.0"
+
+    for readme_name in ("README.md", "README.en.md"):
+        readme = (ROOT / readme_name).read_text(encoding="utf-8")
+        assert "(LICENSE)" in readme
+        assert "(NOTICE)" in readme
+        assert "skills/cyberstrike/LICENSE" in readme

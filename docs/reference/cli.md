@@ -82,15 +82,18 @@ netsec env mcp probe organizer-tools
 
 ### `netsec run --task FILE [--resume] [--max-steps N]`
 
-执行声明式 challenge YAML。`--resume` 恢复相同任务。
+执行声明式 challenge YAML。`--resume` 恢复相同任务。`limits` 除步数与墙钟时间外，还接受
+`max_cost_usd`、`max_uncached_tokens`、`max_total_tokens`、`max_tool_calls` 四类预算上限。
 
 ### `netsec status|pause|cancel|resume --task FILE`
 
 检查或控制 headless Run；`resume` 可附 `--max-steps`。
 
-### `netsec competition --task FILE [--sessions-dir DIR] [--session-id ID] [--resume]`
+### `netsec competition (--task FILE | --campaign FILE) [--sessions-dir DIR] [--session-id ID] [--resume]`
 
-为竞赛任务使用隔离的 durable session 生命周期。
+为竞赛任务使用隔离的 durable session 生命周期。竞赛 task YAML 的 `limits` 同样接受上述预算上限；
+`--campaign` 会按 `max_parallel` 调度多道题，先按单题与整套预算做预留校验，再让每题运行于独立
+Session；单题预算耗尽、超时或失败不会吞掉其他任务的预算，也不会阻止后续题启动。
 
 ## 退出码与输出
 

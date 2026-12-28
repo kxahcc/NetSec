@@ -60,6 +60,7 @@ netsec resume --task challenge.yaml
 ```bash
 netsec competition --task competition.yaml --sessions-dir runtime/competitions
 netsec competition --task competition.yaml --sessions-dir runtime/competitions --resume
+netsec competition --campaign campaign.yaml --sessions-dir runtime/competitions --resume
 ```
 
 挑战/竞赛 YAML 的字段与示例在 `tests/fixtures/runtime-v3/` 和

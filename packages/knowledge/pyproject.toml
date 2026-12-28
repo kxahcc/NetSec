@@ -6,6 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "netsec-knowledge-service"
 version = "3.1.0"
 description = "Runtime V3 local SQL/BM25 knowledge graph and optional retrieval backends"
+license = { text = "Apache-2.0" }
+classifiers = ["License :: OSI Approved :: Apache Software License"]
 requires-python = ">=3.13"
 dependencies = [
   "pydantic>=2",

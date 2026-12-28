@@ -84,6 +84,9 @@ def test_portable_bundle_is_deterministic_minimal_and_manifested(tmp_path: Path)
         assert not any("psycopg" in name for name in members)
         assert not any(name.startswith(prefix + "skills/") for name in members)
         assert prefix + "python/netsec_runtime_v3_cli/portable_model.py" in members
+        assert prefix + "configs/shared/model-pricing.json" in members
+        assert prefix + "LICENSE" in members
+        assert prefix + "NOTICE" in members
         for component in manifest["components"][:8]:
             content = archive.extractfile(prefix + component["path"]).read()
             assert hashlib.sha256(content).hexdigest() == component["sha256"]

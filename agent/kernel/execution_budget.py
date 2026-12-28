@@ -272,6 +272,13 @@ class ExecutionBudgetLedger:
             checks: tuple[tuple[str, str, float, float, str], ...] = (
                 (
                     "run",
+                    "total_tokens",
+                    float(self.run_limits.max_total_tokens or 0),
+                    float(run.total_tokens),
+                    "global_run_budget",
+                ),
+                (
+                    "run",
                     "uncached_tokens",
                     float(self.run_limits.max_uncached_tokens or 0),
                     float(run.uncached_tokens),
@@ -353,6 +360,13 @@ class ExecutionBudgetLedger:
             run = self._run_usage
             limits = self._limits.get(key, ExecutionBudgetLimits())
             checks: tuple[tuple[str, str, float, float, str], ...] = (
+                (
+                    "run",
+                    "total_tokens",
+                    float(self.run_limits.max_total_tokens or 0),
+                    float(run.total_tokens + projected_total),
+                    "global_run_budget",
+                ),
                 (
                     "run",
                     "uncached_tokens",

@@ -149,5 +149,8 @@ python tests/gates/holdout_gate.py --output artifacts/release-holdout-gate.json
 
 ## 许可证
 
-仓库当前尚未声明开源或商业许可证。对外分发、公开仓库或接受外部贡献前，应由项目所有者确定并加入 `LICENSE`；
-在此之前不得默认视为可再分发。
+本项目原创代码与文档采用 [Apache License 2.0](LICENSE)，版权声明见 [NOTICE](NOTICE)。
+
+随仓库提供的第三方 Skill 材料保留各自许可证：`skills/cyberstrike/` 为
+[AGPL-3.0-only](skills/cyberstrike/LICENSE)，Trail of Bits 的三个 Skill 包为 CC BY-SA 4.0，
+详见 [skills/TRAILOFBITS_NOTICE.md](skills/TRAILOFBITS_NOTICE.md)。

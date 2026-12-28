@@ -5,6 +5,11 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.request import Request, urlopen
 
+from agent.providers.model_runtime import (
+    CostEstimator,
+    metered_usage,
+    plan_chat_invocation,
+)
 from agent.runtime import ProviderNativeModelCall
 from netsec_runtime_v3_contracts import (
     AgentAction,
@@ -29,6 +34,7 @@ class PortableOpenAIProvider:
         *,
         base_url: str,
         model: str,
+        provider_identity: str = "portable-openai-compatible",
         api_path: str = "/chat/completions",
         api_key_env: str = "",
         headers: Mapping[str, str] | None = None,
@@ -38,6 +44,7 @@ class PortableOpenAIProvider:
 
         self.base_url = base_url.rstrip("/")
         self.model = model
+        self.provider_identity = provider_identity
         self.api_path = api_path if api_path.startswith("/") else "/" + api_path
         self.headers = dict(headers or {})
         self.api_key = os.environ.get(api_key_env, "") if api_key_env else ""
@@ -97,26 +104,45 @@ class PortableOpenAIProvider:
 
 
 class PortableActionModel(ProviderNativeModelCall):
-    def __init__(self, provider: PortableOpenAIProvider) -> None:
+    def __init__(
+        self,
+        provider: PortableOpenAIProvider,
+        *,
+        cost_estimator: CostEstimator | None = None,
+    ) -> None:
         super().__init__(
             provider,
-            provider_identity="portable-openai-compatible",
+            provider_identity=provider.provider_identity,
             model_identity=provider.model,
+            cost_estimator=cost_estimator,
         )
 
 
 class PortableObjectiveVerifier:
-    def __init__(self, provider: PortableOpenAIProvider) -> None:
+    def __init__(
+        self,
+        provider: PortableOpenAIProvider,
+        *,
+        cost_estimator: CostEstimator | None = None,
+        max_output_tokens: int = 4096,
+    ) -> None:
         self.provider = provider
+        self.provider_identity = provider.provider_identity
+        self.model_identity = provider.model
+        self.cost_estimator = cost_estimator or (
+            lambda _provider, _model, _prompt, _completion, _cached: 0.0
+        )
+        self.max_output_tokens = max(256, int(max_output_tokens))
         self.last_usage: dict[str, Any] = {}
         self.last_decision: dict[str, Any] = {}
+        self._invocation_plan: dict[str, Any] = {}
 
-    def verify(
+    def _prepare(
         self,
         task: TaskSpec,
         action: AgentAction,
         observations: tuple[Observation, ...],
-    ) -> VerificationResult:
+    ) -> tuple[list[dict[str, str]], str] | VerificationResult:
         if task.outcome_contract and task.outcome_contract.evaluator_required:
             return VerificationResult(
                 status="pending",
@@ -150,7 +176,7 @@ class PortableObjectiveVerifier:
             ensure_ascii=False,
             sort_keys=True,
         )
-        result = self.provider.chat(
+        return (
             [
                 {
                     "role": "system",
@@ -162,10 +188,63 @@ class PortableObjectiveVerifier:
                 },
                 {"role": "user", "content": payload},
             ],
-            temperature=0,
-            response_format={"type": "json_object"},
+            payload,
         )
-        self.last_usage = dict(getattr(result, "usage", {}) or {})
+
+    def plan_verification(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+        *,
+        remaining_budget: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        self._invocation_plan = {}
+        prepared = self._prepare(task, action, observations)
+        if isinstance(prepared, VerificationResult):
+            return {}
+        messages, _payload = prepared
+        plan = plan_chat_invocation(
+            provider=self.provider,
+            provider_identity=self.provider_identity,
+            model_identity=self.model_identity,
+            messages=messages,
+            maximum_completion_tokens=self.max_output_tokens,
+            cost_estimator=self.cost_estimator,
+            remaining_budget=remaining_budget,
+        )
+        self._invocation_plan = plan
+        return plan
+
+    def verify(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+    ) -> VerificationResult:
+        self.last_usage = {}
+        self.last_decision = {}
+        planned_max_tokens = int(
+            (self._invocation_plan or {}).get("max_tokens") or 0
+        )
+        self._invocation_plan = {}
+        prepared = self._prepare(task, action, observations)
+        if isinstance(prepared, VerificationResult):
+            return prepared
+        messages, _payload = prepared
+        request_kwargs: dict[str, Any] = {
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+        }
+        if planned_max_tokens > 0:
+            request_kwargs["max_tokens"] = planned_max_tokens
+        result = self.provider.chat(messages, **request_kwargs)
+        self.last_usage = metered_usage(
+            getattr(result, "usage", {}),
+            provider_identity=self.provider_identity,
+            model_identity=self.model_identity,
+            cost_estimator=self.cost_estimator,
+        )
         decoded = _json_object(str((result.message or {}).get("content") or ""))
         raw_status = str(decoded.get("status") or "inconclusive").casefold()
         status = (

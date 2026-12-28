@@ -6,6 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "netsec-control-plane"
 version = "3.1.0"
 description = "Runtime V3 product API, projects, sessions, settings, storage and orchestration"
+license = { text = "Apache-2.0" }
+classifiers = ["License :: OSI Approved :: Apache Software License"]
 requires-python = ">=3.13"
 dependencies = [
   "argon2-cffi>=23.1.0",

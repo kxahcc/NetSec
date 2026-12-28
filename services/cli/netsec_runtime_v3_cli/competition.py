@@ -66,6 +66,10 @@ class CompetitionLimits(BaseModel):
 
     max_steps: int | None = Field(default=None, ge=1, le=10000)
     wall_time_seconds: int | None = Field(default=None, ge=1, le=86400)
+    max_cost_usd: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    max_uncached_tokens: int | None = Field(default=None, ge=0)
+    max_total_tokens: int | None = Field(default=None, ge=0)
+    max_tool_calls: int | None = Field(default=None, ge=0)
 
 
 class CompetitionTaskSpec(BaseModel):
@@ -148,6 +152,7 @@ class CompetitionHarness:
         *,
         session_id: str = "",
         resume: bool = False,
+        limit_overrides: CompetitionLimits | None = None,
     ) -> CompetitionRunResult:
         task = load_competition_task(task_path)
         if not _TASK_ID.fullmatch(task.spec.challenge_id):
@@ -206,6 +211,7 @@ class CompetitionHarness:
             loaded_challenge=loaded_challenge,
             session_id=chosen_session_id,
             execution=execution,
+            limit_overrides=limit_overrides,
         )
         return self._finalize_result(
             task=task,
@@ -236,6 +242,7 @@ class CompetitionHarness:
         loaded_challenge: Any,
         session_id: str,
         execution: ExecutionSelection,
+        limit_overrides: CompetitionLimits | None = None,
     ) -> tuple[ChallengeSessionRecord, Any]:
         stage_dir = (
             self.sessions.root
@@ -258,6 +265,7 @@ class CompetitionHarness:
             session_id=session_id,
             execution=execution,
             attachment_lines=attachment_lines,
+            limit_overrides=limit_overrides,
         )
         hydrated_path = stage_dir / "challenge.yaml"
         hydrated_path.write_text(
@@ -290,6 +298,7 @@ class CompetitionHarness:
         session_id: str,
         execution: ExecutionSelection,
         attachment_lines: list[str],
+        limit_overrides: CompetitionLimits | None = None,
     ):
         objective = task.spec.prompt.strip()
         if attachment_lines:
@@ -316,11 +325,33 @@ class CompetitionHarness:
         task_spec = base_task.model_copy(update=task_updates)
         limits = loaded_challenge.config.limits
         if task.spec.limits is not None:
-            overrides: dict[str, int] = {}
-            if task.spec.limits.max_steps is not None:
-                overrides["max_steps"] = task.spec.limits.max_steps
-            if task.spec.limits.wall_time_seconds is not None:
-                overrides["wall_time_seconds"] = task.spec.limits.wall_time_seconds
+            overrides: dict[str, int | float] = {}
+            for field in (
+                "max_steps",
+                "wall_time_seconds",
+                "max_cost_usd",
+                "max_uncached_tokens",
+                "max_total_tokens",
+                "max_tool_calls",
+            ):
+                value = getattr(task.spec.limits, field)
+                if value is not None:
+                    overrides[field] = value
+            if overrides:
+                limits = limits.model_copy(update=overrides)
+        if limit_overrides is not None:
+            overrides = {
+                field: getattr(limit_overrides, field)
+                for field in (
+                    "max_steps",
+                    "wall_time_seconds",
+                    "max_cost_usd",
+                    "max_uncached_tokens",
+                    "max_total_tokens",
+                    "max_tool_calls",
+                )
+                if getattr(limit_overrides, field) is not None
+            }
             if overrides:
                 limits = limits.model_copy(update=overrides)
         secret_env = loaded_challenge.config.secret_env

@@ -17,6 +17,11 @@ from .headless import (
 )
 from .challenge_session import ChallengeSessionManager
 from .competition import CompetitionHarness, competition_result_payload
+from .competition_campaign import (
+    CompetitionCampaignHarness,
+    competition_campaign_result_payload,
+    load_competition_campaign,
+)
 from .environment_cli import (
     add_environment,
     list_environments,
@@ -214,9 +219,11 @@ def build_parser() -> argparse.ArgumentParser:
     resume.add_argument("--max-steps", type=int, default=None)
     competition = commands.add_parser(
         "competition",
-        help="Run one declarative competition task with isolated session lifecycle",
+        help="Run one declarative competition task or a bounded campaign",
     )
-    competition.add_argument("--task", required=True, help="Competition task YAML")
+    target = competition.add_mutually_exclusive_group(required=True)
+    target.add_argument("--task", help="Competition task YAML")
+    target.add_argument("--campaign", help="Competition campaign YAML")
     competition.add_argument(
         "--sessions-dir",
         default="runtime-v3-competition-sessions",
@@ -226,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
     competition.add_argument(
         "--resume",
         action="store_true",
-        help="Resume or inspect an existing durable competition session",
+        help="Resume or inspect existing durable competition session(s)",
     )
     return parser
 
@@ -366,18 +373,41 @@ def main(argv: list[str] | None = None) -> int:
             )
             payload = _headless_result_payload(result)
             return_code = result.exit_code
-        else:
-            manager = ChallengeSessionManager(args.sessions_dir)
-            try:
-                result = CompetitionHarness(manager).run(
-                    args.task,
-                    session_id=args.session_id,
-                    resume=args.resume,
+        elif args.command == "competition":
+            if args.campaign:
+                if args.session_id:
+                    raise ValueError(
+                        "--session-id is only valid with a single --task"
+                    )
+                campaign = load_competition_campaign(args.campaign)
+                manager = ChallengeSessionManager(
+                    args.sessions_dir,
+                    max_workers=campaign.spec.max_parallel,
+                    recover_on_start=args.resume,
                 )
-            finally:
-                manager.close()
-            payload = competition_result_payload(result)
-            return_code = result.exit_code
+                try:
+                    result = CompetitionCampaignHarness(manager).run_loaded(
+                        campaign,
+                        resume=args.resume,
+                    )
+                finally:
+                    manager.close()
+                payload = competition_campaign_result_payload(result)
+                return_code = result.exit_code
+            else:
+                manager = ChallengeSessionManager(args.sessions_dir)
+                try:
+                    result = CompetitionHarness(manager).run(
+                        args.task,
+                        session_id=args.session_id,
+                        resume=args.resume,
+                    )
+                finally:
+                    manager.close()
+                payload = competition_result_payload(result)
+                return_code = result.exit_code
+        else:
+            raise ValueError(f"unsupported command: {args.command}")
     except HeadlessInfrastructureError as exc:
         print(f"netsec: infrastructure: {exc}", file=sys.stderr)
         return 30

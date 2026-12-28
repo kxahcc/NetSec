@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import sys
 import threading
@@ -64,11 +63,22 @@ from .headless_providers import (  # noqa: E402
     ProviderFactory,
     ScriptedModel,
     build_provider_bundle,
-    spec_safe as _spec_safe,
 )
 from .headless_target_lifecycle import (  # noqa: E402
     HeadlessTargetContext,
     prepare_headless_target,
+)
+from .headless_controls import (  # noqa: E402
+    _atomic_write,
+    clear_control,
+    control_file,
+    request_control,
+)
+from .headless_budget import (  # noqa: E402
+    execution_budget_ledger as build_execution_budget_ledger,
+    prepare_initial_task,
+    reconcile_resume_budget,
+    resume_event_payload,
 )
 
 __all__ = [
@@ -112,6 +122,10 @@ class PathConfig(_Frozen):
 class LimitConfig(_Frozen):
     max_steps: int = Field(default=96, ge=1, le=10000)
     wall_time_seconds: int = Field(default=3600, ge=1, le=86400)
+    max_cost_usd: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    max_uncached_tokens: int | None = Field(default=None, ge=0)
+    max_total_tokens: int | None = Field(default=None, ge=0)
+    max_tool_calls: int | None = Field(default=None, ge=0)
 
 
 class ExecutionSelection(_Frozen):
@@ -208,52 +222,6 @@ def load_challenge(path: str | Path) -> LoadedHeadlessChallenge:
 def _resolve(base: Path, value: str) -> Path:
     path = Path(value).expanduser()
     return path.resolve() if path.is_absolute() else (base / path).resolve()
-
-
-def _control_directory(challenge: LoadedHeadlessChallenge) -> Path:
-    config = challenge.config
-    database_path = _resolve(challenge.base_dir, config.paths.database)
-    return database_path.parent / ".netsec-runtime-v3-control" / _spec_safe(
-        config.run_id
-    )
-
-
-def control_file(
-    challenge: LoadedHeadlessChallenge,
-    operation: Literal["pause", "cancel"],
-) -> Path:
-    return _control_directory(challenge) / operation
-
-
-def request_control(
-    challenge: LoadedHeadlessChallenge,
-    operation: Literal["pause", "cancel"],
-) -> Path:
-    path = control_file(challenge, operation)
-    _atomic_write(path, f"{operation}_requested\n")
-    return path
-
-
-def clear_control(
-    challenge: LoadedHeadlessChallenge,
-    operation: Literal["pause", "cancel"],
-) -> bool:
-    path = control_file(challenge, operation)
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        return False
-    return True
-
-
-def _atomic_write(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    with temporary.open("w", encoding="utf-8", newline="\n") as stream:
-        stream.write(content)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, path)
 
 
 def exit_code_for(status: RunStatus) -> int:
@@ -355,6 +323,11 @@ class HeadlessRunner:
             presets=default_harness.presets,
             domain_agents=agent_registry,
         )
+        configured_max_steps = config.limits.max_steps
+        if max_steps_override is not None:
+            if max_steps_override < 1 or max_steps_override > 10000:
+                raise ValueError("max_steps must be between 1 and 10000")
+            configured_max_steps = max_steps_override
         task = config.task.compile_task(task_id=f"task-{config.run_id}")
         if not bool(config.provider.get("operator_channel", False)):
             task = task.model_copy(
@@ -371,6 +344,12 @@ class HeadlessRunner:
             task = task.model_copy(
                 update={"agent_instance_id": f"{config.run_id}-root"}
             )
+        task, requested_budget_manifest = prepare_initial_task(
+            config,
+            task,
+            max_steps=configured_max_steps,
+            source_path=challenge.source_path,
+        )
         context_builder = RuntimeV3ContextBuilder().with_role_catalog(
             agent_registry.role_catalog()
         )
@@ -402,6 +381,9 @@ class HeadlessRunner:
                     "_workspace_directory": str(workspace),
                     "_artifact_directory": str(artifact_dir),
                     "_memory_port": memory_port,
+                    "_cost_accounting_required": bool(
+                        (config.limits.max_cost_usd or 0) > 0
+                    ),
                 },
                 task=task,
                 secrets=challenge.secret_values,
@@ -473,19 +455,39 @@ class HeadlessRunner:
                             raise ValueError(
                                 "headless run is terminal and cannot be resumed"
                             )
+                (
+                    task,
+                    budget_extension,
+                    current_max_steps,
+                ) = reconcile_resume_budget(
+                    store,
+                    config.run_id,
+                    task,
+                    requested_budget_manifest,
+                    configured_max_steps=configured_max_steps,
+                    mark_resumed=mark_resumed,
+                )
                 if mark_resumed:
                     assert latest_state is not None
                     store.append_event(
                         config.run_id,
                         RunEventType.RUN_RESUMED,
-                        {
-                            "event_cursor": latest_state.sequence,
-                            "resume_reason": "headless_operator_resume",
-                        },
+                        resume_event_payload(
+                            latest_state,
+                            task,
+                            current_max_steps=current_max_steps,
+                            budget_extension=budget_extension,
+                        ),
                         actor="operator",
                         idempotency_key=f"headless-resume:{latest_state.sequence}",
                     )
                 clear_control(challenge, "pause")
+
+            execution_budget_ledger = build_execution_budget_ledger(
+                task,
+                store,
+                resume=resume,
+            )
 
             materialization = target_context.materialization
             if materialization is not None and materialization.provisioned:
@@ -513,11 +515,6 @@ class HeadlessRunner:
                     return "pause"
                 return None
 
-            configured_max_steps = config.limits.max_steps
-            if max_steps_override is not None:
-                if max_steps_override < 1 or max_steps_override > 10000:
-                    raise ValueError("max_steps must be between 1 and 10000")
-                configured_max_steps = max_steps_override
             try:
                 result = AgentKernel(
                     model=model,
@@ -534,6 +531,7 @@ class HeadlessRunner:
                     context_builder=context_builder,
                     control_check=requested_control,
                     terminal_cleanup=target_context.terminal_cleanup,
+                    execution_budget=execution_budget_ledger,
                 ).run(task, run_id=config.run_id)
             except Exception:
                 target_context.dispose_unfinished(config.run_id, task)
@@ -557,6 +555,10 @@ class HeadlessRunner:
                 "answer": result.answer,
                 "step": result.step,
             }
+            if execution_budget_ledger is not None:
+                payload["execution_budget"] = execution_budget_ledger.snapshot(
+                    task.agent_instance_id
+                )
             try:
                 _atomic_write(
                     result_path,

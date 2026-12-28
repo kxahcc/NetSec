@@ -16,6 +16,8 @@
 - 增加文档索引、图片引用、孤页和链接完整性门禁，防止根目录文档污染和失效链接。
 - 增加 docs-only CI 检查，并让完整 release/holdout 门禁按源码、配置、测试、版本、构建和发布标签范围触发。
 - 完整/tag CI 增加 8 个 wheel、便携包和隔离 venv 安装后的 CLI 冒烟。
+- 确定项目原创代码采用 Apache License 2.0，并通过 `NOTICE` 明确 CyberStrike 与 Trail of Bits 第三方 Skill 的许可证边界。
+- Headless 与竞赛任务接入统一执行预算账本，支持成本、Token、工具调用硬上限及便携 provider 的 reviewed/explicit 定价。
 
 ### Changed
 

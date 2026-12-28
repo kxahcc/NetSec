@@ -54,6 +54,12 @@ _FILES = {
     / "configs"
     / "runtime-v3"
     / "presets.yaml",
+    "configs/shared/model-pricing.json": ROOT
+    / "configs"
+    / "shared"
+    / "model-pricing.json",
+    "LICENSE": ROOT / "LICENSE",
+    "NOTICE": ROOT / "NOTICE",
     "README.md": ROOT / "deploy" / "runtime-v3" / "portable" / "README.md",
     "Dockerfile": ROOT / "deploy" / "runtime-v3" / "portable" / "Dockerfile",
     "entrypoint.sh": ROOT / "deploy" / "runtime-v3" / "portable" / "entrypoint.sh",

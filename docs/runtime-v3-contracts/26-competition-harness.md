@@ -15,7 +15,8 @@ A competition manifest declares:
 - local attachment paths;
 - optional declared root `execution` (`preset_id`, `role`; defaults `main` and
   `main_agent`);
-- optional `max_steps` / `wall_time_seconds` overrides;
+- optional `max_steps` / `wall_time_seconds` and finite budget ceilings
+  (`max_cost_usd`, `max_uncached_tokens`, `max_total_tokens`, `max_tool_calls`);
 - solution extraction mode.
 
 It does not contain benchmark branches, fixed tools or solve stages. Unknown
@@ -36,14 +37,24 @@ and may not escape through absolute paths or `..`.
    workspace;
 5. submits through `ChallengeSessionManager` and therefore the same
    HeadlessRunner/AgentKernel;
-6. waits for one truthful terminal or paused session;
-7. extracts the answer from official evaluator acceptance, model submission or a
+6. freezes the effective headless limits into the Run execution-budget manifest;
+   the shared ledger enforces run-level cost/token/tool ceilings across root,
+   delegated agents, Judge and Verifier calls before provider invocation;
+7. waits for one truthful terminal or paused session;
+8. extracts the answer from official evaluator acceptance, model submission or a
    bounded regex when explicitly configured;
-8. writes `competition_bundle.json` and returns exit code, database/result/
+9. writes `competition_bundle.json` and returns exit code, database/result/
    report/bundle paths, artifacts and attachments.
 
 Official benchmark/CTF success still comes only from the evaluator contract. A
 regex or model answer cannot turn a rejected official submission into accepted.
+
+Every competition task is its own isolated ChallengeSession and Run. Its budget
+does not consume or block another task's budget; an unfinished task is stopped by
+its own step, wall-time and finite budget ceilings before its session exits.
+Callers that orchestrate multiple tasks must keep the campaign-level total at
+least the sum of the per-task ceilings when they require every task to retain
+its declared allowance.
 
 The same Run uses session-local SQLite memory. Competition execution gets
 private AgentInstance working memory while cross-run WorkSession/Project memory
@@ -92,6 +103,25 @@ The command emits a `netsec.runtime_v3_competition_result/1` JSON object and use
 the session exit code. `--resume --session-id <id>` resumes a paused session or
 materializes the result bundle of an already terminal session without rerunning
 it.
+
+Multiple independent tasks can be run with a campaign manifest:
+
+```sh
+netsec competition \
+  --campaign campaign.yaml \
+  --sessions-dir runtime-v3-competition-sessions
+```
+
+The campaign manifest declares `campaign_id`, `max_parallel`, an optional
+campaign-wide `wall_time_seconds`, aggregate `limits`, optional
+`default_task_limits`, and one or more task-relative entries. Each entry is
+staged as its own deterministic `ChallengeSession`; sessions have isolated
+workspace, SQLite, artifacts and Run budgets. When aggregate cost/token/tool
+ceilings are present, preflight requires every task to have a finite effective
+cap and rejects a campaign whose total is below the sum of those per-task caps.
+One task's timeout, budget exhaustion or failure is recorded in its own entry
+and does not prevent other entries from running. A persisted campaign result is
+written beside the session directories.
 
 ## Persistence and recovery
 

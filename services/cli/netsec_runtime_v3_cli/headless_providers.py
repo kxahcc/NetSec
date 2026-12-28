@@ -62,6 +62,7 @@ from netsec_execution_service import (  # noqa: E402
     remote_python_runtime_binary,
     workspace_runtime_is_local,
 )
+from .portable_pricing import portable_cost_estimator  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -240,9 +241,19 @@ def _openai_compatible_bundle(
     model_name = str(config.get("model") or "").strip()
     if not base_url or not model_name:
         raise ValueError("openai_compatible provider requires base_url and model")
+    provider_type = str(config.get("type") or "openai_compatible")
+    provider_identity = str(
+        config.get("provider_name")
+        or ("openai" if provider_type == "openai" else "openai_compatible")
+    )
+    cost_estimator = portable_cost_estimator(
+        config,
+        require_known_price=bool(config.get("_cost_accounting_required")),
+    )
     provider = PortableOpenAIProvider(
         base_url=base_url,
         model=model_name,
+        provider_identity=provider_identity,
         api_path=str(config.get("api_path") or "/chat/completions"),
         api_key_env=str(config.get("api_key_env") or ""),
         headers=(
@@ -316,7 +327,7 @@ def _openai_compatible_bundle(
     )
     ledger = EvidenceLedger()
     model = ModelProviderAdapter(
-        call=PortableActionModel(provider),
+        call=PortableActionModel(provider, cost_estimator=cost_estimator),
         max_attempts=2,
     )
     tool_runtime = ToolRuntimeAdapter(runtime)
@@ -341,7 +352,7 @@ def _openai_compatible_bundle(
         model=model,
         tools=tool_runtime,
         capabilities=capabilities,
-        verifier=PortableObjectiveVerifier(provider),
+        verifier=PortableObjectiveVerifier(provider, cost_estimator=cost_estimator),
         evidence_ledger=ledger,
         delegation_port=delegation,
         memory=memory,
