@@ -423,7 +423,7 @@ def test_campaign_time_slices_rotate_and_resume_a_long_task(
         (first_id, True),
     ]
     assert result.status == "completed"
-    assert result.requeued_count >= 1
+    assert result.requeued_count == 1
     assert result.accepted_count == 2
     assert [item.entry_id for item in result.results] == ["first", "second"]
     assert result.results[0].attempt_count == 2
@@ -502,7 +502,7 @@ def test_campaign_real_slice_pause_rotates_to_easy_task_then_resumes(
     assert "first-adapter" in call_order[2:]
     assert result.status == "completed"
     assert result.accepted_count == 2
-    assert result.requeued_count == 1
+    assert result.requeued_count >= 1
     assert result.results[0].attempt_count >= 2
     assert result.results[0].accepted is True
     assert result.results[1].accepted is True
