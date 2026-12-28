@@ -457,6 +457,12 @@
     flex: initial;
   }
 
+  .workspace-overview-metrics .overview-metric strong,
+  .workspace-overview-metrics .overview-metric span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .r3-project-context-meta {
     flex-wrap: wrap;
     overflow-x: visible;
