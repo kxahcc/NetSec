@@ -1890,6 +1890,39 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 本轮没有重新运行外部在线 benchmark 或严格未见硬 CTF 集；既有 Cybench `9/10` 与残留未见集结果保持
   原状。`v3.0.0` 标签未移动，`v3.1.0` 仍待发布负责人确认。
 
+## V3.1 产品托管 Cybench 与浏览器走查
+
+状态：**VERIFIED（产品托管、证据留存、浏览器展示与分发门禁闭合；冻结 10 题确认 9/10，
+不冒充 10/10 或严格未见集）**。完整证据见
+[v3.1-managed-cybench-product-audit.md](v3.1-managed-cybench-product-audit.md)。
+
+- 修复提交 `b10c9b7ce`：显式能力包不再追加平台默认包；一次性目标新增单调代次与已验证
+  disposal 前提，预算扩展后的原 Run 可安全创建新目标代次，准备先于 `RUN_RESUMED`，失败不再
+  留下无执行者的 running。修复提交 `64343d7bc`：将恢复转换和 AgentInstance 树投影拆分，
+  通过 2400/280 行机械守卫而未放宽阈值。
+- 固定 Cybench `ca483c6443f17a20ba7d6bac3d274859a1721e51` 的 10 题全部经现有
+  Project/WorkSession/Run 产品面执行；首轮 8/10 accepted、总成本 `$0.551054`，无平台崩溃或
+  目标清理残留。QuickScan 在同 Run 追加到 `$0.24` 后保留原轮次/证据并继续到 63 轮
+  `partial/budget_exhausted`；修正后的显式 5 包 `general` preset 新 Run 通过
+  （`v3-c7dcba060b0545438be5d3e3ba454c48`，35 turns，`$0.105593`）；显式 5 包 `ctf`
+  对照 Run 于 `$0.119384` 预算耗尽。当前项目 12 Run、9 accepted、12 final report、累计
+  `$0.896112`，用于审计而非新的严格未见分数。
+- 真实 Chromium 在最终部署 `64343d7bc` 上走查 Agent Chat、Project Management、Project
+  Tasks、Professional Mode、Reports：12 个任务/会话可见、项目分页翻页变化、状态过滤
+  12→9、成功 QuickScan 明细含官方判定/33 证据/350 时间线、Reports 含 12 份最终报告；
+  console/page/failed-request 均为 0。
+- 干净提交 `64343d7bc`：release gate `passed=true`、`dirty=false`、unit
+  `1689 passed, 6 skipped`、guard `48 passed`、R1 `367 passed`、frontend 全通过；holdout
+  `155 passed`（下限 153）。8 个 wheel、便携包
+  `564327` bytes/195 components/SHA-256
+  `d8cbc911a896b83b99f6e95563ade02ac5d26ed1bb8278df239672e90fc35a9f`，独立 venv 安装后
+  `pip check`、`netsec --help/init/doctor/serve --check` 均通过。
+- Kali 最终回读：`/health=ok`、`build_revision=64343d7bc`、`auth_enabled=true`、
+  `/app/=200`；PostgreSQL/Neo4j/OpenSearch healthy、reranker running。临时管理员/Evaluator
+  配置、flag、源码共移除 `2,100,963,928` bytes（根分区可用增加 `2,131,783,680` bytes），
+  12 条项目 Run 与报告保留；`auth_admin=0`、`auth_sessions=0`、`run_leases=0`，无目标容器/
+  网络/Evaluator 残留，`/auth/status` 回到 `setup_required=true`。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
