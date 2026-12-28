@@ -68,6 +68,10 @@ Runtime V3 由 8 个独立 wheel 组成，核心包不携带控制面、安全�
 python scripts/build_runtime_v3_distributions.py --output .tmp/wheels
 ```
 
+构建控制面 wheel 前必须先完成上面的 Web 构建；wheel 会携带 `configs/runtime-v3/`、
+`configs/shared/` 与 `apps/web/dist/`。因此把 8 个 wheel 安装到仓库外的独立虚拟环境后，
+仍可执行 `netsec init`、`netsec doctor` 和 `netsec serve`。
+
 依赖图与各单元职责见 [packages/README.md](../../packages/README.md)。构建结果应包含全部 8 个 wheel，
 版本与根目录 [VERSION](../../VERSION) 一致。构建脚本会清理自身产生的 `build/` 和 `*.egg-info/`。
 

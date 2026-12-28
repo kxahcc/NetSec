@@ -1072,7 +1072,7 @@
       ],
       "evidence": [
         "tests/fixtures/runtime-v3/phase3-acceptance.json",
-        "docs/runtime-v3-contracts/27-phase-3-acceptance.md"
+        "docs/audit/phase-3-acceptance.md"
       ],
       "blocking": true,
       "notes": "P3.0A-P3.7 tags and post-audit clean release/holdout evidence are closed; 49/49 Phase 3 ledger entries are verified, portable artifact is deterministic and no live run is claimed as acceptance.",
@@ -1817,7 +1817,7 @@
     "tests/unit/test_runtime_v3_product_api.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "Product V3 run creation is engagement/path owner checked and derives network scope from approved assets or the immutable scope snapshot; caller scope fields are rejected.",
@@ -1837,7 +1837,7 @@
         "tests/unit/test_runtime_v3_kernel.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "TaskSpec.allowed_actions is the single model/Kernel action surface and is derived per task type; adapter compilation carries operator context, environment and termination declarations into runtime checks. Product manager attaches proof/response and optional independent-oracle evaluators to the same kernel, rejects out-of-scope endpoints, and treats proof-sink 2xx as delivery rather than terminal success when an oracle is declared.",
@@ -1854,7 +1854,7 @@
         "tests/unit/test_runtime_v3_api.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "The product manager persists pause/resume/cancel intent, acquires a single-writer lease, rehydrates nonterminal runs and supervises interrupted execution through the same event store.",
@@ -1871,7 +1871,7 @@
         "tests/unit/test_runtime_v3_event_store.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "RuntimeV3RunManager acquires, renews and releases one owner-scoped lease per run. Transient renewal failures retry inside the lease window; takeover by another owner fences the previous writer.",
@@ -1890,7 +1890,7 @@
         "tests/unit/test_runtime_v3_metrics_gate.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "Planner, Judge, malformed-output and failed-run usage are durably projected with model identity, cache rate, cost, contract failures and duplicate accepted actions. A checked-in bootstrap release budget (90% cache, zero contract failures/duplicate actions) gates the first clean run; the accepted run must replace it with measured values.",
@@ -1908,7 +1908,7 @@
         "tests/unit/test_runtime_v3_domain_packs.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "RunSpec persists the effective environment; config can select local/container/platform/remote-MCP/hybrid; approved MCP catalogs are registered into the product capability registry; MCP-only execution and pre-authorized approval audit are covered by product tests.",
@@ -1928,7 +1928,7 @@
         "tests/unit/test_runtime_v3_cli_packaging.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "Product execution now connects generic Kali CLI execution through local/container or strict remote SSH, actual Playwright browser inspection/interaction, approved MCP tools, web/API, source, crypto, binary, forensics and AD packs. The real seven-domain holdout passes and the portable image includes core CLI utilities plus optional Chromium.",
@@ -1945,7 +1945,7 @@
         "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "Approvals bind action hash, target, risk and scope hash, preserve the original expiry across decision and restart, reject expired/unknown decisions, and restore pending decisions from the durable event stream.",
@@ -1962,7 +1962,7 @@
         "tests/unit/test_runtime_v3_api.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "The V3 panel renders approvals and evaluator feedback, exposes approval decisions and lifecycle controls, polls paused state for expiry changes, and reconnects the cursor-based streaming projection.",
@@ -1979,7 +1979,7 @@
         "tests/unit/test_runtime_v3_frontend_contract.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "Host UI uses one control-plane-owned engagement run endpoint; run and linked task identity are established before execution starts.",
@@ -1996,7 +1996,7 @@
         "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "The V3 API exposes a tenant-authorized run-bound artifact download and verifies the stored digest before returning content with nosniff/no-store headers.",
@@ -2012,7 +2012,7 @@
         "tests/unit/test_runtime_v3_event_store.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "RunEvent schema_version is persisted in runtime_v3_events, included in event hashing and restored from the durable row.",
@@ -2028,7 +2028,7 @@
         "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+        "docs/audit/v3-production-readiness-audit.md"
       ],
       "blocking": true,
       "notes": "Model Judge decisions now record model identity and a SHA-256 of the exact system/user prompt.",
@@ -2899,7 +2899,7 @@
       ],
       "evidence": [
         "tests/unit/test_runtime_v3_architecture_contract.py",
-        "docs/runtime-v3-contracts/20-production-readiness-audit.md",
+        "docs/audit/v3-production-readiness-audit.md",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,

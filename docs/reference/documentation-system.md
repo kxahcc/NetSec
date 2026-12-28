@@ -35,7 +35,9 @@ python -m pytest tests/unit/test_docs_layout.py -q
 - 本地 Markdown 链接必须解析；
 - README 中的本地图片必须存在，根中英文入口必须互链并引用当前产品截图；
 - 根方案与设计文档不能混入日期化补丁、提交号或实现计数；
-- 设计文档必须声明当前有效状态。
+- 设计文档必须声明当前有效状态；
+- `docs/design/`、`docs/runtime-v3-contracts/` 与 `docs/audit/` 的 README 必须逐个链接该目录内全部活动文档；
+- 当前合同目录不得嵌入历史提交号或测试通过数，历史验收只进入 `docs/audit/`。
 
 ## 维护原则
 

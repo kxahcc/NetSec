@@ -7,8 +7,10 @@ import os
 from pathlib import Path
 from typing import Any
 
+from netsec_runtime_v3_contracts import discover_project_root
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+_PROJECT_ROOT = discover_project_root(Path(__file__))
 
 
 def load_model_pricing() -> dict[str, Any]:

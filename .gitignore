@@ -49,6 +49,9 @@ build/
 # Frontend build artifacts
 apps/web/node_modules/
 apps/web/dist/
+
+# Local-only developer convenience file. Tracked development dependencies live
+# in pyproject.toml optional-dependencies[dev].
 requirements-dev.txt
 
 # runtime watchdog logs (not committed)

@@ -8,10 +8,10 @@ from pathlib import Path
 import yaml
 
 from agent.runtime import AdapterRegistry, EvaluatorTransport
-from netsec_runtime_v3_contracts import TaskAdapterSpec
+from netsec_runtime_v3_contracts import TaskAdapterSpec, discover_project_root
 
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = discover_project_root(Path(__file__))
 DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3" / "adapters.yaml"
 OPERATOR_CONFIG = ROOT / "runtime" / "config" / "adapters.yaml"
 SCHEMA_VERSION = "netsec.runtime_v3_adapters/1"

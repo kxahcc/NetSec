@@ -2,10 +2,16 @@
 
 Runtime V3 is developed in one repository but built as independently versioned
 distribution units at the product version in root `VERSION` (3.1.0 on the V3.1
-development line). The root `pyproject.toml` remains the development and
+release-candidate line). The root `pyproject.toml` remains the development and
 all-in-one compatibility package; release builds use the subprojects here so
 that the minimal Runtime core does not acquire control-plane, capability-pack,
 browser, knowledge or CLI dependencies.
+
+Release wheel builds include the current `configs/runtime-v3/` and
+`configs/shared/` resources in the core distribution and the built
+`apps/web/dist/` console in the control-plane distribution. Building the
+control-plane wheel therefore requires the Web console build first; the root
+source checkout remains the editable-development default.
 
 ## Dependency graph
 

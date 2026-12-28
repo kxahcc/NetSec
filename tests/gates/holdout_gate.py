@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from typing import Any
 
 SCHEMA_VERSION = "netsec.holdout_gate/1"
 ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_BASELINE = Path("tests/fixtures/runtime-v3/regression-baseline.json")
 TESTS = (
     "tests/unit/test_runtime_v3_evidence_ledger.py",
     "tests/unit/test_benchmark_generic_guard.py",
@@ -63,7 +65,20 @@ def _source_identity() -> tuple[str, bool]:
     return str(source.get("commit") or "").strip(), bool(source.get("working_tree_dirty", True))
 
 
-def evaluate_holdout_gate() -> dict[str, Any]:
+def _passed_count(output: str) -> int:
+    matches = re.findall(r"(\d+)\s+passed", output)
+    return int(matches[-1]) if matches else 0
+
+
+def minimum_passed(baseline_path: Path = DEFAULT_BASELINE) -> int:
+    path = baseline_path if baseline_path.is_absolute() else ROOT / baseline_path
+    baseline = json.loads(path.read_text(encoding="utf-8-sig"))
+    return int((baseline.get("policy") or {}).get("holdout_min_passed") or 0)
+
+
+def evaluate_holdout_gate(
+    *, baseline_path: Path = DEFAULT_BASELINE
+) -> dict[str, Any]:
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", *TESTS, "-q"],
         cwd=ROOT,
@@ -75,6 +90,8 @@ def evaluate_holdout_gate() -> dict[str, Any]:
         timeout=600,
     )
     commit, dirty = _source_identity()
+    passed_count = _passed_count(completed.stdout)
+    required_passed = minimum_passed(baseline_path)
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -83,7 +100,15 @@ def evaluate_holdout_gate() -> dict[str, Any]:
         "tests": list(TESTS),
         "command": [sys.executable, "-m", "pytest", *TESTS, "-q"],
         "returncode": completed.returncode,
-        "passed": completed.returncode == 0 and bool(commit) and not dirty,
+        "passed_count": passed_count,
+        "minimum_passed": required_passed,
+        "passed": (
+            completed.returncode == 0
+            and bool(commit)
+            and not dirty
+            and required_passed > 0
+            and passed_count >= required_passed
+        ),
         "stdout_tail": "\n".join(completed.stdout.splitlines()[-20:]),
         "stderr_tail": "\n".join(completed.stderr.splitlines()[-20:]),
     }
@@ -92,8 +117,9 @@ def evaluate_holdout_gate() -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
     args = parser.parse_args()
-    report = evaluate_holdout_gate()
+    report = evaluate_holdout_gate(baseline_path=args.baseline)
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

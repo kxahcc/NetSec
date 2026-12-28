@@ -48,38 +48,34 @@ Role/Skill/Capability Pack 组合，不是独立 workflow。
 或复制第二份同义权威来演化文档。阶段收口只更新路线状态与审计账本；需要长期保留的
 规则必须先归并到其所属设计或合同章节。
 
-## 一、现状判断
+## 一、当前架构基线
 
-当前系统有很好的底座，但控制层耦合严重：
+Runtime V3 只有一个生产执行路径：
 
-- `host_target_loop.py`：约 24,400 行
-- `app.py`：约 23,300 行
-- `app_helpers.py`：约 14,900 行
-- `runner_helpers.py`：约 12,400 行
-- `agent_worker_runner.py`：约 9,270 行
-- 前端直接依赖大量 Host run、runtime task、ledger、report、settlement API
-- 工具注册表已有 163 个工具，覆盖 Web、API、浏览器、云资产、AD、Metasploit、OOB 等
-- 但密码、二进制、逆向、白盒代码分析没有一等 capability pack，主要依赖 local shell/python 临时完成
+- 模型通过稳定的原生动作协议完成探索、工具调用、观察、声明、提交与结束；
+- `AgentKernel` 负责有界循环、终止判定与结算；`Harness` 负责上下文、记忆、委派、披露与指标；
+- `ToolRuntime` 与 `CapabilityRegistry` 位于 `agent/runtime/`，统一拥有 Scope、RoE、审批、效果分类、证据绑定、清理回读和终态约束；
+- 领域安全实现位于 `agent/tools/` 的声明式 Capability Pack；具体工具通过 provider chain 在所选执行环境中运行；
+- 控制面负责项目、WorkSession、Run、设置、材料、恢复和产品 read model，不维护第二套执行真值；
+- `Observation`、`Artifact`、`Evidence`、`Verdict`、`Finding`、`Report` 与追加式 Run event 构成可追溯交付链；
+- V2 执行模块、旧兼容入口与双执行路径不在产品树或发布包中，历史资料只保留在 Git 历史、忽略归档或测试夹具。
 
-问题不是工具数量，而是缺少统一的能力抽象和稳定的 Agent 循环。
+## 二、架构边界与禁止回退
 
-## 二、保留和替换的边界
+| 层 | 当前边界 | 硬约束 |
+| --- | --- | --- |
+| FastAPI 控制面与 Web | 拥有产品 API、项目/会话/Run 治理、设置、材料与 read model | 不直接执行目标动作，不形成第二套 Run 状态机 |
+| Scope / RoE / Policy / Approval | 平台拥有的授权与安全边界 | 模型参数、角色或页面操作不得扩大边界 |
+| Kernel / Harness | 唯一通用 Agent 执行与上下文核心 | 不包含具体靶场、工具名称特例或固定工作流 |
+| ToolRuntime / CapabilityRegistry | 统一能力解析、审批、副作用、证据与清理回读 | 领域 provider 不得伪造平台所有权或绕过 Scope |
+| Capability Packs / Providers | 领域方法、工具实现与环境适配 | 通过声明式 manifest、handler 和检查器扩展 |
+| SQLite/PostgreSQL、事件、Artifact、Checkpoint | 持久化与恢复真值 | 测试与前端不得另建持久状态 |
+| React 操作台与 CLI | 消费稳定 API/ViewModel 和持久事件 | 不依赖内部 ledger，不复制业务状态机 |
+| 旧 V2 执行模块与兼容 facade | 产品树中不存在 | 禁止以兼容层、测试专用路由或开关重新引入 |
 
-| 层                                                   | 处理方式                       | 原因                     |
-| ---------------------------------------------------- | ------------------------------ | ------------------------ |
-| 控制面 FastAPI、认证、engagement、报告存储           | 保留并逐步适配                 | 已经是产品基础           |
-| Scope、RoE、Policy、Action Request                   | 保留                           | 是真实安全边界           |
-| HTTP、Browser、MCP、Skill、Knowledge、本地 Kali 工具 | 保留，统一包装                 | 能力已经丰富             |
-| SQLite/PostgreSQL、artifact、checkpoint              | 保留，增量加 V3 表             | 避免整体迁移风险         |
-| 前端页面和任务中心                                   | 保留 UI，增加稳定 ViewModel 层 | 避免同时重写前后端       |
-| `host_target_loop.py` 控制核心                       | 从产品树物理删除               | 当前主要矛盾来源         |
-| model-facing obligation/debt/repair/settlement DSL   | 移出模型接口                   | 应成为内部状态           |
-| `host_target_context.py` 巨型动态 prompt             | 替换为稳定前缀 + 工作板        | 同时解决缓存和上下文     |
-| domain ledger 内部记录                               | 保留数据结构，重做投影         | 不再要求模型维护内部对象 |
+任何扩展都必须保持“核心轻、能力外挂”和“模型决策、平台权威”。历史 trace 只能作为不发布的回归夹具，不能成为产品执行入口。
 
-不能做的是“大爆炸式全仓库重写”。这会同时破坏前端、部署、已有工具和历史回归。应采用 Strangler 模式：旧执行模块从产品路径与发布包中物理移除，历史 trace 只保留为不发布的测试夹具；V3 是唯一执行 owner。
-
-## 三、目标架构
+## 三、运行时架构
 
 ```
 Task / Adapter
@@ -294,90 +290,45 @@ Runtime V3 的所有任务必须能映射到以下五条 canonical flow。Flow �
 obligation ID、coverage debt、proof debt、settlement flag、claim repair shape、
 report field 表单和 evaluator 内部配置。
 
-## 四、能力体系规划
+## 四、能力体系与扩展边界
 
-现有 163 个工具不应全部一次性暴露给模型。应整理成 capability pack，按证据需求路由。
+Runtime V3 的能力由声明式 Capability Pack 提供，并只在任务允许集合与当前执行环境上限内暴露给模型。
+每个 capability 必须声明输入、目标范围、风险/效果、provider chain、输出类型和依赖检查；受管领域结果还需
+canonical normalizer 才能进入项目资产、覆盖、关系和报告。领域包覆盖以下能力族：
 
-### Web / API Pack
+### Web / API
 
-已有基础较好，需要统一：
+- 受 Scope 约束的 HTTP 请求、Cookie/session 隔离、Browser、CSRF、文件上传和审批后的可逆动作；
+- OpenAPI、GraphQL、AsyncAPI、gRPC、WebSocket 与 API 合约/转换分析；
+- Recon/OSINT 的 DNS、TLS、HTTP、端口与服务观察，以及来源、置信度和覆盖投影；
+- 外部 OOB/callback、网络隧道和隔离会话，只能通过显式执行环境与 scope 使用。
 
-- HTTP 请求、会话、Cookie、认证；
-- Browser、DOM、JS 执行；
-- proxy、replay、intruder；
-- endpoint discovery、参数发现；
-- OOB / callback；
-- API schema import；
-- state-changing workflow + baseline/readback/rollback。
+### White-box / Repair / Supply Chain
 
-### White-box Code Audit Pack
+- repository tree/search、语言感知符号与源码图、依赖/构建/测试图和补丁差异；
+- Semgrep/SARIF/OSV、依赖锁、SBOM、公告和供应链关系；
+- 有界 AFL++ 与白盒验证；跨文件 taint 和自动 fuzz harness 生成仍是扩展深度边界。
 
-当前不足，需要新增：
+### Binary / Reverse / Crypto
 
-- repository tree/search；
-- language-aware symbol search；
-- semgrep / CodeQL / dependency audit；
-- patch planning；
-- test runner；
-- git history / blame；
-- source-to-sink evidence；
-- build/test loop。
+- 文件/字符串/节/符号、PE/Mach-O/APK、r2/Ghidra/JADX、libc/ROP/Core、`gdb` 与持久字节进程；
+- 有界密码变换、RSA/数论、Z3/Sage 可选 solver、JWT/编码解析；
+- 缺失二进制、模块或外部 solver 时必须在 preflight 和 observation 中如实报告；自动 heap exploit 不属于当前能力。
 
-### Binary / Reverse Pack
+### Forensics / Host / AD / Cloud
 
-当前缺失，需要新增：
+- 文件、SQLite、磁盘、时间线、浏览器和 memory-aware 取证，以及 pcap/元数据；
+- 主机基线、LDAP/LDIF、AD 身份/委派/SPN 与只读协议；
+- 只读云导出、IAM/资源关系、IaC/Kubernetes 配置和暴露面；真实云实况必须由操作员提供凭据与导出。
 
-- `file`、`strings`、`readelf`、`objdump`；
-- `checksec`；
-- `gdb` / `lldb`；
-- radare2 / Ghidra headless；
-- binwalk；
-- qemu；
-- ROPgadget / pwntools；
-- decompiler MCP/remote worker。
+### Adversarial / Competition / Generic Execution
 
-### Cryptography Pack
+- 受控 callback、Suricata/Zeek/JSONL/Unix-socket 遥测与 bounded tunnel；
+- 声明式 ChallengeSession、官方 evaluator/oracle 和 benchmark adapter；
+- local/SSH/Docker/platform-sandbox/Remote MCP 的执行、文件、artifact 与持久 shell 兜底。
 
-当前缺失，需要新增：
-
-- Python compute environment；
-- openssl；
-- z3；
-- sage optional；
-- hash identification；
-- RSA/ECC common workflows；
-- hashcat/john 的离线任务；
-- notebook-like persistent compute session。
-
-### Forensics Pack
-
-- pcap；
-- steganography；
-- disk/memory image；
-- metadata；
-- file carving；
-- volatility；
-- tshark；
-- exiftool；
-- binwalk。
-
-### Host / Network / AD Pack
-
-现有 nmap、NetExec、impacket、Metasploit、SMB 等已较完整。统一为 capability contract，不重写底层适配器。
-
-### Generic Execution Pack
-
-保留：
-
-- local shell；
-- persistent shell session；
-- file read/write/patch；
-- artifact manage；
-- subprocess；
-- sandbox；
-- remote MCP。
-
-这是所有新领域的兜底能力。新增领域首先通过 generic execution 可运行，再逐步加入专用能力卡。
+新增领域优先通过通用 shell/CLI 或 MCP 运行，再以 Capability Pack、Role、Skill 或环境 profile 声明稳定接口；
+不得为了单个目标名称修改 Kernel、Judge、结算或前端业务分支。
 
 ## 五、Execution Environment 与交付形态
 
@@ -550,7 +501,7 @@ output:
 
 平台根据 observation 自动生成 evidence；模型不需要知道 evidence ID 规则。
 
-## 七、前端适配路线
+## 七、前端产品契约
 
 不要先重写前端，也不能让前端继续绑定旧 Host state。
 
@@ -667,7 +618,7 @@ runtime_reports_v3
 - SQLite 和 PostgreSQL 同 schema 行为；
 - V3 比赛模式只要求 SQLite + filesystem。
 
-## 九、实施阶段
+## 九、实施与验收阶段门禁
 
 ### Phase 0：规范和基线冻结
 
@@ -988,7 +939,7 @@ termination:
 
 ## 十一、发布标准
 
-不是“某次 DVWA run 看起来不错”，而是：
+发布标准不取决于某一次 live run 的主观观感，而是：
 
 1. 新增目标无需修改 Host core。
 2. 模型公开状态没有内部 obligation/debt/settlement ID。
@@ -1000,6 +951,7 @@ termination:
 8. 能力、证据、终态、cache、turn 和 contract failure 都有 ratchet。
 9. 旧 runtime 不再执行新任务。
 10. 任何新增 benchmark 只需 adapter/capability pack。
+11. 换靶场、目标或供应商时只改变配置、adapter 或 capability pack，不改变 Agent 核心、前端业务逻辑、Judge 和 settlement。
 
 ## 十二、Phase 0.5 强制设计规范
 
@@ -1676,32 +1628,3 @@ passed / failed / blocked / not_run
 通过影响映射选择测试；未知核心变更 fail closed，必须显式给出测试列表或跑
 T3。确定性失败不得通过重复跑碰运气变绿。完整规则见
 `docs/runtime-v3-contracts/11-test-strategy-and-ci-efficiency.md`。
-
-## 十三、建议工期
-
-按一名核心工程师配合 AI 编码的工作量估算：
-
-- Phase 0：3–5 天
-- Phase 0.5：3–5 天
-- Phase 1：1–2 周
-- Phase 2：2–3 周
-- Phase 3：3–4 周
-- Phase 4：1–2 周
-- Phase 5：1–2 周
-- Phase 6：1–2 周
-- Phase 7：1–2 周
-- Phase 8：1–2 周
-
-总计约 **12–17 周**，但不应该再继续用真实靶场 run 当调试器。整个过程中，DVWA、CVE-Bench 和 CTF 仅用于阶段验收和回归，不用于掩盖 runtime 合同缺陷。
-
-最终判断标准很简单：
-
-```
-换靶场时：
-只换 configuration / adapter / capability pack
-不换 Agent 核心
-不换前端逻辑
-不换 Judge 和 settlement
-```
-
-做到这一点，当前这套系统才算真正从“为样例不断打补丁的测试器”变成可迁移的网络安全 Agent runtime。

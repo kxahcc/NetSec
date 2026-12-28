@@ -1,44 +1,71 @@
 # Current Audit Documents
 
-This directory contains the maintained Runtime V3 audit trail:
+状态：**历史验收证据索引**。本目录是提交号、门禁计数、Kali 回读、live 证据与失败修复的唯一可追加归属；
+当前有效设计不在这里维护。全部活动文档从本页可导航。
 
-- `runtime-v3-closure-ledger.md`: the current phase closure ledger and gate
-  pointers;
-- `v3.0.0-release-baseline-audit.md`: immutable `v3.0.0` release anchor,
-  clean-gate, GitHub Actions, Kali and known-boundary evidence;
-- `v3.1-productization-baseline-audit.md`: Diátaxis documentation migration,
-  V3.1.0 version alignment, real wheel/portable builds and clean gates;
-- `v3-final-stabilization-audit.md`: final V3 stabilization closure for release
-  governance, project memory, remote workspace sync, onboarding, strict unseen
-  holdout, Kali storage/tool governance and single-admin authentication;
-- `ci-storage-budget-extension-audit.md`: clean-checkout CI temp-dir repair,
-  same-Run operator budget continuation, onboarding and UI-density pagination,
-  Kali dangling-image/PostgreSQL retention cleanup and final clean gates;
-- `r4-baseline-gap-audit-2026-12-20.md`: R4 基线逐项对账、前序插入阶段复核与
-  V4.1–V4.7 缺口清单；
-- `tool-credential-truth-and-settings-flow-audit.md`: 工具级 MCP 凭据真值、设置页操作流、
-  审计口径同步与环境清理收口证据；
-- `adapterless-environment-cli-onboarding-audit.md`: 环境 PATH 发现、positional 参数、
-  受管只读 argv、无代码外部 CLI 声明与前端口径收口证据；
-- `g51a-golden-trace-audit.md` and `g51b-domain-holdout-audit.md`: R5 G5.1A/B
-  offline golden-trace and domain/Agent-path closure evidence;
-- `g52a-security-boundary-audit.md`: R5 G5.2A six-group security, isolation,
-  secret, material and resource-boundary closure evidence;
-- `g52b-concurrency-staging-audit.md`: R5 G5.2B concurrency, target lock,
-  lease/fencing, cleanup proof, provider lifecycle and cross-VM staging
-  closure evidence;
-- `g53a-performance-cache-context-cost-audit.md`: R5 G5.3A measured offline
-  performance, cache, context watermark/compaction target, tool latency and
-  cost baseline, missing-telemetry semantics and regression-gate evidence;
-- `g53b-sustained-pressure-slo-ratchet-audit.md`: R5 G5.3B sustained-operation,
-  multi-project/multi-session admission pressure, cancellation isolation,
-  restart takeover, long-history recovery and retention SLO-ratchet evidence;
-- `r5-g51-g52-recheck-2026-12-22.md`: independent pre-G5.3 re-audit of
-  G5.1A/G5.1B/G5.2A/G5.2B, including ToolRuntime path, manifest enforcement,
-  cross-IP-version scope, secret rotation and material-seed resume fixes;
-- `product-blueprint-audit-2026-12-18.md` and `r0-design-audit-2026-12-18.md`:
-  the R0 product/design audits.
+## 发布基线、收口与方法
 
-Standalone V2 audit ledgers, pre-run checklists and historical failure logs were
-moved to the git-ignored `ref/docs-archive/v2/audit/` archive. Old branches
-preserve their history; V3 Git does not.
+- [Runtime V3 closure ledger](runtime-v3-closure-ledger.md) — 阶段收口总账与证据指针；
+- [Phase 3 acceptance](phase-3-acceptance.md) — Phase 3 历史验收记录；
+- [Production readiness audit](v3-production-readiness-audit.md) — 生产就绪 blocker 与关闭证据；
+- [V3 final stabilization audit](v3-final-stabilization-audit.md) — 发布治理、记忆、远端 workspace、holdout、存储与单管理员认证收口；
+- [v3.0.0 release baseline audit](v3.0.0-release-baseline-audit.md) — 不可变 `v3.0.0` 发布锚点与已知边界；
+- [v3.1 productization baseline audit](v3.1-productization-baseline-audit.md) — V3.1 文档、版本、构建、CI 与 Kali 回读；
+- [CI storage and budget extension audit](ci-storage-budget-extension-audit.md) — 干净检出 CI、预算补充、首次配置与分页收口；
+- [W4 release freeze audit](w4-release-freeze-audit.md) — 发布冻结、打包、SBOM 与最终回读；
+- [W4 entry readiness audit](w4-entry-readiness-audit.md) — W4 进入条件与遗留检查。
+
+## 产品、设计与 V4 实现
+
+- [R0 design audit](r0-design-audit-2026-12-18.md) — R0 总体设计包审计；
+- [Product blueprint audit](product-blueprint-audit-2026-12-18.md) — 产品实体、页面与能力结果蓝图审计；
+- [R4 baseline gap audit](r4-baseline-gap-audit-2026-12-20.md) — R4 基线对账与后续缺口；
+- [V4 perspective capability readiness](v4-perspective-capability-readiness.md) — V4 视角与能力就绪度；
+- [V4.1 implementation audit](v4.1-implementation-audit-2026-12-15.md) — 评估计划与攻击面基础；
+- [V4.1–V4.4 closure recheck](v4.1-v4.4-closure-recheck-2026-12-21.md) — 前四项独立复核；
+- [V4.2 implementation audit](v4.2-implementation-audit-2026-12-20.md) — Run 分析与过程指标；
+- [V4.3 implementation audit](v4.3-implementation-audit-2026-12-20.md) — 报告与证据阅读；
+- [V4.4 implementation audit](v4.4-implementation-audit-2026-12-21.md) — 统一资源目录；
+- [V4.5 implementation audit](v4.5-implementation-audit-2026-12-21.md) — 系统设置与全局策略；
+- [V4.6 implementation audit](v4.6-implementation-audit-2026-12-21.md) — Wave A 能力域；
+- [V4.7 implementation audit](v4.7-implementation-audit-2026-12-22.md) — Wave B 能力域。
+
+## 能力、安全、工具与仓库治理
+
+- [Adapterless environment CLI onboarding audit](adapterless-environment-cli-onboarding-audit.md) — 无专用适配器的环境与外部 CLI；
+- [G5.1A golden trace audit](g51a-golden-trace-audit.md) — 跨领域 golden replay；
+- [G5.1B domain holdout audit](g51b-domain-holdout-audit.md) — 领域 holdout 与 Agent 路径；
+- [G5.2A security boundary audit](g52a-security-boundary-audit.md) — Scope、审批、秘密与材料隔离；
+- [G5.2B concurrency and staging audit](g52b-concurrency-staging-audit.md) — 并发、lease 与 staging 边界；
+- [G5.3A performance and cache audit](g53a-performance-cache-context-cost-audit.md) — 性能、缓存、上下文与成本；
+- [G5.3B sustained pressure audit](g53b-sustained-pressure-slo-ratchet-audit.md) — 持续压力、恢复与 SLO ratchet；
+- [G5.5A capability architecture audit](g55a-capability-architecture-closure-audit.md) — 能力矩阵与架构闭环；
+- [Operator environment tool registry audit](operator-environment-tool-registry-audit.md) — 执行环境与工具注册；
+- [Operator tool projection and depth audit](operator-tool-projection-and-depth-audit.md) — 工具投影与领域深度；
+- [Runtime V3 dependency boundary audit](runtime-v3-dependency-boundary-audit.md) — 核心、能力包与外围服务依赖边界；
+- [Runtime V3 input material resilience audit](runtime-v3-input-material-resilience-audit.md) — 项目材料与输入韧性；
+- [Steady-state task onboarding audit](steady-state-task-onboarding-audit.md) — 稳态任务接入；
+- [Tool credential truth and settings flow audit](tool-credential-truth-and-settings-flow-audit.md) — 工具凭据与设置操作流；
+- [W3 domain depth live audit](w3-domain-depth-live-audit.md) — W3 真实工具链、producer 与清理证据。
+
+## Live、外部边界与 Benchmark
+
+- [G5.4A core capability live sweep](g54a-core-capability-live-sweep-audit.md) — 本地授权核心能力 live；
+- [G5.4A domain capability live sweep](g54a-domain-capability-live-sweep-audit.md) — 领域能力 live；
+- [G5.4A live provider auth blocker](g54a-live-provider-auth-blocker.md) — 外部 live 凭据阻塞记录；
+- [G5.4A local lab live acceptance](g54a-local-lab-live-acceptance-audit.md) — 本地授权靶场验收；
+- [G5.4A precondition recheck](g54a-precondition-recheck-2026-12-23.md) — live 前置条件复核；
+- [G5.4B external live readiness](g54b-external-live-readiness-audit.md) — 外部平台/云/OSINT/MCP 边界；
+- [G5.4C domain presentation closure](g54c-domain-presentation-closure-audit.md) — 领域结果展示闭环；
+- [R5 Agent Harness benchmark remediation Phase A](r5-agent-harness-benchmark-remediation-phase-a-audit.md) — Phase A 收口；
+- [R5 Agent Harness benchmark remediation Phase B](r5-agent-harness-benchmark-remediation-phase-b-audit.md) — Phase B 收口；
+- [R5 Agent Harness benchmark remediation Phase C](r5-agent-harness-benchmark-remediation-phase-c-audit.md) — Phase C 收口；
+- [R5 Cybench unseen holdout preflight](r5-cybench-unseen-holdout-preflight-audit.md) — 严格未见集预检；
+- [R5 expanded domain live validation](r5-expanded-domain-live-validation-audit.md) — 扩展领域 live 验证；
+- [R5 G5.1/G5.2 recheck](r5-g51-g52-recheck-2026-12-22.md) — ToolRuntime、scope、secret 与 resume 复核；
+- [R5 local benchmark sustained pilot](r5-local-benchmark-sustained-pilot-audit.md) — 本地 benchmark 与持续运行试验。
+
+## 资料边界
+
+V2 审计、旧 run 清单和失败日志保留在 Git 历史或本机忽略的 `ref/docs-archive/v2/audit/`，不作为 V3
+当前设计或发布证据入口。

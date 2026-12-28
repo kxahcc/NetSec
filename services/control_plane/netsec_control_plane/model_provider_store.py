@@ -9,6 +9,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from netsec_runtime_v3_contracts import discover_project_root
+
 from .model_provider_types import (
     MODEL_CONFIG_SCHEMA_VERSION,
     ModelAgentRole,
@@ -80,7 +82,7 @@ class LocalModelConfigStore:
         environ: Mapping[str, str] | None = None,
         secret_store: Any | None = None,
     ) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
+        repo_root = discover_project_root(Path(__file__))
         self.initial_defaults = defaults
         self.config_path = config_path or repo_root / "runtime" / "config" / "model-provider.json"
         self.secret_path = secret_path or repo_root / "runtime" / "secrets" / "model-provider.env"

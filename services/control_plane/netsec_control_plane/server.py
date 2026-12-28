@@ -6,6 +6,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from netsec_runtime_v3_contracts import discover_project_root
+
 _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge"
 if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(_KNOWLEDGE_SERVICE_ROOT))
@@ -23,7 +25,7 @@ from .system_config import (  # noqa: E402
 )
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = discover_project_root(Path(__file__))
 
 
 class ServerSettings(BaseModel):

@@ -29,7 +29,7 @@ Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 | G5.4B | VERIFIED（mock/contract + 操作员确认可选外部边界） | 外部平台/云/OSINT/MCP 为高级可选扩展；离线合同通过，真实外部 live 不冒充已验证 | g54b readiness audit、W4 release audit |
 | G5.5B | VERIFIED | 发布冻结、manifest/SBOM、升级回滚与最终 Kali 回读完成 | release design、W4 release audit、closure ledger |
 | V3.0.0 | VERIFIED（不可变基线） | 稳定运行时、产品面、部署与门禁已冻结 | `v3.0.0` 标签、v3.0.0 baseline audit |
-| V3.1 产品化 | IN PROGRESS | Diátaxis 文档、版本/构建元数据、贡献、安全与发布入口 | 文档/构建基线已验证；V3.1.0 发布仍待最终产品化收口 |
+| V3.1 产品化 | VERIFIED（发布候选） | Diátaxis 文档、版本/构建元数据、贡献、安全与发布入口 | 产品文档、构建/分发、仓库治理与发布门禁已收口；正式标签由发布负责人确认 |
 
 R4.0–R4.2 的提前页面接入与旧设置语义已退场；R4 主线保持 V4.1–V4.7 原编号。
 R5 的本地扩展 live 证据不能替代真实外部 live；本次 G5.4B 仅在操作员明确接受真实外部
@@ -63,7 +63,8 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、�
 | --- | --- | --- | --- |
 | P1 Diátaxis 文档系统 | VERIFIED | 教程、操作指南、参考资料、原理解释四类入口；迁移旧指南与部署文档；根 README/贡献/安全/变更记录 | 四类索引与正文齐全、无孤页/死链/根层污染，文档布局门禁通过 |
 | P2 版本与真实构建 | VERIFIED | `VERSION` 与 8 个分发包统一为 3.1.0；便携包读取同一版本；wheel/安装入口验证 | 8 个 3.1.0 wheel 与便携包构建成功；安装后的 `netsec --help/init/doctor` 可运行；分发边界与完整门禁通过 |
-| P3 V3.1.0 发布收口 | TODO | 剩余产品化任务、最终 clean-clone 使用验收、Kali 同步与发布标签 | release/holdout、GitHub Actions、Kali 回读全部通过后创建 `v3.1.0` 标签 |
+| P3 V3.1.0 发布候选收口 | VERIFIED | 最终产品化任务、clean-clone 使用验收、Kali 同步与完整发布门禁 | release/holdout、GitHub Actions、Kali 回读和构建/安装验证全部通过 |
+| P4 创建 `v3.1.0` 发布标签 | TODO | 发布负责人确认后的不可变 annotated tag 与标签门禁 | `main`、`release/v3` 与工作树一致；创建并推送 `v3.1.0` 后标签 CI 成功 |
 
 证据入口：`docs/audit/runtime-v3-closure-ledger.md` 的 V3.1 产品化条目及后续 V3.1 审计。
 

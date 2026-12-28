@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LEDGER = ROOT / "docs" / "runtime-v3-contracts" / "requirement-ledger.json"
-AUDIT = ROOT / "docs" / "runtime-v3-contracts" / "20-production-readiness-audit.md"
+AUDIT = ROOT / "docs" / "audit" / "v3-production-readiness-audit.md"
 
 
 def test_product_phase_cannot_hide_unresolved_production_blockers() -> None:

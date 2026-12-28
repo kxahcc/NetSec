@@ -15,13 +15,17 @@
 - README 使用当前 V3.1 真实浏览器截图展示 Agent 对话与配置中心，并加入语言切换、产品能力、快速开始、架构和文档导航；
 - 增加文档索引、图片引用、孤页和链接完整性门禁，防止根目录文档污染和失效链接。
 - 增加 docs-only CI 检查，并让完整 release/holdout 门禁按源码、配置、测试、版本、构建和发布标签范围触发。
+- 完整/tag CI 增加 8 个 wheel、便携包和隔离 venv 安装后的 CLI 冒烟。
 
 ### Changed
 
 - 将原 `docs/guides/` 与 `docs/deployment/` 内容迁移到 Diátaxis 对应目录并更新全部内部链接；
 - 将根目录 `最终改进方案.md` 迁入 `docs/design/runtime-v3-authoritative-design.md`，更新所有合同、测试、门禁和引用；
 - 删除过时的 V2 产品截图，替换为当前 V3.1 实际运行截图；
-- 将 8 个分发单元、根包和应用/便携包版本统一到 `3.1.0`，修正此前代码版本仍为 `0.1.0` 的发布元数据不一致；
+- 将 8 个分发单元、根包、运行时、应用、MCP 与便携包版本统一到 `3.1.0`，并修正 `agent.__version__` 残留的 `0.1.0`；
+- 补齐设计/合同/审计索引，迁移历史验收材料到 `docs/audit/`，清理权威设计中的过时现状描述；
+- 将测试通过数基线 ratchet 到当前真实结果，并将 holdout 通过数纳入门禁。
+- 修复独立 wheel 漏声明 `cryptography`/`tenacity` 及未携带 runtime configs 与 Web dist 的发布缺陷。
 - 重构根 README 为产品入口、版本状态、快速启动与文档导航。
 
 ### Compatibility

@@ -37,7 +37,11 @@ def test_holdout_gate_rejects_dirty_source_even_when_tests_pass(monkeypatch) -> 
     monkeypatch.setattr(
         holdout_gate.subprocess,
         "run",
-        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout="ok", stderr=""),
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=0,
+            stdout=f"{holdout_gate.minimum_passed()} passed",
+            stderr="",
+        ),
     )
 
     report = holdout_gate.evaluate_holdout_gate()
@@ -45,3 +49,22 @@ def test_holdout_gate_rejects_dirty_source_even_when_tests_pass(monkeypatch) -> 
     assert report["returncode"] == 0
     assert report["dirty"] is True
     assert report["passed"] is False
+
+
+def test_holdout_gate_rejects_passed_count_below_ratchet(monkeypatch) -> None:
+    monkeypatch.setattr(holdout_gate, "_source_identity", lambda: ("a" * 40, False))
+    monkeypatch.setattr(
+        holdout_gate.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=0,
+            stdout=f"{holdout_gate.minimum_passed() - 1} passed",
+            stderr="",
+        ),
+    )
+
+    report = holdout_gate.evaluate_holdout_gate()
+
+    assert report["returncode"] == 0
+    assert report["passed"] is False
+    assert report["passed_count"] == holdout_gate.minimum_passed() - 1

@@ -25,10 +25,11 @@ from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentKind,
     ExternalCliToolDocument,
     ExternalCliToolSpec,
+    discover_project_root,
 )
 
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = discover_project_root(Path(__file__))
 COMMITTED_EXTERNAL_TOOLS_PATH = ROOT / "configs" / "runtime-v3" / "external-tools.yaml"
 OPERATOR_EXTERNAL_TOOLS_PATH = ROOT / "runtime" / "config" / "external-tools.yaml"
 OPERATOR_EXTERNAL_TOOLS_RESPONSE_SCHEMA = "netsec.operator_external_cli_tools/1"

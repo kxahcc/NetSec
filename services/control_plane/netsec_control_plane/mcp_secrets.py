@@ -21,6 +21,8 @@ import stat
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from netsec_runtime_v3_contracts import discover_project_root
+
 # Keep in sync with ``ALLOWED_SECRET_NAMES`` in
 # deploy/scripts/kali/run-mcp-connector.sh; ``test_mcp_secret_chain.py`` fails
 # if the two lists drift, because a mismatch silently drops a credential.
@@ -320,7 +322,7 @@ def mcp_secret_path(path: str | os.PathLike[str] | None = None) -> Path:
     if project_dir:
         return Path(project_dir) / "runtime" / "secrets" / MCP_SECRET_FILE_NAME
     # services/control_plane/netsec_control_plane/mcp_secrets.py -> repository root
-    repo_root = Path(__file__).resolve().parents[3]
+    repo_root = discover_project_root(Path(__file__))
     candidate = repo_root / "runtime" / "secrets" / MCP_SECRET_FILE_NAME
     if repo_root.exists():
         return candidate

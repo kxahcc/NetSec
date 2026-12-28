@@ -1,5 +1,6 @@
 """Public contracts for the Runtime V3 Agent kernel."""
 
+from .paths import discover_project_root
 from .models import (
     ActionErrorCode,
     ActionKind,
@@ -164,6 +165,7 @@ from .capability_results import (
 )
 
 __all__ = [
+    "discover_project_root",
     "ActionErrorCode",
     "ActionKind",
     "BASE_MODEL_ACTIONS",

@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, make_url
 
+from netsec_runtime_v3_contracts import discover_project_root
+
 
 CONTROL_PLANE_SERVICE_ID = "netsec-control-plane"
 CONTROL_PLANE_API_VERSION = "3.0"
@@ -55,7 +57,7 @@ def build_runtime_metadata(root_path: str | None = None) -> dict[str, Any]:
     root = (
         Path(root_path).resolve()
         if root_path
-        else Path(__file__).resolve().parents[3]
+        else discover_project_root(Path(__file__))
     )
     manifest: dict[str, Any] = {}
     manifest_path = root / "NETSEC_PACKAGE_MANIFEST.json"

@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, Sequence
 import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
+from netsec_runtime_v3_contracts import discover_project_root
 from .credential_providers import ToolCredentialVerdict, tool_credential_verdict
 from .mcp_secrets import configured_secret_names, connector_credential_rows, normalize_mcp_credential_env, secret_names_for
 from .mcp_annotations import normalize_mcp_tool_annotations
@@ -265,7 +266,7 @@ class LocalMCPConnectorConfigStore:
         config_path: Path | None = None,
         defaults_path: Path | None = None,
     ) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
+        repo_root = discover_project_root(Path(__file__))
         resolved_defaults_path = (
             defaults_path
             or repo_root / "configs" / "runtime-v3" / "control-plane.yaml"

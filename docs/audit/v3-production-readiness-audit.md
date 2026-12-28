@@ -1,5 +1,7 @@
 # Runtime V3 Production Readiness Audit
 
+Current contract: [20-production-readiness-contract.md](../runtime-v3-contracts/20-production-readiness-contract.md).
+
 Audit baseline: `f9834d3924f7fb7b01bece99e2887bd1e90178f3`; remediation checkpoint: `runtime-v3` working tree, 2026-12-10.
 
 Authority: `docs/design/runtime-v3-authoritative-design.md` and the Runtime V3 executable contracts.

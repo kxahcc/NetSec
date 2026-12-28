@@ -17,6 +17,8 @@ from urllib import request as urllib_request
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from agent import __version__ as MCP_CLIENT_VERSION
+
 from .mcp_config import (
     MCPConnectorConfigResponse,
     MCPConnectorDocument,
@@ -451,7 +453,7 @@ def _initialize_params(request: MCPConnectorProbeRequest) -> dict[str, Any]:
         },
         "clientInfo": {
             "name": "netsec-agent-v3-control-plane",
-            "version": "3.1.0",
+            "version": MCP_CLIENT_VERSION,
         },
     }
 

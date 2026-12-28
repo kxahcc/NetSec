@@ -22,7 +22,7 @@
 | `docs/decisions/` | 重要架构/产品决策索引；正文链接权威文档 |
 | `docs/audit/` | 历史验收、门禁和回读证据 |
 | `README.md`、`README.en.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`SECURITY.md`、`VERSION` | 产品首页、语言入口、版本与治理入口 |
-| `pyproject.toml`、`requirements*.txt` | 根开发包、可选依赖与聚合部署依赖 |
+| `pyproject.toml`、`requirements.txt` | 根开发包、可选依赖与聚合部署依赖；`requirements-dev.txt` 若存在只是本机 ignored 便利文件 |
 | `conftest.py` | pytest 在收集测试前初始化 `.tmp/pytest` 的根级钩子 |
 | `tests/unit/`、`tests/guard/`、`tests/gates/`、`tests/fixtures/` | 单元、架构 guard、门禁与冻结基线 |
 | `skills/`、`knowledge/` | 外部能力源与产品知识输入；不是临时缓存 |

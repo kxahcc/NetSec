@@ -62,18 +62,25 @@ def _runtime(tmp_path: Path, scope_targets: tuple[str, ...]) -> ToolRuntime:
 
 @pytest.fixture()
 def websocket_endpoint():
+    from websockets.exceptions import ConnectionClosed
+    from websockets.sync.client import connect
     from websockets.sync.server import serve
 
     def handler(connection):
-        connection.send("welcome")
-        connection.send("password=supersecret access_token=hidden")
-        connection.send(b"\x00\x01binary")
+        try:
+            connection.send("welcome")
+            connection.send("password=supersecret access_token=hidden")
+            connection.send(b"\x00\x01binary")
+        except ConnectionClosed:
+            return
 
     server = serve(handler, "127.0.0.1", 0)
     port = server.socket.getsockname()[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        with connect(f"ws://127.0.0.1:{port}/ready", open_timeout=5) as probe:
+            assert probe.recv(timeout=5) == "welcome"
         yield port
     finally:
         server.shutdown()
@@ -83,6 +90,7 @@ def websocket_endpoint():
 @pytest.fixture()
 def websocket_echo_endpoint():
     from websockets.exceptions import ConnectionClosed
+    from websockets.sync.client import connect
     from websockets.sync.server import serve
 
     def handler(connection):
@@ -99,6 +107,8 @@ def websocket_echo_endpoint():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        with connect(f"ws://127.0.0.1:{port}/ready", open_timeout=5) as probe:
+            assert probe.recv(timeout=5) == "ready"
         yield port
     finally:
         server.shutdown()

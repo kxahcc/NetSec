@@ -4,6 +4,7 @@ import httpx
 from pathlib import Path
 from typing import Any
 from sqlalchemy import create_engine
+from netsec_runtime_v3_contracts import discover_project_root
 from netsec_knowledge_service import (
     KnowledgeSqlCatalogStore,
     LocalContentAddressedObjectStore,
@@ -376,7 +377,7 @@ def register_runtime_config_routes(
             else:
                 root = Path(config.local_path).expanduser()
                 if not root.is_absolute():
-                    root = Path(__file__).resolve().parents[3] / root
+                    root = discover_project_root(Path(__file__)) / root
                 store = LocalContentAddressedObjectStore(root)
             probe_payload = b"netsec-knowledge-object-store-probe-v1"
             reference = store.put_bytes(probe_payload, content_type="application/octet-stream", namespace="probes")

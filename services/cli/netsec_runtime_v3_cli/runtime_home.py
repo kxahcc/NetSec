@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from netsec_runtime_v3_contracts import discover_project_root as _discover_runtime_project_root
 from netsec_execution_service import ENVIRONMENT_PROFILES_SCHEMA_VERSION
 
 
@@ -19,15 +20,7 @@ RUNTIME_HOME_SCHEMA_VERSION = "netsec.runtime_v3_home/1"
 
 
 def _discover_project_root() -> Path:
-    explicit = os.environ.get("NETSEC_PROJECT_ROOT", "").strip()
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    candidates = [*Path(__file__).resolve().parents, Path.cwd().resolve()]
-    for candidate in candidates:
-        for parent in (candidate, *candidate.parents):
-            if (parent / "configs" / "runtime-v3" / "environment-profiles.yaml").is_file():
-                return parent
-    return Path.cwd().resolve()
+    return _discover_runtime_project_root(Path(__file__))
 
 
 PROJECT_ROOT = _discover_project_root()

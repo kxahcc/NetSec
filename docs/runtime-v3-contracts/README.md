@@ -1,7 +1,7 @@
 # Runtime V3 Executable Contracts
 
 The authoritative design is the `docs/design/runtime-v3-authoritative-design.md`, especially Chapter 12
-(Phase 0.5 mandatory design specification). This directory will contain the
+(Phase 0.5 mandatory design specification). This directory contains the
 executable companion specifications:
 
 - [00-authority-and-glossary.md](00-authority-and-glossary.md)
@@ -24,9 +24,12 @@ executable companion specifications:
 - [17-phase-6-api-frontend-migration.md](17-phase-6-api-frontend-migration.md)
 - [18-phase-7-headless-cli.md](18-phase-7-headless-cli.md)
 - [19-phase-8-cutover.md](19-phase-8-cutover.md)
-- [20-production-readiness-audit.md](20-production-readiness-audit.md)
+- [20-production-readiness-contract.md](20-production-readiness-contract.md)
 - [21-runtime-architecture-map.md](21-runtime-architecture-map.md)
 - [22-phase-3-implementation-blueprint.md](22-phase-3-implementation-blueprint.md)
+- [24-challenge-session.md](24-challenge-session.md)
+- [25-portable-packaging.md](25-portable-packaging.md)
+- [26-competition-harness.md](26-competition-harness.md)
 - [28-unified-capability-matrix.md](28-unified-capability-matrix.md)
 - [29-runtime-v3-adr.md](29-runtime-v3-adr.md)
 - [30-five-flow-sequence-diagrams.md](30-five-flow-sequence-diagrams.md)

@@ -40,7 +40,7 @@ skills/                      # external V3 Skill corpus and vendor integrations
 knowledge/                   # V3 knowledge source manifests and data
 configs/runtime-v3/          # Runtime V3 product defaults, presets, roles, profiles and adapters
 configs/shared/              # reviewed operational data with a live V3 consumer
-docs/                        # V3 design, contracts, deployment and active audit documents
+docs/                        # product/user docs, current design, contracts, decisions and audit records
 tests/unit/                  # unit and contract tests
 tests/guard/                 # structural and anti-regression guards
 tests/gates/                 # fast, R1, metrics and regression gate tools

@@ -12,6 +12,7 @@ import yaml
 from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
+    discover_project_root as _discover_project_root,
 )
 
 
@@ -19,17 +20,7 @@ from netsec_runtime_v3_contracts import (
 def discover_project_root() -> Path:
     """Find the checkout or portable bundle that owns Runtime V3 configs."""
 
-    explicit = os.environ.get("NETSEC_PROJECT_ROOT", "").strip()
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    candidates = [*Path(__file__).resolve().parents, Path.cwd().resolve()]
-    for candidate in candidates:
-        for parent in (candidate, *candidate.parents):
-            if (
-                parent / "configs" / "runtime-v3" / "environment-profiles.yaml"
-            ).is_file():
-                return parent
-    return Path(__file__).resolve().parents[3]
+    return _discover_project_root(Path(__file__))
 
 
 ROOT = discover_project_root()

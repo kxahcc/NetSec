@@ -127,6 +127,11 @@ def test_release_governance_assets_are_present() -> None:
     assert "不可移动" in guide
     assert "release_regression_gate.py" in workflow
     assert "holdout_gate.py" in workflow
+    assert "build_runtime_v3_distributions.py" in workflow
+    assert "build_portable_bundle.py" in workflow
+    assert "release-wheel-venv" in workflow
+    assert '"$VENV/bin/netsec" doctor --home' in workflow
+    assert '"$VENV/bin/netsec" serve --check --home' in workflow
     assert "release/v3" in workflow
     assert "v*" in workflow
     assert "workflow_dispatch" in workflow

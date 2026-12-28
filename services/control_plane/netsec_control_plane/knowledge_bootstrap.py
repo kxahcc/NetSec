@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from agent.providers.llm.config import LLMConfig
 from agent.providers.llm.factory import build_provider
+from netsec_runtime_v3_contracts import discover_project_root
 from .model_config import LocalModelConfigStore
 from .system_config import LocalSystemConfigStore
 
@@ -299,7 +300,7 @@ def build_knowledge_services(
         else:
             object_root = Path(object_config.local_path).expanduser()
             if not object_root.is_absolute():
-                object_root = Path(__file__).resolve().parents[3] / object_root
+                object_root = discover_project_root(Path(__file__)) / object_root
             object_store = LocalContentAddressedObjectStore(object_root)
         document_service = KnowledgeDocumentIngestionService(
             object_store=object_store,
@@ -308,7 +309,7 @@ def build_knowledge_services(
             graph_extraction_runnable=graph_extractor,
             graph_extraction_model=llm_model_name,
         )
-        repo_root = Path(__file__).resolve().parents[3]
+        repo_root = discover_project_root(Path(__file__))
         inbox_root = Path(active_settings.knowledge_inbox_path).expanduser()
         manifest_path = Path(
             active_settings.knowledge_inbox_manifest_path

@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from netsec_runtime_v3_contracts import discover_project_root
+
 _TIMEOUT = 8
 
 
@@ -187,7 +189,7 @@ BUILTIN_PROBES: dict[str, ProbeSpec] = {
 
 
 def _provider_probe_override_paths() -> tuple[Path, Path]:
-    repo_root = Path(__file__).resolve().parents[3]
+    repo_root = discover_project_root(Path(__file__))
     defaults = repo_root / "configs" / "shared" / "provider-probes.yaml"
     runtime = repo_root / "runtime" / "config" / "provider-probes.yaml"
     return defaults, runtime

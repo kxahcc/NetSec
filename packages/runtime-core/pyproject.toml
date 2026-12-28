@@ -33,3 +33,18 @@ packages = [
 "agent.providers.llm" = "../../agent/providers/llm"
 "agent.verification" = "../../agent/verification"
 "netsec_runtime_v3_contracts" = "../../packages/contracts/netsec_runtime_v3_contracts"
+
+[tool.setuptools.data-files]
+"configs/runtime-v3" = [
+  "../../configs/runtime-v3/adapters.yaml",
+  "../../configs/runtime-v3/control-plane.yaml",
+  "../../configs/runtime-v3/defaults.yaml",
+  "../../configs/runtime-v3/domain-agents.yaml",
+  "../../configs/runtime-v3/environment-profiles.yaml",
+  "../../configs/runtime-v3/external-tools.yaml",
+  "../../configs/runtime-v3/presets.yaml",
+]
+"configs/shared" = [
+  "../../configs/shared/model-pricing.json",
+  "../../configs/shared/provider-probes.yaml",
+]

@@ -25,6 +25,7 @@ MAINTAINED_DIRS = {
     "tutorials",
 }
 DIATAXIS_QUADRANTS = ("tutorials", "how-to", "reference", "explanation")
+ENGINEERING_INDEX_DIRS = ("design", "runtime-v3-contracts", "audit")
 COMPONENT_READMES = tuple(
     ROOT / relative
     for relative in (
@@ -213,6 +214,49 @@ def test_root_design_contains_current_truth_not_change_log() -> None:
     assert COMMIT_EVIDENCE.search(text) is None
     assert IMPLEMENTATION_STATUS.search(text) is None
     assert "明白。" not in text
+    assert "host_target_loop.py" not in text
+    assert "app.py：约" not in text
+    assert "当前不足，需要新增" not in text
+
+
+def test_engineering_indexes_link_every_maintained_document() -> None:
+    docs_index = (DOCS / "README.md").read_text(encoding="utf-8-sig")
+    missing_by_directory: dict[str, list[str]] = {}
+    for directory_name in ENGINEERING_INDEX_DIRS:
+        directory = DOCS / directory_name
+        index = directory / "README.md"
+        assert f"{directory_name}/README.md" in docs_index
+        index_text = index.read_text(encoding="utf-8-sig")
+        linked = {
+            unquote(target).split("#", 1)[0]
+            for target in MARKDOWN_LINK.findall(index_text)
+            if unquote(target).split("#", 1)[0].endswith(".md")
+        }
+        pages = {
+            path.name
+            for path in directory.glob("*.md")
+            if path.name != "README.md"
+        }
+        missing = sorted(pages - linked)
+        if missing:
+            missing_by_directory[directory_name] = missing
+
+    assert missing_by_directory == {}
+
+
+def test_contract_documents_do_not_embed_historical_gate_evidence() -> None:
+    offenders: list[str] = []
+    for path in sorted((DOCS / "runtime-v3-contracts").glob("*.md")):
+        if path.name == "README.md":
+            continue
+        text = path.read_text(encoding="utf-8-sig")
+        relative = path.relative_to(ROOT).as_posix()
+        if COMMIT_EVIDENCE.search(text):
+            offenders.append(f"{relative}: commit hash in current contract")
+        if re.search(r"\b\d+\s+passed\b", text, re.IGNORECASE):
+            offenders.append(f"{relative}: test count in current contract")
+
+    assert offenders == [], "contract evidence leakage: " + "; ".join(offenders)
 
 
 def test_design_documents_separate_current_design_from_evidence() -> None:
@@ -242,3 +286,6 @@ def test_roadmap_tracks_current_status_not_appended_execution_history() -> None:
     assert CHRONOLOGY_LINE.search(text) is None
     assert COMMIT_EVIDENCE.search(text) is None
     assert re.search(r"^#{1,6} .*补记", text, re.MULTILINE) is None
+    assert "| V3.1 产品化 | VERIFIED（发布候选） |" in text
+    assert "| P3 V3.1.0 发布候选收口 | VERIFIED |" in text
+    assert "| P4 创建 `v3.1.0` 发布标签 | TODO |" in text

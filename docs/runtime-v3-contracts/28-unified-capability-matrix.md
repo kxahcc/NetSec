@@ -110,59 +110,30 @@ bounded, redacted, model-selected observations. Truncation, malformed records
 and unsupported shapes remain visible; scanner/advisory/test output never
 automatically becomes a vulnerability, exploitability or repair-success verdict.
 
-Wave 8 (V4.6) adds `recon-intel`, `recon-active`, `osint-registry`,
-`api-transports`, `crypto-analysis`, `crypto-solvers` and
-`host-ad-protocols`. At Wave 8 close the registry contained 47 packs / 104
-pack-declared capabilities and 108 unique capability IDs. The non-pack portion
-is four builtin IDs, not four resident base IDs: 16 IDs are in
-`RESIDENT_BASE_CAPABILITY_IDS`, 13 of them also occur in packs, and the four
-non-pack IDs are `artifact.read`, `capability.search`, `skill.search` and
-`mutation.verify_cleanup`.
-Every added capability has a real handler, bounded inputs/outputs, scope and
-effect semantics, a shared normalizer, a preflight dependency check where
-applicable, and local fixture/holdout coverage. Optional Python modules report
-unavailability honestly through preflight. WebSocket exchange and gRPC unary
-invoke are declared external-side-effect capabilities and require explicit
-approval, baseline, compensating rollback and same-path readback; socket/RPC
-success alone never proves restoration.
-Wave 8 closed as **VERIFIED** on clean commit `9f2a0b09a` with Kali readback and
-bilingual browser acceptance; exact tests, dependency states and remaining R5
-live boundaries are recorded in `docs/audit/v4.6-implementation-audit-2026-12-21.md`.
+The production capability surface contains 51 packs, 119 pack-declared
+capabilities and 123 unique capability IDs. The 16-ID
+`RESIDENT_BASE_CAPABILITY_IDS` surface overlaps 13 pack IDs and contributes three
+non-pack IDs; the fourth non-pack builtin is `mutation.verify_cleanup`.
 
-Wave 9 (V4.7) adds `cloud.readonly.inventory`,
-`cloud.iam.relationship.analyze`, `cloud.exposure.graph`,
-`supply_chain.entity.project`, `supply_chain.relation.dependsOn` and
-`supply_chain.build.provenance`. V3.0 stabilization wave W3 adds `reverse-depth`,
-`vulnerability-active`, `adversarial-live` and `network-pivot`, with bounded
-producer output persisted under the task workspace `.netsec-output/` and
-canonical normalizers into shared assets, coverage, signals and relations.
-The production registry now contains 51 packs / 119 pack-declared capabilities
-and 123 unique capability IDs: 119 pack-declared IDs plus four non-pack builtin
-IDs. The 16-ID resident base
-surface overlaps 13 pack IDs and contributes three non-pack IDs; the fourth
-non-pack builtin is `mutation.verify_cleanup`. G5.1B corrected the earlier
-"four resident base capabilities" wording and verified every pack output kind
-through the structured normalizer. The new producers project typed cloud scope/resource/
-policy/exposure assets, package/manifest/SBOM/build-provenance entities and
-only input-supported containment, IAM, ingress, dependency and build relations.
-Source graph, SARIF/OSV, binary/pwn/forensics and adversarial telemetry outputs
-also project through the same normalizer and project read model; `ProjectAsset`
-and `ProjectRelationRecord` carry `result_kinds` so the shared Assets view can
-switch typed perspectives without frontend domain branches.
+The registry covers `recon-intel`, `recon-active`, `osint-registry`,
+`api-transports`, `crypto-analysis`, `crypto-solvers`, `host-ad-protocols`,
+cloud inventory/IAM/exposure, supply-chain entities/dependencies/provenance,
+source graph, SARIF/OSV, binary/pwn/forensics and adversarial telemetry packs.
+Every capability has a real handler, bounded inputs/outputs, scope and effect
+semantics, a shared normalizer, preflight dependency checks where applicable,
+and fixture/holdout coverage. Optional Python modules report unavailability
+through preflight. WebSocket exchange and gRPC unary invoke are declared
+external-side-effect capabilities and require explicit approval, baseline,
+compensating rollback and same-path readback; socket/RPC success alone never
+proves restoration.
 
-W3 runtime outputs remain bounded and evidence-oriented: Ghidra exports and
-JADX source archives are retained in `.netsec-output/`; Semgrep stores its raw
-JSON report and scans with reviewed built-in or operator-supplied rules; AFL++
-runs are limited to 1–60 seconds, require an instrumented workspace binary and
-store sample hashes plus a bounded archive of stats, crashes, hangs and queue
-entries. The SSH forward provider requires network scope, workspace-resident
-known-hosts/identity files, `StrictHostKeyChecking=yes` and
-`ExitOnForwardFailure=yes`, verifies the loopback listener when the execution
-provider supports probing, and reports unverified when a provider cannot verify
-it. None of these providers adds a domain workflow to Kernel or settlement.
-Wave 9 closed as **VERIFIED** on clean commit `104725093` with the full release gate,
-Kali API readback and bilingual browser matrix; exact evidence and remaining R5 live
-boundaries are recorded in `docs/audit/v4.7-implementation-audit-2026-12-22.md`.
+Bounded providers persist large output under the task workspace
+`.netsec-output/` and normalize results into shared assets, coverage, signals and
+relations. Ghidra and JADX exports remain workspace artifacts; Semgrep stores
+its raw JSON report; AFL++ is bound to 1–60 seconds and stores stats/crash/hang/
+queue hashes; SSH forwarding requires network scope, workspace-resident
+known-hosts/identity files and strict host checking. Exact historical acceptance
+evidence is recorded in the corresponding files under `docs/audit/`.
 
 Wave 5-7 audit closure adds the shared evidence-redaction corpus and fail-first
 tests for structural cap propagation, source/projected count consistency,

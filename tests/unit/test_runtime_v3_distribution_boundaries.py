@@ -3,6 +3,11 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
+from agent import __version__ as agent_version
+from netsec_control_plane.app import PRODUCT_VERSION
+from netsec_control_plane.mcp_probe import MCP_CLIENT_VERSION
+from netsec_runtime_v3_contracts import discover_project_root
+
 
 ROOT = Path(__file__).resolve().parents[2]
 DISTRIBUTIONS = {
@@ -28,6 +33,10 @@ def test_release_version_is_aligned_across_root_and_distribution_units() -> None
 
     assert version == "3.1.0"
     assert root_project["project"]["version"] == version
+    assert agent_version == version
+    assert PRODUCT_VERSION == version
+    assert MCP_CLIENT_VERSION == version
+    assert discover_project_root(ROOT / "agent" / "__init__.py") == ROOT.resolve()
     for name in DISTRIBUTIONS:
         project = _project(name)["project"]
         assert project["version"] == version, name
@@ -68,6 +77,21 @@ def test_core_distribution_stays_minimal_and_services_depend_downward() -> None:
     assert "netsec-runtime-v3-core==3.1.0" in capabilities["dependencies"]
     assert "tree-sitter-language-pack>=0.10.0" in capabilities["optional-dependencies"]["parsers"]
 
+    core_data = _project("netsec-runtime-v3-core")["tool"]["setuptools"]["data-files"]
+    assert set(core_data["configs/runtime-v3"]) == {
+        "../../configs/runtime-v3/adapters.yaml",
+        "../../configs/runtime-v3/control-plane.yaml",
+        "../../configs/runtime-v3/defaults.yaml",
+        "../../configs/runtime-v3/domain-agents.yaml",
+        "../../configs/runtime-v3/environment-profiles.yaml",
+        "../../configs/runtime-v3/external-tools.yaml",
+        "../../configs/runtime-v3/presets.yaml",
+    }
+    assert set(core_data["configs/shared"]) == {
+        "../../configs/shared/model-pricing.json",
+        "../../configs/shared/provider-probes.yaml",
+    }
+
     control = _project("netsec-control-plane")["project"]
     for dependency in (
         "netsec-runtime-v3-core==3.1.0",
@@ -76,10 +100,16 @@ def test_core_distribution_stays_minimal_and_services_depend_downward() -> None:
         "netsec-web-intel-service==3.1.0",
         "netsec-skill-service==3.1.0",
         "netsec-knowledge-service==3.1.0",
+        "cryptography>=42.0.0",
         "fastapi==0.139.2",
         "SQLAlchemy>=2.0.0",
+        "tenacity>=9.1.2",
     ):
         assert dependency in control["dependencies"]
+
+    control_data = _project("netsec-control-plane")["tool"]["setuptools"]["data-files"]
+    assert "../../apps/web/dist/index.html" in control_data["apps/web/dist"]
+    assert "../../apps/web/dist/assets/*" in control_data["apps/web/dist/assets"]
 
     cli = _project("netsec-runtime-v3-cli")
     assert cli["project"]["scripts"]["netsec"] == "netsec_runtime_v3_cli.cli:main"

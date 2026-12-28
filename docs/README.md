@@ -3,8 +3,9 @@
 产品主页见根目录 [README.md](../README.md)。本目录是产品文档与工程知识的统一入口：
 用户与运维文档按 [Diátaxis](https://diataxis.fr/) 组织，详细设计、可执行合同和验收证据保留在各自拥有者目录。
 
-当前稳定基线为 `V3.0.0`；`V3.1` 是正在进行的产品文档与构建治理迭代。版本真值见根目录
-[VERSION](../VERSION)，变化见 [CHANGELOG.md](../CHANGELOG.md)。
+已冻结的稳定基线为 `V3.0.0`；当前发布候选为 `V3.1.0`（运行时合同保持 V3.0 兼容），
+正式标签等待发布负责人确认。版本真值见根目录 [VERSION](../VERSION)，变化见
+[CHANGELOG.md](../CHANGELOG.md)。
 
 ## 按读者身份
 

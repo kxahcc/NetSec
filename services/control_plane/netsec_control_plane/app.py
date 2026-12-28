@@ -15,6 +15,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
+from agent import __version__ as PRODUCT_VERSION
+
 if TYPE_CHECKING:
     from netsec_knowledge_service import (
         KnowledgeCatalogStore,
@@ -53,9 +55,6 @@ from .route_skills import register_skills_routes
 from .secret_store import SecretStore
 from .server import ServerSettings, require_safe_bind, resolve_server_settings_paths
 from .system_config import LocalSystemConfigStore
-
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 logger = logging.getLogger(__name__)
@@ -225,7 +224,7 @@ def create_app(
 
     app = FastAPI(
         title="NetSec Runtime V3 Control Plane",
-        version="3.1.0",
+        version=PRODUCT_VERSION,
         lifespan=lifespan,
     )
     app.add_middleware(

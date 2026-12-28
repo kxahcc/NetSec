@@ -17,6 +17,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.kernel.arguments import CapabilityArgumentError
+from agent.kernel.execution_limits import remaining_timeout_seconds
 from agent.tools.capability_pack_support import (
     bounded_int,
     bounded_text,
@@ -263,6 +264,9 @@ def _websocket_session(
     timeout = float(arguments.get("timeout") or 5)
     if timeout < 0.1 or timeout > 60:
         raise CapabilityArgumentError("timeout must be between 0.1 and 60 seconds")
+    budget = min(timeout, remaining_timeout_seconds(timeout))
+    close_reserve = min(0.25, max(0.001, budget * 0.1))
+    deadline = time.monotonic() + max(0.001, budget - close_reserve)
     max_messages = bounded_int(
         arguments,
         "max_messages",
@@ -298,15 +302,14 @@ def _websocket_session(
     sent_bytes = 0
     connection = connect(
         url,
-        open_timeout=timeout,
-        close_timeout=min(timeout, 5.0),
+        open_timeout=max(0.001, deadline - time.monotonic()),
+        close_timeout=close_reserve,
         max_size=WEBSOCKET_FRAME_LIMIT,
         subprotocols=subprotocols or None,
         origin=origin,
     )
     try:
         subprotocol = str(connection.subprotocol or "")
-        deadline = time.monotonic() + timeout
         for message in send_messages:
             try:
                 connection.send(message)

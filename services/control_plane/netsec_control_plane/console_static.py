@@ -11,6 +11,8 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from netsec_runtime_v3_contracts import discover_project_root
+
 
 CONSOLE_ENTRY_PATHS: frozenset[str] = frozenset(
     {
@@ -56,7 +58,7 @@ class _ReactSpaStaticFiles(StaticFiles):
 
 
 def react_console_dist() -> Path:
-    return Path(__file__).resolve().parents[3] / "apps" / "web" / "dist"
+    return discover_project_root(Path(__file__)) / "apps" / "web" / "dist"
 
 
 def _mount_operator_console(app: FastAPI) -> None:

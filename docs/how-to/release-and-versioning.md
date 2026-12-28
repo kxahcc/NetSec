@@ -6,8 +6,8 @@ NetSec 使用“持续开发分支 + 不可变稳定快照”的发布模型。�
 
 - 产品版本遵循 `MAJOR.MINOR.PATCH`；
 - 当前已冻结基线：`v3.0.0`，对应不可变标签与 `release/v3`/`main` 当时的批准快照；
-- 当前产品化开发线：`V3.1`，根目录 `VERSION` 与各分发包版本为 `3.1.0`，在正式收口前不打 `v3.1.0` 标签；
-- V3.1 的目标是文档体系、构建/使用流程与仓库产品化，不改变 V3.0 的运行时协议兼容性；
+- 当前发布候选：`V3.1.0`，根目录 `VERSION` 与各分发包版本为 `3.1.0`，正式标签等待发布负责人确认；
+- V3.1 交付文档体系、构建/使用流程与仓库产品化，不改变 V3.0 的运行时协议兼容性；
 - 不兼容合同变更必须进入新主版本或提前记录 ADR 与迁移计划。
 - 正式标签前可创建 `v3.1.0-rc.N` 候选标签；候选、正式和稳定分支都不可重写或移动。
 
@@ -70,7 +70,9 @@ CI 按改动范围分为两层：
 
 1. `release_regression_gate.py`；
 2. `holdout_gate.py`；
-3. 上传 `artifacts/final-release/` 证据。
+3. 构建 8 个独立 wheel 与便携包；
+4. 在仓库外隔离 venv 安装 wheel，执行 `pip check`、`netsec --help/init/doctor/serve --check`；
+5. 上传 `artifacts/final-release/` 证据。
 
 文档工作流只需 Python 与 `pytest`，不安装 Playwright 或运行完整回归。发布标签不受路径过滤影响，
 仍始终执行完整门禁；`workflow_dispatch` 可手工触发任一层。

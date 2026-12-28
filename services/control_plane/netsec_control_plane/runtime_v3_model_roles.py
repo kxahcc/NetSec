@@ -17,6 +17,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from netsec_runtime_v3_contracts import discover_project_root
+
 
 class RuntimeV3ModelRoleDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -74,7 +76,12 @@ def _configured_domain_agent_path() -> Path:
     configured = str(os.environ.get("NETSEC_RUNTIME_V3_DOMAIN_AGENT_CONFIG") or "").strip()
     if configured:
         return Path(configured).expanduser().resolve()
-    return (Path(__file__).resolve().parents[3] / "configs" / "runtime-v3" / "domain-agents.yaml").resolve()
+    return (
+        discover_project_root(Path(__file__))
+        / "configs"
+        / "runtime-v3"
+        / "domain-agents.yaml"
+    ).resolve()
 
 
 def _load_role_definitions(path: Path) -> tuple[RuntimeV3ModelRoleDefinition, ...]:

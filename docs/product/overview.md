@@ -62,7 +62,7 @@ Artifact 和报告都能从真实来源回查。
 
 ## 支持形态
 
-- 开发/控制环境：Windows、Linux、macOS（Python/Node 命令跨平台）；
+- 已验证开发/控制环境：Windows 与 Ubuntu Linux（Python/Node 命令保持跨平台；macOS 尚未作为独立发布门禁平台验证）；
 - 主要运行/验收环境：Kali Linux 或可 SSH 访问的授权 VM；
 - 执行边界：本地进程、SSH 远端、Docker 容器、平台沙箱、Remote MCP；
 - 界面语言：简体中文 / English；

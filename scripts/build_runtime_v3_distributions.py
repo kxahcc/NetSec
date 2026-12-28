@@ -34,6 +34,13 @@ def build_distributions(output: Path) -> list[str]:
         project = ROOT / relative
         if not (project / "pyproject.toml").is_file():
             raise RuntimeError(f"distribution project is missing: {relative}")
+        if name == "control-plane" and not (
+            ROOT / "apps" / "web" / "dist" / "index.html"
+        ).is_file():
+            raise RuntimeError(
+                "control-plane wheel requires a built Web console; run "
+                "`npm --prefix apps/web ci && npm --prefix apps/web run build` first"
+            )
         project_name = tomllib.loads(
             (project / "pyproject.toml").read_text(encoding="utf-8")
         )["project"]["name"]

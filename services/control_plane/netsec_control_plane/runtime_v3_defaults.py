@@ -11,8 +11,10 @@ from typing import Any
 
 import yaml
 
+from netsec_runtime_v3_contracts import discover_project_root
 
-ROOT = Path(__file__).resolve().parents[3]
+
+ROOT = discover_project_root(Path(__file__))
 DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3" / "defaults.yaml"
 
 

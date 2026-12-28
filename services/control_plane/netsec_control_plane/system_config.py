@@ -12,6 +12,7 @@ from sqlalchemy.engine import URL
 import yaml
 
 from netsec_knowledge_service import KnowledgeEmbeddingConfig, KnowledgeRerankerConfig
+from netsec_runtime_v3_contracts import discover_project_root
 
 
 SYSTEM_CONFIG_SCHEMA_VERSION = "netsec.system_config/1"
@@ -254,7 +255,7 @@ class LocalSystemConfigStore:
         defaults_path: Path | None = None,
         environ: Mapping[str, str] | None = None,
     ) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
+        repo_root = discover_project_root(Path(__file__))
         resolved_config_path = config_path or repo_root / "runtime" / "config" / "system.json"
         resolved_secret_path = secret_path or repo_root / "runtime" / "secrets" / "system.env"
         resolved_defaults_path = (
@@ -367,7 +368,7 @@ class LocalSystemConfigStore:
         if config.backend == "sqlite":
             path = Path(config.sqlite_path).expanduser()
             if not path.is_absolute():
-                path = Path(__file__).resolve().parents[3] / path
+                path = discover_project_root(Path(__file__)) / path
             path.parent.mkdir(parents=True, exist_ok=True)
             return f"sqlite:///{path.as_posix()}"
         password = password_override if password_override is not None else self.effective_environment().get(config.password_env)

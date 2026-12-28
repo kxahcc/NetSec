@@ -25,9 +25,10 @@ def _baseline() -> dict:
         "schema_version": BASELINE_SCHEMA,
         "scope": "runtime_v3_only_after_v2_retirement",
         "policy": {
-            "unit_min_passed": 1066,
-            "guard_min_passed": 42,
-            "runtime_v3_r1_min_passed": 304,
+            "unit_min_passed": 1649,
+            "guard_min_passed": 48,
+            "runtime_v3_r1_min_passed": 361,
+            "holdout_min_passed": 153,
             "golden_fault_min_passed": 19,
         },
     }
@@ -56,7 +57,7 @@ def _runtime_v3_gate() -> dict:
             "passed": True,
             "pytest": {
                 "returncode": 0,
-                "passed_count": 304,
+                "passed_count": 361,
                 "failed_count": 0,
                 "skipped_count": 0,
             },
@@ -74,8 +75,8 @@ def _report() -> dict:
         "dirty": False,
         "passed": True,
         "suites": {
-            "unit": _suite("tests/unit", 1066),
-            "guard": _suite("tests/guard", 42),
+            "unit": _suite("tests/unit", 1649),
+            "guard": _suite("tests/guard", 48),
         },
         "runtime_v3_gate": _runtime_v3_gate(),
         "frontend": {
@@ -109,9 +110,12 @@ def test_regression_gate_accepts_full_clean_same_commit_evidence() -> None:
 
 def test_regression_gate_rejects_reduced_suite_dirty_source_and_v3_gate_regression() -> None:
     report = _report()
+    baseline = _baseline()
     report["dirty"] = True
-    report["suites"]["unit"]["passed_count"] = 1065
-    report["runtime_v3_gate"]["report"]["pytest"]["passed_count"] = 303
+    report["suites"]["unit"]["passed_count"] = baseline["policy"]["unit_min_passed"] - 1
+    report["runtime_v3_gate"]["report"]["pytest"]["passed_count"] = (
+        baseline["policy"]["runtime_v3_r1_min_passed"] - 1
+    )
     report["runtime_v3_gate"]["report"]["golden_fault_tests"] = [{"status": "failed"}]
     report["runtime_v3_gate"]["report"]["dirty"] = True
     report["frontend"]["build"]["returncode"] = 1
@@ -119,7 +123,7 @@ def test_regression_gate_rejects_reduced_suite_dirty_source_and_v3_gate_regressi
 
     bound = evaluate_regression_gate_report(
         report,
-        baseline=_baseline(),
+        baseline=baseline,
         expected_commit=COMMIT,
     )
 
@@ -159,9 +163,10 @@ def test_regression_baseline_cannot_drop_below_v3_only_frozen_floors() -> None:
     policy = baseline["policy"]
 
     assert baseline["scope"] == "runtime_v3_only_after_v2_retirement"
-    assert policy["unit_min_passed"] >= 1066
-    assert policy["guard_min_passed"] >= 42
-    assert policy["runtime_v3_r1_min_passed"] >= 304
+    assert policy["unit_min_passed"] >= 1649
+    assert policy["guard_min_passed"] >= 48
+    assert policy["runtime_v3_r1_min_passed"] >= 361
+    assert policy["holdout_min_passed"] >= 153
     assert policy["golden_fault_min_passed"] >= 19
 
 

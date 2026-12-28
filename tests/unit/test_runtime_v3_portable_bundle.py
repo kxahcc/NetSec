@@ -89,6 +89,9 @@ def test_portable_bundle_is_deterministic_minimal_and_manifested(tmp_path: Path)
             assert hashlib.sha256(content).hexdigest() == component["sha256"]
 
     assert manifest["python_requires"] == ">=3.13"
+    assert manifest["bundle_version"] == (ROOT / "VERSION").read_text(
+        encoding="utf-8"
+    ).strip()
     assert manifest["dependencies"] == [
         {"name": "pydantic", "constraint": "==2.12.4"},
         {"name": "PyYAML", "constraint": "==6.0.3"},

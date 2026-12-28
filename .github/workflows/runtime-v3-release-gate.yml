@@ -77,7 +77,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip setuptools wheel
           python -m pip install -e ".[control-plane,model-litellm,browser,knowledge,capabilities,dev]"
 
       - name: Install OS test dependencies
@@ -96,6 +96,51 @@ jobs:
 
       - name: Run holdout gate
         run: python tests/gates/holdout_gate.py --output artifacts/final-release/release-holdout-gate.json
+
+      - name: Build eight Runtime V3 distributions
+        run: |
+          python scripts/build_runtime_v3_distributions.py --output artifacts/final-release/wheels
+          python - <<'PY'
+          from pathlib import Path
+
+          wheels = sorted(Path("artifacts/final-release/wheels").glob("*.whl"))
+          assert len(wheels) == 8, [path.name for path in wheels]
+          PY
+
+      - name: Build portable Runtime V3 bundle
+        run: python deploy/runtime-v3/build_portable_bundle.py --output artifacts/final-release/netsec-runtime-v3-portable.tar.gz
+
+      - name: Verify isolated wheel installation and CLI smoke
+        run: |
+          VENV="$RUNNER_TEMP/release-wheel-venv"
+          HOME_DIR="$RUNNER_TEMP/release-wheel-home"
+          CWD_DIR="$RUNNER_TEMP/release-wheel-cwd"
+          python -m venv "$VENV"
+          "$VENV/bin/python" -m pip install --upgrade pip
+          "$VENV/bin/python" -m pip install --find-links "$GITHUB_WORKSPACE/artifacts/final-release/wheels" \
+            "netsec-control-plane[browser]==$(cat VERSION)" \
+            "netsec-runtime-v3-cli==$(cat VERSION)"
+          "$VENV/bin/python" -m pip check
+          mkdir -p "$CWD_DIR"
+          cd "$CWD_DIR"
+          "$VENV/bin/netsec" --help > /dev/null
+          "$VENV/bin/netsec" init --home "$HOME_DIR" --json > /dev/null
+          "$VENV/bin/netsec" doctor --home "$HOME_DIR" --json > "$GITHUB_WORKSPACE/artifacts/final-release/release-wheel-doctor.json"
+          "$VENV/bin/netsec" serve --check --home "$HOME_DIR" --json > "$GITHUB_WORKSPACE/artifacts/final-release/release-wheel-serve.json"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          evidence = Path("artifacts/final-release")
+          doctor = json.loads((evidence / "release-wheel-doctor.json").read_text(encoding="utf-8"))
+          serve = json.loads((evidence / "release-wheel-serve.json").read_text(encoding="utf-8"))
+          assert doctor["status"] == "ready", doctor
+          checks = {item["check_id"]: item["status"] for item in doctor["checks"]}
+          assert checks["control_plane"] == "ok", checks
+          assert checks["environment_profiles"] == "ok", checks
+          assert serve["status"] == "ok", serve
+          assert serve["app_title"] == "NetSec Runtime V3 Control Plane", serve
+          PY
 
       - name: Upload release gate evidence
         if: always()

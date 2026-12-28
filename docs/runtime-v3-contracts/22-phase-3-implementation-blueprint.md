@@ -1,6 +1,6 @@
 # Phase 3 Implementation Blueprint
 
-Status: implementation plan  
+Status: current implementation blueprint
 Authority: `docs/design/runtime-v3-authoritative-design.md`, `04-capability-and-environment.md`,
 `14-phase-3-capability-packs.md`, `16-phase-5-task-benchmark-adapter.md`, and
 `18-phase-7-headless-cli.md`.
@@ -9,15 +9,10 @@ This document turns Phase 3 into an executable work plan. It does not create a
 second architecture authority. If this document conflicts with the authoritative design or
 the capability/environment contracts, those higher layers win.
 
-## 1. Closed Prerequisites
+## 1. Architectural Preconditions
 
-Phase 3 implementation may proceed from the R248 baseline:
-
-- clean code commit `eedb280afa16654d5b6d4d14d296f97e5a84491a`;
-- release unit `3595 passed`, guard `174 passed`, deterministic replay passed;
-- frontend typecheck/build/bundle passed;
-- holdout `154 passed`;
-- no live run is included in this evidence.
+Phase 3 implementation remains inside the current Runtime V3 ownership limits. Historical gate results and exact
+commits are maintained in the audit ledger, not in this blueprint.
 
 The architecture contract now enforces focused ownership limits, including:
 
@@ -664,7 +659,7 @@ New implementation must remain behind the ownership limits in
 
 ## 17. Implementation Slices
 
-### P3.0 Manifest and provenance — implemented
+### P3.0 Manifest and provenance
 
 - manifest hash/version/owner/source/dependencies;
 - duplicate/cycle/missing-dependency rejection;
@@ -672,7 +667,7 @@ New implementation must remain behind the ownership limits in
 
 Exit tests: manifest contract tests and search restoration.
 
-### P3.0A Agent capability surface — implemented
+### P3.0A Agent capability surface
 
 This slice must land before more provider/domain handlers.
 
@@ -724,17 +719,11 @@ Implemented:
 - cross-profile golden replay using one kernel and scripted model with two role,
   Skill and capability profiles supplied as data.
 
-Initial verification:
-
-- all Runtime V3 tests `368 passed`;
-- guard, docs layout, plan contract, requirement ledger and architecture `229 passed`;
-- profile/context/execution/kernel/task-adapter focused suite `76 passed`.
-
 The slice is complete only while its focused tests, all Runtime V3 tests, guard,
 clean release and holdout gates remain green. Provider and domain expansion
 starts in P3.1; it must not modify this surface to fit a named target.
 
-### P3.1 Provider matrix — implemented
+### P3.1 Provider matrix
 
 Preceded by P3.0A below. Provider work starts only after agent-facing contracts
 exist, so providers are added to a stable capability surface rather than driving
@@ -762,7 +751,7 @@ Implemented semantics:
   external-effect capabilities never fall back after a possible effect;
 - provider attempts remain visible in the normalized observation payload.
 
-### P3.2 Dynamic catalog — implemented
+### P3.2 Dynamic catalog
 
 Implement:
 
@@ -788,7 +777,7 @@ Implemented semantics:
   stable-prefix hash remains unchanged; per-turn health stays in the volatile
   tail.
 
-### P3.3 Domain packs — implemented
+### P3.3 Domain packs
 
 Complete vertical slices in order:
 
@@ -832,7 +821,7 @@ Implemented agent-facing slices:
   portable bundle includes that config;
 - portable Runtime remains functional when the domain profile config is absent.
 
-### P3.4 ChallengeSession — implemented
+### P3.4 ChallengeSession
 
 Implement session lifecycle, deadlines, cancellation, isolation, cleanup,
 artifact/log retention, multi-run scheduling and restart recovery in the
@@ -856,7 +845,7 @@ Implemented semantics:
 - secret values are reloaded from the challenge source and never persisted in
   the session manifest.
 
-### P3.5 Adapter/oracle — implemented
+### P3.5 Adapter/oracle
 
 Implement:
 
@@ -884,7 +873,7 @@ Implemented semantics:
 - response mapping supports nested JSON paths, JSON Pointer, bounded regex,
   header-carried values and text/HTML bodies;
 
-### P3.6 Portable packaging — implemented
+### P3.6 Portable packaging
 
 Implement:
 
@@ -911,7 +900,7 @@ Implemented semantics:
 - Web UI, control-plane/PostgreSQL runtime, full Kali and the Skills library are
   absent and are not import dependencies.
 
-### P3.7 Competition harness — implemented
+### P3.7 Competition harness
 
 Implement:
 
@@ -944,17 +933,13 @@ Implemented semantics:
 Cyber Arena, TSecBench and future benchmark adapters use this harness through
 task adapter data. No competition name enters kernel or Host contracts.
 
-### P3.8 Acceptance — passed
+### P3.8 Acceptance
 
 Phase 3 is complete only after P3.0-P3.7 exit gates, clean release, holdout and
 unseen challenge tests pass.
 
-Acceptance evidence is fixed in
-`tests/fixtures/runtime-v3/phase3-acceptance.json` and
-`docs/runtime-v3-contracts/27-phase-3-acceptance.md`. The release-candidate code
-is `380b3e180ff44841def96de7f54df187156011df`; all P3.0A-P3.7 tags, release,
-replay, frontend, holdout, requirement-ledger, unseen adapter/competition and
-portable-package gates passed without a live run.
+Machine-readable acceptance data remains in `tests/fixtures/runtime-v3/phase3-acceptance.json`; the historical
+sign-off record is [Phase 3 Acceptance](../audit/phase-3-acceptance.md).
 
 ## 18. Test Matrix
 
@@ -990,10 +975,10 @@ Phase 3 passes only when:
 9. no benchmark/target-specific literals exist in generic runtime;
 10. implementation and requirement ledger evidence are updated.
 
-## 20. Immediate Next Slice
+## 20. Extension Rule
 
-After this design is accepted, implement P3.0A Agent capability surface before
-adding more providers or domain tools. The first deliverables are versioned
-profile/Skill contracts, role/context projection, generic delegation/reflection
-hooks and their no-workflow guards. P3.1 provider matrix follows on that stable
-surface. No live contest run is allowed to substitute for those gates.
+New providers and domain tools extend the declared profile/skill, adapter and
+capability-pack surfaces. They must not introduce fixed workflows, benchmark
+name branches, target-specific command parsing or changes to Kernel, Judge and
+settlement authority. No live contest run may substitute for offline contract,
+replay and holdout gates.

@@ -4,9 +4,10 @@
   "scope": "runtime_v3_only_after_v2_retirement",
   "rationale": "V2 runtime, worker, workflow, config, history and gate tests were physically retired from the V3 branch. These floors freeze the remaining V3-only suites; capability, context, cache and golden/fault baselines remain separately enforced.",
   "policy": {
-    "unit_min_passed": 1066,
-    "guard_min_passed": 42,
-    "runtime_v3_r1_min_passed": 304,
+    "unit_min_passed": 1649,
+    "guard_min_passed": 48,
+    "runtime_v3_r1_min_passed": 361,
+    "holdout_min_passed": 153,
     "golden_fault_min_passed": 19
   }
 }
