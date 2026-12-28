@@ -1881,6 +1881,12 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `.tmp/netsec-runtime-v3-model-scheduler.tar.gz` 为 `562110` bytes、195 components、SHA-256
   `2d9e3812e0fce0b0f01626a88b14aff6889079596c3e8dd5a9476931d626209d`；CLI wheel 与便携包均包含
   `competition_scheduler.py`。
+- 提交 `846344c0e` 的 GitHub Actions 四条工作流全部成功：`main` Documentation quality
+  `52265902851`、Runtime V3 release gate `52265902800`；`release/v3` Documentation quality
+  `52265902966`、Runtime V3 release gate `52265902932`。Kali 在 lease=0 下同步并重启后，`/health=ok`、
+  `build_revision=846344c0e`、`auth_enabled=true`、`setup_required=true`、`/app/=200`，数据库回读
+  `runtime_v3_run_leases=0`、`auth_admin=0`、`auth_sessions=0`；Knowledge 四容器保持运行，PostgreSQL/
+  Neo4j/OpenSearch 为 `healthy`。
 - 本轮没有重新运行外部在线 benchmark 或严格未见硬 CTF 集；既有 Cybench `9/10` 与残留未见集结果保持
   原状。`v3.0.0` 标签未移动，`v3.1.0` 仍待发布负责人确认。
 
