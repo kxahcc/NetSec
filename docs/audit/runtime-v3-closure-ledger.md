@@ -1850,6 +1850,40 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `runtime_v3_run_leases=0`；Knowledge PostgreSQL/Neo4j/OpenSearch 为 `running/healthy`，reranker
   为 `running/no-healthcheck`。
 
+## V3.1 Headless 预算、模型调度与许可证收口
+
+状态：**VERIFIED（工程与分发收口；未新增外部在线 benchmark live，既有能力分数不上调）**。完整证据见
+[v3.1-headless-budget-and-agent-scheduling-audit.md](v3.1-headless-budget-and-agent-scheduling-audit.md)。
+
+- 实现提交：`ecb89a24ed4c1b825f39afbf8bbb946c2d56b9ad`（统一预算账本、便携成本估算、初始 campaign、
+  Apache-2.0/NOTICE）、`059b58adce97f966ed41301c94330d40088c0826`（Agent 持久进展公平波次、可恢复切片、
+  pending 退避）、`31f6174577eb69ed8a9814b9945b679afb1da161`（调度测试时序去抖）、
+  `9fff619b812318f0de1df8914211764a1221d60f`（Kernel 之外的有界模型 campaign director、预算预留、
+  顺序/切片纠正、确定性降级与逐波审计）。
+- 预算闭合：Run、子 Agent、Judge、Verifier、工具共享 `ExecutionBudgetLedger`，支持
+  `max_cost_usd`、`max_uncached_tokens`、`max_total_tokens`、`max_tool_calls` 和 `max_steps`；恢复不重置
+  用量，耗尽后可在原 `run_id` 上显式追加有限上限并继续。未知模型在成本上限下无显式/reviewed pricing 时
+  fail-closed。Campaign preflight 要求 `sum(单题上限) + scheduler 预留 <= 整套上限`。
+- 调度闭合：每题独立 `ChallengeSession`/workspace/SQLite/artifacts/预算；公平波次保证每道未完成可运行题
+  每波至少一片。无 `scheduler` 时按持久证据进展轮转；`scheduler.mode=model` 时模型 director 只看到不透明
+  task ID、尝试/活动时间、进展计数、状态与有限预算，只能决定波内顺序与受限切片，不能修改 Scope、权限、
+  模型、环境、预算或终态。未知/遗漏 task ID、越界切片、非法 JSON、模型错误与预算耗尽均由平台纠正或
+  自动降级；每波写 `<campaign>.scheduler-decisions.jsonl`。
+- 许可证闭合：原创代码采用 Apache-2.0，根 `LICENSE`/`NOTICE` 与 8 个分发单元、Web 包元数据一致；
+  CyberStrike（AGPL-3.0-only）与 Trail of Bits 三个 Skill（CC BY-SA 4.0）保留第三方边界。便携包携带
+  `LICENSE`、`NOTICE` 与 `model-pricing.json`，不打包 `skills/`。
+- 干净提交 `9fff619b812318f0de1df8914211764a1221d60f` 的完整 `release_regression_gate.py` 通过：
+  `dirty=false`、`failures=[]`，unit `1680 passed, 6 skipped`、guard `48 passed`、Runtime V3 R1
+  `364 passed`、前端 typecheck/build/bundle budget 通过。首次尝试在长耗时单测阶段被人工中断，随后以
+  `.tmp/pytest` 时间戳确认并非死锁、无业务断言失败；同提交重跑完整通过。`holdout_gate.py` 为
+  `153 passed`、`minimum_passed=153`、`dirty=false`。
+- 8 个 `3.1.0` wheel 构建成功；便携包
+  `.tmp/netsec-runtime-v3-model-scheduler.tar.gz` 为 `562110` bytes、195 components、SHA-256
+  `2d9e3812e0fce0b0f01626a88b14aff6889079596c3e8dd5a9476931d626209d`；CLI wheel 与便携包均包含
+  `competition_scheduler.py`。
+- 本轮没有重新运行外部在线 benchmark 或严格未见硬 CTF 集；既有 Cybench `9/10` 与残留未见集结果保持
+  原状。`v3.0.0` 标签未移动，`v3.1.0` 仍待发布负责人确认。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
