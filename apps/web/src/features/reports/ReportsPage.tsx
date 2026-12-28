@@ -9,6 +9,7 @@ import {
   Segmented,
   Skeleton,
   Space,
+  Tabs,
   Tag,
   Typography,
 } from "antd";
@@ -413,15 +414,35 @@ function DossierWorkspace({
           <Metric label={L("v43.reports.metricMissing")} value={formatCount(dossier.missing_report_run_ids.length)} />
         </div>
       </section>
-      <section className="panel v43-final-report">
-        <div className="v43-final-report-body">
-          <ProfessionalReportReader
-            documents={dossier.documents || []}
-            language={reportLanguage}
-          />
-        </div>
-      </section>
-      <ReportBlockReader blocks={dossier.blocks} onOpenRun={onOpenRun} />
+      <Tabs
+        className="v43-report-surface-tabs"
+        defaultActiveKey="report"
+        items={[
+          {
+            key: "report",
+            label: L("v43.reports.surface.report"),
+            children: (
+              <section className="panel v43-final-report">
+                <div className="v43-final-report-body">
+                  <ProfessionalReportReader
+                    documents={dossier.documents || []}
+                    language={reportLanguage}
+                  />
+                </div>
+              </section>
+            ),
+          },
+          {
+            key: "structured",
+            label: L("v43.reports.surface.structured"),
+            children: (
+              <div className="v43-report-structured-surface">
+                <ReportBlockReader blocks={dossier.blocks} onOpenRun={onOpenRun} />
+              </div>
+            ),
+          },
+        ]}
+      />
       <section className="panel v43-report-technical-panel">
         <Collapse ghost items={technicalItems} />
       </section>
@@ -636,19 +657,39 @@ function RunReportWorkspace({
                 </Space>
               </div>
             </section>
-            <ReportBlockReader
-              blocks={report.blocks}
-              onOpenEvidence={onOpenEvidence}
-              acceptedResult={acceptedResult}
+            <Tabs
+              className="v43-report-surface-tabs"
+              defaultActiveKey="report"
+              items={[
+                {
+                  key: "report",
+                  label: L("v43.reports.surface.report"),
+                  children: (
+                    <section className="panel v43-final-report">
+                      <div className="v43-final-report-body">
+                        <ProfessionalReportReader
+                          documents={report.documents || []}
+                          language={reportLanguage}
+                        />
+                      </div>
+                    </section>
+                  ),
+                },
+                {
+                  key: "structured",
+                  label: L("v43.reports.surface.structured"),
+                  children: (
+                    <div className="v43-report-structured-surface">
+                      <ReportBlockReader
+                        blocks={report.blocks}
+                        onOpenEvidence={onOpenEvidence}
+                        acceptedResult={acceptedResult}
+                      />
+                    </div>
+                  ),
+                },
+              ]}
             />
-            <section className="panel v43-final-report">
-              <div className="v43-final-report-body">
-                <ProfessionalReportReader
-                  documents={report.documents || []}
-                  language={reportLanguage}
-                />
-              </div>
-            </section>
             {technicalItems.length ? (
               <section className="panel v43-report-technical-panel">
                 <Collapse ghost items={technicalItems} />

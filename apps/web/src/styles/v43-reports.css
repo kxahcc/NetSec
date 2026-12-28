@@ -391,6 +391,22 @@
   place-items: center;
 }
 
+.v43-report-surface-tabs > .ant-tabs-nav {
+  margin-bottom: 0.7rem;
+}
+
+.v43-report-surface-tabs .ant-tabs-tab {
+  padding: 0.45rem 0.1rem;
+  font-weight: 700;
+}
+
+.v43-report-structured-surface {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.8rem;
+  min-width: 0;
+}
+
 .professional-report-reader-head {
   display: flex;
   flex-wrap: wrap;
