@@ -68,13 +68,9 @@ def register_runtime_v3_product_routes(
 
     @router.get("/projects", response_model=tuple[ProjectView, ...])
     def list_projects(http_request: Request) -> tuple[ProjectView, ...]:
-        views: list[ProjectView] = []
-        for project_id in project_lister(http_request):
-            try:
-                views.append(service.project_view(project_id))
-            except KeyError:
-                continue
-        return tuple(views)
+        return service.list_projects(
+            project_ids=project_lister(http_request),
+        )
 
     @router.post("/projects", response_model=ProjectView, status_code=201)
     def create_project(

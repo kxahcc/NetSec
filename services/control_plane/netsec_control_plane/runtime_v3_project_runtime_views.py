@@ -50,6 +50,24 @@ def _project_runs(
     return tuple(selected)
 
 
+def project_runs_by_project(
+    runtime_store: Any,
+) -> dict[str, tuple[tuple[str, TaskSpec, dict[str, Any]], ...]]:
+    """Group every Run by project in one store scan for list projections."""
+
+    grouped: dict[str, list[tuple[str, TaskSpec, dict[str, Any]]]] = {}
+    for row in runtime_store.scan_runs():
+        run_id = str(row["run_id"])
+        try:
+            task = runtime_store.task(run_id)
+        except (KeyError, ValueError):
+            continue
+        project_id = _task_project_id(task)
+        if project_id:
+            grouped.setdefault(project_id, []).append((run_id, task, dict(row)))
+    return {project_id: tuple(items) for project_id, items in grouped.items()}
+
+
 def _work_session_metadata(
     task: TaskSpec,
     product_store: RuntimeV3ProductStore,

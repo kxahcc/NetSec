@@ -75,6 +75,32 @@ def _create_project(client: TestClient, project_id: str = "eng-r2-api") -> None:
     assert response.status_code == 201, response.text
 
 
+def test_project_list_scans_runtime_runs_once_for_all_projects(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    _create_project(client, "eng-list-a")
+    _create_project(client, "eng-list-b")
+    calls = 0
+    original = RuntimeV3SQLiteStore.scan_runs
+
+    def counting_scan_runs(self):
+        nonlocal calls
+        calls += 1
+        return original(self)
+
+    monkeypatch.setattr(RuntimeV3SQLiteStore, "scan_runs", counting_scan_runs)
+    response = client.get("/runtime-v3/projects")
+
+    assert response.status_code == 200, response.text
+    assert {item["project_id"] for item in response.json()} == {
+        "eng-list-a",
+        "eng-list-b",
+    }
+    assert calls == 1
+
+
 def test_project_default_environment_is_persisted_and_used_by_run(
     tmp_path: Path,
     monkeypatch,

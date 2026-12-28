@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 from uuid import uuid4
 
 from netsec_runtime_v3_contracts import ExecutionEnvironmentSpec
@@ -31,7 +31,11 @@ from .runtime_v3_project_scope import (
     classify_scope_roots,
     normalize_scope_roots,
 )
-from .runtime_v3_project_runtime_views import _as_datetime, _project_runs
+from .runtime_v3_project_runtime_views import (
+    _as_datetime,
+    _project_runs,
+    project_runs_by_project,
+)
 from .runtime_v3_resource_inventory import (
     default_project_resource_policy,
     validate_project_resource_policy,
@@ -165,14 +169,55 @@ class RuntimeV3ProjectOperationsMixin:
     def list_projects(
         self,
         *,
+        project_ids: Iterable[str] | None = None,
         owner_user_id: str | None = None,
     ) -> tuple[ProjectView, ...]:
-        return tuple(
-            self.project_view(record.project_id)
-            for record in self.product_store.list_projects(
-                owner_user_id=owner_user_id
+        if project_ids is None:
+            records = self.product_store.list_projects(owner_user_id=owner_user_id)
+        else:
+            allowed = tuple(str(item) for item in project_ids)
+            by_id = {
+                record.project_id: record
+                for record in self.product_store.list_projects()
+            }
+            records = tuple(by_id[item] for item in allowed if item in by_id)
+        runs_by_project = project_runs_by_project(self.runtime_store)
+        session_counts: dict[str, int] = {}
+        for session in self.product_store.list_work_sessions():
+            project_id = str(session.project_id or "")
+            if project_id:
+                session_counts[project_id] = session_counts.get(project_id, 0) + 1
+        views: list[ProjectView] = []
+        for record in records:
+            project, config = self.ensure_project(record.project_id)
+            runs = runs_by_project.get(record.project_id, ())
+            latest_run = (
+                max(runs, key=lambda item: str(item[2].get("updated_at") or ""))
+                if runs
+                else None
             )
-        )
+            views.append(
+                ProjectView(
+                    project_id=record.project_id,
+                    title=project.scope_snapshot.title,
+                    owner_user_id=project.owner_user_id,
+                    created_at=project.created_at,
+                    config_snapshot=config,
+                    work_session_count=session_counts.get(record.project_id, 0),
+                    run_count=len(runs),
+                    last_run_status=(
+                        str(latest_run[2].get("status") or "")
+                        if latest_run
+                        else ""
+                    ),
+                    last_run_at=(
+                        _as_datetime(latest_run[2].get("updated_at"))
+                        if latest_run
+                        else None
+                    ),
+                )
+            )
+        return tuple(views)
 
     def update_project(
         self,
