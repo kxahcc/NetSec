@@ -1767,6 +1767,41 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - Kali 同步到 `bc35123aa` 并重启后：`build_revision=bc35123aa`、`/health=ok`、`/app/` 200、应用版本 `3.1.0`；builtin `17/17`、adapter `106/107`、九项 W3 capability 可调用、readiness `121 available / 1 unverified / 1 unavailable`，Knowledge 四容器健康。
 - V3.1.0 尚未创建发布标签；是否将该已验证基线固化为 `v3.1.0` 由发布负责人确认，`v3.0.0` 保持不动。
 
+## V3.1 七项治理与产品化收口
+
+状态：**VERIFIED（本地门禁、分发构建、隔离安装与仓库治理已完成；`v3.1.0` 标签仍待发布负责人确认）**。
+完整证据见 [v3.1-productization-baseline-audit.md](v3.1-productization-baseline-audit.md)。
+
+最终干净代码与门禁提交：`3563dc641999b0ba4f035649efa19517f8119b3a`。
+
+- 版本：`agent.__version__` 从根 `VERSION` 单一取值（wheel 安装态回退 distribution metadata），
+  FastAPI 与 MCP clientInfo 复用同一值；新增版本守卫，消除 `0.1.0` 与 `3.1.0` 分裂。
+- 路线与设计真值：`r0-implementation-roadmap.md` 的状态表与验证结果一致；
+  `runtime-v3-authoritative-design.md` 清除旧现状判断、失效路径与旧行数估算；历史提交号、门禁计数
+  只进入审计账本。
+- 文档索引与合同分层：`docs/design/README.md`、`docs/audit/README.md`、
+  `docs/runtime-v3-contracts/README.md` 均链接各自目录全部活动文档，`docs/` 无孤页；`20/27` 历史验收
+  材料迁入 `docs/audit/`，新增当前 `20-production-readiness-contract.md`，`22/28` 清除日期化补丁、
+  提交号与测试通过数；`test_docs_layout.py` 扩至 12 项检查。
+- 分发与依赖：`discover_project_root()` 兼容源码 checkout、portable bundle 与 wheel 安装环境；
+  core wheel 携带配置，control-plane wheel 携带 Web dist 并补齐 `cryptography`、`tenacity`；构建脚本
+  要求 Web dist 已生成。在 `3563dc641` 上重建 8 个 `3.1.0` wheel 与 portable bundle（534,107 bytes，
+  SHA-256 `65c542412d72307adeadba6edd02640dc5690a1a1ddaea0b3a0ffeb4b57685ea`，185 components）。
+- 仓库外隔离 venv：安装 `netsec-control-plane[browser]==3.1.0` 与 `netsec-runtime-v3-cli==3.1.0`
+  后 `pip check` 无损坏依赖，`agent.__version__=3.1.0`，`netsec --help`、`init`、`doctor`、
+  `serve --check` 全部成功；doctor `status=ready`、`control_plane=ok`、`environment_profiles=ok`；
+  serve `status=ok`、`app_title=NetSec Runtime V3 Control Plane`。
+- 门禁 ratchet：`regression-baseline.json` 锁定 unit `1649`、guard `48`、Runtime V3 R1 `361`、
+  holdout `153`、golden fault `19`；`holdout_gate.py` 解析实际通过数并在低于下限时失败，负例已覆盖。
+- CI 与本地卫生：release workflow 构建 8 个 wheel 与 portable bundle，并在 `$RUNNER_TEMP` 做仓库外
+  venv 安装与 CLI smoke；本地清理 `.git` 内 12 个旧 bundle（约 38 MB），明确 `requirements-dev.txt`
+  为 ignored 本机便利文件，临时产物统一在 `.tmp/`。
+- 干净提交 `3563dc641` 最终门禁：release gate unit `1649 passed, 6 skipped`、guard `48 passed`、
+  R1 `361 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；holdout
+  `153 passed`、`minimum_passed=153`、`dirty=false`。
+- 完整套件暴露的 WebSocket 传输 deadline 与测试 fixture 启动竞态已修复并覆盖回归：内部 deadline
+  受平台剩余超时约束，等待服务端真正就绪后执行；相关 API/架构回归 `26 passed`。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
