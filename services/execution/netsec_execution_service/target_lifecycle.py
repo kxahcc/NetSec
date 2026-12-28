@@ -132,6 +132,7 @@ class DockerEphemeralTargetManager:
         run_id: str,
         task: TaskSpec,
         environment: ExecutionEnvironmentSpec,
+        allow_reprovision: bool = False,
     ) -> TargetMaterialization:
         if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
             return TargetMaterialization(task=task, environment=environment)
@@ -170,10 +171,49 @@ class DockerEphemeralTargetManager:
         if isinstance(existing_handle, Mapping):
             handle = dict(existing_handle)
             self._verify_handle(handle, signature=signature, names=names)
+            stored_generation = self._handle_generation(handle)
             info = self._inspect_container(engine, names[0])
             if info is None:
+                if not allow_reprovision:
+                    raise TargetLifecycleError(
+                        "paused ephemeral target container is missing; resume is unsafe"
+                    )
+                disposed = self.dispose(run_id=run_id, task=task)
+                if not isinstance(disposed, Mapping) or disposed.get(
+                    "cleanup_verified"
+                ) is not True:
+                    raise TargetLifecycleError(
+                        "previous ephemeral target cleanup is not verified; "
+                        "resume is unsafe"
+                    )
+                next_generation = stored_generation + 1
+                handle = self._provision(
+                    engine=engine,
+                    spec=spec,
+                    run_id=run_id,
+                    task=task,
+                    names=names,
+                    signature=signature,
+                    generation=next_generation,
+                )
+                updated_environment = self._environment_with_network(
+                    environment,
+                    names[1],
+                )
+                return TargetMaterialization(
+                    task=self._task_with_handle(
+                        task,
+                        handle,
+                        updated_environment,
+                    ),
+                    environment=updated_environment,
+                    handle=handle,
+                    provisioned=True,
+                )
+            container_generation = self._container_generation(info)
+            if container_generation < stored_generation:
                 raise TargetLifecycleError(
-                    "paused ephemeral target container is missing; resume is unsafe"
+                    "ephemeral target generation moved backwards; resume is unsafe"
                 )
             self._verify_container_runtime(
                 info,
@@ -182,11 +222,50 @@ class DockerEphemeralTargetManager:
                 expected_signature=signature,
                 expected_readonly_root=not spec.writable_root,
                 expected_cap_add=spec.cap_add,
+                expected_generation=container_generation,
             )
             actual_target = self._target_address(info, names[1], spec)
-            if actual_target != str(handle.get("target") or ""):
+            if container_generation == stored_generation and actual_target != str(
+                handle.get("target") or ""
+            ):
                 raise TargetLifecycleError(
                     "ephemeral target address changed; resuming this Run is unsafe"
+                )
+            if container_generation > stored_generation:
+                if not allow_reprovision:
+                    raise TargetLifecycleError(
+                        "ephemeral target generation changed; resuming this Run is unsafe"
+                    )
+                network = self._inspect_network(engine, names[1])
+                if network is None:
+                    raise TargetLifecycleError(
+                        "newer ephemeral target network is missing; resume is unsafe"
+                    )
+                self._verify_network(network, run_id=run_id)
+                handle = self._container_handle(
+                    info,
+                    engine=engine,
+                    spec=spec,
+                    run_id=run_id,
+                    adapter_id=task.adapter_id,
+                    names=names,
+                    signature=signature,
+                    generation=container_generation,
+                    recovered=True,
+                )
+                updated_environment = self._environment_with_network(
+                    environment,
+                    names[1],
+                )
+                return TargetMaterialization(
+                    task=self._task_with_handle(
+                        task,
+                        handle,
+                        updated_environment,
+                    ),
+                    environment=updated_environment,
+                    handle=handle,
+                    provisioned=False,
                 )
             network = self._inspect_network(engine, names[1])
             if network is None:
@@ -234,6 +313,7 @@ class DockerEphemeralTargetManager:
             task=task,
             names=names,
             signature=signature,
+            generation=1,
         )
         updated_environment = self._environment_with_network(environment, names[1])
         return TargetMaterialization(
@@ -314,6 +394,7 @@ class DockerEphemeralTargetManager:
             "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
             "lifecycle": TargetLifecycleMode.EPHEMERAL.value,
             "owner": "platform",
+            "generation": self._handle_generation(handle),
             "runtime": spec_runtime(handle),
             "run_id": run_id,
             "adapter_id": task.adapter_id,
@@ -346,6 +427,7 @@ class DockerEphemeralTargetManager:
         task: TaskSpec,
         names: tuple[str, str],
         signature: str,
+        generation: int,
     ) -> dict[str, Any]:
         container_name, network_name = names
         if self._inspect_container(engine, container_name) is not None:
@@ -372,6 +454,8 @@ class DockerEphemeralTargetManager:
             f"netsec.v3.adapter_id={task.adapter_id}",
             "--label",
             f"netsec.v3.target_spec_sha256={signature}",
+            "--label",
+            f"netsec.v3.target_generation={generation}",
             "--network",
             network_name,
             "--cap-drop",
@@ -419,26 +503,18 @@ class DockerEphemeralTargetManager:
                 expected_signature=signature,
                 expected_readonly_root=not spec.writable_root,
                 expected_cap_add=spec.cap_add,
+                expected_generation=generation,
             )
-            target = self._target_address(info, network_name, spec)
-            handle = {
-                "schema_version": "netsec.runtime_v3_target_handle/1",
-                "lifecycle": TargetLifecycleMode.EPHEMERAL.value,
-                "owner": "platform",
-                "engine": engine,
-                "runtime": "docker",
-                "run_id": run_id,
-                "adapter_id": task.adapter_id,
-                "container_name": container_name,
-                "container_id": str(info.get("Id") or ""),
-                "network_name": network_name,
-                "target": target,
-                "container_port": spec.container_port,
-                "protocol": spec.protocol,
-                "health_path": spec.health_path,
-                "spec_sha256": signature,
-                "provisioned_at": self._clock().isoformat(),
-            }
+            handle = self._container_handle(
+                info,
+                engine=engine,
+                spec=spec,
+                run_id=run_id,
+                adapter_id=task.adapter_id,
+                names=names,
+                signature=signature,
+                generation=generation,
+            )
             if not self._wait_healthy(engine, handle, spec=spec):
                 raise TargetLifecycleError("isolated target did not become healthy")
             return handle
@@ -474,25 +550,17 @@ class DockerEphemeralTargetManager:
         labels = self._labels(info)
         if labels.get("netsec.v3.target_lifecycle") != "ephemeral":
             raise TargetLifecycleError("existing container is not platform-ephemeral")
-        handle = {
-            "schema_version": "netsec.runtime_v3_target_handle/1",
-            "lifecycle": TargetLifecycleMode.EPHEMERAL.value,
-            "owner": "platform",
-            "engine": engine,
-            "runtime": "docker",
-            "run_id": run_id,
-            "adapter_id": str(labels.get("netsec.v3.adapter_id") or ""),
-            "container_name": container_name,
-            "container_id": str(info.get("Id") or ""),
-            "network_name": network_name,
-            "target": self._target_address(info, network_name, spec),
-            "container_port": spec.container_port,
-            "protocol": spec.protocol,
-            "health_path": spec.health_path,
-            "spec_sha256": signature,
-            "provisioned_at": self._clock().isoformat(),
-            "recovered": True,
-        }
+        handle = self._container_handle(
+            info,
+            engine=engine,
+            spec=spec,
+            run_id=run_id,
+            adapter_id=str(labels.get("netsec.v3.adapter_id") or ""),
+            names=names,
+            signature=signature,
+            generation=self._container_generation(info),
+            recovered=True,
+        )
         if not self._wait_healthy(engine, handle, spec=spec):
             raise TargetLifecycleError("recovered ephemeral target is not healthy")
         return handle
@@ -543,6 +611,7 @@ class DockerEphemeralTargetManager:
         expected_signature: str = "",
         expected_readonly_root: bool = True,
         expected_cap_add: tuple[str, ...] = (),
+        expected_generation: int | None = None,
     ) -> None:
         labels = self._labels(info)
         if labels.get("netsec.v3.run_id") != run_id:
@@ -551,6 +620,11 @@ class DockerEphemeralTargetManager:
             raise TargetLifecycleError("target container lacks platform lifecycle ownership")
         if expected_signature and labels.get("netsec.v3.target_spec_sha256") != expected_signature:
             raise TargetLifecycleError("target container does not match the frozen target spec")
+        if expected_generation is not None:
+            if self._container_generation(info) != expected_generation:
+                raise TargetLifecycleError(
+                    "target container generation does not match the materialized handle"
+                )
         state = info.get("State") if isinstance(info.get("State"), Mapping) else {}
         if state.get("Running") is not True:
             raise TargetLifecycleError("target container is not running")
@@ -696,6 +770,73 @@ class DockerEphemeralTargetManager:
             raise TargetLifecycleError("stored target handle does not match frozen target spec")
         if handle.get("container_name") != names[0] or handle.get("network_name") != names[1]:
             raise TargetLifecycleError("stored target handle identity does not match Run")
+
+    @staticmethod
+    def _handle_generation(handle: Mapping[str, Any]) -> int:
+        raw = handle.get("generation", 1)
+        try:
+            generation = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise TargetLifecycleError(
+                "stored target handle has an invalid generation"
+            ) from exc
+        if generation < 1:
+            raise TargetLifecycleError(
+                "stored target handle has an invalid generation"
+            )
+        return generation
+
+    @classmethod
+    def _container_generation(cls, info: Mapping[str, Any]) -> int:
+        raw = cls._labels(info).get("netsec.v3.target_generation", 1)
+        try:
+            generation = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise TargetLifecycleError(
+                "target container has an invalid generation label"
+            ) from exc
+        if generation < 1:
+            raise TargetLifecycleError(
+                "target container has an invalid generation label"
+            )
+        return generation
+
+    def _container_handle(
+        self,
+        info: Mapping[str, Any],
+        *,
+        engine: str,
+        spec: ManagedTargetSpec,
+        run_id: str,
+        adapter_id: str,
+        names: tuple[str, str],
+        signature: str,
+        generation: int,
+        recovered: bool = False,
+    ) -> dict[str, Any]:
+        container_name, network_name = names
+        handle = {
+            "schema_version": "netsec.runtime_v3_target_handle/1",
+            "lifecycle": TargetLifecycleMode.EPHEMERAL.value,
+            "owner": "platform",
+            "engine": engine,
+            "runtime": "docker",
+            "run_id": run_id,
+            "adapter_id": adapter_id,
+            "container_name": container_name,
+            "container_id": str(info.get("Id") or ""),
+            "network_name": network_name,
+            "target": self._target_address(info, network_name, spec),
+            "container_port": spec.container_port,
+            "protocol": spec.protocol,
+            "health_path": spec.health_path,
+            "spec_sha256": signature,
+            "generation": generation,
+            "provisioned_at": self._clock().isoformat(),
+        }
+        if recovered:
+            handle["recovered"] = True
+        return handle
 
     def _inspect_container(
         self,

@@ -26,6 +26,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     RunCheckpoint,
     RunEventType,
     RunStatus,
+    TargetLifecycleMode,
     TaskSpec,
 )
 
@@ -521,6 +522,93 @@ def test_recoverable_resume_rejects_a_forged_budget_extension(
     )
     assert resumed.payload["budget_extension"] == stored_extension
     assert store.run_row("run-forged-extension")["status"] == RunStatus.RUNNING
+
+
+def test_ephemeral_target_rebind_changes_only_the_platform_target_generation(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    old_target = "http://172.30.0.5:8080"
+    new_target = "http://172.30.0.9:8080"
+
+    def handle(target: str, generation: int) -> dict[str, object]:
+        return {
+            "schema_version": "netsec.runtime_v3_target_handle/1",
+            "lifecycle": "ephemeral",
+            "owner": "platform",
+            "engine": "docker",
+            "runtime": "docker",
+            "run_id": "run-target-rebind",
+            "adapter_id": "fixture-ephemeral",
+            "container_name": "netsec-v3-target-rebind",
+            "container_id": f"container-{generation}",
+            "network_name": "netsec-v3-net-rebind",
+            "target": target,
+            "container_port": 8080,
+            "protocol": "http",
+            "health_path": "/",
+            "spec_sha256": "a" * 64,
+            "generation": generation,
+            "provisioned_at": "2026-12-28T00:00:00+00:00",
+        }
+
+    task = TaskSpec(
+        task_id="task-target-rebind",
+        objective="Continue after a disposable target was destroyed.",
+        task_type="ctf",
+        target=old_target,
+        adapter_id="fixture-ephemeral",
+        environment_id="runtime-v3-isolated-container",
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+        capability_packs=("ctf",),
+        metadata={
+            "scope_targets": [old_target],
+            "target_lifecycle_handle": handle(old_target, 1),
+        },
+    )
+    store.create_run("run-target-rebind", task)
+    store.append_event("run-target-rebind", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-target-rebind",
+        RunEventType.RUN_FINISHED,
+        {"status": "partial", "reason": "budget_exhausted"},
+    )
+    rebound = task.model_copy(
+        update={
+            "target": new_target,
+            "metadata": {
+                **task.metadata,
+                "scope_targets": [new_target],
+                "target_lifecycle_handle": handle(new_target, 2),
+            },
+        }
+    )
+
+    updated = store.rebind_run_ephemeral_target("run-target-rebind", rebound)
+    assert updated.target == new_target
+    assert store.task("run-target-rebind").metadata[
+        "target_lifecycle_handle"
+    ]["generation"] == 2
+
+    widened = rebound.model_copy(
+        update={
+            "capability_packs": ("ctf", "web-api"),
+            "target": "http://172.30.0.10:8080",
+            "metadata": {
+                **rebound.metadata,
+                "scope_targets": ["http://172.30.0.10:8080"],
+                "target_lifecycle_handle": handle(
+                    "http://172.30.0.10:8080",
+                    3,
+                ),
+            },
+        }
+    )
+    with pytest.raises(RunIdentityConflict, match="capability_packs"):
+        store.rebind_run_ephemeral_target("run-target-rebind", widened)
+    assert store.task("run-target-rebind").metadata[
+        "target_lifecycle_handle"
+    ]["generation"] == 2
 
 
 def test_lease_enforces_one_active_writer(tmp_path: Path) -> None:

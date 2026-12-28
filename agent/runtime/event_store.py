@@ -585,6 +585,153 @@ class RuntimeV3SQLiteStore:
                 connection.rollback()
                 raise
 
+    def rebind_run_ephemeral_target(
+        self,
+        run_id: str,
+        task: TaskSpec,
+    ) -> TaskSpec:
+        """Bind a newer platform-owned disposable target generation.
+
+        This is intentionally narrower than a general TaskSpec update.  It is
+        valid only while a recoverable terminal Run (or a resume interrupted
+        before its worker started) replaces a destroyed ephemeral target.
+        Every business, model, scope, policy and budget field must stay equal.
+        """
+
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT status, terminal_reason, task_json "
+                    "FROM runtime_v3_runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if row is None:
+                    raise EventStoreError(f"unknown run: {run_id}")
+                terminal_reason = str(row["terminal_reason"] or "")
+                eligible = terminal_reason in {
+                    TerminationReason.PROVIDER_FAILED.value,
+                    TerminationReason.MODEL_PROTOCOL_FAILED.value,
+                    TerminationReason.PLATFORM_FAILED.value,
+                    TerminationReason.BUDGET_EXHAUSTED.value,
+                }
+                if not eligible and str(row["status"] or "") == RunStatus.RUNNING.value:
+                    state_rows = connection.execute(
+                        "SELECT event_type FROM runtime_v3_events "
+                        "WHERE run_id = ? AND event_type IN (?, ?, ?) "
+                        "ORDER BY sequence DESC LIMIT 2",
+                        (
+                            run_id,
+                            RunEventType.RUN_FINISHED.value,
+                            RunEventType.RUN_CANCELLED.value,
+                            RunEventType.RUN_RESUMED.value,
+                        ),
+                    ).fetchall()
+                    eligible = (
+                        len(state_rows) == 2
+                        and state_rows[0]["event_type"]
+                        == RunEventType.RUN_RESUMED.value
+                        and state_rows[1]["event_type"]
+                        in {
+                            RunEventType.RUN_FINISHED.value,
+                            RunEventType.RUN_CANCELLED.value,
+                        }
+                    )
+                if not eligible:
+                    raise TerminalStateConflict(
+                        f"run {run_id} is not eligible for ephemeral target rebind"
+                    )
+
+                previous = TaskSpec.model_validate_json(row["task_json"])
+                if (
+                    previous.target_lifecycle.value != "ephemeral"
+                    or task.target_lifecycle.value != "ephemeral"
+                ):
+                    raise RunIdentityConflict(
+                        "ephemeral target rebind requires an ephemeral TaskSpec"
+                    )
+                before = previous.model_dump(mode="json")
+                after = task.model_dump(mode="json")
+                allowed_metadata = {
+                    "target_lifecycle_handle",
+                    "scope_targets",
+                }
+                for key in sorted(set(before) | set(after)):
+                    if key in {"target", "metadata"}:
+                        continue
+                    if before.get(key) != after.get(key):
+                        raise RunIdentityConflict(
+                            f"ephemeral target rebind cannot change {key}"
+                        )
+                before_metadata = dict(before.get("metadata") or {})
+                after_metadata = dict(after.get("metadata") or {})
+                for key in sorted(set(before_metadata) | set(after_metadata)):
+                    if key in allowed_metadata:
+                        continue
+                    if before_metadata.get(key) != after_metadata.get(key):
+                        raise RunIdentityConflict(
+                            "ephemeral target rebind cannot change metadata "
+                            + key
+                        )
+                old_handle = before_metadata.get("target_lifecycle_handle")
+                new_handle = after_metadata.get("target_lifecycle_handle")
+                if not isinstance(old_handle, Mapping) or not isinstance(
+                    new_handle, Mapping
+                ):
+                    raise RunIdentityConflict(
+                        "ephemeral target rebind requires both target handles"
+                    )
+                for key in (
+                    "schema_version",
+                    "lifecycle",
+                    "owner",
+                    "engine",
+                    "runtime",
+                    "run_id",
+                    "adapter_id",
+                    "container_name",
+                    "network_name",
+                    "spec_sha256",
+                ):
+                    if old_handle.get(key) != new_handle.get(key):
+                        raise RunIdentityConflict(
+                            "ephemeral target rebind cannot change handle " + key
+                        )
+                try:
+                    old_generation = int(old_handle.get("generation") or 1)
+                    new_generation = int(new_handle.get("generation") or 1)
+                except (TypeError, ValueError) as exc:
+                    raise RunIdentityConflict(
+                        "ephemeral target generation must be an integer"
+                    ) from exc
+                if new_generation <= old_generation:
+                    raise RunIdentityConflict(
+                        "ephemeral target rebind requires a newer generation"
+                    )
+                new_target = str(after.get("target") or "").strip()
+                if not new_target or str(new_handle.get("target") or "") != new_target:
+                    raise RunIdentityConflict(
+                        "ephemeral target handle does not match the rebound target"
+                    )
+                if after_metadata.get("scope_targets") != [new_target]:
+                    raise RunIdentityConflict(
+                        "ephemeral target rebind must bind exactly the new target"
+                    )
+                connection.execute(
+                    "UPDATE runtime_v3_runs SET task_json = ?, updated_at = ? "
+                    "WHERE run_id = ?",
+                    (
+                        _canonical_json(after),
+                        _utc_now().isoformat(),
+                        run_id,
+                    ),
+                )
+                connection.commit()
+                return task
+            except Exception:
+                connection.rollback()
+                raise
+
     def _existing_idempotent_event(
         self,
         connection: sqlite3.Connection,

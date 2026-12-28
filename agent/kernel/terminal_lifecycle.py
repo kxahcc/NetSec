@@ -26,6 +26,21 @@ class TerminalCleanupOutcome:
     proof: dict[str, Any] | None = None
 
 
+def terminal_cleanup_generation(proof: Mapping[str, Any]) -> int:
+    """Read the audited disposable-target generation from either proof shape."""
+
+    raw: Any = proof.get("generation")
+    if raw is None:
+        nested = proof.get("target_lifecycle")
+        if isinstance(nested, Mapping):
+            raw = nested.get("generation")
+    try:
+        value = int(raw) if raw is not None else 1
+    except (TypeError, ValueError):
+        return 1
+    return max(1, value)
+
+
 def execute_terminal_cleanup(
     cleanup: TerminalCleanup | None,
     *,

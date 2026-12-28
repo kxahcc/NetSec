@@ -45,6 +45,11 @@ Rules:
   (`run.finished`, `run.cancelled`, `run.resumed`); an earlier terminal event
   superseded by `run.resumed` is historical and must not make a currently paused
   or running run look terminal to cancellation/recovery;
-- terminal is irreversible except for an explicit new run/fork;
+- terminal is irreversible except for an explicit operator budget extension on an eligible
+  `budget_exhausted` or recoverable provider/platform failure, which reopens the same Run while
+  retaining its prior terminal events and cumulative usage;
+- a disposable platform target may be recreated only after a verified `target.disposed` proves
+  the prior generation is gone; the new generation is audited separately and never pretends
+  to be the destroyed target instance;
 - report and task/lease completion are settled before terminal is published.
 

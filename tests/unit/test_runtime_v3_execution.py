@@ -1870,6 +1870,256 @@ def test_runtime_manager_extends_operator_budget_and_resumes_same_run(
     assert usage["tool_calls"] == 1
 
 
+def test_budget_resume_reprovisions_verified_ephemeral_target_same_run(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    old_target = "http://172.30.0.5:8080"
+    new_target = "http://172.30.0.9:8080"
+    environment = ExecutionEnvironmentSpec(
+        environment_id="runtime-v3-isolated-container",
+        kind=ExecutionEnvironmentKind.CONTAINER,
+        network_policy="isolated_container",
+        filesystem_policy="container_workspace",
+        limits={
+            "container": {
+                "mode": "docker",
+                "engine": "docker",
+                "image": "netsec/sandbox:test",
+                "network_mode": "netsec-v3-net-budget-resume",
+            }
+        },
+    )
+
+    def target_handle(target: str, generation: int) -> dict[str, object]:
+        return {
+            "schema_version": "netsec.runtime_v3_target_handle/1",
+            "lifecycle": "ephemeral",
+            "owner": "platform",
+            "engine": "docker",
+            "runtime": "docker",
+            "run_id": "run-budget-resume-target",
+            "adapter_id": "",
+            "container_name": "netsec-v3-target-budget-resume",
+            "container_id": f"container-{generation}",
+            "network_name": "netsec-v3-net-budget-resume",
+            "target": target,
+            "generation": generation,
+        }
+
+    manifest = {
+        "run_limits": {"max_cost_usd": 0.12},
+        "root_role": "main_agent",
+        "agent_limits_by_role": {"main_agent": {"max_cost_usd": 0.12}},
+    }
+    task = TaskSpec(
+        task_id="task-budget-resume-target",
+        objective="Resume a budget-exhausted disposable target Run.",
+        task_type="general",
+        target=old_target,
+        environment_id=environment.environment_id,
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+        metadata={
+            "environment": environment.model_dump(mode="json"),
+            "scope_targets": [old_target],
+            "target_lifecycle_handle": target_handle(old_target, 1),
+            "max_steps": 40,
+            "execution_budget": manifest,
+            "run_budget_policy": {"max_cost_usd": 0.12},
+        },
+    )
+    store.create_run("run-budget-resume-target", task)
+    store.append_event("run-budget-resume-target", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-budget-resume-target",
+        RunEventType.TARGET_PROVISIONED,
+        {"handle": target_handle(old_target, 1)},
+    )
+    store.append_event(
+        "run-budget-resume-target",
+        RunEventType.TARGET_DISPOSED,
+        {
+            "generation": 1,
+            "cleanup_verified": True,
+            "container_absent": True,
+            "network_absent": True,
+        },
+    )
+    store.append_event(
+        "run-budget-resume-target",
+        RunEventType.RUN_FINISHED,
+        {"status": "partial", "reason": "budget_exhausted"},
+    )
+
+    class ReprovisioningTargets:
+        def __init__(self) -> None:
+            self.allow_values: list[bool] = []
+
+        def materialize(
+            self,
+            *,
+            run_id: str,
+            task: TaskSpec,
+            environment: ExecutionEnvironmentSpec,
+            allow_reprovision: bool = False,
+        ) -> TargetMaterialization:
+            self.allow_values.append(allow_reprovision)
+            handle = target_handle(new_target, 2)
+            updated = task.model_copy(
+                update={
+                    "target": new_target,
+                    "metadata": {
+                        **task.metadata,
+                        "scope_targets": [new_target],
+                        "target_lifecycle_handle": handle,
+                    },
+                }
+            )
+            return TargetMaterialization(
+                task=updated,
+                environment=environment,
+                handle=handle,
+                provisioned=True,
+            )
+
+        def dispose(self, *, run_id: str, task: TaskSpec) -> dict[str, object]:
+            del run_id, task
+            return {
+                "generation": 2,
+                "cleanup_verified": True,
+                "container_absent": True,
+                "network_absent": True,
+            }
+
+    targets = ReprovisioningTargets()
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: SimpleNamespace(configured=True),
+        secret_provider=lambda: {},
+        ephemeral_target_manager=targets,
+    )
+    started: list[str] = []
+    monkeypatch.setattr(
+        manager,
+        "start",
+        lambda request, *, run_id, bundle_factory=None: (
+            started.append(run_id) or run_id
+        ),
+    )
+
+    summary = manager.resume(
+        "run-budget-resume-target",
+        reason="operator top-up with fresh isolated target",
+        max_cost_usd=0.24,
+    )
+
+    assert summary.status == RunStatus.RUNNING
+    assert started == ["run-budget-resume-target"]
+    assert targets.allow_values == [True]
+    rebound = store.task("run-budget-resume-target")
+    assert rebound.target == new_target
+    assert rebound.metadata["scope_targets"] == [new_target]
+    assert rebound.metadata["target_lifecycle_handle"]["generation"] == 2
+    events = store.events("run-budget-resume-target")
+    provisioned = [
+        item for item in events if item.event_type is RunEventType.TARGET_PROVISIONED
+    ]
+    assert [item.payload["handle"]["generation"] for item in provisioned[-1:]] == [2]
+    assert [item.sequence for item in events] == list(range(1, len(events) + 1))
+
+
+def test_ephemeral_budget_resume_failure_does_not_reopen_terminal_run(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    environment = ExecutionEnvironmentSpec(
+        environment_id="runtime-v3-isolated-container",
+        kind=ExecutionEnvironmentKind.CONTAINER,
+        network_policy="isolated_container",
+        filesystem_policy="container_workspace",
+        limits={
+            "container": {
+                "mode": "docker",
+                "engine": "docker",
+                "image": "netsec/sandbox:test",
+                "network_mode": "netsec-v3-net-budget-fail",
+            }
+        },
+    )
+    task = TaskSpec(
+        task_id="task-ephemeral-resume-fail",
+        objective="Keep the terminal truth when target recovery fails.",
+        task_type="general",
+        target="http://172.30.0.8:8080",
+        environment_id=environment.environment_id,
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+        metadata={
+            "environment": environment.model_dump(mode="json"),
+            "target_lifecycle_handle": {
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "target": "http://172.30.0.8:8080",
+                "generation": 1,
+                "container_name": "netsec-v3-target-fail",
+                "network_name": "netsec-v3-net-fail",
+            },
+            "execution_budget": {
+                "run_limits": {"max_cost_usd": 0.12},
+                "root_role": "main_agent",
+                "agent_limits_by_role": {
+                    "main_agent": {"max_cost_usd": 0.12}
+                },
+            },
+            "run_budget_policy": {"max_cost_usd": 0.12},
+        },
+    )
+    store.create_run("run-ephemeral-resume-fail", task)
+    store.append_event("run-ephemeral-resume-fail", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-ephemeral-resume-fail",
+        RunEventType.TARGET_DISPOSED,
+        {"generation": 1, "cleanup_verified": True},
+    )
+    store.append_event(
+        "run-ephemeral-resume-fail",
+        RunEventType.RUN_FINISHED,
+        {"status": "partial", "reason": "budget_exhausted"},
+    )
+
+    class UnavailableTargets:
+        def materialize(self, *, run_id: str, task: TaskSpec, environment, **kwargs):
+            del run_id, task, environment, kwargs
+            raise RuntimeError("isolated target runtime is unavailable")
+
+        def dispose(self, *, run_id: str, task: TaskSpec):
+            del run_id, task
+            return None
+
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: SimpleNamespace(configured=True),
+        secret_provider=lambda: {},
+        ephemeral_target_manager=UnavailableTargets(),
+    )
+
+    with pytest.raises(ValueError, match="ephemeral target lifecycle failed"):
+        manager.resume("run-ephemeral-resume-fail", max_cost_usd=0.24)
+
+    row = store.run_row("run-ephemeral-resume-fail")
+    assert row["status"] == RunStatus.PARTIAL.value
+    assert row["terminal_reason"] == "budget_exhausted"
+    events = store.events("run-ephemeral-resume-fail")
+    assert events[-1].event_type is RunEventType.RUN_FINISHED
+    unchanged = store.task("run-ephemeral-resume-fail")
+    assert "budget_extensions" not in unchanged.metadata
+    assert unchanged.metadata["run_budget_policy"]["max_cost_usd"] == 0.12
+
+
 def test_runtime_manager_preflights_resume_before_reopening_terminal_state(
     tmp_path: Path,
 ) -> None:

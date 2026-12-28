@@ -263,6 +263,79 @@ def test_ephemeral_target_recovers_running_container_for_resume() -> None:
     assert second.handle["target"] == first.handle["target"]
 
 
+def test_ephemeral_target_reprovisions_only_after_verified_disposal() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    first = manager.materialize(
+        run_id="run-reprovision",
+        task=_task(),
+        environment=_environment(),
+    )
+    assert first.handle is not None
+    assert first.handle["generation"] == 1
+
+    proof = manager.dispose(run_id="run-reprovision", task=first.task)
+    assert proof is not None
+    assert proof["cleanup_verified"] is True
+    assert proof["generation"] == 1
+
+    with pytest.raises(TargetLifecycleError, match="container is missing"):
+        manager.materialize(
+            run_id="run-reprovision",
+            task=first.task,
+            environment=first.environment,
+        )
+
+    second = manager.materialize(
+        run_id="run-reprovision",
+        task=first.task,
+        environment=first.environment,
+        allow_reprovision=True,
+    )
+    assert second.provisioned is True
+    assert second.handle is not None
+    assert second.handle["generation"] == 2
+    assert second.task.metadata["target_lifecycle_handle"]["generation"] == 2
+    assert sorted(fake.containers) == [second.handle["container_name"]]
+    assert sorted(fake.networks) == [second.handle["network_name"]]
+    labels = fake.containers[second.handle["container_name"]]["Config"]["Labels"]
+    assert labels["netsec.v3.target_generation"] == "2"
+
+
+def test_ephemeral_target_adopts_newer_generation_after_interrupted_resume() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    first = manager.materialize(
+        run_id="run-interrupted-reprovision",
+        task=_task(),
+        environment=_environment(),
+    )
+    assert first.handle is not None
+    container_name = first.handle["container_name"]
+    fake.containers[container_name]["Config"]["Labels"][
+        "netsec.v3.target_generation"
+    ] = "2"
+
+    with pytest.raises(TargetLifecycleError, match="generation changed"):
+        manager.materialize(
+            run_id="run-interrupted-reprovision",
+            task=first.task,
+            environment=first.environment,
+        )
+
+    adopted = manager.materialize(
+        run_id="run-interrupted-reprovision",
+        task=first.task,
+        environment=first.environment,
+        allow_reprovision=True,
+    )
+    assert adopted.provisioned is False
+    assert adopted.handle is not None
+    assert adopted.handle["generation"] == 2
+    assert adopted.handle["recovered"] is True
+    assert adopted.task.metadata["target_lifecycle_handle"]["generation"] == 2
+
+
 def test_ephemeral_target_reset_and_cleanup_proof_are_explicit() -> None:
     fake = FakeDocker()
     manager = _manager(fake)

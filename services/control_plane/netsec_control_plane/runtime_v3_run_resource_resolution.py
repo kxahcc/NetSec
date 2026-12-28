@@ -129,18 +129,10 @@ def resolve_run_resources(
                 "environment: "
                 + ", ".join(outside_environment)
             )
-        selected_packs = tuple(
-            dict.fromkeys(
-                (
-                    *requested_packs,
-                    *(
-                        item
-                        for item in PROJECT_CONTEXT_DEFAULT_CAPABILITY_PACKS
-                        if item in effective_allowed_packs
-                    ),
-                )
-            )
-        )
+        # An explicit Run selection is authoritative inside the allowed
+        # boundary. Platform default packs are defaults for omitted
+        # selections, never implicit additions to a caller's explicit list.
+        selected_packs = requested_packs
     else:
         selected_packs = tuple(
             dict.fromkeys(

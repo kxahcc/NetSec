@@ -23,6 +23,19 @@ from netsec_execution_service import (
 )
 
 
+def _cleanup_generation(proof: Mapping[str, Any]) -> int:
+    raw: Any = proof.get("generation")
+    if raw is None:
+        nested = proof.get("target_lifecycle")
+        if isinstance(nested, Mapping):
+            raw = nested.get("generation")
+    try:
+        value = int(raw) if raw is not None else 1
+    except (TypeError, ValueError):
+        return 1
+    return max(1, value)
+
+
 def resolve_task_environment(
     *,
     task: TaskSpec | None,
@@ -86,15 +99,25 @@ class RuntimeV3TargetLifecycle:
         run_id: str,
         task: TaskSpec,
         environment: ExecutionEnvironmentSpec,
+        *,
+        allow_reprovision: bool = False,
     ) -> tuple[TaskSpec, bool]:
         if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
             return task, False
         try:
-            materialized = self.manager.materialize(
-                run_id=run_id,
-                task=task,
-                environment=environment,
-            )
+            if allow_reprovision:
+                materialized = self.manager.materialize(
+                    run_id=run_id,
+                    task=task,
+                    environment=environment,
+                    allow_reprovision=True,
+                )
+            else:
+                materialized = self.manager.materialize(
+                    run_id=run_id,
+                    task=task,
+                    environment=environment,
+                )
         except ValueError:
             raise
         except Exception as exc:
@@ -114,22 +137,32 @@ class RuntimeV3TargetLifecycle:
         handle = task.metadata.get("target_lifecycle_handle")
         if not isinstance(handle, Mapping):
             return
-        if any(
-            event.event_type is RunEventType.TARGET_PROVISIONED
-            for event in store.events(run_id)
-        ):
-            return
+        generation = int(handle.get("generation") or 1)
+        payload: dict[str, Any] = {
+            "lifecycle": TargetLifecycleMode.EPHEMERAL.value,
+            "owner": "platform",
+            "handle": dict(handle),
+            "summary": "platform provisioned an isolated disposable target",
+        }
+        key = f"target-provisioned:{run_id}"
+        if generation > 1:
+            key = f"{key}:{generation}"
+            payload.update(
+                {
+                    "generation": generation,
+                    "replacement": True,
+                    "summary": (
+                        "platform provisioned a fresh isolated target generation "
+                        "after verified disposal"
+                    ),
+                }
+            )
         store.append_event(
             run_id,
             RunEventType.TARGET_PROVISIONED,
-            {
-                "lifecycle": TargetLifecycleMode.EPHEMERAL.value,
-                "owner": "platform",
-                "handle": dict(handle),
-                "summary": "platform provisioned an isolated disposable target",
-            },
+            payload,
             actor="platform",
-            idempotency_key=f"target-provisioned:{run_id}",
+            idempotency_key=key,
             lease=lease,
         )
 
@@ -172,12 +205,18 @@ class RuntimeV3TargetLifecycle:
     ) -> None:
         if proof is None:
             return
+        generation = _cleanup_generation(proof)
+        key = (
+            f"target-disposed:{run_id}"
+            if generation <= 1
+            else f"target-disposed:{run_id}:{generation}"
+        )
         store.append_event(
             run_id,
             RunEventType.TARGET_DISPOSED,
             dict(proof),
             actor="platform",
-            idempotency_key=f"target-disposed:{run_id}",
+            idempotency_key=key,
             lease=lease,
         )
 

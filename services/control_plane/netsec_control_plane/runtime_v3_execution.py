@@ -999,49 +999,249 @@ class RuntimeV3RunManager:
         # Validate adapter/environment/task closure before touching the frozen
         # budget manifest or reopening terminal state.
         self._task_for(run_id, self._request_from_stored_task(run_id))
-        budget_extension: dict[str, Any] | None = None
-        if budget_extension_requested:
-            task = self.store.extend_run_budget(
-                run_id,
-                max_steps=max_steps,
-                max_cost_usd=max_cost_usd,
-                max_uncached_tokens=max_uncached_tokens,
-                max_tool_calls=max_tool_calls,
-                max_total_tokens=max_total_tokens,
-            )
-            history = task.metadata.get("budget_extensions")
-            if isinstance(history, list) and history and isinstance(history[-1], Mapping):
-                budget_extension = dict(history[-1])
         with self._lock:
             if run_id in self._threads:
                 raise ValueError(f"run {run_id} is already active")
             self._controls.pop(run_id, None)
         request = self._request_from_stored_task(run_id)
+        previous_generation = self._task_target_generation(task)
+        prepared_task = task
+        rebound_target = False
+        if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+            allow_reprovision = self._verified_ephemeral_target_disposal(
+                run_id,
+                task,
+            )
+            environment = self._environment_for_task(task=task, request=request)
+            try:
+                prepared_task, _ = self.target_lifecycle.materialize(
+                    run_id,
+                    task,
+                    environment,
+                    allow_reprovision=allow_reprovision,
+                )
+            except Exception as exc:
+                if orphaned_running:
+                    self._record_failed_resume(
+                        run_id,
+                        task,
+                        exc,
+                        dispose_target=False,
+                    )
+                raise
+            rebound_target = (
+                self._task_target_generation(prepared_task)
+                > previous_generation
+            )
+        budget_extension: dict[str, Any] | None = None
+        if budget_extension_requested:
+            try:
+                extended_task = self.store.extend_run_budget(
+                    run_id,
+                    max_steps=max_steps,
+                    max_cost_usd=max_cost_usd,
+                    max_uncached_tokens=max_uncached_tokens,
+                    max_tool_calls=max_tool_calls,
+                    max_total_tokens=max_total_tokens,
+                )
+            except Exception:
+                if rebound_target:
+                    self._dispose_unstarted_resume_target(
+                        run_id,
+                        prepared_task,
+                        record_event=False,
+                    )
+                raise
+            history = extended_task.metadata.get("budget_extensions")
+            if isinstance(history, list) and history and isinstance(history[-1], Mapping):
+                budget_extension = dict(history[-1])
+            if rebound_target:
+                prepared_metadata = dict(prepared_task.metadata)
+                prepared_task = extended_task.model_copy(
+                    update={
+                        "target": prepared_task.target,
+                        "metadata": {
+                            **extended_task.metadata,
+                            "scope_targets": list(
+                                prepared_metadata.get("scope_targets") or ()
+                            ),
+                            "target_lifecycle_handle": dict(
+                                prepared_metadata.get(
+                                    "target_lifecycle_handle"
+                                )
+                                or {}
+                            ),
+                            **(
+                                {
+                                    "environment": prepared_metadata[
+                                        "environment"
+                                    ]
+                                }
+                                if "environment" in prepared_metadata
+                                else {}
+                            ),
+                        },
+                    }
+                )
+            else:
+                prepared_task = extended_task
+        task = prepared_task
         if not orphaned_running:
             events = self.store.events(run_id)
             cursor = events[-1].sequence if events else 0
-            self.store.append_event(
-                run_id,
-                RunEventType.RUN_RESUMED,
-                {
-                    "event_cursor": cursor,
-                    "previous_terminal_reason": terminal_reason,
-                    "resume_reason": reason[:800],
-                    "max_steps": int(task.metadata.get("max_steps") or 96),
-                    "revised_from_max_steps": current_max_steps,
-                    "budget_extension": budget_extension,
-                },
-                actor="operator",
-                idempotency_key=f"operator-resume:{run_id}:{cursor}",
-            )
+            try:
+                self.store.append_event(
+                    run_id,
+                    RunEventType.RUN_RESUMED,
+                    {
+                        "event_cursor": cursor,
+                        "previous_terminal_reason": terminal_reason,
+                        "resume_reason": reason[:800],
+                        "max_steps": int(task.metadata.get("max_steps") or 96),
+                        "revised_from_max_steps": current_max_steps,
+                        "budget_extension": budget_extension,
+                    },
+                    actor="operator",
+                    idempotency_key=f"operator-resume:{run_id}:{cursor}",
+                )
+            except Exception:
+                if rebound_target:
+                    self._dispose_unstarted_resume_target(run_id, task)
+                raise
+        if rebound_target:
+            try:
+                task = self.store.rebind_run_ephemeral_target(run_id, task)
+                self.target_lifecycle.record_provisioned(
+                    self.store,
+                    run_id,
+                    task,
+                )
+            except Exception as exc:
+                self._record_failed_resume(
+                    run_id,
+                    task,
+                    exc,
+                    dispose_target=True,
+                )
+                raise
+        request = self._request_from_stored_task(run_id)
         start_kwargs: dict[str, Any] = {
             "run_id": run_id,
             "bundle_factory": self._bundle_factories.get(run_id),
         }
         if on_finished is not None:
             start_kwargs["on_finished"] = on_finished
-        self.start(request, **start_kwargs)
+        try:
+            self.start(request, **start_kwargs)
+        except Exception as exc:
+            with self._lock:
+                active = run_id in self._threads
+            if not active:
+                self._record_failed_resume(
+                    run_id,
+                    task,
+                    exc,
+                    dispose_target=(
+                        task.target_lifecycle
+                        is TargetLifecycleMode.EPHEMERAL
+                    ),
+                )
+            raise
         return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+
+    @staticmethod
+    def _task_target_generation(task: TaskSpec) -> int:
+        raw = task.metadata.get("target_lifecycle_handle")
+        if not isinstance(raw, Mapping):
+            return 1
+        try:
+            return max(1, int(raw.get("generation") or 1))
+        except (TypeError, ValueError):
+            return 1
+
+    def _verified_ephemeral_target_disposal(
+        self,
+        run_id: str,
+        task: TaskSpec,
+    ) -> bool:
+        if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
+            return False
+        latest = None
+        for event in reversed(self.store.events(run_id)):
+            if event.event_type in {
+                RunEventType.TARGET_PROVISIONED,
+                RunEventType.TARGET_DISPOSED,
+            }:
+                latest = event
+                break
+        if latest is None or latest.event_type is not RunEventType.TARGET_DISPOSED:
+            return False
+        proof: Mapping[str, Any] = latest.payload
+        nested = proof.get("target_lifecycle")
+        if isinstance(nested, Mapping):
+            proof = nested
+        if proof.get("cleanup_verified") is not True:
+            return False
+        try:
+            disposed_generation = max(1, int(proof.get("generation") or 1))
+        except (TypeError, ValueError):
+            return False
+        return disposed_generation >= self._task_target_generation(task)
+
+    def _dispose_unstarted_resume_target(
+        self,
+        run_id: str,
+        task: TaskSpec,
+        *,
+        record_event: bool = True,
+    ) -> None:
+        if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
+            return
+        try:
+            proof = self.target_lifecycle.dispose(run_id=run_id, task=task)
+            if proof is not None and record_event:
+                self.target_lifecycle.record_disposed(
+                    self.store,
+                    run_id,
+                    proof,
+                )
+        except Exception:  # noqa: BLE001 - preserve the original resume failure
+            logger.exception("failed to dispose unstarted resume target")
+
+    def _record_failed_resume(
+        self,
+        run_id: str,
+        task: TaskSpec,
+        error: Exception,
+        *,
+        dispose_target: bool,
+    ) -> None:
+        if dispose_target:
+            self._dispose_unstarted_resume_target(run_id, task)
+        try:
+            events = self.store.events(run_id)
+            if events and events[-1].event_type in {
+                RunEventType.RUN_FINISHED,
+                RunEventType.RUN_CANCELLED,
+            }:
+                return
+            cursor = events[-1].sequence if events else 0
+            self.store.append_event(
+                run_id,
+                RunEventType.RUN_FINISHED,
+                {
+                    "status": RunStatus.FAILED.value,
+                    "reason": TerminationReason.PLATFORM_FAILED.value,
+                    "summary": (
+                        "operator resume failed before execution started: "
+                        f"{type(error).__name__}: {error}"
+                    ),
+                },
+                actor="platform",
+                idempotency_key=f"resume-failed:{run_id}:{cursor}",
+            )
+        except Exception:  # noqa: BLE001 - original error remains authoritative
+            logger.exception("failed to persist resume setup failure")
 
     def cancel(self, run_id: str, *, reason: str = "operator_request") -> Any:
         summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
