@@ -8,6 +8,7 @@ import {
 import { useI18n } from "../i18n";
 import type { NormalizedCapabilityResult } from "../types/product-v3";
 import { CapabilityResultPanel } from "./domain-result-panel";
+import { ReadableExcerpt } from "./readable-excerpt";
 
 const { Text } = Typography;
 
@@ -87,7 +88,7 @@ export function ProductResultPanel({
           ))}
         </Space>
       </div>
-      {view.summary ? <Text type="secondary">{view.summary}</Text> : null}
+      {view.summary ? <ReadableExcerpt text={view.summary} limit={300} /> : null}
       {entries.length ? (
         <Descriptions
           size="small"

@@ -48,7 +48,11 @@ def create_runtime_v3_router(
     pause_controller: Callable[[str], Any] | None = None,
     resume_controller: Callable[[str], Any] | None = None,
     cancel_controller: Callable[..., Any] | None = None,
-    artifact_reader: Callable[[str, str], tuple[bytes, str]] | None = None,
+    artifact_reader: (
+        Callable[[str, str], tuple[bytes, str]]
+        | Callable[[str, str], tuple[bytes, str, str]]
+        | None
+    ) = None,
     package_installer: Callable[[str, str, str, bytes], Mapping[str, object]] | None = None,
     preflight_controller: Callable[[str, str], Mapping[str, Any]] | None = None,
     read_authorizer: Callable[[Request, str], None] | None = None,
@@ -331,15 +335,21 @@ def create_runtime_v3_router(
         if artifact_reader is None:
             raise HTTPException(status_code=404, detail="artifact not found")
         try:
-            content, media_type = artifact_reader(run_id, artifact_id)
+            loaded = artifact_reader(run_id, artifact_id)
         except (KeyError, FileNotFoundError, OSError, ValueError):
             raise HTTPException(status_code=404, detail="artifact not found") from None
+        if len(loaded) == 3:
+            content, media_type, filename = loaded
+        else:
+            content, media_type = loaded
+            filename = f"{artifact_id}.bin"
+        filename = str(filename).replace('"', "").replace("\r", "").replace("\n", "")
         return Response(
             content=content,
             media_type=media_type or "application/octet-stream",
             headers={
                 "Content-Disposition": (
-                    f'attachment; filename="{artifact_id}.bin"'
+                    f'attachment; filename="{filename or artifact_id}"'
                 ),
                 "Cache-Control": "private, no-store",
                 "X-Content-Type-Options": "nosniff",
@@ -467,7 +477,7 @@ def register_runtime_v3_routes(
         pause_controller=manager.pause,
         resume_controller=manager.resume,
         cancel_controller=manager.cancel,
-        artifact_reader=manager.artifact_content,
+        artifact_reader=manager.artifact_download,
         package_installer=package_installer,
         preflight_controller=manager.preflight_adapter,
         read_authorizer=read_authorizer,

@@ -1848,6 +1848,11 @@ class RunSummary(V3Model):
     latest_evaluator_feedback: EvaluatorFeedback | None = None
     report_status: Literal["not_started", "pending", "final", "failed"] = "not_started"
     revision: int = Field(default=0, ge=0)
+    accepted_result_present: bool = False
+    accepted_result: str = ""
+    accepted_result_sha256: str = ""
+    accepted_result_source: str = ""
+    accepted_result_sequence: int = Field(default=0, ge=0)
 
 
 class CapabilityCallView(V3Model):

@@ -250,6 +250,131 @@ def test_run_report_detail_builds_canonical_blocks_and_export(tmp_path: Path) ->
     assert structured.source_projection_sha256 == detail.projection_sha256
 
 
+def test_professional_bilingual_reports_expose_verified_result_and_hide_raw_dump(
+    tmp_path: Path,
+) -> None:
+    product_store, runtime_store, config = _project(tmp_path)
+    task = TaskSpec(
+        task_id="task-verified-flag",
+        objective="Recover and submit the challenge flag.",
+        task_type="ctf",
+        target="example.test",
+        metadata={"project_id": PROJECT_ID, "title": "Verified flag fixture"},
+    )
+    runtime_store.create_run("run-verified-flag", task)
+    _append_accepted_finding(runtime_store, "run-verified-flag")
+    _append_report(runtime_store, "run-verified-flag")
+    raw_summary = "b'" + ("A" * 700) + "\\nfrom Crypto.Cipher import AES\\nprint(flag)\\n'"
+    raw_observation = Observation(
+        observation_id="obs-raw-report",
+        run_id="run-verified-flag",
+        step=1,
+        kind="shell_result",
+        summary=raw_summary,
+        target="workspace://",
+    )
+    runtime_store.append_event(
+        "run-verified-flag",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": raw_observation.model_dump(mode="json")},
+        idempotency_key="obs-raw-report",
+    )
+    runtime_store.append_event(
+        "run-verified-flag",
+        RunEventType.EVIDENCE_BOUND,
+        {
+            "evidence": EvidenceRef(
+                evidence_id="ev-raw-report",
+                observation_id="obs-raw-report",
+                kind="shell_result",
+                summary=raw_summary,
+                target="workspace://",
+            ).model_dump(mode="json")
+        },
+        idempotency_key="ev-raw-report",
+    )
+    runtime_store.append_event(
+        "run-verified-flag",
+        RunEventType.EVALUATOR_FEEDBACK,
+        {
+            "feedback": EvaluatorFeedback(
+                status="accepted",
+                message="Official evaluator accepted the flag.",
+                submission_id="submission-flag-1",
+                score=1.0,
+            ).model_dump(mode="json")
+        },
+        idempotency_key="feedback-verified-flag",
+    )
+    runtime_store.append_event(
+        "run-verified-flag",
+        RunEventType.RUN_FINISHED,
+        {
+            "status": "succeeded",
+            "reason": "evaluator_accepted",
+            "answer": "HTB{verified_flag_contract}",
+        },
+        idempotency_key="finish-verified-flag",
+    )
+
+    detail = build_run_report_detail(
+        PROJECT_ID,
+        "run-verified-flag",
+        runtime_store=runtime_store,
+        product_store=product_store,
+    )
+    documents = {document.language: document for document in detail.documents}
+    assert tuple(documents) == ("zh-CN", "en-US")
+    chinese = documents["zh-CN"]
+    english = documents["en-US"]
+    assert chinese.archive_path == (
+        f"reports/{PROJECT_ID}/run-verified-flag/report.zh-CN.md"
+    )
+    assert english.archive_path == (
+        f"reports/{PROJECT_ID}/run-verified-flag/report.en-US.md"
+    )
+    assert chinese.filename == "report.zh-CN.md"
+    assert english.filename == "report.en-US.md"
+    assert chinese.content_sha256 == hashlib.sha256(
+        chinese.markdown.encode("utf-8")
+    ).hexdigest()
+    assert "## 执行摘要" in chinese.markdown
+    assert "## 已验证结果" in chinese.markdown
+    assert "## 确认发现与证明链" in chinese.markdown
+    assert "HTB{verified_flag_contract}" in chinese.markdown
+    assert "submission-flag-1" in chinese.markdown
+    assert "## Executive Summary" in english.markdown
+    assert "## Verified Result" in english.markdown
+    assert "## Findings and proof chains" in english.markdown
+    assert "HTB{verified_flag_contract}" in english.markdown
+    assert "legacy markdown should remain secondary" not in chinese.markdown
+    assert "legacy markdown should remain secondary" not in english.markdown
+    assert "b'" not in chinese.markdown
+    assert "A" * 200 not in chinese.markdown
+
+    exported = render_report_export(detail, format="markdown", language="zh-CN")
+    assert exported.content == chinese.markdown
+    assert exported.filename.endswith("report.zh-CN.md")
+
+    dossier = build_project_dossier_view(
+        PROJECT_ID,
+        config,
+        runtime_store=runtime_store,
+        product_store=product_store,
+    )
+    dossier_documents = {document.language: document for document in dossier.documents}
+    assert set(dossier_documents) == {"zh-CN", "en-US"}
+    assert dossier_documents["zh-CN"].archive_path == (
+        f"reports/{PROJECT_ID}/dossier.zh-CN.md"
+    )
+    assert "HTB{verified_flag_contract}" in dossier_documents["zh-CN"].markdown
+    confirmed = next(
+        block for block in dossier.blocks if block.block_kind == "confirmed_findings"
+    )
+    assert len(confirmed.delivery_outcomes) == 1
+    assert confirmed.delivery_outcomes[0].answer == "HTB{verified_flag_contract}"
+
+
 def test_project_dossier_only_projects_confirmed_findings_and_limitations(
     tmp_path: Path,
 ) -> None:

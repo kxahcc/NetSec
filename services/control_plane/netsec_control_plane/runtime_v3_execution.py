@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import re
 import shutil
-import tempfile
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -48,6 +46,7 @@ from agent.runtime.sustained_operation import (
     SustainedOperationSnapshot,
     SustainedOperationSpec,
 )
+from agent.harness.workspace_layout import prepare_workspace_layout
 from agent.kernel.live_context import (
     resolve_task_live_context_policy,
 )
@@ -135,6 +134,7 @@ from .runtime_v3_budget_policy import (
     budget_limits_for_role,
     build_execution_budget_ledger,
 )
+from .runtime_v3_artifact_names import artifact_download_filename
 
 
 logger = logging.getLogger(__name__)
@@ -1777,6 +1777,7 @@ class RuntimeV3RunManager:
                 workspace,
                 material_manifest,
             )
+        prepare_workspace_layout(workspace)
         environment = self._environment_for_task(task=task, request=request)
         process_runner = create_process_runner(
             environment,
@@ -2239,7 +2240,11 @@ class RuntimeV3RunManager:
             workspace_directory=self.workspace_directory,
         )
 
-    def artifact_content(self, run_id: str, artifact_id: str) -> tuple[bytes, str]:
+    def artifact_download(
+        self,
+        run_id: str,
+        artifact_id: str,
+    ) -> tuple[bytes, str, str]:
         view = RuntimeV3ViewModelProjector().project(run_id, self.store)
         artifact = next(
             (item for item in view.artifacts if item.artifact_id == artifact_id),
@@ -2259,7 +2264,12 @@ class RuntimeV3RunManager:
         content = path.read_bytes()
         if hashlib.sha256(content).hexdigest() != digest:
             raise ValueError("artifact content failed integrity verification")
-        return content, artifact.media_type or "application/octet-stream"
+        media_type = artifact.media_type or "application/octet-stream"
+        return content, media_type, artifact_download_filename(artifact)
+
+    def artifact_content(self, run_id: str, artifact_id: str) -> tuple[bytes, str]:
+        content, media_type, _filename = self.artifact_download(run_id, artifact_id)
+        return content, media_type
 
     def _skill_adapter_for_metadata(self, metadata: Mapping[str, Any]):
         allowed_skill_ids = _metadata_str_tuple(

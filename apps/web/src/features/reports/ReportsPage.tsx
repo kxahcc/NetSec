@@ -19,7 +19,9 @@ import remarkGfm from "remark-gfm";
 
 import { api } from "../../api";
 import { EvidenceDrawer } from "../../components/evidence-drawer";
+import { ProfessionalReportReader } from "../../components/professional-report-reader";
 import { ReportBlockReader } from "../../components/report-block-reader";
+import { verifiedResultFromDeliveryOutcome } from "../../components/verified-result-panel";
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import {
@@ -51,6 +53,9 @@ const { Paragraph, Text } = Typography;
 type ReportViewMode = "dossier" | "runs";
 type ExportKind = "dossier" | "run";
 type ExportFormat = "markdown" | "json";
+type ReportLanguage = "zh-CN" | "en-US";
+
+const MARKDOWN_FORMAT: ExportFormat = "markdown";
 
 function reportStatusTone(status: string): string {
   return runtimeV3ReportStatusTone(status);
@@ -73,12 +78,13 @@ export function ReportsPage({
   onSelectProject?: (projectId: string) => void;
   onOpenWorkspace?: (workspace: WorkspaceId) => void;
 }) {
-  const { L } = useI18n();
+  const { L, locale } = useI18n();
   const { message } = AntApp.useApp();
   const projectsQuery = useProductProjects();
   const projects = projectsQuery.projects;
   const [handedRunId] = useState(() => consumeSelectedRun());
   const [viewMode, setViewMode] = useState<ReportViewMode>(handedRunId ? "runs" : "dossier");
+  const [reportLanguage, setReportLanguage] = useState<ReportLanguage>(locale);
   const [selectedRunId, setSelectedRunId] = useState(handedRunId);
   const [evidenceId, setEvidenceId] = useState("");
   const [exportBusy, setExportBusy] = useState("");
@@ -103,6 +109,10 @@ export function ReportsPage({
     setSelectedRunId("");
     setEvidenceId("");
   }, [currentProjectId]);
+
+  useEffect(() => {
+    setReportLanguage(locale);
+  }, [locale]);
 
   useEffect(() => {
     if (dossierQuery.isLoading) return;
@@ -139,8 +149,8 @@ export function ReportsPage({
     setActionError("");
     try {
       const result = kind === "dossier"
-        ? await productApi.exportProjectDossier(currentProjectId, format)
-        : await productApi.exportRunReport(currentProjectId, selectedRunId, format);
+        ? await productApi.exportProjectDossier(currentProjectId, format, reportLanguage)
+        : await productApi.exportRunReport(currentProjectId, selectedRunId, format, reportLanguage);
       const blob = new Blob([result.content], { type: result.media_type });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -218,6 +228,15 @@ export function ReportsPage({
               { label: L("v43.reports.viewRuns"), value: "runs" },
             ]}
           />
+          <Segmented
+            value={reportLanguage}
+            onChange={(value) => setReportLanguage(value as ReportLanguage)}
+            aria-label={L("v43.reports.languageLabel")}
+            options={[
+              { label: L("v43.reports.language.zh-CN"), value: "zh-CN" },
+              { label: L("v43.reports.language.en-US"), value: "en-US" },
+            ]}
+          />
           {dossier ? (
             <Tag color={dossier.status === "complete" ? "green" : dossier.status === "partial" ? "gold" : "default"}>
               {L(`v43.reports.dossierStatus.${dossier.status}`)}
@@ -274,6 +293,7 @@ export function ReportsPage({
       ) : viewMode === "dossier" && dossier ? (
         <DossierWorkspace
           dossier={dossier}
+          reportLanguage={reportLanguage}
           exportBusy={exportBusy}
           onExport={(format) => void exportCurrent("dossier", format)}
           onOpenRun={(runId) => {
@@ -288,6 +308,7 @@ export function ReportsPage({
           selectedRunId={selectedRunId}
           onSelectRun={setSelectedRunId}
           report={report}
+          reportLanguage={reportLanguage}
           reportLoading={reportQuery.isLoading}
           reportError={reportQuery.isError ? userFacingErrorMessage(reportQuery.error, L) : ""}
           retry={() => void reportQuery.refetch()}
@@ -317,11 +338,13 @@ export function ReportsPage({
 
 function DossierWorkspace({
   dossier,
+  reportLanguage,
   exportBusy,
   onExport,
   onOpenRun,
 }: {
   dossier: ProjectDossierView;
+  reportLanguage: ReportLanguage;
   exportBusy: string;
   onExport: (format: ExportFormat) => void;
   onOpenRun: (runId: string) => void;
@@ -370,7 +393,7 @@ function DossierWorkspace({
             <Button
               icon={<DownloadOutlined />}
               loading={exportBusy === "dossier:markdown"}
-              onClick={() => onExport("markdown")}
+              onClick={() => onExport(MARKDOWN_FORMAT)}
             >
               {L("v43.reports.exportMarkdown")}
             </Button>
@@ -390,6 +413,14 @@ function DossierWorkspace({
           <Metric label={L("v43.reports.metricMissing")} value={formatCount(dossier.missing_report_run_ids.length)} />
         </div>
       </section>
+      <section className="panel v43-final-report">
+        <div className="v43-final-report-body">
+          <ProfessionalReportReader
+            documents={dossier.documents || []}
+            language={reportLanguage}
+          />
+        </div>
+      </section>
       <ReportBlockReader blocks={dossier.blocks} onOpenRun={onOpenRun} />
       <section className="panel v43-report-technical-panel">
         <Collapse ghost items={technicalItems} />
@@ -404,6 +435,7 @@ function RunReportWorkspace({
   selectedRunId,
   onSelectRun,
   report,
+  reportLanguage,
   reportLoading,
   reportError,
   retry,
@@ -418,6 +450,7 @@ function RunReportWorkspace({
   selectedRunId: string;
   onSelectRun: (runId: string) => void;
   report: RunReportDetailView | null;
+  reportLanguage: ReportLanguage;
   reportLoading: boolean;
   reportError: string;
   retry: () => void;
@@ -487,6 +520,7 @@ function RunReportWorkspace({
   const objective = summaryBlock && summaryBlock.block_kind === "run_summary"
     ? summaryBlock.objective
     : selectedRun?.objective || selectedRunId;
+  const acceptedResult = verifiedResultFromDeliveryOutcome(report?.delivery_outcome);
   const technicalItems = report ? [{
     key: "run-technical",
     label: L("v43.reports.runs.technicalDetails"),
@@ -500,6 +534,24 @@ function RunReportWorkspace({
           <div><span>{L("v43.reports.runs.generatedAt")}</span><Text>{formatTimestamp(report.generated_at) || L("runtimeV3.run.notAvailable")}</Text></div>
           <div><span>{L("v43.reports.export.filename")}</span><Text code>{report.report_id}</Text></div>
         </div>
+        {report.canonical_markdown ? (
+          <Collapse
+            ghost
+            size="small"
+            items={[{
+              key: "canonical-audit-markdown",
+              label: L("v43.reports.runs.canonicalAudit"),
+              children: (
+                <div className="report-markdown v43-source-audit-markdown">
+                  <Text type="secondary">{L("v43.reports.runs.canonicalAuditHint")}</Text>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {report.canonical_markdown}
+                  </ReactMarkdown>
+                </div>
+              ),
+            }]}
+          />
+        ) : null}
       </div>
     ),
   }] : [];
@@ -573,7 +625,7 @@ function RunReportWorkspace({
                   <Button
                     icon={<DownloadOutlined />}
                     loading={exportBusy === "run:markdown"}
-                    onClick={() => onExport("markdown")}
+                    onClick={() => onExport(MARKDOWN_FORMAT)}
                   >
                     {L("v43.reports.exportMarkdown")}
                   </Button>
@@ -584,27 +636,18 @@ function RunReportWorkspace({
                 </Space>
               </div>
             </section>
-            <ReportBlockReader blocks={report.blocks} onOpenEvidence={onOpenEvidence} />
+            <ReportBlockReader
+              blocks={report.blocks}
+              onOpenEvidence={onOpenEvidence}
+              acceptedResult={acceptedResult}
+            />
             <section className="panel v43-final-report">
-              <Collapse
-                ghost
-                items={[{
-                  key: "canonical-markdown",
-                  label: (
-                    <div>
-                      <strong>{L("v43.reports.runs.finalReport")}</strong>
-                      <Text type="secondary"> · {L("v43.reports.runs.finalReportHint")}</Text>
-                    </div>
-                  ),
-                  children: report.canonical_markdown ? (
-                    <div className="report-markdown v43-final-report-body">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.canonical_markdown}</ReactMarkdown>
-                    </div>
-                  ) : (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("v43.reports.runs.noReport")} />
-                  ),
-                }]}
-              />
+              <div className="v43-final-report-body">
+                <ProfessionalReportReader
+                  documents={report.documents || []}
+                  language={reportLanguage}
+                />
+              </div>
             </section>
             {technicalItems.length ? (
               <section className="panel v43-report-technical-panel">

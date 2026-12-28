@@ -3522,6 +3522,13 @@ def test_product_artifact_reader_returns_only_run_bound_verified_content(
 
     assert content == b"verified artifact content"
     assert media_type == "text/plain"
+    download_content, download_type, filename = manager.artifact_download(
+        "run-artifact",
+        artifact.artifact_id,
+    )
+    assert download_content == content
+    assert download_type == media_type
+    assert filename == f"fixture-artifact-{artifact.sha256[:12]}.txt"
     with pytest.raises(KeyError):
         manager.artifact_content("run-artifact", "artifact-unknown")
     manager.store.close()

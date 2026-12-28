@@ -731,6 +731,13 @@ class ProviderNativeModelCall:
             "depends on the Run lifecycle contract below. "
             + lifecycle_instruction
             + " "
+            + "Workspace convention: treat inputs/ as the platform-owned read-only "
+            "source snapshot, use work/ for disposable scripts and downloads, write "
+            "durable referenced outputs under artifacts/<domain>/<capability>/ with "
+            "semantic lowercase kebab-case names, and place human-facing Markdown "
+            "deliverables under reports/. Never paste unbounded stdout, Python byte "
+            "reprs or encoded blobs into claims, evidence summaries or report prose; "
+            "cite the artifact and write a concise factual summary. "
             + "When observed evidence confirms a "
             "distinct security issue, call record_observation with a concise "
             "evidence-grounded claim for independent Judge review. Before proposing "

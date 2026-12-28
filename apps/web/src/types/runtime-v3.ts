@@ -54,6 +54,11 @@ export interface RuntimeV3RunSummary {
   duplicate_action_count?: number;
   report_status: "not_started" | "pending" | "final" | "failed";
   revision: number;
+  accepted_result_present?: boolean;
+  accepted_result?: string;
+  accepted_result_sha256?: string;
+  accepted_result_source?: string;
+  accepted_result_sequence?: number;
 }
 
 export interface RuntimeV3ProjectMaterialContextEntry {

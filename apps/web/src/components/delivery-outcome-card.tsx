@@ -40,7 +40,10 @@ export function DeliveryOutcomeCard({
     : ["accepted", "rejected", "pending", "unknown", "unreachable"].includes(status)
       ? runtimeV3EvaluatorStatusLabel(L, status)
       : L(`v43.reports.delivery.status.${status}`);
-  const acceptedAnswer = outcome?.status === "accepted" && outcome.answer_present
+  const acceptedAnswer = outcome?.status === "accepted"
+    && outcome.terminal_status === "succeeded"
+    && outcome.terminal_reason === "evaluator_accepted"
+    && outcome.answer_present
     ? outcome.answer
     : "";
   return (

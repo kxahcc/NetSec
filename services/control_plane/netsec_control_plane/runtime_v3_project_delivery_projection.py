@@ -94,6 +94,12 @@ def build_run_delivery_outcome(
     if not has_delivery_context:
         return None
     status = "unverified"
+    terminal_status = str(
+        terminal_event.payload.get("status") if terminal_event is not None else ""
+    )
+    terminal_reason = str(
+        terminal_event.payload.get("reason") if terminal_event is not None else ""
+    )
     if feedback is not None:
         status = {
             "accepted": "accepted",
@@ -103,8 +109,6 @@ def build_run_delivery_outcome(
             "unreachable": "unknown",
         }.get(feedback.status, "unknown")
     elif terminal_event is not None:
-        terminal_status = str(terminal_event.payload.get("status") or "")
-        terminal_reason = str(terminal_event.payload.get("reason") or "")
         if terminal_status == RunStatus.SUCCEEDED.value:
             status = "accepted"
         elif terminal_reason == "evaluator_pending":
@@ -113,7 +117,15 @@ def build_run_delivery_outcome(
             status = "unknown"
     elif contract.get("evaluator_required"):
         status = "pending"
-    answer = raw_answer if status == "accepted" else ""
+    verified_answer = bool(
+        raw_answer
+        and status == "accepted"
+        and terminal_event is not None
+        and terminal_status == RunStatus.SUCCEEDED.value
+        and terminal_reason == "evaluator_accepted"
+        and (feedback is None or feedback.status == "accepted")
+    )
+    answer = raw_answer if verified_answer else ""
     return ProjectDeliveryOutcome(
         run_id=run_id,
         work_session_id=session_id,
@@ -130,12 +142,8 @@ def build_run_delivery_outcome(
         submission_id=feedback.submission_id if feedback is not None else "",
         score=feedback.score if feedback is not None else None,
         evaluator_message=feedback.message if feedback is not None else "",
-        terminal_status=str(
-            terminal_event.payload.get("status") if terminal_event is not None else ""
-        ),
-        terminal_reason=str(
-            terminal_event.payload.get("reason") if terminal_event is not None else ""
-        ),
+        terminal_status=terminal_status,
+        terminal_reason=terminal_reason,
         sequence=terminal_event.sequence
         if terminal_event is not None
         else feedback_sequence,

@@ -6,6 +6,137 @@
   padding-top: 0.25rem;
 }
 
+.readable-excerpt {
+  display: -webkit-box;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: #526478;
+  font-size: 0.79rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.readable-raw-text {
+  max-width: 100%;
+  max-height: 280px;
+  margin: 0.35rem 0 0;
+  padding: 0.65rem 0.72rem;
+  overflow: auto;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.7rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.verified-findings-stack,
+.runtime-v3-verified-findings-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.verified-result-panel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.7rem;
+  align-items: start;
+  min-width: 0;
+  padding: 0.8rem 0.85rem;
+  border: 1px solid rgba(22, 163, 74, 0.28);
+  border-left: 3px solid #16a34a;
+  border-radius: 15px;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(22, 163, 74, 0.1), transparent 36%),
+    #f7fef9;
+}
+
+.verified-result-panel.compact {
+  margin-top: 0.15rem;
+  padding: 0.62rem 0.68rem;
+  border-radius: 12px;
+}
+
+.verified-result-mark {
+  display: grid;
+  width: 2.05rem;
+  height: 2.05rem;
+  place-items: center;
+  border-radius: 10px;
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+  font-size: 1.05rem;
+}
+
+.verified-result-body {
+  display: grid;
+  gap: 0.34rem;
+  min-width: 0;
+}
+
+.verified-result-kicker {
+  color: #166534;
+  font-size: 0.68rem;
+  font-weight: 780;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.verified-result-value {
+  display: block;
+  max-width: 100%;
+  padding: 0.52rem 0.62rem;
+  border: 1px solid rgba(22, 163, 74, 0.2);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #124a2f;
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 0.94rem;
+  font-weight: 760;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}
+
+.verified-result-panel.compact .verified-result-value {
+  font-size: 0.86rem;
+}
+
+.verified-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.36rem 0.55rem;
+  min-width: 0;
+  color: #526478;
+  font-size: 0.69rem;
+}
+
+.verified-result-meta .ant-tag {
+  margin: 0;
+}
+
+.verified-result-run-group {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.verified-result-run-group > .ant-typography {
+  color: #526478;
+  font-size: 0.7rem;
+  overflow-wrap: anywhere;
+}
+
 .runtime-v3-verified-findings,
 .runtime-v3-paged-list {
   display: grid;
@@ -213,6 +344,12 @@
   color: #465a6f;
   font-size: 0.69rem;
   overflow-wrap: anywhere;
+}
+
+.verified-finding-evidence-copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
 }
 
 .runtime-v3-run-tabs > .ant-tabs-nav {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -142,6 +143,79 @@ def test_viewmodel_is_a_deterministic_safe_projection(tmp_path: Path) -> None:
     assert "super-secret" not in view.report.markdown
     assert view.summary.revision == view.timeline[-1].sequence
     assert projected_again.evidence[0].observed_at == view.evidence[0].observed_at
+
+
+def test_viewmodel_exposes_accepted_result_and_normalizes_raw_evidence(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    task = TaskSpec(
+        task_id="task-accepted-result",
+        objective="Recover the flag for the accepted-result fixture.",
+        task_type="ctf",
+    )
+    store.create_run("run-accepted-result", task)
+    raw_bytes_summary = "b'" + ("A" * 1800) + "\\nfrom Crypto.Cipher import AES\\nprint(flag)\\n'"
+    observation = Observation(
+        observation_id="obs-raw-bytes",
+        run_id="run-accepted-result",
+        step=0,
+        kind="shell_result",
+        trust_level="capability",
+        summary=raw_bytes_summary,
+        target="workspace://",
+    )
+    store.append_event(
+        "run-accepted-result",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": observation.model_dump(mode="json")},
+        idempotency_key="obs-raw-bytes",
+    )
+    accepted_answer = "HTB{accepted_result_view}"
+    store.append_event(
+        "run-accepted-result",
+        RunEventType.RUN_FINISHED,
+        {
+            "status": "succeeded",
+            "reason": "evaluator_accepted",
+            "answer": accepted_answer,
+        },
+        idempotency_key="finish-accepted-result",
+    )
+    accepted_sequence = store.events("run-accepted-result")[-1].sequence
+
+    view = RuntimeV3ViewModelProjector().project("run-accepted-result", store)
+    assert view.summary.accepted_result_present is True
+    assert view.summary.accepted_result == accepted_answer
+    assert view.summary.accepted_result_sha256 == hashlib.sha256(
+        accepted_answer.encode("utf-8")
+    ).hexdigest()
+    assert view.summary.accepted_result_sequence == accepted_sequence
+    assert view.summary.accepted_result_source == "evaluator_accepted"
+    assert len(view.observations[0].summary) <= 320
+    assert "b'" not in view.observations[0].summary
+    assert "A" * 300 not in view.observations[0].summary
+
+    rejected_task = task.model_copy(update={"task_id": "task-rejected-result"})
+    store.create_run("run-rejected-result", rejected_task)
+    rejected_answer = "HTB{candidate_must_not_be_verified}"
+    store.append_event(
+        "run-rejected-result",
+        RunEventType.RUN_FINISHED,
+        {
+            "status": "partial",
+            "reason": "evaluator_rejected",
+            "answer": rejected_answer,
+        },
+        idempotency_key="finish-rejected-result",
+    )
+    rejected = RuntimeV3ViewModelProjector().project(
+        "run-rejected-result", store
+    )
+    assert rejected.summary.accepted_result_present is False
+    assert rejected.summary.accepted_result == ""
+    assert rejected.summary.accepted_result_sha256 == ""
+    assert rejected.summary.accepted_result_sequence == 0
+    assert rejected.summary.accepted_result_source == ""
+    assert rejected_answer not in rejected.model_dump_json()
 
 
 def test_evaluator_feedback_view_preserves_downloadable_raw_artifact(

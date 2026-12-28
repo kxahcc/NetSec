@@ -58,6 +58,23 @@ directory inputs; callers use a directory-aware capability for trees or archives
 These distinctions must be stated identically in the capability descriptor,
 model-visible schema and dynamic context guidance.
 
+The platform prepares one standard top-level layout in every Task workspace
+before staging it to a remote runner:
+
+- `inputs/`: platform-frozen task package and project material snapshots;
+- `work/`: disposable scripts, downloads and exploratory scratch files;
+- `artifacts/`: durable structured outputs and files referenced by evidence;
+- `reports/`: human-facing Markdown reports and delivery notes.
+
+The same layout is stated in model guidance and capability descriptors.
+Capability-generated outputs use
+`artifacts/<domain>/<capability>/<semantic-name>-<digest>.<ext>` with ASCII
+lowercase kebab-case components. They do not use random UUID filenames or
+mix corpora, scripts and executable tool installs with run outputs. Raw large
+tool output is stored in the platform artifact store and summarized for model
+context, evidence cards and reports; summary prose never copies unbounded
+stdout, Python `b'...'` representation or encoded blobs.
+
 A workspace-only task has no network target and therefore no synthetic scope.
 `shell.exec`, `python.execute` and other scope-free capabilities use the
 `workspace://` lifecycle for local effects; they must not be charged against a

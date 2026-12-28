@@ -37,6 +37,7 @@ from agent.kernel.capability_policy import (
 )
 from agent.kernel.errors import ToolTimeoutError
 from agent.kernel.execution_limits import operation_deadline, remaining_timeout_seconds
+from agent.runtime.text_safety import readable_excerpt
 
 
 CapabilityHandler = Callable[
@@ -1272,6 +1273,7 @@ class CapabilityRegistry:
                             "step": step,
                             "source_capability": capability_id,
                             "trust_level": "capability",
+                            "summary": readable_excerpt(result.summary, limit=500),
                             "payload": {
                                 str(key): value
                                 for key, value in result.payload.items()
@@ -1302,7 +1304,7 @@ class CapabilityRegistry:
                     ),
                     source_capability=capability_id,
                     trust_level="capability",
-                    summary=str(result.get("summary") or "")[:4000],
+                    summary=readable_excerpt(result.get("summary") or "", limit=500),
                     target=str(result.get("target") or ""),
                     artifact_refs=tuple(result.get("artifact_refs") or ()),
                     evidence_refs=tuple(result.get("evidence_refs") or ()),

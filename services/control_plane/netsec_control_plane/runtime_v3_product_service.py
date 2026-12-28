@@ -334,10 +334,12 @@ class RuntimeV3ProductService(
         project_id: str,
         *,
         format: str = "markdown",
+        language: str = "en-US",
     ) -> ReportExportView:
         return render_report_export(
             self.project_dossier_view(project_id),
             format=format,
+            language=language,
         )
 
     def run_report_export(
@@ -346,10 +348,12 @@ class RuntimeV3ProductService(
         run_id: str,
         *,
         format: str = "markdown",
+        language: str = "en-US",
     ) -> ReportExportView:
         return render_report_export(
             self.run_report_detail(project_id, run_id),
             format=format,
+            language=language,
         )
 
     def project_tasks(

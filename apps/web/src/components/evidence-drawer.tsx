@@ -1,8 +1,9 @@
 import { DownloadOutlined } from "@ant-design/icons";
-import { Button, Drawer, Empty, Tag, Typography } from "antd";
+import { Button, Collapse, Drawer, Empty, Tag, Typography } from "antd";
 
 import { useI18n } from "../i18n";
 import type { RunReportDetailView } from "../types/product-v3";
+import { ReadableExcerpt, TechnicalRawText } from "./readable-excerpt";
 import {
   formatRuntimeV3Bytes,
   runtimeV3MediaTypeLabel,
@@ -53,7 +54,16 @@ export function EvidenceDrawer({
           <section className="v43-evidence-card">
             <div className="v43-card-top">
               <div>
-                <strong>{evidence.summary || (evidence.kind ? runtimeV3ObservationKindLabel(L, evidence.kind) : evidence.evidence_id)}</strong>
+                <strong>
+                  {evidence.kind
+                    ? runtimeV3ObservationKindLabel(L, evidence.kind)
+                    : evidence.evidence_id}
+                </strong>
+                <ReadableExcerpt
+                  text={evidence.summary}
+                  limit={320}
+                  className="v43-evidence-readable-summary"
+                />
                 <Text code>{evidence.evidence_id}</Text>
               </div>
               {evidence.kind ? <Tag color="blue">{runtimeV3ObservationKindLabel(L, evidence.kind)}</Tag> : null}
@@ -68,7 +78,7 @@ export function EvidenceDrawer({
                 <strong>{evidence.observation_id || L("v43.reports.evidence.noObservation")}</strong>
               </div>
               <div className="v43-evidence-wide">
-                <span>{L("v43.reports.findings.evidence")}</span>
+                <span>{L("runtimeV3.run.target")}</span>
                 <Text>{evidence.target || L("v43.reports.delivery.notAvailable")}</Text>
               </div>
             </div>
@@ -86,8 +96,8 @@ export function EvidenceDrawer({
                   <strong>{observation.status ? runtimeV3ObservationStatusLabel(L, observation.status) : L("v43.reports.delivery.notAvailable")}</strong>
                 </div>
                 <div className="v43-evidence-wide">
-                  <span>{L("v43.reports.findings.evidence")}</span>
-                  <Text>{observation.summary || L("v43.reports.delivery.notAvailable")}</Text>
+                  <span>{L("v43.reports.proof.nodeObservation")}</span>
+                  <ReadableExcerpt text={observation.summary} limit={360} />
                 </div>
                 <div className="v43-evidence-wide">
                   <span>{L("v43.reports.evidence.observation")}</span>
@@ -102,7 +112,11 @@ export function EvidenceDrawer({
               <div className="v43-artifact-card">
                 <div className="v43-card-top">
                   <div>
-                    <strong>{artifact.summary || artifact.artifact_id}</strong>
+                    {artifact.summary ? (
+                      <ReadableExcerpt text={artifact.summary} limit={200} />
+                    ) : (
+                      <Text strong>{artifact.artifact_id}</Text>
+                    )}
                     <Text code>{artifact.artifact_id}</Text>
                   </div>
                   <Tag>{runtimeV3MediaTypeLabel(L, artifact.media_type)}</Tag>
@@ -126,6 +140,27 @@ export function EvidenceDrawer({
                 </Button>
               </div>
             ) : <Text type="secondary">{L("v43.reports.evidence.noArtifact")}</Text>}
+          </section>
+          <section className="v43-evidence-card v43-evidence-technical">
+            <Collapse
+              ghost
+              items={[{
+                key: "technical-record",
+                label: L("v43.reports.evidence.technicalRecord"),
+                children: (
+                  <div className="v43-evidence-raw-stack">
+                    <span>{L("v43.reports.evidence.rawEvidenceSummary")}</span>
+                    <TechnicalRawText text={evidence.summary} />
+                    {observation?.summary ? (
+                      <>
+                        <span>{L("v43.reports.evidence.rawObservationSummary")}</span>
+                        <TechnicalRawText text={observation.summary} />
+                      </>
+                    ) : null}
+                  </div>
+                ),
+              }]}
+            />
           </section>
         </div>
       )}

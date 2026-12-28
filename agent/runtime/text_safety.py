@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from typing import Any
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
@@ -24,10 +25,104 @@ _SENSITIVE_QUERY_KEY_FRAGMENTS = (
 _SENSITIVE_QUERY_EXACT_KEYS = frozenset(
     {"auth", "key", "sig", "signature", "session", "sid"}
 )
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_LONG_ENCODED_RUN = re.compile(
+    r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{180,}={0,2}(?![A-Za-z0-9+/=])"
+)
+_BYTES_LITERAL = re.compile(r"^b(['\"])(.*)\1$", re.DOTALL)
+_ESCAPED_BYTE = re.compile(r"\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|n|r|t|\\|'|\")")
 
 
 def bounded_text(value: Any, limit: int = 512) -> str:
     return str(value or "").strip()[:limit]
+
+
+def _decode_escape_sequence(match: re.Match[str]) -> str:
+    token = match.group(1)
+    if token == "n":
+        return "\n"
+    if token == "r":
+        return "\r"
+    if token == "t":
+        return "\t"
+    if token in {"\\", "'", '"'}:
+        return token
+    if token.startswith("x"):
+        return bytes([int(token[2:], 16)]).decode("latin-1")
+    return chr(int(token[2:], 16))
+
+
+def _unwrap_byte_literal(text: str) -> str:
+    stripped = text.strip()
+    if not stripped.lower().startswith(("b'", 'b"')):
+        return text
+    if len(stripped) <= 65_536:
+        try:
+            value = ast.literal_eval(stripped)
+        except (SyntaxError, ValueError, MemoryError):
+            value = None
+        if isinstance(value, bytes):
+            return value.decode("utf-8", errors="replace")
+    match = _BYTES_LITERAL.fullmatch(stripped)
+    if match is None:
+        return text
+    return _ESCAPED_BYTE.sub(_decode_escape_sequence, match.group(2))
+
+
+def readable_excerpt(
+    value: Any,
+    limit: int = 320,
+    *,
+    max_lines: int = 3,
+) -> str:
+    """Return a bounded human summary without exposing raw byte/encoding dumps.
+
+    The raw value remains unchanged in the source observation or artifact. This
+    helper is only for model-facing summaries and operator cards/reports.
+    """
+
+    ceiling = max(32, int(limit))
+    raw = _unwrap_byte_literal(str(value or ""))
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+    raw = _ANSI_ESCAPE.sub("", raw)
+    raw = _LONG_ENCODED_RUN.sub("[encoded data omitted]", raw)
+    raw = "".join(
+        character
+        for character in raw
+        if character in {"\n", "\t"} or ord(character) >= 32
+    )
+    lines = [
+        re.sub(r"[ \t]+", " ", line).strip()
+        for line in raw.splitlines()
+    ]
+    nonempty = [line for line in lines if line]
+    if not nonempty:
+        return ""
+    if len(nonempty) == 1 and len(nonempty[0]) <= ceiling:
+        return nonempty[0]
+    selected: list[str] = []
+    used = 0
+    for line in nonempty[: max(1, int(max_lines))]:
+        remaining = ceiling - used
+        if remaining <= 0:
+            break
+        piece = line
+        if len(piece) > min(180, remaining):
+            piece = piece[: max(1, min(180, remaining) - 1)].rstrip() + "…"
+        if not piece:
+            continue
+        separator = " · " if selected else ""
+        if len(separator) + len(piece) > remaining:
+            piece = piece[: max(1, remaining - len(separator) - 1)].rstrip() + "…"
+        selected.append(piece)
+        used += len(separator) + len(piece)
+    result = " · ".join(selected)
+    hidden_lines = len(nonempty) - len(selected)
+    if hidden_lines > 0 and len(result) + 14 < ceiling:
+        result += f" · +{hidden_lines} lines"
+    if len(result) > ceiling:
+        result = result[: ceiling - 1].rstrip() + "…"
+    return result
 
 
 def _is_sensitive_query_key(name: str) -> bool:
@@ -80,4 +175,4 @@ def safe_url(
     return raw[:512]
 
 
-__all__ = ["bounded_text", "safe_url"]
+__all__ = ["bounded_text", "readable_excerpt", "safe_url"]

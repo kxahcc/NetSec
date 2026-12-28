@@ -193,6 +193,11 @@ All domains reuse:
 - task/role/Skill selection as guidance, never as a fixed workflow;
 - append-only action/observation transcript and bounded current state;
 - `artifact.ref` and `artifact.read` paging for large evidence;
+- standard workspace ownership (`inputs/`, `work/`, `artifacts/`, `reports/`) and
+  deterministic kebab-case output paths under `artifacts/<domain>/<capability>/`;
+- bounded, normalized human summaries for tool output; raw bytes and large
+  encoded content remain artifact-backed instead of being copied into evidence
+  summaries or report prose;
 - durable action/observation/evidence/claim/verdict/finding identities;
 - `submit_solution` plus declarative evaluator/oracle feedback;
 - execution environments: local VM, container, platform sandbox, remote MCP and

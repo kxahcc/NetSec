@@ -7,6 +7,7 @@ import { userFacingErrorMessage } from "../product/error-message";
 import { productApi } from "../product/product-api";
 import { productQueryKeys } from "../product/product-query-keys";
 import type { RunAgentTree } from "../types/product-v3";
+import { ReadableExcerpt } from "./readable-excerpt";
 import {
   runtimeV3ReasoningEffortLabel,
   runtimeV3ContinuityModeLabel,
@@ -88,7 +89,7 @@ export function ProductAgentTree({ runId }: { runId: string }) {
             {node.result_summary ? (
               <div className="r3-agent-node-result">
                 <Text type="secondary">{L("r3.tasks.agent.result")}</Text>
-                <Text>{node.result_summary}</Text>
+                <ReadableExcerpt text={node.result_summary} limit={240} />
               </div>
             ) : null}
           </div>

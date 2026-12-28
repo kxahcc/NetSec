@@ -373,6 +373,7 @@ def decompile_with_ghidra(
         "reverse.ghidra.decompile",
         arguments,
         suffix=".txt",
+        label="decompile-output",
     )
     output_sha256, output_bytes, output_truncated = write_text_output(
         output,
@@ -554,6 +555,7 @@ def decompile_apk_with_jadx(
             "mobile.apk.decompile",
             arguments,
             suffix=".zip",
+            label="apk-resources",
         )
         archive = write_bounded_zip(
             output,

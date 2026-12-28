@@ -28,6 +28,16 @@ def append_operational_guidance(
         if message not in values:
             values.append(message)
 
+    add(
+        "Use the platform workspace layout: inputs/ is the read-only source snapshot "
+        "for task packages and project materials; work/ is for disposable scripts, "
+        "downloads and scratch files; artifacts/ is for durable referenced outputs "
+        "with lowercase kebab-case paths under artifacts/<domain>/<capability>/; "
+        "reports/ is for human-readable Markdown deliverables. Do not copy unbounded "
+        "stdout, byte reprs or encoded blobs into claims, evidence summaries or report "
+        "prose; keep the artifact reference and write a short factual summary."
+    )
+
     has_network_scope = bool(str(task.target or "").strip()) or bool(
         task_scope_values(task, "scope_targets", fallback="")
     )

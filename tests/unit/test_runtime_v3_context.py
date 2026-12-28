@@ -59,9 +59,9 @@ def test_stable_prefix_does_not_depend_on_run_history() -> None:
     )
 
     assert first.stable_prefix_sha256 == second.stable_prefix_sha256
-    assert first.guidance == (
-        "No capability provider is available for the active task.",
-    )
+    assert first.guidance == second.guidance
+    assert first.guidance[0] == "No capability provider is available for the active task."
+    assert any("platform workspace layout" in item for item in first.guidance)
     assert all("target" == item["trust_level"] for item in second.latest_observations)
 
 

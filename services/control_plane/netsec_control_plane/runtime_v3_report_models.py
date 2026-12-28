@@ -31,6 +31,7 @@ REPORT_DOSSIER_VIEW_SCHEMA_VERSION = "netsec.runtime_v3_project_dossier_view/1"
 RUN_REPORT_DETAIL_SCHEMA_VERSION = "netsec.runtime_v3_run_report_detail/1"
 PROOF_CHAIN_SCHEMA_VERSION = "netsec.runtime_v3_proof_chain/1"
 REPORT_EXPORT_SCHEMA_VERSION = "netsec.runtime_v3_report_export/1"
+REPORT_DOCUMENT_SCHEMA_VERSION = "netsec.runtime_v3_report_document/1"
 
 
 class ProofClaimNode(ProductModel):
@@ -142,6 +143,7 @@ class ConfirmedFindingsReportBlock(ReportBlockBase):
     block_kind: Literal["confirmed_findings"] = "confirmed_findings"
     findings: tuple[ProjectFinding, ...] = Field(default_factory=tuple)
     proof_chains: tuple[ProofChainView, ...] = Field(default_factory=tuple)
+    delivery_outcomes: tuple[ProjectDeliveryOutcome, ...] = Field(default_factory=tuple)
 
 
 class RunSummaryReportBlock(ReportBlockBase):
@@ -192,6 +194,18 @@ class LimitationsReportBlock(ReportBlockBase):
     items: tuple[ReportLimitationItem, ...] = Field(default_factory=tuple)
 
 
+class ReportDocumentView(ProductModel):
+    schema_version: Literal[
+        "netsec.runtime_v3_report_document/1"
+    ] = REPORT_DOCUMENT_SCHEMA_VERSION
+    language: Literal["zh-CN", "en-US"]
+    title: str
+    filename: str
+    archive_path: str
+    markdown: str
+    content_sha256: str
+
+
 ReportBlock = Annotated[
     Union[
         ProjectScopeReportBlock,
@@ -229,6 +243,7 @@ class ProjectDossierView(ProductModel):
     reports: tuple[ProjectReportSummary, ...] = Field(default_factory=tuple)
     runs: tuple[ProjectRunBrief, ...] = Field(default_factory=tuple)
     delivery_outcomes: tuple[ProjectDeliveryOutcome, ...] = Field(default_factory=tuple)
+    documents: tuple[ReportDocumentView, ...] = Field(default_factory=tuple)
     blocks: tuple[ReportBlock, ...] = Field(default_factory=tuple)
     projection_sha256: str = ""
 
@@ -257,6 +272,7 @@ class RunReportDetailView(ProductModel):
     evaluator_feedback: tuple[EvaluatorFeedbackView, ...] = Field(default_factory=tuple)
     delivery_outcome: ProjectDeliveryOutcome | None = None
     canonical_markdown: str = ""
+    documents: tuple[ReportDocumentView, ...] = Field(default_factory=tuple)
 
 
 class ReportExportView(ProductModel):
@@ -292,6 +308,8 @@ __all__ = [
     "REPORT_EXPORT_SCHEMA_VERSION",
     "RUN_REPORT_DETAIL_SCHEMA_VERSION",
     "ReportBlock",
+    "ReportDocumentView",
+    "REPORT_DOCUMENT_SCHEMA_VERSION",
     "ReportExportView",
     "ReportLimitationItem",
     "RunReportDetailView",

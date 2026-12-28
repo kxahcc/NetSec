@@ -19,6 +19,8 @@ report schema.
 
 - successful target-bound observations normalize into evidence records;
 - artifact-backed observations retain artifact hash/URI provenance;
+- human-facing observation/evidence summaries are concise, normalized excerpts rather than raw byte
+  reprs, large encoded blocks or unbounded command output; raw content remains in the artifact;
 - the platform creates claim IDs and canonical finding IDs;
 - Judge receives the claim, immutable judge identity metadata and each cited
   evidence record plus the same bounded/redacted observed payload the agent saw
@@ -27,6 +29,13 @@ report schema.
 - rejected/inconclusive Judge decisions never create a finding;
 - aliases and accepted verdict IDs survive display deduplication;
 - report output is generated from canonical evidence/findings with provenance;
+- product reporting projects professional `zh-CN` and `en-US` Markdown documents from typed blocks
+  while retaining the immutable `ReportView.markdown` as an audit snapshot;
+- only an official accepted evaluator terminal record may project a verified answer/flag; the
+  projection includes its source sequence and SHA-256, while rejected/partial/pending answers stay
+  hidden;
+- confirmed-finding and run-detail views expose that verified result next to the Judge-confirmed
+  finding chain without conflating Judge acceptance with evaluator acceptance;
 - `verdict.recorded` is replayed from its stored verdict payload; canonical
   finding identity is never recomputed during resume;
 - missing observation/claim/verdict payloads fail replay closed rather than
@@ -43,4 +52,5 @@ report schema.
 
 Phase 4 is `passed` only when automatic normalization, accepted/rejected Judge
 paths, finding alias preservation, canonical report provenance, evaluator
-separation and the clean-commit release regression pass.
+separation, bilingual professional report projection, accepted-result visibility,
+raw-output containment and the clean-commit release regression pass.

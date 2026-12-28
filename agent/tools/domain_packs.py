@@ -20,6 +20,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.tools.base_tools import browser_base_capabilities, python_base_capability
+from agent.runtime.text_safety import readable_excerpt
 from agent.runtime.session_scope import session_scope_id
 from agent.tools.capability_packs import CapabilityPack, CapabilityPackRegistry
 from agent.tools.capability_pack_plugins import (
@@ -859,7 +860,10 @@ def build_domain_pack_registry(
         return {
             "kind": "quickjs_result",
             "status": "ok" if result.exit_code == 0 else "error",
-            "summary": (result.stdout or result.stderr or "quickjs completed")[:500],
+            "summary": readable_excerpt(
+                result.stdout or result.stderr or "quickjs completed",
+                limit=500,
+            ),
             "payload": {
                 "exit_code": result.exit_code,
                 "stdout": result.stdout,
@@ -900,11 +904,12 @@ def build_domain_pack_registry(
         return {
             "kind": "python_result",
             "status": "ok" if result.exit_code == 0 else "error",
-            "summary": (
+            "summary": readable_excerpt(
                 result.stdout
                 or result.stderr
-                or f"python exited {result.exit_code}"
-            )[:500],
+                or f"python exited {result.exit_code}",
+                limit=500,
+            ),
             "payload": {
                 "exit_code": result.exit_code,
                 "stdout": result.stdout,
@@ -980,7 +985,10 @@ def build_domain_pack_registry(
         return {
             "kind": "shell_result",
             "status": "ok" if exit_code == 0 else "error",
-            "summary": (output[:500] if exit_code == 0 else failed_summary + output[:420]),
+            "summary": readable_excerpt(
+                output if exit_code == 0 else failed_summary + output,
+                limit=500,
+            ),
             "payload": {
                 "stdout": output,
                 "stderr": str(getattr(session, "last_stderr", "") or ""),

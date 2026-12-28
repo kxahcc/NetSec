@@ -156,6 +156,15 @@ Runtime 生产装配：
   分组，不重新评级、不改变 verdict/evidence；
 - Run Report 保留原始 report hash/status/source revision；Project Dossier 是按需生成的汇总视图，
   不覆盖 Run Report；
+- 产品层从 canonical typed blocks 生成独立的 `zh-CN` / `en-US` 专业 Markdown 阅读文档，
+  使用稳定归档路径 `reports/<project>/<run>/report.<language>.md`（Dossier 使用
+  `reports/<project>/dossier.<language>.md`）；原始 `ReportView.markdown` 继续作为不可变审计快照，
+  只在技术详情中展示，不能替代主阅读文档；
+- 主报告与证据摘要只呈现规范化、可读且有界的内容。原始 stdout、Python bytes 表示、编码块与
+  全量技术标识进入 artifact 或折叠技术附录，不直接铺进面向用户的正文或卡片；
+- 只有 evaluator 明确 accepted 且终态 `status=succeeded` 的交付结果才可成为“已验证结果”；
+  该结果在运行摘要、确认发现上下文和双语文档中显示原值、SHA-256、终态 sequence 与可选
+  submission ID。Judge accepted 与 evaluator accepted 保持两个独立事实，不能互相冒充；
 - Dossier 明确列出已确认 finding、每 Run report、来源 Run 与 projection hash；缺失/失败报告保持
   truthful 状态。
 

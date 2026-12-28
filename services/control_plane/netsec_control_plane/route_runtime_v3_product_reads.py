@@ -196,9 +196,14 @@ def register_runtime_v3_product_read_routes(
         project_id: str,
         http_request: Request,
         format: Literal["markdown", "json"] = "markdown",
+        language: Literal["zh-CN", "en-US"] = "en-US",
     ) -> ReportExportView:
         require_project(http_request, project_id)
-        return service.project_dossier_export(project_id, format=format)
+        return service.project_dossier_export(
+            project_id,
+            format=format,
+            language=language,
+        )
 
     @router.get(
         "/projects/{project_id}/reports/{run_id}/export",
@@ -209,6 +214,7 @@ def register_runtime_v3_product_read_routes(
         run_id: str,
         http_request: Request,
         format: Literal["markdown", "json"] = "markdown",
+        language: Literal["zh-CN", "en-US"] = "en-US",
     ) -> ReportExportView:
         require_project(http_request, project_id)
         try:
@@ -216,6 +222,7 @@ def register_runtime_v3_product_read_routes(
                 project_id,
                 run_id,
                 format=format,
+                language=language,
             )
         except KeyError:
             raise HTTPException(status_code=404, detail="run report not found") from None

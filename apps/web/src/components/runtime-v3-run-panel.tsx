@@ -22,6 +22,8 @@ import remarkGfm from "remark-gfm";
 
 import { api, streamRuntimeV3Events } from "../api";
 import { useI18n } from "../i18n";
+import { productApi } from "../product/product-api";
+import { productQueryKeys } from "../product/product-query-keys";
 import { formatTimestamp } from "../product/time-format";
 import type { RuntimeV3RunViewModel } from "../types";
 import { actorLabel } from "./agent-conversation-labels";
@@ -30,7 +32,14 @@ import { RunCapabilityResultsPanel } from "./capability-results-workspace";
 import { ProductRunProvenance } from "./product-run-provenance";
 import { RuntimeV3WorkspaceSyncPanel } from "./runtime-v3-workspace-sync-panel";
 import { PagedItems } from "./paged-items";
+import { ProfessionalReportReader } from "./professional-report-reader";
+import { ReadableExcerpt } from "./readable-excerpt";
 import { VerifiedFindingCard } from "./verified-finding-card";
+import {
+  VerifiedResultPanel,
+  verifiedResultFromDeliveryOutcome,
+  type VerifiedResultModel,
+} from "./verified-result-panel";
 import {
   formatRuntimeV3Bytes,
   formatRuntimeV3Cost,
@@ -56,7 +65,7 @@ import {
   runtimeV3VerdictStatusLabel,
 } from "./runtime-v3-format";
 
-const { Paragraph, Text } = Typography;
+const { Text } = Typography;
 
 function compactReference(value: string): string {
   const trimmed = String(value || "").trim();
@@ -64,12 +73,12 @@ function compactReference(value: string): string {
   return `${trimmed.slice(0, 14)}…${trimmed.slice(-8)}`;
 }
 
-function downloadRunReportMarkdown(runId: string, markdown: string): void {
+function downloadRunReportMarkdown(filename: string, markdown: string): void {
   const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `${runId}-report.md`;
+  anchor.download = filename;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
@@ -93,7 +102,7 @@ function EmptyBlock({ title, hint }: { title: string; hint?: string }) {
 }
 
 export function RuntimeV3RunPanel({ runId }: { runId: string }) {
-  const { L } = useI18n();
+  const { L, locale } = useI18n();
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["runtime-v3-run-view", runId],
@@ -131,6 +140,13 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     mutationFn: (artifactId: string) =>
       api.downloadRuntimeV3Artifact(runId, artifactId),
   });
+  const reportProjectId = query.data?.summary.project_id || "";
+  const reportDetailQuery = useQuery({
+    queryKey: productQueryKeys.reportDetail(reportProjectId, runId),
+    queryFn: () => productApi.getRunReportDetail(reportProjectId, runId),
+    enabled: Boolean(reportProjectId && query.data?.report.status === "final"),
+    retry: false,
+  });
 
   if (!runId) return null;
   if (query.isLoading) {
@@ -158,6 +174,24 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
 
   const view = query.data;
   const summary = view.summary;
+  const reportDetail = reportDetailQuery.data || null;
+  const verifiedResult: VerifiedResultModel | null = (
+    verifiedResultFromDeliveryOutcome(reportDetail?.delivery_outcome)
+    || (
+      summary.accepted_result_present && summary.accepted_result
+        ? {
+            value: summary.accepted_result,
+            sha256: summary.accepted_result_sha256,
+            source: summary.accepted_result_source,
+            sequence: summary.accepted_result_sequence,
+            submissionId: reportDetail?.delivery_outcome?.submission_id,
+          }
+        : null
+    )
+  );
+  const primaryReportDocument = reportDetail?.documents.find(
+    (document) => document.language === locale,
+  ) || reportDetail?.documents[0] || null;
   const pendingApprovals = view.approvals.filter((item) => item.status === "pending");
   const promptTokens = Number(summary.prompt_tokens || 0);
   const cachedTokens = Number(summary.cached_prompt_tokens || 0);
@@ -234,28 +268,44 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       key: "findings",
       label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabFindings"), count: findings.length }),
       children: findings.length ? (
-        <PagedItems
-          items={view.findings}
-          pageSize={4}
-          className="runtime-v3-verified-findings"
-          pagerClassName="product-list-pager"
-          resetKey={runId}
-          getKey={(finding) => finding.finding_id}
-          renderItem={(finding) => (
-            <VerifiedFindingCard
-              finding={{
-                findingId: finding.finding_id,
-                title: finding.title,
-                summary: finding.summary,
-                evidenceIds: finding.evidence_ids,
-                verdictLabels: verdictsByFinding.get(finding.finding_id) || [],
-                verdictCount: (verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).length,
-                aliases: finding.aliases,
-                runId: summary.run_id,
-              }}
-            />
-          )}
-        />
+        <div className="runtime-v3-verified-findings-stack">
+          {verifiedResult && findings.length > 1 ? (
+            <VerifiedResultPanel result={verifiedResult} />
+          ) : null}
+          <PagedItems
+            items={view.findings}
+            pageSize={4}
+            className="runtime-v3-verified-findings"
+            pagerClassName="product-list-pager"
+            resetKey={runId}
+            getKey={(finding) => finding.finding_id}
+            renderItem={(finding) => (
+              <VerifiedFindingCard
+                finding={{
+                  findingId: finding.finding_id,
+                  title: finding.title,
+                  summary: finding.summary,
+                  evidenceIds: finding.evidence_ids,
+                  evidenceItems: finding.evidence_ids.map((evidenceId) => {
+                    const evidence = view.evidence.find((item) => item.evidence_id === evidenceId);
+                    return {
+                      evidenceId,
+                      kind: evidence?.kind,
+                      label: evidence?.kind ? runtimeV3ObservationKindLabel(L, evidence.kind) : evidenceId,
+                      summary: evidence?.summary,
+                      target: evidence?.target,
+                    };
+                  }),
+                  verdictLabels: verdictsByFinding.get(finding.finding_id) || [],
+                  verdictCount: (verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).length,
+                  aliases: finding.aliases,
+                  runId: summary.run_id,
+                  verifiedResult: findings.length === 1 ? verifiedResult : null,
+                }}
+              />
+            )}
+          />
+        </div>
       ) : (
         <EmptyBlock title={L("runtimeV3.run.noFindings")} hint={L("runtimeV3.run.noFindingsHint")} />
       ),
@@ -292,7 +342,9 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                   })}
                 </Text>
               </div>
-              {event.summary ? <p>{event.summary}</p> : null}
+              {event.summary ? (
+                <ReadableExcerpt text={event.summary} limit={280} />
+              ) : null}
             </article>
           )}
         />
@@ -320,7 +372,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                   </div>
                   <Text type="secondary">{formatTimestamp(item.observed_at)}</Text>
                 </div>
-                {item.summary ? <Paragraph>{item.summary}</Paragraph> : null}
+                {item.summary ? <ReadableExcerpt text={item.summary} limit={320} /> : null}
                 <Descriptions
                   size="small"
                   column={2}
@@ -370,11 +422,14 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 renderItem={(item) => (
                   <div className="runtime-v3-mini-card">
                     <SpaceHeader
-                      title={item.summary || L("runtimeV3.run.actionFallback", { id: item.action_id })}
+                      title={runtimeV3ActionKindLabel(L, item.kind)}
                       meta={formatTimestamp(item.occurred_at)}
                       tone={item.status === "accepted" ? "success" : "error"}
                     />
-                    <Text type="secondary">{runtimeV3ActionKindLabel(L, item.kind)} · {runtimeV3ActionStatusLabel(L, item.status)}</Text>
+                    {item.summary ? (
+                      <ReadableExcerpt text={item.summary} limit={260} />
+                    ) : null}
+                    <Text type="secondary">{runtimeV3ActionStatusLabel(L, item.status)}</Text>
                   </div>
                 )}
               />
@@ -393,11 +448,15 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 renderItem={(item) => (
                   <div className="runtime-v3-mini-card">
                     <SpaceHeader
-                      title={runtimeV3ObservationSummary(L, item.kind, item.trust_level, item.summary) || runtimeV3ObservationKindLabel(L, item.kind) || L("runtimeV3.run.observationLabel", { id: item.observation_id })}
+                      title={runtimeV3ObservationKindLabel(L, item.kind) || L("runtimeV3.run.observationLabel", { id: compactReference(item.observation_id) })}
                       meta={item.target || formatTimestamp(item.occurred_at)}
                       tone={runtimeV3ObservationStatusTone(item.status)}
                     />
-                    <Text type="secondary">{runtimeV3ObservationKindLabel(L, item.kind)} · {runtimeV3ObservationStatusLabel(L, item.status)} · {runtimeV3ObservationTrustLabel(L, item.trust_level)}</Text>
+                    <ReadableExcerpt
+                      text={runtimeV3ObservationSummary(L, item.kind, item.trust_level, item.summary)}
+                      limit={280}
+                    />
+                    <Text type="secondary">{runtimeV3ObservationStatusLabel(L, item.status)} · {runtimeV3ObservationTrustLabel(L, item.trust_level)}</Text>
                   </div>
                 )}
               />
@@ -416,9 +475,10 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 renderItem={(item) => (
                   <div className="runtime-v3-mini-card">
                     <SpaceHeader
-                      title={item.summary || L("runtimeV3.run.claimFallback", { id: item.claim_id })}
+                      title={L("runtimeV3.run.claimFallback", { id: compactReference(item.claim_id) })}
                       meta={formatTimestamp(item.created_at)}
                     />
+                    <ReadableExcerpt text={item.summary} limit={360} />
                     <Text type="secondary">{item.evidence_ids.length ? `${item.evidence_ids.length} ${L("runtimeV3.run.metricEvidence")}` : L("runtimeV3.run.notAvailable")}</Text>
                   </div>
                 )}
@@ -442,7 +502,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                       meta={formatTimestamp(item.created_at)}
                       tone={item.status === "accepted" ? "success" : item.status === "rejected" ? "error" : "warning"}
                     />
-                    <Text>{item.reason || L("runtimeV3.run.noReason")}</Text>
+                    <ReadableExcerpt text={item.reason || L("runtimeV3.run.noReason")} limit={320} />
                   </div>
                 )}
               />
@@ -524,7 +584,10 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 <Text strong>{item.submission_id || L("runtimeV3.run.evaluatorEvent", { sequence: item.sequence })}</Text>
                 {item.score !== null ? <Text type="secondary">{L("runtimeV3.run.evaluatorScore", { score: item.score })}</Text> : null}
               </div>
-              <Paragraph>{item.message || L("runtimeV3.run.evaluatorNoMessage")}</Paragraph>
+              <ReadableExcerpt
+                text={item.message || L("runtimeV3.run.evaluatorNoMessage")}
+                limit={320}
+              />
             </article>
           )}
         />
@@ -557,7 +620,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                   {L("runtimeV3.run.artifactDownload")}
                 </Button>
               </div>
-              {item.summary ? <Paragraph>{item.summary}</Paragraph> : null}
+              {item.summary ? <ReadableExcerpt text={item.summary} limit={280} /> : null}
               <Text type="secondary">{L("runtimeV3.run.artifactSize", { size: formatRuntimeV3Bytes(item.size) })}</Text>
               <Text code className="runtime-v3-hash">{L("runtimeV3.run.artifactSha", { sha: item.sha256 })}</Text>
             </article>
@@ -567,7 +630,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     },
     {
       key: "report",
-      label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabReport"), count: view.report.markdown ? 1 : 0 }),
+      label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabReport"), count: view.report.markdown || primaryReportDocument ? 1 : 0 }),
       children: view.report.markdown ? (
         <div className="runtime-v3-report-view">
           <div className="runtime-v3-report-toolbar">
@@ -577,18 +640,42 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 {runtimeV3ReportStatusLabel(L, view.report.status)}
               </Tag>
             </div>
-            {view.report.status === "final" ? (
+            {view.report.status === "final" && primaryReportDocument ? (
               <Button
                 icon={<FileMarkdownOutlined />}
-                onClick={() => downloadRunReportMarkdown(runId, view.report.markdown)}
+                onClick={() => downloadRunReportMarkdown(primaryReportDocument.filename, primaryReportDocument.markdown)}
               >
                 {L("runtimeV3.run.downloadReport")}
               </Button>
             ) : null}
           </div>
-          <div className="runtime-v3-markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{view.report.markdown}</ReactMarkdown>
-          </div>
+          {reportDetailQuery.isLoading ? (
+            <Skeleton active paragraph={{ rows: 7 }} />
+          ) : reportDetail?.documents.length ? (
+            <ProfessionalReportReader
+              documents={reportDetail.documents}
+              language={locale}
+            />
+          ) : (
+            <Alert
+              type="info"
+              showIcon
+              title={L("runtimeV3.run.professionalReportUnavailable")}
+              description={L("runtimeV3.run.professionalReportUnavailableHint")}
+            />
+          )}
+          <Collapse
+            ghost
+            items={[{
+              key: "canonical-audit",
+              label: L("runtimeV3.run.sourceAuditReport"),
+              children: (
+                <div className="runtime-v3-markdown">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{view.report.markdown}</ReactMarkdown>
+                </div>
+              ),
+            }]}
+          />
         </div>
       ) : (
         <EmptyBlock

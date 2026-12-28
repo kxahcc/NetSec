@@ -476,3 +476,27 @@ def test_python_base_tool_runs_through_the_configured_execution_environment(
     assert observation.status == "ok"
     assert observation.kind == "python_result"
     assert "python-base-ok" in observation.payload["stdout"]
+
+
+def test_raw_python_byte_output_is_summarized_for_evidence_not_dumped(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    script = (
+        "print(repr(b'A' * 1200 + b'\\nfrom Crypto.Cipher import AES\\nprint(flag)'))"
+    )
+    observation = registry.execute(
+        run_id="run-python-readable",
+        step=0,
+        task=_task(target=""),
+        environment=_environment(),
+        capability_id="python.execute",
+        arguments={"script": script},
+    )
+    assert observation.status == "ok"
+    assert len(observation.summary) <= 500
+    assert "b'" not in observation.summary
+    assert "A" * 300 not in observation.summary
+    assert "from Crypto.Cipher import AES" in observation.summary

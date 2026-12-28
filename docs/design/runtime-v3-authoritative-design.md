@@ -429,6 +429,30 @@ Capability 至少区分：
 系统优先使用已安装工具；Container Portable 和 Minimal VM 只打包完成任务所需的最小集合。
 不得把整个开发 Kali 直接复制进比赛包。包构建必须可复现，并声明镜像大小、架构、依赖和工具版本。
 
+#### 5.4.1 Workspace 与产出路径契约
+
+每个 Task 的 workspace 由平台建立并使用固定顶层目录，模型不得发明另一套组织方式：
+
+```text
+inputs/     平台冻结的项目材料、任务包与只读来源快照
+work/       临时脚本、下载、调试草稿和可丢弃中间文件
+artifacts/  需要跨步骤引用、下载或进入证据链的结构化产物
+reports/    面向人的 Markdown 报告、说明与交付文档
+```
+
+平台在材料落地后创建上述目录，再同步到远端 workspace。`inputs/` 的业务含义是只读输入；
+模型不得把它当作输出目录。临时探索放 `work/`，需要保留或引用的结果放 `artifacts/`，
+最终可读交付放 `reports/`。模型和 Harness guidance 必须使用同一套目录说明。
+
+capability 自动写出的文件使用稳定、可读、按领域归类的相对路径：
+
+`artifacts/<domain>/<capability>/<semantic-name>-<content-or-input-digest>.<ext>`
+
+路径组件必须是 ASCII 小写 kebab-case；同一 capability 与同一输入参数产生相同摘要后缀，
+不得使用随机 UUID、无意义编号或语料、脚本、工具二进制混放的目录。原始大输出继续保存在
+ArtifactStore，并在模型上下文中只携带摘要和 artifact 引用，而不是把大段原始文本复制进
+claim、evidence summary 或最终报告。
+
 ### 5.5 降级语义
 
 若平台只提供 QuickJS：
@@ -582,6 +606,16 @@ workspace `inputs/` 中形成只读来源快照。
 - 每个图表必须带可读数值或表格替代，证据、产物、报告和配置均可下钻到来源与限制；
 - 中英文共享同一套 key 和状态语义，禁止中英混杂、裸 key 与未翻译的运行值；
 - 桌面与 390×844 窄屏均保持项目管理、任务配置、对话、运行分析、报告和设置可操作。
+- 证据、观察、动作和证明链的主视图只展示规范化短摘要与可操作事实；原始长输出、字节表示、
+  编码块和全量技术字段只进入二级技术详情或受控 artifact 下载，不得直接把卡片和报告正文撑成
+  原始转储。
+- 面向人的 Run Report 与 Project Dossier 必须从 canonical typed projection 生成规范 Markdown
+  阅读文档，并同时提供 `zh-CN` 与 `en-US` 两份；结构标题、状态说明和确定性摘要随文档语言
+  本地化，模型或目标原文保持原样。历史 `ReportView.markdown` 是不可变审计快照，只作为技术
+  附录保留，不替代主阅读视图。
+- 外部 Evaluator 已接受且持久化到终态记录的结果（包括 CTF flag/answer）必须明确显示在
+  已验证结果与确认发现上下文中，并给出来源、终态 sequence、提交 ID（如有）和 SHA-256；
+  rejected、partial、pending 或未经官方验收的值永远不得按“已验证结果”展示。
 
 ### 7.4 仓库与领域扩展边界
 
@@ -827,6 +861,9 @@ ChallengeSession、adapter/oracle、portable deployment、故障恢复、分阶�
 - evaluator verdict；
 - report from canonical evidence；
 - provenance。
+- canonical typed projection 生成的专业 `zh-CN` / `en-US` 阅读报告，以及独立于全局脱敏策略的
+  “仅官方已接受交付结果”投影；
+- workspace `inputs/`、`work/`、`artifacts/`、`reports/` 目录契约与稳定产出命名。
 
 验收：
 
@@ -834,7 +871,9 @@ ChallengeSession、adapter/oracle、portable deployment、故障恢复、分阶�
 - 平台自动生成 finding ID；
 - 模型不需要填写完整 report schema；
 - accepted evidence 不会因展示去重丢失；
-- evaluator rejected 不得成为成功。
+- evaluator rejected 不得成为成功，也不得展示候选答案原文；
+- accepted evaluator 结果在确认发现、运行详情和双语文档中都能回指到同一条终态事件与摘要；
+- 主报告不包含无界原始输出；历史 canonical report 仍可按 hash 校验并从技术详情访问。
 
 ### Phase 5：Task / Benchmark Adapter
 
@@ -1188,6 +1227,10 @@ budget
 cleanup_requirements
 partial_conditions
 ```
+
+对于需要提交答案的 Outcome，只有 `status=succeeded` 且终态原因明确为 evaluator accepted（或
+同等官方验收入口）时，答案才能成为已验证交付结果。投影须保留其原始 SHA-256、终态
+sequence 和可选 submission ID；候选答案在 rejected/partial/pending 路径中继续脱敏并隐藏。
 
 ### 12.8 Verifier、Judge 与 Evaluator
 

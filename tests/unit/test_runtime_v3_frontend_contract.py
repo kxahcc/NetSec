@@ -1805,3 +1805,41 @@ def test_high_cardinality_cards_use_explicit_pagination_not_inner_scroll() -> No
     assert "pagination={paging.pagination}" in coverage
     assert "visibleDimensions.map" in coverage
     assert "<Pagination" in coverage
+
+
+def test_professional_report_and_verified_result_reading_contract() -> None:
+    reports = _read("features/reports/ReportsPage.tsx")
+    verified = _read("components/verified-finding-card.tsx")
+    evidence_drawer = _read("components/evidence-drawer.tsx")
+    run_panel = _read("components/runtime-v3-run-panel.tsx")
+    proof_reader = _read("components/proof-chain-viewer.tsx")
+    professional = _read("components/professional-report-reader.tsx")
+    readable = _read("components/readable-excerpt.tsx")
+    report_css = _read("styles/v43-reports.css")
+    runtime_css = _read("styles/runtime-v3-presentation.css")
+    i18n = _read("i18n.tsx")
+    report_i18n = _read("locales/v43Reports.ts")
+
+    assert "ProfessionalReportReader" in reports
+    assert "report.documents" in reports
+    assert "dossier.documents" in reports
+    assert "reportLanguage" in reports
+    assert "onExport(\"markdown\")" not in reports
+    assert "v43-final-report-body" in professional
+    assert 'archive_path' in professional
+    assert 'ReactMarkdown' in professional
+    assert "normalizeReadableText" in readable
+    assert "ReadableExcerpt" in verified
+    assert "VerifiedResultPanel" in verified
+    assert "verifiedResult" in verified
+    assert "ReadableExcerpt" in evidence_drawer
+    assert "TechnicalRawText" in evidence_drawer
+    assert "ReadableExcerpt" in run_panel
+    assert "ReadableExcerpt" in proof_reader
+    assert "accepted tool action" not in run_panel.lower()
+    assert ".professional-report-reader" in report_css
+    assert ".verified-result-panel" in runtime_css
+    assert ".readable-excerpt" in runtime_css
+    assert i18n.count('"runtimeV3.finding.verifiedResult"') == 2
+    assert report_i18n.count('"v43.reports.language.zh-CN"') == 2
+    assert report_i18n.count('"v43.reports.language.en-US"') == 2

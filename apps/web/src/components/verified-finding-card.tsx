@@ -10,8 +10,21 @@ import { useState } from "react";
 
 import { useI18n } from "../i18n";
 import { PagedItems } from "./paged-items";
+import { ReadableExcerpt } from "./readable-excerpt";
+import {
+  VerifiedResultPanel,
+  type VerifiedResultModel,
+} from "./verified-result-panel";
 
-const { Paragraph, Text } = Typography;
+const { Text } = Typography;
+
+export interface VerifiedFindingEvidenceModel {
+  evidenceId: string;
+  label?: string;
+  summary?: string;
+  target?: string;
+  kind?: string;
+}
 
 export interface VerifiedFindingCardModel {
   findingId: string;
@@ -23,6 +36,8 @@ export interface VerifiedFindingCardModel {
   aliases: string[];
   runId?: string;
   proofComplete?: boolean | null;
+  verifiedResult?: VerifiedResultModel | null;
+  evidenceItems?: VerifiedFindingEvidenceModel[];
 }
 
 function compactReference(value: string): string {
@@ -45,6 +60,9 @@ export function VerifiedFindingCard({
   const title = finding.title || L("runtimeV3.run.findingFallback");
   const evidenceCount = finding.evidenceIds.length;
   const verdictCount = finding.verdictCount ?? finding.verdictLabels.length;
+  const evidenceById = new Map(
+    (finding.evidenceItems || []).map((item) => [item.evidenceId, item]),
+  );
   return (
     <>
       <article className="verified-finding-card">
@@ -54,8 +72,15 @@ export function VerifiedFindingCard({
             <span>{L("runtimeV3.finding.confirmed")}</span>
           </div>
           <h4>{title}</h4>
+          {finding.verifiedResult ? (
+            <VerifiedResultPanel result={finding.verifiedResult} compact />
+          ) : null}
           {finding.summary && finding.summary !== title ? (
-            <p className="verified-finding-summary">{finding.summary}</p>
+            <ReadableExcerpt
+              text={finding.summary}
+              limit={260}
+              className="verified-finding-summary"
+            />
           ) : (
             <Text type="secondary">{L("runtimeV3.finding.noSummary")}</Text>
           )}
@@ -87,8 +112,15 @@ export function VerifiedFindingCard({
           <section>
             <span className="verified-finding-label">{L("runtimeV3.finding.confirmed")}</span>
             <h3>{title}</h3>
+            {finding.verifiedResult ? (
+              <VerifiedResultPanel result={finding.verifiedResult} />
+            ) : null}
             {finding.summary && finding.summary !== title ? (
-              <Paragraph className="verified-finding-full-copy">{finding.summary}</Paragraph>
+              <ReadableExcerpt
+                text={finding.summary}
+                limit={1200}
+                className="verified-finding-full-copy"
+              />
             ) : null}
           </section>
           <section className="verified-finding-facts">
@@ -113,16 +145,30 @@ export function VerifiedFindingCard({
                 resetKey={finding.findingId}
                 className="verified-finding-evidence-list"
                 getKey={(id) => id}
-                renderItem={(id) => (
-                  <div className="verified-finding-evidence-row">
-                    <code title={id}>{id}</code>
-                    {onOpenEvidence ? (
-                      <Button size="small" type="link" icon={<FileSearchOutlined />} onClick={() => onOpenEvidence(id)}>
-                        {L("v43.reports.proof.openEvidence")}
-                      </Button>
-                    ) : null}
-                  </div>
-                )}
+                renderItem={(id) => {
+                  const item = evidenceById.get(id);
+                  return (
+                    <div className="verified-finding-evidence-row">
+                      <div className="verified-finding-evidence-copy">
+                        {item ? (
+                          <>
+                            <Text strong>{item.label || item.kind || id}</Text>
+                            {item.summary ? (
+                              <ReadableExcerpt text={item.summary} limit={200} />
+                            ) : null}
+                            {item.target ? <Text type="secondary">{item.target}</Text> : null}
+                            <code title={id}>{id}</code>
+                          </>
+                        ) : <code title={id}>{id}</code>}
+                      </div>
+                      {onOpenEvidence ? (
+                        <Button size="small" type="link" icon={<FileSearchOutlined />} onClick={() => onOpenEvidence(id)}>
+                          {L("v43.reports.proof.openEvidence")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  );
+                }}
               />
             ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("runtimeV3.run.notAvailable")} />}
           </section>

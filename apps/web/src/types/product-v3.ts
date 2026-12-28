@@ -1318,6 +1318,7 @@ export interface ConfirmedFindingsReportBlock extends ReportBlockBase {
   block_kind: "confirmed_findings";
   findings: ProductFinding[];
   proof_chains: ProofChainView[];
+  delivery_outcomes: ProductDeliveryOutcome[];
 }
 
 export interface RunSummaryReportBlock extends ReportBlockBase {
@@ -1377,6 +1378,16 @@ export type ReportBlock =
   | DeliveryReportBlock
   | LimitationsReportBlock;
 
+export interface ReportDocumentView {
+  schema_version: string;
+  language: "zh-CN" | "en-US";
+  title: string;
+  filename: string;
+  archive_path: string;
+  markdown: string;
+  content_sha256: string;
+}
+
 export interface ProjectDossierView {
   schema_version: string;
   dossier_id: string;
@@ -1398,6 +1409,7 @@ export interface ProjectDossierView {
   reports: ProductReportSummary[];
   runs: ProductRunBrief[];
   delivery_outcomes: ProductDeliveryOutcome[];
+  documents: ReportDocumentView[];
   blocks: ReportBlock[];
   projection_sha256: string;
 }
@@ -1424,6 +1436,7 @@ export interface RunReportDetailView {
   evaluator_feedback: RuntimeV3EvaluatorFeedback[];
   delivery_outcome: ProductDeliveryOutcome | null;
   canonical_markdown: string;
+  documents: ReportDocumentView[];
 }
 
 export interface ReportExportView {

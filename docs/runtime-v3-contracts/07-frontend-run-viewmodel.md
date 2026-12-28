@@ -17,6 +17,12 @@ EvaluatorFeedbackView
 ReportView
 ```
 
+Product report projections additionally expose typed `documents[]` with
+`zh-CN` and `en-US` professional Markdown, stable archive paths and content
+hashes. The immutable `ReportView.markdown` remains an audit snapshot and is
+shown only as secondary technical detail; the browser must not treat it as the
+primary report reading surface.
+
 The UI must not import obligation/debt/settlement/repair types or infer success
 from model text.
 
@@ -41,6 +47,7 @@ the corresponding product module is implemented.
 | artifact link | `RunViewModel.artifacts` | controlled download URI and hash |
 | approval state | `RunViewModel.approvals` | bound to action hash and scope hash |
 | benchmark verdict | `RunViewModel.evaluator_feedback` | official verdict only |
+| verified submitted result | `RunSummary.accepted_result*` and product delivery outcome | derived only from a succeeded evaluator-accepted terminal record; includes counter and digest |
 | report | `RunViewModel.report` | pending/final is explicit |
 | reconnect cursor | `RunSummary.revision` | equal to the latest durable sequence |
 
@@ -58,6 +65,15 @@ Controls:
 - resume marks the historical report pending until a new settlement snapshot is
   completed;
 - terminal/report source hashes, report content hash and event lineage must agree;
+- an accepted CTF flag or submitted answer is shown as an explicitly labelled
+  verified result with source sequence and SHA-256; rejected, partial, pending
+  or unverified candidate values never use the verified-result surface;
+- evidence, observation, action and proof-chain cards render bounded readable
+  excerpts; Python byte reprs, long encoded blobs and raw command output stay in
+  a secondary technical panel or downloadable artifact;
+- artifact downloads use a semantic lowercase kebab-case slug plus a short
+  content digest and media-type extension when known; the route preserves the
+  legacy opaque fallback only for custom readers that do not supply a filename;
 - legacy execution/read routes are physically absent rather than hidden behind
   a compatibility switch.
 
@@ -74,8 +90,10 @@ replace Cockpit, Task Center, Reports or Host with bare text panels:
   final report into readable sections;
 - all visible Runtime V3 copy is addressed through `runtimeV3.*` localization
   keys present in both `zh-CN` and `en-US`;
-- the final report renders canonical `ReportView.markdown`; the browser never
-  manufactures missing findings or report prose.
+- the primary final report renders the bilingual professional document
+  projection from canonical typed blocks; the browser never manufactures missing
+  findings or report prose. The frozen canonical Markdown remains inspectable as
+  provenance, not as the default reading experience.
 - the console locale is submitted as `response_language` (`auto`, `zh-CN` or
   `en-US`) when a Run starts, frozen into `TaskSpec` / `ModelVisibleContext`,
   and inherited by delegated child Agents. Model-authored prose follows that

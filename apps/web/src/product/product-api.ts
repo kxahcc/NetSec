@@ -342,18 +342,20 @@ export const productApi = {
   exportProjectDossier: (
     projectId: string,
     format: "markdown" | "json" = "markdown",
+    language: "zh-CN" | "en-US" = "en-US",
   ) =>
     requestJson<ReportExportView>(
-      `/runtime-v3/projects/${enc(projectId)}/dossier/export${queryString({ format })}`,
+      `/runtime-v3/projects/${enc(projectId)}/dossier/export${queryString({ format, language })}`,
     ),
 
   exportRunReport: (
     projectId: string,
     runId: string,
     format: "markdown" | "json" = "markdown",
+    language: "zh-CN" | "en-US" = "en-US",
   ) =>
     requestJson<ReportExportView>(
-      `/runtime-v3/projects/${enc(projectId)}/reports/${enc(runId)}/export${queryString({ format })}`,
+      `/runtime-v3/projects/${enc(projectId)}/reports/${enc(runId)}/export${queryString({ format, language })}`,
     ),
 
   getProjectOverview: (projectId: string) =>

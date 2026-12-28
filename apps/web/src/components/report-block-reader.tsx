@@ -9,6 +9,11 @@ import type { ReportBlock } from "../types/product-v3";
 import { DeliveryOutcomeCard } from "./delivery-outcome-card";
 import { PagedItems } from "./paged-items";
 import { ProofChainViewer } from "./proof-chain-viewer";
+import {
+  VerifiedResultPanel,
+  verifiedResultFromDeliveryOutcome,
+  type VerifiedResultModel,
+} from "./verified-result-panel";
 import { VerifiedFindingCard } from "./verified-finding-card";
 import {
   runtimeV3DeliveryModeLabel,
@@ -42,10 +47,12 @@ export function ReportBlockReader({
   blocks,
   onOpenRun,
   onOpenEvidence,
+  acceptedResult = null,
 }: {
   blocks: ReportBlock[];
   onOpenRun?: (runId: string) => void;
   onOpenEvidence?: (evidenceId: string) => void;
+  acceptedResult?: VerifiedResultModel | null;
 }) {
   const { L } = useI18n();
   const blockTitle = (block: ReportBlock) => {
@@ -144,35 +151,54 @@ export function ReportBlockReader({
         if (!block.findings.length) {
           return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("v43.reports.findings.empty")} />;
         }
+        const acceptedByRun = new Map<string, VerifiedResultModel>();
+        block.delivery_outcomes.forEach((outcome) => {
+          const verified = verifiedResultFromDeliveryOutcome(outcome);
+          if (verified) acceptedByRun.set(outcome.run_id, verified);
+        });
+        const acceptedEntries = Array.from(acceptedByRun.entries());
         return (
-          <PagedItems
-            items={block.findings}
-            pageSize={4}
-            className="v43-finding-list"
-            pagerClassName="product-list-pager"
-            resetKey={block.block_id}
-            getKey={(finding) => finding.record_id}
-            renderItem={(finding) => {
-              const chain = block.proof_chains.find((item) => item.finding_id === finding.finding_id);
-              return (
-                <VerifiedFindingCard
-                  finding={{
-                    findingId: finding.finding_id,
-                    title: finding.title,
-                    summary: finding.summary,
-                    evidenceIds: finding.evidence_ids,
-                    verdictLabels: [],
-                    verdictCount: finding.verdict_ids.length,
-                    aliases: finding.aliases,
-                    runId: finding.run_id,
-                    proofComplete: chain ? chain.complete : null,
-                  }}
-                  onOpenEvidence={onOpenEvidence}
-                  onOpenRun={onOpenRun}
-                />
-              );
-            }}
-          />
+          <div className="verified-findings-stack">
+            {block.findings.length > 1
+              ? acceptedEntries.map(([runId, result]) => (
+                <div className="verified-result-run-group" key={runId}>
+                  <Text code>{runId}</Text>
+                  <VerifiedResultPanel result={result} />
+                </div>
+              ))
+              : null}
+            <PagedItems
+              items={block.findings}
+              pageSize={4}
+              className="v43-finding-list"
+              pagerClassName="product-list-pager"
+              resetKey={block.block_id}
+              getKey={(finding) => finding.record_id}
+              renderItem={(finding) => {
+                const chain = block.proof_chains.find((item) => item.finding_id === finding.finding_id);
+                return (
+                  <VerifiedFindingCard
+                    finding={{
+                      findingId: finding.finding_id,
+                      title: finding.title,
+                      summary: finding.summary,
+                      evidenceIds: finding.evidence_ids,
+                      verdictLabels: [],
+                      verdictCount: finding.verdict_ids.length,
+                      aliases: finding.aliases,
+                      runId: finding.run_id,
+                      proofComplete: chain ? chain.complete : null,
+                      verifiedResult: block.findings.length === 1
+                        ? acceptedByRun.get(finding.run_id) || null
+                        : null,
+                    }}
+                    onOpenEvidence={onOpenEvidence}
+                    onOpenRun={onOpenRun}
+                  />
+                );
+              }}
+            />
+          </div>
         );
       case "run_summary":
         return (
@@ -219,6 +245,7 @@ export function ReportBlockReader({
       case "proof":
         return (
           <>
+            {acceptedResult ? <VerifiedResultPanel result={acceptedResult} /> : null}
             <div className="v43-tag-row">
               <Tag>{L("v43.reports.findings.evidence")} {formatCount(block.evidence_count)}</Tag>
               <Tag>{L("v43.reports.findings.verdicts")} {formatCount(block.verdict_count)}</Tag>

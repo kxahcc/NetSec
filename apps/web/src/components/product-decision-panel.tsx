@@ -3,6 +3,7 @@ import { Alert, Empty, Space, Tag, Timeline, Typography } from "antd";
 import { useI18n } from "../i18n";
 import { formatTimestamp } from "../product/time-format";
 import type { RuntimeV3RunViewModel } from "../types/runtime-v3";
+import { ReadableExcerpt } from "./readable-excerpt";
 import { runtimeV3EventLabel } from "./runtime-v3-format";
 
 const { Text } = Typography;
@@ -36,7 +37,7 @@ export function ProductDecisionPanel({ view }: { view: RuntimeV3RunViewModel | n
                   {L(action.status === "accepted" ? "r3.agent.decisionAccepted" : "r3.agent.decisionRejected")}
                 </Tag>
                 <strong>{actionKindLabel(action.kind, L)}</strong>
-                {action.summary ? <Text type="secondary">{action.summary}</Text> : null}
+                {action.summary ? <ReadableExcerpt text={action.summary} limit={220} /> : null}
                 <Text type="secondary" className="r3-meta">{formatTimestamp(action.occurred_at)}</Text>
               </div>
             ))}
@@ -53,7 +54,7 @@ export function ProductDecisionPanel({ view }: { view: RuntimeV3RunViewModel | n
               content: (
                 <div className="r3-decision-time-item">
                   <Text strong>{runtimeV3EventLabel(L, event.event_type)}</Text>
-                  {event.summary ? <Text>{event.summary}</Text> : null}
+                  {event.summary ? <ReadableExcerpt text={event.summary} limit={220} /> : null}
                   <Text type="secondary" className="r3-meta">{formatTimestamp(event.occurred_at)}</Text>
                 </div>
               ),

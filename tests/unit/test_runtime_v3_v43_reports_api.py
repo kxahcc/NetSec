@@ -208,6 +208,7 @@ def test_v43_report_dossier_export_routes_and_project_isolation(
     detail = report.json()
     assert detail["report_id"] == "report-run-v43-api"
     assert detail["proof_chains"][0]["complete"] is True
+    assert [item["language"] for item in detail["documents"]] == ["zh-CN", "en-US"]
 
     exported = client.get(
         f"/runtime-v3/projects/{PROJECT_ID}/reports/run-v43-api/export",
@@ -219,6 +220,16 @@ def test_v43_report_dossier_export_routes_and_project_isolation(
     assert export_body["filename"].endswith(".md")
     assert "## Run summary" in export_body["content"]
     assert export_body["source_projection_sha256"] == detail["projection_sha256"]
+
+    zh_export = client.get(
+        f"/runtime-v3/projects/{PROJECT_ID}/reports/run-v43-api/export",
+        params={"format": "markdown", "language": "zh-CN"},
+    )
+    assert zh_export.status_code == 200, zh_export.text
+    zh_body = zh_export.json()
+    assert zh_body["filename"].endswith("report.zh-CN.md")
+    assert zh_body["content"] == detail["documents"][0]["markdown"]
+    assert "## 执行摘要" in zh_body["content"]
 
     dossier_json = client.get(
         f"/runtime-v3/projects/{PROJECT_ID}/dossier/export",

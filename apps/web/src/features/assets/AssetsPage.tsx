@@ -14,6 +14,7 @@ import { ProductCoverageMatrix } from "../../components/product-coverage-matrix"
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { ProductRelationPanel, RelationProvenance } from "../../components/product-relation-panel";
 import { ProductResultPanel } from "../../components/product-result-panel";
+import { ReadableExcerpt } from "../../components/readable-excerpt";
 import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import {
@@ -640,7 +641,7 @@ export function AssetsPage({
                             <div>
                               <strong>{title}</strong>
                               {summary && summary !== title ? (
-                                <Text type="secondary">{summary}</Text>
+                                <ReadableExcerpt text={summary} limit={260} />
                               ) : null}
                             </div>
                           );

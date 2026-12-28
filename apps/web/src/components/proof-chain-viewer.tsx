@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useI18n } from "../i18n";
 import type { ProofChainView } from "../types/product-v3";
 import { PagedItems } from "./paged-items";
+import { ReadableExcerpt } from "./readable-excerpt";
 import {
   formatRuntimeV3Bytes,
   runtimeV3MediaTypeLabel,
@@ -65,7 +66,9 @@ export function ProofChainViewer({
           <article className="proof-chain-summary-card">
             <div>
               <h4>{chain.finding_title || chain.finding_id}</h4>
-              {chain.finding_summary && chain.finding_summary !== chain.finding_title ? <p>{chain.finding_summary}</p> : null}
+              {chain.finding_summary && chain.finding_summary !== chain.finding_title ? (
+                <ReadableExcerpt text={chain.finding_summary} limit={280} />
+              ) : null}
             </div>
             <div className="proof-chain-summary-meta">
               <Tag color={chain.complete ? "green" : "red"}>
@@ -92,7 +95,7 @@ export function ProofChainViewer({
             <section>
               <h3>{selected.finding_title || selected.finding_id}</h3>
               {selected.finding_summary && selected.finding_summary !== selected.finding_title ? (
-                <Text type="secondary">{selected.finding_summary}</Text>
+                <ReadableExcerpt text={selected.finding_summary} limit={900} />
               ) : null}
               <div className="v43-tag-row">
                 <Tag color={selected.complete ? "green" : "red"}>
@@ -125,7 +128,7 @@ export function ProofChainViewer({
                   pagerClassName="product-list-pager"
                   renderItem={(claim) => (
                     <div className="v43-proof-item">
-                      <strong>{claim.summary || claim.claim_id}</strong>
+                      <ReadableExcerpt text={claim.summary || claim.claim_id} limit={420} />
                       <Text code>{claim.claim_id}</Text>
                       {claim.evidence_ids.length ? <Text type="secondary">{claim.evidence_ids.length} {L("v43.reports.proof.nodeEvidence")}</Text> : null}
                     </div>
@@ -145,7 +148,10 @@ export function ProofChainViewer({
                   pagerClassName="product-list-pager"
                   renderItem={(item) => (
                     <div className="v43-proof-item">
-                      <strong>{item.summary || (item.kind ? runtimeV3ObservationKindLabel(L, item.kind) : item.evidence_id)}</strong>
+                      <ReadableExcerpt
+                        text={item.summary || (item.kind ? runtimeV3ObservationKindLabel(L, item.kind) : item.evidence_id)}
+                        limit={240}
+                      />
                       <Text type="secondary">{item.target || L("v43.reports.delivery.notAvailable")}</Text>
                       <Text code>{item.evidence_id}</Text>
                       {onOpenEvidence ? <Button size="small" type="link" onClick={() => onOpenEvidence(item.evidence_id)}>{L("v43.reports.proof.openEvidence")}</Button> : null}
@@ -166,7 +172,10 @@ export function ProofChainViewer({
                   pagerClassName="product-list-pager"
                   renderItem={(item) => (
                     <div className="v43-proof-item">
-                      <strong>{item.summary || (item.media_type ? runtimeV3MediaTypeLabel(L, item.media_type) : item.artifact_id)}</strong>
+                      <ReadableExcerpt
+                        text={item.summary || (item.media_type ? runtimeV3MediaTypeLabel(L, item.media_type) : item.artifact_id)}
+                        limit={220}
+                      />
                       <Text type="secondary">{formatRuntimeV3Bytes(item.size)}</Text>
                       <Text code title={item.sha256}>{item.sha256 ? `${item.sha256.slice(0, 12)}…` : item.artifact_id}</Text>
                     </div>
@@ -190,7 +199,7 @@ export function ProofChainViewer({
                         <Tag color={verdictTone(verdict.status)}>{runtimeV3VerdictStatusLabel(L, verdict.status)}</Tag>
                         {verdict.verifier_id ? <Text code>{verdict.verifier_id}</Text> : null}
                       </div>
-                      <Text>{verdict.reason || verdict.verdict_id}</Text>
+                      <ReadableExcerpt text={verdict.reason || verdict.verdict_id} limit={320} />
                       <Text type="secondary">{verdict.claim_id}</Text>
                     </div>
                   )}

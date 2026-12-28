@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import uuid
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -12,7 +13,16 @@ from pathlib import Path
 from typing import Any
 
 
-OUTPUT_ROOT = ".netsec-output"
+OUTPUT_ROOT = "artifacts"
+
+
+def _path_token(value: str, *, fallback: str, maximum: int = 64) -> str:
+    raw = "".join(
+        character if character.isascii() and character.isalnum() else "-"
+        for character in str(value or "").casefold()
+    )
+    token = re.sub(r"-+", "-", raw).strip("-")
+    return token[:maximum].rstrip("-") or fallback
 
 
 def capability_output_path(
@@ -21,23 +31,38 @@ def capability_output_path(
     arguments: Mapping[str, Any],
     *,
     suffix: str,
+    label: str = "",
 ) -> Path:
-    """Return one collision-resistant output path inside the task workspace."""
+    """Return a stable semantic output path inside the task workspace."""
 
     workspace_root = workspace.resolve()
-    safe_capability = "".join(
-        char if char.isalnum() or char in "._-" else "-"
-        for char in capability_id
-    ).strip(".-") or "capability"
-    root = workspace_root / OUTPUT_ROOT
-    for part in (OUTPUT_ROOT, safe_capability):
-        candidate = root if part == OUTPUT_ROOT else root / part
+    capability_parts = [
+        _path_token(part, fallback="")
+        for part in str(capability_id or "").split(".")
+        if _path_token(part, fallback="")
+    ]
+    domain = capability_parts[0] if capability_parts else "other"
+    capability_name = (
+        "-".join(capability_parts[1:])
+        if len(capability_parts) > 1
+        else domain
+    )
+    capability_name = _path_token(capability_name, fallback=domain)
+    semantic_name = _path_token(
+        label
+        or (capability_parts[-1] if capability_parts else "")
+        or capability_name,
+        fallback="output",
+    )
+    root = workspace_root
+    for part in (OUTPUT_ROOT, domain, capability_name):
+        candidate = root / part
         if candidate.is_symlink():
             raise RuntimeError("capability output directory cannot be a symlink")
         candidate.mkdir(exist_ok=True)
         if not candidate.resolve().is_relative_to(workspace_root):
             raise RuntimeError("capability output directory escaped the task workspace")
-    root = workspace_root / OUTPUT_ROOT / safe_capability
+        root = candidate
     encoded = json.dumps(
         arguments,
         ensure_ascii=False,
@@ -45,8 +70,9 @@ def capability_output_path(
         separators=(",", ":"),
         default=str,
     ).encode("utf-8")
-    digest = hashlib.sha256(encoded).hexdigest()[:16]
-    return root / f"{digest}-{uuid.uuid4().hex[:8]}{suffix}"
+    digest = hashlib.sha256(encoded).hexdigest()[:12]
+    normalized_suffix = suffix if suffix.startswith(".") else f".{suffix}"
+    return root / f"{semantic_name}-{digest}{normalized_suffix}"
 
 
 def write_text_output(

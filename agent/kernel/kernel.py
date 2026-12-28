@@ -73,7 +73,7 @@ from agent.kernel.errors import (
     ScopeDeniedError,
     ToolTimeoutError,
 )
-from agent.verification.evidence import EvidenceLedger, redact_action, redact_event, redact_observation
+from agent.verification.evidence import EvidenceLedger, redact_action, redact_event
 from agent.verification.evidence_redaction import redact_model_visible_value
 from agent.providers.provider import decode_model_action
 from agent.verification.reporting import RuntimeReportBuilder
@@ -919,6 +919,10 @@ class AgentKernel:
             observations=observations,
             evidence_records=evidence_records,
             findings=findings,
+            accepted_result=answer,
+            accepted_result_source=(
+                reason.value if answer and reason == TerminationReason.EVALUATOR_ACCEPTED else ""
+            ),
             source_event_ids=close_snapshot.source_event_ids,
             source_revision=close_snapshot.source_revision,
             source_sha256=close_snapshot.source_sha256,

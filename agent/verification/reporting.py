@@ -16,6 +16,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.verification.evidence_redaction import redact_evidence_text
+from agent.runtime.text_safety import readable_excerpt
 
 
 def _redact(value: object, limit: int = 4000) -> str:
@@ -24,6 +25,13 @@ def _redact(value: object, limit: int = 4000) -> str:
         text,
         max(limit, len(text) * 2),
         preserve_flags=True,
+    )
+
+
+def _presentation(value: object, limit: int = 360) -> str:
+    return readable_excerpt(
+        _redact(value, max(limit * 4, 4000)),
+        limit=limit,
     )
 
 
@@ -112,6 +120,9 @@ class RuntimeReportBuilder:
         observations: Sequence[Observation],
         evidence_records: Sequence[EvidenceRecord] = (),
         findings: Sequence[Finding] = (),
+        accepted_result: str = "",
+        accepted_result_source: str = "",
+        accepted_result_sequence: int = 0,
         source_event_ids: Sequence[str] = (),
         source_revision: int = 0,
         source_sha256: str = "",
@@ -149,14 +160,38 @@ class RuntimeReportBuilder:
             f"{copy['status']}: {status_label}",
             f"{copy['termination']}: {termination_label}",
             "",
-            f"## {copy['findings']}",
         ]
+        verified_result = ""
+        if (
+            status == RunStatus.SUCCEEDED
+            and reason == TerminationReason.EVALUATOR_ACCEPTED
+            and str(accepted_result or "").strip()
+        ):
+            verified_result = _redact(accepted_result, 4000)
+        if verified_result:
+            lines.append(
+                f"## {'已验证结果' if language == 'zh-CN' else 'Verified result'}"
+            )
+            lines.append(
+                f"- {'来源' if language == 'zh-CN' else 'Source'}: "
+                f"{accepted_result_source or 'evaluator_accepted'}"
+            )
+            if accepted_result_sequence:
+                lines.append(
+                    f"- {'终态序号' if language == 'zh-CN' else 'Terminal sequence'}: "
+                    f"{accepted_result_sequence}"
+                )
+            lines.extend((
+                f"- {'结果' if language == 'zh-CN' else 'Result'}: `{verified_result}`",
+                "",
+            ))
+        lines.append(f"## {copy['findings']}")
         if findings:
             for finding in findings:
                 lines.extend(
                     (
                         f"### {finding.finding_id}",
-                        _redact(finding.summary, 2000),
+                        _presentation(finding.summary, 1200),
                         f"{copy['evidence']}: " + ", ".join(finding.evidence_refs),
                         f"{copy['aliases']}: " + ", ".join(finding.aliases),
                         f"{copy['verdicts']}: " + ", ".join(finding.verdict_ids),
@@ -170,7 +205,7 @@ class RuntimeReportBuilder:
             for item in evidence_records:
                 lines.append(
                     f"- {item.evidence_id} [{item.kind}] {copy['target']}={_redact(item.target, 2048)}: "
-                    f"{_redact(item.summary, 2000)}"
+                    f"{_presentation(item.summary, 360)}"
                 )
         else:
             lines.append(copy["no_evidence"])
@@ -180,7 +215,7 @@ class RuntimeReportBuilder:
         for item in observations:
             lines.append(
                 f"- {item.observation_id} [{item.kind}/{item.status}/"
-                f"{item.trust_level}]: {_redact(item.summary, 2000)}"
+                f"{item.trust_level}]: {_presentation(item.summary, 360)}"
             )
         generated_at = datetime.now(timezone.utc)
         report_payload = {

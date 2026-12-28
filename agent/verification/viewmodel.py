@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime
 from typing import Any, Mapping, Sequence
@@ -35,11 +36,42 @@ from agent.verification.evidence import EvidenceLedger
 from agent.harness.harness_metrics import project_harness_metrics
 from agent.providers.ports import EventStorePort
 from agent.runtime.task_context_projection import project_material_context_entries
+from agent.runtime.text_safety import readable_excerpt
 
 
 def _redact(value: object) -> str:
     text = str(value or "")
     return redact_evidence_text(text, max(4096, len(text) * 2))
+
+
+def _presentation(value: object, *, limit: int = 320) -> str:
+    return readable_excerpt(_redact(value), limit=limit)
+
+
+def _action_summary(
+    kind: str,
+    summary: object,
+    action: Mapping[str, object] | None = None,
+) -> str:
+    raw = str(summary or "")
+    if raw.casefold() == f"accepted {kind} action".casefold():
+        if isinstance(action, Mapping):
+            identifier = str(
+                action.get("tool_id")
+                or action.get("role")
+                or action.get("finish_reason")
+                or ""
+            )
+            return _presentation(identifier, limit=180)
+        return ""
+    return _presentation(raw, limit=260)
+
+
+def _timeline_summary(event: Any) -> str:
+    raw = str(event.payload.get("summary") or "")
+    if event.event_type == RunEventType.ACTION_ACCEPTED:
+        return _action_summary(str(event.payload.get("kind") or ""), raw)
+    return _presentation(raw, limit=260)
 
 
 def _positive_budget_value(value: object, *, integer: bool) -> int | float | None:
@@ -154,7 +186,11 @@ class RuntimeV3ViewModelProjector:
                             if event.event_type == RunEventType.ACTION_ACCEPTED
                             else "rejected"
                         ),
-                        summary=_redact(str(event.payload.get("summary") or "")),
+                        summary=_action_summary(
+                            str(event.payload.get("kind") or ""),
+                            event.payload.get("summary"),
+                            action_by_id.get(action_id),
+                        ),
                         occurred_at=event.occurred_at,
                     )
                 )
@@ -213,7 +249,7 @@ class RuntimeV3ViewModelProjector:
                             sequence=event.sequence,
                             kind=observation.kind,
                             status=observation.status,
-                            summary=_redact(observation.summary),
+                            summary=_presentation(observation.summary, limit=320),
                             target=_redact(observation.target),
                             trust_level=observation.trust_level,
                             occurred_at=observation.observed_at,
@@ -415,7 +451,7 @@ class RuntimeV3ViewModelProjector:
                 evidence_id=item.evidence_id,
                 observation_id=item.observation_id,
                 kind=item.kind,
-                summary=_redact(item.summary),
+                summary=_presentation(item.summary, limit=320),
                 target=_redact(item.target),
                 artifact_id=item.artifact.artifact_id if item.artifact else "",
                 observed_at=item.observed_at,
@@ -474,6 +510,25 @@ class RuntimeV3ViewModelProjector:
             ),
             None,
         )
+        accepted_result = ""
+        accepted_result_sha256 = ""
+        accepted_result_source = ""
+        accepted_result_sequence = 0
+        if (
+            latest_state_event is not None
+            and latest_state_event.event_type == RunEventType.RUN_FINISHED
+            and str(latest_state_event.payload.get("status") or "") == "succeeded"
+            and str(latest_state_event.payload.get("reason") or "")
+            == "evaluator_accepted"
+        ):
+            candidate = str(latest_state_event.payload.get("answer") or "")
+            if candidate:
+                accepted_result = candidate
+                accepted_result_sha256 = hashlib.sha256(
+                    candidate.encode("utf-8")
+                ).hexdigest()
+                accepted_result_source = "evaluator_accepted"
+                accepted_result_sequence = latest_state_event.sequence
         if latest_state_event is not None and latest_state_event.event_type in {
             RunEventType.RUN_FINISHED,
             RunEventType.RUN_CANCELLED,
@@ -551,7 +606,7 @@ class RuntimeV3ViewModelProjector:
                 event_type=event.event_type,
                 occurred_at=event.occurred_at,
                 actor=event.actor,
-                summary=str(event.payload.get("summary") or ""),
+                summary=_timeline_summary(event),
                 observation_id=event.observation_id,
                 action_id=event.action_id,
                 evidence_id=event.evidence_id,
@@ -718,6 +773,11 @@ class RuntimeV3ViewModelProjector:
                 latest_evaluator_feedback=latest_evaluator,
                 report_status=report.status,
                 revision=events[-1].sequence if events else 0,
+                accepted_result_present=bool(accepted_result),
+                accepted_result=accepted_result,
+                accepted_result_sha256=accepted_result_sha256,
+                accepted_result_source=accepted_result_source,
+                accepted_result_sequence=accepted_result_sequence,
             ),
             timeline=timeline,
             actions=tuple(actions),
@@ -742,7 +802,7 @@ class RuntimeV3ViewModelProjector:
             media_type=artifact.media_type,
             size=artifact.size,
             sha256=artifact.sha256,
-            summary=_redact(artifact.summary),
+            summary=_presentation(artifact.summary, limit=260),
             download_uri=(
                 f"/runtime-v3/runs/{run_id}/artifacts/{artifact.artifact_id}"
             ),
@@ -754,7 +814,7 @@ class RuntimeV3ViewModelProjector:
             evidence_id=evidence.evidence_id,
             observation_id=evidence.observation_id,
             kind=evidence.kind,
-            summary=_redact(evidence.summary),
+            summary=_presentation(evidence.summary, limit=320),
             target=_redact(evidence.target),
             artifact_id=evidence.artifact.artifact_id if evidence.artifact else "",
             observed_at=evidence.observed_at,

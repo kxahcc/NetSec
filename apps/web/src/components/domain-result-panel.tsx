@@ -20,6 +20,7 @@ import {
   resultGroupFor,
   type DomainResultGroup,
 } from "./domain-result-registry";
+import { ReadableExcerpt, normalizeReadableText } from "./readable-excerpt";
 import {
   runtimeV3AssetTypeLabel,
   runtimeV3CapabilityLabel,
@@ -31,7 +32,7 @@ import {
   runtimeV3StructuredFieldLabel,
 } from "./runtime-v3-format";
 
-const { Text, Paragraph } = Typography;
+const { Text } = Typography;
 
 const COVERAGE_TONES: Record<string, string> = {
   observed: "green",
@@ -64,7 +65,7 @@ function compactId(value: string): string {
 }
 
 function boundedDisplay(value: string, limit = 500): string {
-  return value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
+  return normalizeReadableText(value, limit);
 }
 
 function stringifyValue(
@@ -175,7 +176,7 @@ function CoverageRow({ item, group }: { item: CapabilityResultCoverage; group: D
           <Text strong>{observedText(item.subject) || L("r3.common.notAvailable")}</Text>
         </Space>
       </div>
-      {item.summary ? <Paragraph>{observedText(item.summary) || item.summary}</Paragraph> : null}
+      {item.summary ? <ReadableExcerpt text={observedText(item.summary) || item.summary} limit={320} /> : null}
       <FieldRows values={item.details || {}} group={group} limit={6} />
     </article>
   );
@@ -193,7 +194,7 @@ function SignalRow({ item, group }: { item: CapabilityResultSignal; group: Domai
           ) : null}
         </Space>
       </div>
-      {item.summary ? <Paragraph>{observedText(item.summary) || item.summary}</Paragraph> : null}
+      {item.summary ? <ReadableExcerpt text={observedText(item.summary) || item.summary} limit={320} /> : null}
       <FieldRows values={item.details || {}} group={group} limit={6} />
     </article>
   );
