@@ -30,10 +30,6 @@ _LONG_ENCODED_RUN = re.compile(
     r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{180,}={0,2}(?![A-Za-z0-9+/=])"
 )
 _BYTES_LITERAL = re.compile(r"^b(['\"])(.*)\1$", re.DOTALL)
-_INLINE_BYTES_LITERAL = re.compile(
-    r"(?<![A-Za-z0-9_])b(['\"])((?:\\.|(?!\1).)*?)\1",
-    re.DOTALL,
-)
 _ESCAPED_BYTE = re.compile(r"\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|n|r|t|\\|'|\")")
 _HEX_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
 
@@ -80,8 +76,7 @@ def _unwrap_byte_literal(text: str) -> str:
     return _ESCAPED_BYTE.sub(_decode_escape_sequence, match.group(2))
 
 
-def _replace_inline_byte_literal(match: re.Match[str]) -> str:
-    body = match.group(2)
+def _decode_inline_bytes_body(body: str) -> str:
     if any(
         int(token.group(1), 16) < 32 or int(token.group(1), 16) >= 127
         for token in _HEX_ESCAPE.finditer(body)
@@ -94,6 +89,54 @@ def _replace_inline_byte_literal(match: re.Match[str]) -> str:
     ):
         return "[binary data omitted]"
     return decoded
+
+
+def _replace_inline_byte_literals(text: str) -> str:
+    output: list[str] = []
+    cursor = 0
+    length = len(text)
+    while cursor < length:
+        character = text[cursor]
+        previous = text[cursor - 1] if cursor else ""
+        if (
+            character == "b"
+            and cursor + 1 < length
+            and text[cursor + 1] in {"'", '"'}
+            and not (previous.isascii() and (previous.isalnum() or previous == "_"))
+        ):
+            quote = text[cursor + 1]
+            index = cursor + 2
+            body: list[str] = []
+            closed = False
+            while index < length:
+                item = text[index]
+                if item == "\n":
+                    break
+                if item == "\\":
+                    if index + 1 < length:
+                        body.append(item)
+                        body.append(text[index + 1])
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                if item == quote:
+                    closed = True
+                    index += 1
+                    break
+                body.append(item)
+                index += 1
+            if closed:
+                output.append(_decode_inline_bytes_body("".join(body)))
+                cursor = index
+                continue
+            if body:
+                output.append("[binary data omitted]")
+                cursor = index
+                continue
+        output.append(character)
+        cursor += 1
+    return "".join(output)
 
 
 def readable_excerpt(
@@ -110,7 +153,7 @@ def readable_excerpt(
 
     ceiling = max(32, int(limit))
     raw = _unwrap_byte_literal(str(value or ""))
-    raw = _INLINE_BYTES_LITERAL.sub(_replace_inline_byte_literal, raw)
+    raw = _replace_inline_byte_literals(raw)
     raw = raw.replace("\r\n", "\n").replace("\r", "\n")
     raw = _ANSI_ESCAPE.sub("", raw)
     raw = _LONG_ENCODED_RUN.sub("[encoded data omitted]", raw)
