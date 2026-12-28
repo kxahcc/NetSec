@@ -18,6 +18,7 @@
 - 完整/tag CI 增加 8 个 wheel、便携包和隔离 venv 安装后的 CLI 冒烟。
 - 确定项目原创代码采用 Apache License 2.0，并通过 `NOTICE` 明确 CyberStrike 与 Trail of Bits 第三方 Skill 的许可证边界。
 - Headless 与竞赛任务接入统一执行预算账本，支持成本、Token、工具调用硬上限及便携 provider 的 reviewed/explicit 定价；新增可并行的声明式 campaign、按 Agent 持久进展排序的公平波次调度与可恢复时间片，切片暂停不会提前放弃可解题。
+- 为 headless campaign 增加可选的有界模型 director：模型依据持久进展摘要决定公平波次顺序与受限切片，平台保留未知 ID 纠正、公平补位、硬预算预留、确定性降级与逐波决策日志。
 
 ### Changed
 

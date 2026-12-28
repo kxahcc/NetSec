@@ -91,6 +91,11 @@ max_parallel: 2
 wall_time_seconds: 7200
 time_slice_seconds: 300
 pending_retry_seconds: 30
+scheduler:
+  mode: model
+  provider_from_task: task-01
+  max_decisions: 8
+  max_output_tokens: 600
 limits:
   max_cost_usd: 1.20
   max_uncached_tokens: 10000000
@@ -131,6 +136,39 @@ checkpoint 进入 `paused`，随后排到队尾等待下一次接续，不会因
 反馈，被拒绝的动作或失败工具会降权）。因此模型继续负责“这题怎么解”，平台只根据真实进展安排
 下一波先后，不会因为预置 benchmark 名称或隐藏答案偏向某题。存在比赛总 `wall_time_seconds` 时，
 调度器还会自动收紧单片长度，让所有题尽可能在截止前获得首轮尝试，用户不必手工推算切片。
+
+### 让模型担任 campaign director
+
+多题 headless 运行推荐声明 `scheduler.mode: model`，让一个受约束的模型 director 读取持久进展摘要并决定
+下一波顺序与切片长度。最小配置只需一个 `scheduler` 块：
+
+```yaml
+scheduler:
+  mode: model
+```
+
+省略 `provider_from_task` 时，系统选择第一个 OpenAI-compatible 任务 Provider；需要指定模型来源或使用更轻的
+调度模型时，再补充 `provider_from_task` 与 `model`。常用边界：
+
+| 字段 | 默认值 | 作用 |
+| --- | --- | --- |
+| `provider_from_task` | 第一个 OpenAI-compatible 任务 | 复用该任务的 Provider 配置与凭据，不需要复制密钥 |
+| `model` | 复用任务模型 | 仅为 director 覆盖模型 ID |
+| `max_decisions` | `8` | 最多模型决策次数；畸形输出和失败调用也计数 |
+| `max_output_tokens` | `600` | 单次 JSON 决策输出上限 |
+| `max_total_tokens` / `max_uncached_tokens` | 按任务规模保守推导 | director 自己的有限 Token 预算；与整套预算同时存在时计入预留 |
+| `max_cost_usd` | 无整套成本上限时跟踪但不硬限；有成本上限时按 reviewed/explicit 价格推导 | director 自己的有限成本预算；与整套预算同时存在时计入预留 |
+| `min_time_slice_seconds` | `15` | 允许 director 缩短切片的下界；上限始终是公平切片 |
+
+director 只看不透明 task ID、尝试次数、活动时间、进展计数、最近状态/Evaluator 状态和有限预算，不接收题目原文、
+模型输出、提交内容、隐藏答案或凭据。它只能返回下一波顺序和共享切片时长，不能修改 Scope、权限、能力包、模型、
+执行环境、任务预算或终态。平台会把漏掉的题补回波次、拒绝未知 ID、把切片夹在安全范围，并在模型不可用、输出
+非法或预算耗尽时自动回到持久进展排序，不影响比赛继续进行。
+
+每次决策写入 `<sessions-dir>/<campaign_id>.scheduler-decisions.jsonl`，result 中也记录策略、模型决策数、降级数
+与用量。若整场设置了 `limits.max_cost_usd`，该 Provider 必须有显式 `pricing` 或仓库 reviewed pricing；
+无法计价会在启动前拒绝，而不是把 director 调用当作免费。整套成本/Token 上限必须覆盖“各题上限之和 +
+director 预留”。
 
 一条模型或工具调用若正在阻塞，暂停只能在调用返回后的安全点生效；最终仍有单题硬墙钟、总
 wall deadline 和子进程终止作为兜底，因此单题不会无限占用调度器。

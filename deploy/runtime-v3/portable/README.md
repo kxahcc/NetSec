@@ -101,7 +101,14 @@ rounds; `pending_retry_seconds` spaces retries for evaluator-pending pauses.
 After each wave, ordering uses the Agent's durable progress signals (evidence,
 artifacts, claims, verdicts and evaluator feedback) while preserving one slice
 per unfinished task per wave; no benchmark-specific or hidden-answer heuristic
-is used.
+is used. A campaign can enable a bounded model scheduling director with
+`scheduler: {mode: model}`. It sees only opaque task IDs, progress counters,
+attempt/active-time and evaluator status; it chooses fair-wave order and a
+bounded slice length but cannot change scope, permissions, models, budgets or
+terminal state. Unknown/omitted task IDs and out-of-range slices are corrected
+by the platform, and model errors or budget exhaustion fall back to the
+deterministic order. Scheduler calls have their own finite decision/token/cost
+budget and are included in campaign aggregate reservation preflight.
 
 `PORTABLE_MANIFEST.json` records the exact file hashes, dependencies, exclusions
 and expected runtime modes. The build is deterministic; rebuilding identical

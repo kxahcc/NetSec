@@ -114,8 +114,8 @@ netsec competition \
 
 The campaign manifest declares `campaign_id`, `max_parallel`, an optional
 campaign-wide `wall_time_seconds`, aggregate `limits`, optional
-`default_task_limits`, `time_slice_seconds`, `pending_retry_seconds`, and one or
-more task-relative entries. Each entry is
+`default_task_limits`, `time_slice_seconds`, `pending_retry_seconds`, an optional
+model `scheduler`, and one or more task-relative entries. Each entry is
 staged as its own deterministic `ChallengeSession`; sessions have isolated
 workspace, SQLite, artifacts and Run budgets. When aggregate cost/token/tool
 ceilings are present, preflight requires every task to have a finite effective
@@ -138,14 +138,43 @@ or tool call that does not reach a safe pause checkpoint.
 
 The scheduler is agent-aware rather than operator-micro-managed. Every
 unfinished task receives one slice per fair wave; after a wave, next-wave order
-is informed by coarse durable progress signals produced by the Agent itself
-(evidence binding, artifact creation, claims, verdicts, evaluator feedback, with
-penalties for rejected actions and failed tools). No hidden expected answer,
-benchmark name or target-specific heuristic participates in ordering. The model
-still owns challenge strategy and tool choice; the scheduler only orders bounded
-resources and cannot expand budgets or scope. When a campaign-wide wall deadline
-is present, slice size is automatically capped so every task can receive a first
-turn whenever the deadline permits it.
+is informed by durable progress signals produced by the Agent itself (evidence
+binding, artifact creation, claims, verdicts, evaluator feedback, with
+penalties for rejected actions and failed tools). Without a `scheduler` block,
+the deterministic `evidence_progress_round_robin` policy applies and makes no
+additional model calls.
+
+When `scheduler.mode=model` is declared, an optional campaign director outside
+`AgentKernel` receives only bounded task summaries (opaque entry ID, attempts,
+active time, progress counters, last status/evaluator state and finite task
+limits). It does not receive raw prompts, model outputs, submissions, hidden
+answers or secrets. It returns a typed JSON order for the next fair wave and one
+shared slice duration. The provider defaults to the first OpenAI-compatible
+task provider; `provider_from_task` selects another task provider and `model`
+may override only the scheduler model. The director never changes task scope,
+permissions, capability packs, model routes, execution environment, budgets or
+terminal authority.
+
+The platform canonicalizes every director decision: unknown or duplicate IDs
+are rejected, every eligible unfinished task is appended if omitted, and the
+slice is clamped to `[min_time_slice_seconds, effective fair slice]`. Invalid
+JSON, provider errors, exhausted scheduler budget or an unavailable director
+fall back to the deterministic progress order without failing the campaign.
+Every wave decision, including fallback reason and usage, is appended to
+`<sessions-dir>/<campaign_id>.scheduler-decisions.jsonl` and summarized in the
+campaign result. No hidden expected answer, benchmark name or target-specific
+heuristic participates in ordering.
+
+The director has its own finite decision/token budget. `max_decisions` defaults
+to 8 and also bounds malformed attempts. `max_total_tokens`,
+`max_uncached_tokens` and `max_cost_usd` may be explicit; otherwise token
+reserve is derived conservatively and cost reserve is derived from reviewed or
+explicit provider pricing whenever the campaign carries an aggregate cost cap.
+An unpriced model cannot participate under a cost ceiling. When aggregate
+campaign limits exist, preflight requires the per-task ceilings plus the
+scheduler reserve to fit inside the campaign ceiling. When a campaign-wide wall
+deadline is present, slice size is automatically capped so every task can
+receive a first turn whenever the deadline permits it.
 
 ## Persistence and recovery
 

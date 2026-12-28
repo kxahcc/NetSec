@@ -21,6 +21,10 @@ from netsec_runtime_v3_cli.competition_campaign import (  # noqa: E402
     CompetitionCampaignHarness,
     load_competition_campaign,
 )
+from netsec_runtime_v3_cli.competition_scheduler import (  # noqa: E402
+    CampaignSchedulerDecision,
+    ModelCampaignScheduler,
+)
 from netsec_runtime_v3_cli.competition_results import CompetitionRunResult  # noqa: E402
 from netsec_runtime_v3_cli.headless import ProviderBundle  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
@@ -593,3 +597,169 @@ def test_campaign_prioritizes_agent_progress_only_after_fair_first_wave(
     assert result.status == "completed"
     assert result.accepted_count == 2
     assert result.requeued_count == 2
+
+
+class _PreferSecondScheduler:
+    policy = "model_directed_round_robin"
+
+    def __init__(self) -> None:
+        self.waves = 0
+
+    def decide(
+        self,
+        summaries,
+        *,
+        default_slice_seconds,
+        min_slice_seconds,
+        remaining_wall_seconds,
+    ):
+        del summaries, min_slice_seconds, remaining_wall_seconds
+        self.waves += 1
+        return CampaignSchedulerDecision(
+            order=("second",),
+            slice_seconds=default_slice_seconds * 10,
+            reason="prefer the task with stronger progress evidence",
+            source="model",
+        )
+
+    def usage(self):
+        return {
+            "policy": self.policy,
+            "scheduler_waves": self.waves,
+            "model_calls": self.waves,
+            "model_decisions": self.waves,
+            "fallback_decisions": 0,
+        }
+
+
+def test_campaign_model_scheduler_orders_wave_but_cannot_skip_or_extend_slice(
+    tmp_path: Path,
+) -> None:
+    campaign_path = _write_campaign(tmp_path, fail_first=False, max_parallel=1)
+    payload = yaml.safe_load(campaign_path.read_text(encoding="utf-8"))
+    payload["time_slice_seconds"] = 5
+    payload["pending_retry_seconds"] = 0.01
+    payload["wall_time_seconds"] = 30
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    call_order: list[str] = []
+
+    def provider_builder(provider, *, task, secrets, mcp_tools):
+        call_order.append(task.adapter_id)
+        return _provider_builder(
+            provider,
+            task=task,
+            secrets=secrets,
+            mcp_tools=mcp_tools,
+        )
+
+    scheduler = _PreferSecondScheduler()
+    manager = ChallengeSessionManager(
+        tmp_path / "model-scheduler-sessions",
+        max_workers=1,
+        provider_builder=provider_builder,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager, scheduler=scheduler).run(
+            campaign_path
+        )
+    finally:
+        manager.close()
+
+    assert call_order == ["second-adapter", "first-adapter"]
+    assert result.status == "completed"
+    assert result.accepted_count == 2
+    assert result.scheduling_policy == "model_directed_round_robin"
+    assert result.scheduler_waves == 1
+    assert result.scheduler_model_decisions == 1
+    assert result.scheduler_fallback_decisions == 0
+    records = [
+        json.loads(line)
+        for line in Path(result.scheduler_decision_log).read_text(
+            encoding="utf-8"
+        ).splitlines()
+        if line.strip()
+    ]
+    assert len(records) == 1
+    assert records[0]["requested_order"] == ["second"]
+    assert records[0]["final_order"] == ["second", "first"]
+    assert records[0]["slice_seconds"] == 5.0
+    assert records[0]["source"] == "model"
+
+
+def _set_first_task_provider(
+    campaign_path: Path,
+    *,
+    pricing: bool,
+) -> None:
+    challenge_path = campaign_path.parent / "first" / "challenge.yaml"
+    challenge = yaml.safe_load(challenge_path.read_text(encoding="utf-8"))
+    challenge["provider"] = {
+        "type": "openai_compatible",
+        "base_url": "https://model.test/v1",
+        "model": "scheduler-model",
+    }
+    if pricing:
+        challenge["provider"]["pricing"] = {
+            "input_usd_per_million": 2.0,
+            "output_usd_per_million": 8.0,
+        }
+    challenge_path.write_text(yaml.safe_dump(challenge), encoding="utf-8")
+
+
+def test_campaign_scheduler_budget_is_reserved_inside_aggregate_caps(
+    tmp_path: Path,
+) -> None:
+    campaign_path = _write_campaign(tmp_path, total_cost=0.24, fail_first=False)
+    _set_first_task_provider(campaign_path, pricing=True)
+    payload = yaml.safe_load(campaign_path.read_text(encoding="utf-8"))
+    payload["scheduler"] = {
+        "max_decisions": 2,
+        "max_output_tokens": 128,
+    }
+    payload["limits"]["max_uncached_tokens"] = 300_000
+    payload["limits"]["max_total_tokens"] = 600_000
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must cover per-task caps .* scheduler reserve"):
+        load_competition_campaign(campaign_path)
+
+    payload["limits"]["max_cost_usd"] = 0.30
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    loaded = load_competition_campaign(campaign_path)
+    assert loaded.spec.scheduler is not None
+    assert loaded.spec.scheduler.max_decisions == 2
+    manager = ChallengeSessionManager(
+        tmp_path / "scheduler-build",
+        recover_on_start=False,
+    )
+    try:
+        scheduler = CompetitionCampaignHarness(manager)._scheduler_for(loaded)
+    finally:
+        manager.close()
+    assert isinstance(scheduler, ModelCampaignScheduler)
+    assert scheduler.model_identity == "scheduler-model"
+
+
+def test_campaign_model_scheduler_requires_priced_openai_compatible_provider(
+    tmp_path: Path,
+) -> None:
+    campaign_path = _write_campaign(tmp_path, total_cost=None, fail_first=False)
+    payload = yaml.safe_load(campaign_path.read_text(encoding="utf-8"))
+    payload["scheduler"] = {"max_decisions": 2}
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="OpenAI-compatible"):
+        load_competition_campaign(campaign_path)
+
+    priced_path = _write_campaign(
+        tmp_path / "priced",
+        total_cost=0.24,
+        fail_first=False,
+    )
+    _set_first_task_provider(priced_path, pricing=False)
+    payload = yaml.safe_load(priced_path.read_text(encoding="utf-8"))
+    payload["scheduler"] = {"max_decisions": 2}
+    priced_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="max_cost_usd requires provider.pricing"):
+        load_competition_campaign(priced_path)
