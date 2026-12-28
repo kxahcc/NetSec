@@ -340,6 +340,11 @@
   gap: 0.75rem;
 }
 
+.r4-trigger-rule-grid > div,
+.r4-trigger-dispatch-grid > div {
+  min-width: 0;
+}
+
 .r4-trigger-rule-card,
 .r4-trigger-dispatch-card {
   display: grid;
@@ -771,6 +776,16 @@
 .r4-proposal-meta {
   display: grid;
   gap: 0.4rem;
+}
+
+.r4-proposal-paged-list {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.r4-proposal-paged-list > div {
+  min-width: 0;
 }
 
 .r4-asset-detail,

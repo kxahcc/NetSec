@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { api } from "../../api";
+import { PagedItems } from "../../components/paged-items";
 import {
   runtimeV3AssessmentTemplateLabel,
   runtimeV3RequirementLabel,
@@ -89,7 +90,13 @@ export function PlanProposalInbox({
         <strong>{L("r4.proposal.title")}</strong>
         <Text type="secondary">{L("r4.proposal.description")}</Text>
       </div>
-      {proposals.map((item) => {
+      <PagedItems
+        items={proposals}
+        pageSize={3}
+        className="r4-proposal-paged-list"
+        pagerClassName="product-list-pager"
+        getKey={(item) => item.proposal.proposal_id}
+        renderItem={(item) => {
         const requirements = item.blocked_reason_key === "assessment.proposal.reason.targetMissing"
           ? []
           : item.requirements;
@@ -157,7 +164,8 @@ export function PlanProposalInbox({
           </Space>
         </article>
         );
-      })}
+        }}
+      />
     </div>
   );
 }

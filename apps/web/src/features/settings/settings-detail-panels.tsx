@@ -1,6 +1,7 @@
 import { Alert, Button, Descriptions, Form, Input, InputNumber, Menu, Popconfirm, Select, Space, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 
+import { PagedItems } from "../../components/paged-items";
 import { AdvancedSection } from "../../components/product-workspace";
 import { Empty } from "../../components/ui";
 import { mcpCheckLabel } from "../../product/mcp-check-messages";
@@ -419,32 +420,39 @@ export function McpServiceCatalog({
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
         {L("settings.mcp.serviceCatalogHint")}
       </Typography.Paragraph>
-      {services.map((service) => (
-        <div key={service.provider_id} className="credential-provider-row">
-          <div className="connector-credential-head">
-            <Typography.Text strong>{service.label}</Typography.Text>
-            <Tag color={tone[service.state] || "default"}>{label[service.state] || service.state}</Tag>
-            <Tag>{L("settings.mcp.serviceToolsCount", { count: service.tool_count })}</Tag>
-            {service.source_url ? (
-              <Typography.Link href={service.source_url} target="_blank" rel="noreferrer">
-                {service.public ? t("settings.mcp.publicSourceLink") : t("settings.mcp.credentialSource")}
-              </Typography.Link>
+      <PagedItems
+        items={services}
+        pageSize={6}
+        className="credential-provider-list"
+        pagerClassName="product-list-pager"
+        getKey={(service) => service.provider_id}
+        renderItem={(service) => (
+          <div className="credential-provider-row">
+            <div className="connector-credential-head">
+              <Typography.Text strong>{service.label}</Typography.Text>
+              <Tag color={tone[service.state] || "default"}>{label[service.state] || service.state}</Tag>
+              <Tag>{L("settings.mcp.serviceToolsCount", { count: service.tool_count })}</Tag>
+              {service.source_url ? (
+                <Typography.Link href={service.source_url} target="_blank" rel="noreferrer">
+                  {service.public ? t("settings.mcp.publicSourceLink") : t("settings.mcp.credentialSource")}
+                </Typography.Link>
+              ) : null}
+            </div>
+            {service.purpose ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {service.purpose}
+              </Typography.Text>
+            ) : null}
+            {service.missing_keys?.length ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {L("settings.mcp.serviceMissingKeys", {
+                  keys: service.missing_keys.map((name) => credentialKeyLabel(L, name)).join("、"),
+                })}
+              </Typography.Text>
             ) : null}
           </div>
-          {service.purpose ? (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {service.purpose}
-            </Typography.Text>
-          ) : null}
-          {service.missing_keys?.length ? (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {L("settings.mcp.serviceMissingKeys", {
-                keys: service.missing_keys.map((name) => credentialKeyLabel(L, name)).join("、"),
-              })}
-            </Typography.Text>
-          ) : null}
-        </div>
-      ))}
+        )}
+      />
     </div>
   );
 }

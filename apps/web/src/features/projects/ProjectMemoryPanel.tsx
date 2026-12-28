@@ -18,6 +18,7 @@ import type { ColumnsType } from "antd/es/table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { PagedItems } from "../../components/paged-items";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
 import { formatCount } from "../../product/number-format";
@@ -329,14 +330,23 @@ function MemoryDetailDrawer({
           <Text strong className="r3-project-memory-audit-title">
             {L("r3.projects.memory.auditTitle")}
           </Text>
-          {rows.length ? rows.map((item) => (
-            <div className="r3-project-memory-audit-row" key={item.audit_id}>
-              <Tag>{keyedLabel(L, "r3.projects.memory.audit", item.action)}</Tag>
-              <span>{item.actor || L("r3.common.notAvailable")}</span>
-              <Text type="secondary">{formatTimestamp(item.occurred_at)}</Text>
-              <Text type="secondary">{item.reason}</Text>
-            </div>
-          )) : (
+          {rows.length ? (
+            <PagedItems
+              items={rows}
+              pageSize={5}
+              className="r3-project-memory-audit-list"
+              pagerClassName="product-list-pager"
+              getKey={(item) => item.audit_id}
+              renderItem={(item) => (
+                <div className="r3-project-memory-audit-row">
+                  <Tag>{keyedLabel(L, "r3.projects.memory.audit", item.action)}</Tag>
+                  <span>{item.actor || L("r3.common.notAvailable")}</span>
+                  <Text type="secondary">{formatTimestamp(item.occurred_at)}</Text>
+                  <Text type="secondary">{item.reason}</Text>
+                </div>
+              )}
+            />
+          ) : (
             <Text type="secondary">{L("r3.projects.memory.auditEmpty")}</Text>
           )}
         </>

@@ -167,6 +167,7 @@
 .mcp-server-card {
   display: grid;
   gap: 0.38rem;
+  width: 100%;
   min-width: 0;
   padding: 0.78rem 0.86rem;
   border: 1px solid rgba(215, 221, 229, 0.95);
@@ -1270,7 +1271,15 @@
   border-top: 1px solid var(--ant-color-border-secondary, #f0f0f0);
 }
 
-.credential-provider-row:first-of-type {
+.credential-provider-list {
+  display: grid;
+}
+
+.credential-provider-list > div {
+  min-width: 0;
+}
+
+.credential-provider-list > div:first-child .credential-provider-row {
   border-top: none;
 }
 

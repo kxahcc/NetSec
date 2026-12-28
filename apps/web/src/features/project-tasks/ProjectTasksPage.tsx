@@ -41,7 +41,7 @@ const { Paragraph, Text } = Typography;
 
 const SOURCE_OPTIONS = ["agent_chat", "professional_task"];
 const STATUS_OPTIONS = ["planned", "running", "paused", "succeeded", "partial", "failed", "cancelled"];
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 20;
 
 function deliveryLabel(L: (key: string) => string, mode: string): string {
   return runtimeV3DeliveryModeLabel(L, mode);

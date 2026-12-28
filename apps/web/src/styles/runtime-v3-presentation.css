@@ -17,7 +17,11 @@
 .runtime-v3-verified-findings > div,
 .runtime-v3-paged-list > div,
 .v43-finding-list > div,
-.v43-proof-list > div {
+.v43-proof-list > div,
+.r3-professional-session-list > div,
+.r3-chat-thread > div,
+.runtime-v3-run-list > div,
+.r3-project-memory-audit-list > div {
   min-width: 0;
 }
 

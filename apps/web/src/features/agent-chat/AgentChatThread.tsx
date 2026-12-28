@@ -2,6 +2,7 @@ import { ArrowRightOutlined, RobotOutlined, UserOutlined } from "@ant-design/ico
 import { Alert, Button, Space, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
 
+import { PagedItems } from "../../components/paged-items";
 import { ProductLoadingPanel } from "../../components/product-state-panel";
 import { ProductRunCard } from "../../components/product-run-card";
 import {
@@ -72,14 +73,16 @@ export function AgentChatThread({
           action={<Button size="small" onClick={onRetry}>{L("r3.common.retry")}</Button>}
         />
       ) : null}
-      {runs.length || showWelcome ? (
-        <div className="r3-chat-thread">
-          {!runs.length ? (
-            projectTitle
-              ? <AgentChatWelcome projectTitle={projectTitle} />
-              : <AgentChatWelcome />
-          ) : runs.map((run) => (
-            <div className="r3-chat-turn" key={run.run_id}>
+      {runs.length ? (
+        <PagedItems
+          items={runs}
+          pageSize={6}
+          className="r3-chat-thread"
+          pagerClassName="product-list-pager"
+          resetKey={sessionView?.session.work_session_id || ""}
+          getKey={(run) => run.run_id}
+          renderItem={(run) => (
+            <div className="r3-chat-turn">
               <div className="r3-chat-user-message">
                 <span className="r3-chat-avatar" aria-hidden><UserOutlined /></span>
                 <div>
@@ -110,7 +113,13 @@ export function AgentChatThread({
                 </div>
               ) : null}
             </div>
-          ))}
+          )}
+        />
+      ) : showWelcome ? (
+        <div className="r3-chat-thread">
+          {projectTitle
+            ? <AgentChatWelcome projectTitle={projectTitle} />
+            : <AgentChatWelcome />}
         </div>
       ) : null}
       {children}

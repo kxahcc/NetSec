@@ -5,6 +5,7 @@ import type { TableColumnsType } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
+import { PagedItems } from "../../components/paged-items";
 import {
   runtimeV3CapabilityLabel,
   runtimeV3ProviderLabel,
@@ -387,15 +388,19 @@ export function ToolRuntimeSettings({
                 />
                 {mcpServerRows.length ? (
                   <>
-                    <div className="mcp-server-grid">
-                      {mcpServerRows.map((server) => {
+                    <PagedItems
+                      items={mcpServerRows}
+                      pageSize={6}
+                      className="mcp-server-grid"
+                      pagerClassName="product-list-pager"
+                      getKey={(server) => server.item_id}
+                      renderItem={(server) => {
                         const serverId = server.external_mcp_server_id || server.title;
                         const stats = mcpServerStats(mcpToolRows, serverId);
                         const selected = serverId === activeMcpServerId;
                         return (
                           <button
                             type="button"
-                            key={server.item_id}
                             className={`mcp-server-card${selected ? " is-selected" : ""}`}
                             aria-pressed={selected}
                             onClick={() => setSelectedMcpServerId(serverId)}
@@ -416,8 +421,8 @@ export function ToolRuntimeSettings({
                             </span>
                           </button>
                         );
-                      })}
-                    </div>
+                      }}
+                    />
                     <div className="mcp-tool-workspace">
                       <div className="mcp-tool-workspace-head">
                         <strong>{L("settings.tools.mcp.toolWorkspace", { server: activeMcpServerId })}</strong>

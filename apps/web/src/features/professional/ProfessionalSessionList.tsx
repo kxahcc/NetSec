@@ -1,5 +1,6 @@
 import { Alert, Button, Empty, Tag, Typography } from "antd";
 
+import { PagedItems } from "../../components/paged-items";
 import { ProductLoadingPanel } from "../../components/product-state-panel";
 import {
   runtimeV3EnvironmentProfileLabel,
@@ -51,8 +52,14 @@ export function ProfessionalSessionList({
         />
       ) : null}
       {sessions.length ? (
-        <div className="r3-professional-session-list" role="list">
-          {sessions.map((session) => {
+        <PagedItems
+          items={sessions}
+          pageSize={5}
+          className="r3-professional-session-list"
+          pagerClassName="product-list-pager"
+          resetKey={sessions[0]?.project_id || ""}
+          getKey={(session) => session.work_session_id}
+          renderItem={(session) => {
             const contract = session.delivery_contract;
             return (
               <button
@@ -85,8 +92,8 @@ export function ProfessionalSessionList({
                 </span>
               </button>
             );
-          })}
-        </div>
+          }}
+        />
       ) : !loading && !error ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("r3.professional.noSessions")} />
       ) : null}

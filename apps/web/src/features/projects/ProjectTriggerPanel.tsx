@@ -24,6 +24,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
+import { PagedItems } from "../../components/paged-items";
 import { runtimeV3EventLabel } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { rememberSelectedRun } from "../../product/handoff";
@@ -342,8 +343,13 @@ export function ProjectTriggerPanel({
           <strong>{L("r4.trigger.rulesTitle")}</strong>
         </div>
         {rules.length ? (
-          <div className="r4-trigger-rule-grid">
-            {rules.map((view) => {
+          <PagedItems
+            items={rules}
+            pageSize={4}
+            className="r4-trigger-rule-grid"
+            pagerClassName="product-list-pager"
+            getKey={(view) => view.rule.rule_id}
+            renderItem={(view) => {
               const rule = view.rule;
               const target = triggerTargetLabel(L, view, workItems, templates);
               const nextRun = formatTriggerDate(view.next_run_at, locale);
@@ -454,8 +460,8 @@ export function ProjectTriggerPanel({
                   </Space>
                 </article>
               );
-            })}
-          </div>
+            }}
+          />
         ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("r4.trigger.rulesEmpty")} />}
       </div>
 
@@ -465,8 +471,13 @@ export function ProjectTriggerPanel({
           <strong>{L("r4.trigger.queueTitle")}</strong>
         </div>
         {dispatches.length ? (
-          <div className="r4-trigger-dispatch-grid">
-            {dispatches.map((view) => {
+          <PagedItems
+            items={dispatches}
+            pageSize={6}
+            className="r4-trigger-dispatch-grid"
+            pagerClassName="product-list-pager"
+            getKey={(view) => view.dispatch.dispatch_id}
+            renderItem={(view) => {
               const dispatch = view.dispatch;
               const target = dispatchTarget(dispatch);
               const reason = triggerErrorLabel(L, dispatch.error_code);
@@ -575,8 +586,8 @@ export function ProjectTriggerPanel({
                   </Space>
                 </article>
               );
-            })}
-          </div>
+            }}
+          />
         ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("r4.trigger.queueEmpty")} />}
       </div>
     </section>

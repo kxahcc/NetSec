@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { RuntimeV3RunSummary } from "../types";
+import { PagedItems } from "./paged-items";
 import {
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
@@ -112,13 +113,18 @@ export function RuntimeV3RunsPanel({
           />
         ) : (
           <div className="runtime-v3-runs-layout">
-            <div className="runtime-v3-run-list" role="list">
-              {runs.length ? (
-                runs.map((run) => {
+            {runs.length ? (
+              <PagedItems
+                items={runs}
+                pageSize={12}
+                className="runtime-v3-run-list"
+                pagerClassName="product-list-pager"
+                resetKey={projectId || ""}
+                getKey={(run) => run.run_id}
+                renderItem={(run) => {
                   const selected = run.run_id === selectedRunId;
                   return (
                     <button
-                      key={run.run_id}
                       type="button"
                       role="listitem"
                       aria-pressed={selected}
@@ -154,8 +160,10 @@ export function RuntimeV3RunsPanel({
                       </span>
                     </button>
                   );
-                })
-              ) : (
+                }}
+              />
+            ) : (
+              <div className="runtime-v3-run-list">
                 <div className="runtime-v3-empty-state">
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -167,8 +175,8 @@ export function RuntimeV3RunsPanel({
                     )}
                   />
                 </div>
-              )}
-            </div>
+              </div>
+            )}
             <div className="runtime-v3-run-detail-column">
               {selectedRunId ? (
                 <RuntimeV3RunPanel runId={selectedRunId} />

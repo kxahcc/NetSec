@@ -16,6 +16,17 @@ import path from "node:path";
 const webRoot = process.cwd();
 const srcRoot = path.join(webRoot, "src");
 const pagingModule = path.join(srcRoot, "product", "table-paging.ts");
+const denseCardSurfaces = [
+  "src/components/runtime-v3-runs-panel.tsx",
+  "src/features/agent-chat/AgentChatSessionList.tsx",
+  "src/features/agent-chat/AgentChatThread.tsx",
+  "src/features/agent-chat/PlanProposalInbox.tsx",
+  "src/features/professional/ProfessionalSessionList.tsx",
+  "src/features/projects/ProjectMemoryPanel.tsx",
+  "src/features/projects/ProjectTriggerPanel.tsx",
+  "src/features/settings/settings-detail-panels.tsx",
+  "src/features/settings/tool-runtime-settings.tsx",
+];
 
 if (!fs.existsSync(pagingModule)) {
   console.error("table-paging contract FAILED: src/product/table-paging.ts is missing");
@@ -68,9 +79,23 @@ if (tables === 0) {
   failures.push("no table found; this guard would be vacuous");
 }
 
+for (const relative of denseCardSurfaces) {
+  const file = path.join(webRoot, relative);
+  if (!fs.existsSync(file)) {
+    failures.push(`${relative}: expected dense card surface is missing`);
+    continue;
+  }
+  const source = fs.readFileSync(file, "utf8");
+  if (!/<PagedItems[\s>]/.test(source) || !/pageSize=/.test(source)) {
+    failures.push(`${relative}: dense card lists must page through PagedItems`);
+  }
+}
+
 if (failures.length) {
   console.error("table-paging contract FAILED:");
   for (const failure of failures) console.error(`  - ${failure}`);
   process.exit(1);
 }
-console.log(`table-paging contract: ok (${tables} table surface(s) paged through usePaging)`);
+console.log(
+  `table-paging contract: ok (${tables} table surface(s), ${denseCardSurfaces.length} dense card surface(s) paged)`,
+);
