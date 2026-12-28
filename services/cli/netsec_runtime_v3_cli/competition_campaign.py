@@ -9,6 +9,7 @@ import re
 import sqlite3
 import threading
 import time
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,11 @@ from .competition import (
     CompetitionLimits,
     LoadedCompetitionTask,
     load_competition_task,
+)
+from .competition_budget import (
+    AGGREGATE_LIMIT_FIELDS,
+    CampaignBudgetPool,
+    CompetitionBudgetPolicy,
 )
 from .competition_results import (
     CompetitionRunResult,
@@ -40,6 +46,7 @@ from .competition_scheduler import (
     resolve_scheduler_provider,
 )
 from .headless import LoadedHeadlessChallenge, load_challenge
+from .headless_budget import persisted_budget_state
 
 
 COMPETITION_CAMPAIGN_SCHEMA_VERSION = (
@@ -57,12 +64,7 @@ _LIMIT_FIELDS = (
     "max_total_tokens",
     "max_tool_calls",
 )
-_AGGREGATE_LIMIT_FIELDS = (
-    "max_cost_usd",
-    "max_uncached_tokens",
-    "max_total_tokens",
-    "max_tool_calls",
-)
+_AGGREGATE_LIMIT_FIELDS = AGGREGATE_LIMIT_FIELDS
 
 
 class _CampaignModel(BaseModel):
@@ -122,6 +124,13 @@ class CompetitionCampaignSpec(_CampaignModel):
         description="Aggregate ceilings that are reserved across task caps.",
     )
     default_task_limits: CompetitionLimits | None = None
+    budget_policy: CompetitionBudgetPolicy | None = Field(
+        default=None,
+        description=(
+            "Opt-in adaptive shared budget pool with progress-gated, bounded "
+            "continuations. Omitting it keeps static per-task reservations."
+        ),
+    )
     scheduler: CampaignSchedulerSpec | None = Field(
         default=None,
         description=(
@@ -155,8 +164,19 @@ class CompetitionCampaignTaskResult(_CampaignModel):
     official_status: str = ""
     error: str = ""
     attempt_count: int = 0
+    continuation_count: int = 0
     effective_limits: dict[str, int | float | None] = Field(default_factory=dict)
     result: dict[str, Any] | None = None
+
+
+class CompetitionBudgetContinuation(_CampaignModel):
+    entry_id: str
+    sequence: int = Field(ge=1)
+    progress_gain: float = Field(ge=0.0, allow_inf_nan=False)
+    previous: dict[str, int | float] = Field(default_factory=dict)
+    granted: dict[str, int | float] = Field(default_factory=dict)
+    effective: dict[str, int | float] = Field(default_factory=dict)
+    pool_remaining: dict[str, int | float] = Field(default_factory=dict)
 
 
 class CompetitionCampaignResult(_CampaignModel):
@@ -174,6 +194,10 @@ class CompetitionCampaignResult(_CampaignModel):
     error_count: int
     skipped_count: int
     requeued_count: int = 0
+    continuations_granted: int = 0
+    budget_policy: dict[str, Any] = Field(default_factory=dict)
+    budget_pool: dict[str, Any] = Field(default_factory=dict)
+    continuations: tuple[CompetitionBudgetContinuation, ...] = ()
     time_slice_seconds: float = 0.0
     scheduling_policy: Literal[
         "evidence_progress_round_robin",
@@ -364,12 +388,12 @@ def _validate_aggregate_budgets(
             )
 
 
-def _validate_scheduler_budget(
+def _scheduler_reserve(
     spec: CompetitionCampaignSpec,
     tasks: tuple[LoadedCompetitionCampaignTask, ...],
-) -> None:
+) -> dict[str, int | float]:
     if spec.scheduler is None:
-        return
+        return {}
     config, _secrets = resolve_scheduler_provider(spec.scheduler, tasks)
     campaign_cost_cap = _positive(spec.limits.max_cost_usd)
     plan = plan_scheduler_budget(
@@ -383,9 +407,37 @@ def _validate_scheduler_budget(
         "max_total_tokens": plan.max_total_tokens,
         "max_uncached_tokens": plan.max_uncached_tokens,
     }
+    return {
+        field: value
+        for field, value in reserved_by_field.items()
+        if value is not None
+    }
+
+
+def _validate_scheduler_budget(
+    spec: CompetitionCampaignSpec,
+    tasks: tuple[LoadedCompetitionCampaignTask, ...],
+    *,
+    scheduler_reserve: dict[str, int | float],
+) -> None:
+    if spec.scheduler is None:
+        return
+    reserved_by_field: dict[str, int | float | None] = {
+        field: scheduler_reserve.get(field)
+        for field in AGGREGATE_LIMIT_FIELDS
+    }
     for field, reserved in reserved_by_field.items():
+        if field == "max_tool_calls":
+            continue
         total_cap = _positive(getattr(spec.limits, field))
         if total_cap is None:
+            continue
+        if spec.budget_policy is not None:
+            if reserved is not None and float(reserved) >= float(total_cap):
+                raise ValueError(
+                    f"campaign {field} cap {total_cap:g} leaves no shared task "
+                    f"pool after scheduler reserve {float(reserved):g}"
+                )
             continue
         if reserved is None:
             raise ValueError(
@@ -430,8 +482,24 @@ def load_competition_campaign(
             )
         )
     loaded_tasks = tuple(tasks)
-    _validate_aggregate_budgets(spec.limits, loaded_tasks)
-    _validate_scheduler_budget(spec, loaded_tasks)
+    scheduler_reserve = _scheduler_reserve(spec, loaded_tasks)
+    _validate_scheduler_budget(
+        spec,
+        loaded_tasks,
+        scheduler_reserve=scheduler_reserve,
+    )
+    if spec.budget_policy is None:
+        _validate_aggregate_budgets(spec.limits, loaded_tasks)
+    else:
+        CampaignBudgetPool(
+            policy=spec.budget_policy,
+            campaign_limits=spec.limits.model_dump(mode="json"),
+            task_caps={
+                item.entry_id: item.effective_limits.model_dump(mode="json")
+                for item in loaded_tasks
+            },
+            scheduler_reserve=scheduler_reserve,
+        )
     return LoadedCompetitionCampaign(
         spec=spec,
         manifest_path=manifest_path,
@@ -517,6 +585,28 @@ class CompetitionCampaignHarness:
             "model_directed_round_robin",
         }:
             scheduler_policy = "evidence_progress_round_robin"
+        scheduler_reserve = _scheduler_reserve(spec, campaign.tasks)
+        budget_pool = (
+            CampaignBudgetPool(
+                policy=spec.budget_policy,
+                campaign_limits=spec.limits.model_dump(mode="json"),
+                task_caps={
+                    item.entry_id: item.effective_limits.model_dump(mode="json")
+                    for item in campaign.tasks
+                },
+                scheduler_reserve=scheduler_reserve,
+            )
+            if spec.budget_policy is not None
+            else None
+        )
+        current_limits = {
+            item.entry_id: (
+                budget_pool.apply_to_limits(item.entry_id, item.effective_limits)
+                if budget_pool is not None
+                else item.effective_limits
+            )
+            for item in campaign.tasks
+        }
         deadline = (
             time.monotonic() + spec.wall_time_seconds
             if spec.wall_time_seconds is not None
@@ -550,13 +640,16 @@ class CompetitionCampaignHarness:
                 exit_code=20,
                 error=f"{type(exc).__name__}: {exc}"[:4000],
                 attempt_count=attempt_count,
-                effective_limits=item.effective_limits.model_dump(mode="json"),
+                effective_limits=current_limits[item.entry_id].model_dump(
+                    mode="json"
+                ),
             )
 
         def run_slice(
             item: LoadedCompetitionCampaignTask,
             attempt_count: int,
             slice_seconds: float,
+            execution_limits: CompetitionLimits | None,
         ) -> tuple[CompetitionCampaignTaskResult, bool, float]:
             session_id = session_id_for(item)
             session_exists = (
@@ -594,7 +687,7 @@ class CompetitionCampaignHarness:
                     resume=bool(
                         session_exists and (resume or attempt_count > 1)
                     ),
-                    limit_overrides=item.effective_limits,
+                    limit_overrides=execution_limits,
                 )
             except Exception as exc:  # noqa: BLE001 - isolate one task failure
                 return (
@@ -609,7 +702,7 @@ class CompetitionCampaignHarness:
                 _task_result(
                     item,
                     session_id,
-                    item.effective_limits,
+                    current_limits[item.entry_id],
                     result,
                     attempt_count=attempt_count,
                 ),
@@ -628,6 +721,15 @@ class CompetitionCampaignHarness:
         progress_metrics: dict[str, dict[str, int | float]] = {}
         latest_results: dict[str, CompetitionCampaignTaskResult] = {}
         final_results: dict[str, CompetitionCampaignTaskResult] = {}
+        continuation_waiting: set[str] = set()
+        continuation_baselines = {
+            item.entry_id: 0.0 for item in campaign.tasks
+        }
+        exhausted_fields_by_entry: dict[str, tuple[str, ...]] = {}
+        recovered_budget_partials_to_release: list[
+            LoadedCompetitionCampaignTask
+        ] = []
+        continuations_granted = 0
         requeued_count = 0
         scheduler_waves = 0
         scheduler_model_decisions = 0
@@ -646,23 +748,143 @@ class CompetitionCampaignHarness:
             except Exception:  # noqa: BLE001 - corrupt manifests fail in the runner
                 continue
             status_value = str(getattr(record.status, "value", record.status))
-            if status_value not in {"queued", "running", "paused"}:
-                continue
             prior_payload = dict(record.result) if isinstance(record.result, dict) else {}
             if not prior_payload:
+                continue
+            run_id = str(prior_payload.get("run_id") or "")
+            budget_state = (
+                persisted_budget_state(
+                    Path(record.isolation_root) / "state" / "runtime-v3.sqlite3",
+                    run_id,
+                )
+                if run_id
+                else None
+            )
+            if budget_pool is not None and isinstance(budget_state, Mapping):
+                snapshot = budget_state.get("snapshot")
+                run_snapshot = (
+                    snapshot.get("run")
+                    if isinstance(snapshot, Mapping)
+                    else None
+                )
+                limits_snapshot = (
+                    run_snapshot.get("limits")
+                    if isinstance(run_snapshot, Mapping)
+                    else None
+                )
+                if isinstance(limits_snapshot, Mapping):
+                    for field in AGGREGATE_LIMIT_FIELDS:
+                        raw_limit = limits_snapshot.get(field)
+                        if raw_limit is None:
+                            continue
+                        try:
+                            parsed_limit = float(raw_limit)
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        if parsed_limit > float(
+                            budget_pool.allocations[item.entry_id].get(field) or 0
+                        ):
+                            budget_pool.allocations[item.entry_id][field] = (
+                                round(parsed_limit, 6)
+                                if field == "max_cost_usd"
+                                else int(parsed_limit)
+                            )
+                budget_pool.record_usage(
+                    item.entry_id,
+                    snapshot if isinstance(snapshot, Mapping) else None,
+                )
+                extension_count = int(budget_state.get("extension_count") or 0)
+                budget_pool.continuation_counts[item.entry_id] = max(
+                    budget_pool.continuation_counts[item.entry_id],
+                    extension_count,
+                )
+                current_limits[item.entry_id] = budget_pool.apply_to_limits(
+                    item.entry_id,
+                    item.effective_limits,
+                )
+                raw_exhausted = budget_state.get("exhausted_fields")
+                if isinstance(raw_exhausted, (list, tuple)):
+                    exhausted_fields_by_entry[item.entry_id] = tuple(
+                        str(field) for field in raw_exhausted
+                    )
+            terminal_budget_partial = bool(
+                budget_pool is not None
+                and status_value == "partial"
+                and str(prior_payload.get("run_reason") or "")
+                == "budget_exhausted"
+            )
+            if status_value not in {"queued", "running", "paused"} and not terminal_budget_partial:
                 continue
             prior = CompetitionCampaignTaskResult(
                 entry_id=item.entry_id,
                 challenge_id=item.task.spec.challenge_id,
                 session_id=session_id,
                 status=status_value,
-                exit_code=int(prior_payload.get("exit_code") or 20),
+                exit_code=int(prior_payload.get("exit_code") or (10 if terminal_budget_partial else 20)),
                 terminal_reason=str(prior_payload.get("run_reason") or ""),
+                attempt_count=max(1, int(
+                    (budget_state or {}).get("extension_count") or 0
+                ) + 1),
+                effective_limits=current_limits[item.entry_id].model_dump(
+                    mode="json"
+                ),
                 result=prior_payload,
             )
             latest_results[item.entry_id] = prior
             progress_metrics[item.entry_id] = _progress_metrics(prior)
             progress_scores[item.entry_id] = _progress_score(prior)
+            if terminal_budget_partial:
+                attempts[item.entry_id] = prior.attempt_count
+                if (
+                    budget_pool is not None
+                    and spec.budget_policy is not None
+                    and budget_pool.continuation_counts[item.entry_id]
+                    < spec.budget_policy.max_continuations_per_task
+                    and progress_scores[item.entry_id]
+                    >= spec.budget_policy.min_progress_gain
+                ):
+                    continuation_waiting.add(item.entry_id)
+                    next_ready[item.entry_id] = 0.0
+                else:
+                    final_results[item.entry_id] = prior
+                    remaining.pop(item.entry_id, None)
+                    recovered_budget_partials_to_release.append(item)
+
+        def continuation_is_eligible(entry_id: str) -> bool:
+            if budget_pool is None or spec.budget_policy is None:
+                return False
+            if budget_pool.continuation_counts[entry_id] >= spec.budget_policy.max_continuations_per_task:
+                return False
+            gain = progress_scores.get(entry_id, 0.0) - continuation_baselines.get(
+                entry_id, 0.0
+            )
+            return gain + 1e-9 >= spec.budget_policy.min_progress_gain
+
+        def finalize_result(
+            item: LoadedCompetitionCampaignTask,
+            outcome: CompetitionCampaignTaskResult,
+        ) -> None:
+            final_results[item.entry_id] = outcome
+            remaining.pop(item.entry_id, None)
+            progress_scores.pop(item.entry_id, None)
+            progress_metrics.pop(item.entry_id, None)
+            next_ready.pop(item.entry_id, None)
+            continuation_waiting.discard(item.entry_id)
+            if (
+                outcome.status == "partial"
+                and outcome.terminal_reason == "budget_exhausted"
+            ):
+                try:
+                    CompetitionHarness(self.sessions).release_budget_resumable(
+                        session_id_for(item)
+                    )
+                except Exception:  # noqa: BLE001 - retain truthful result on cleanup error
+                    pass
+
+        for item in recovered_budget_partials_to_release:
+            prior = final_results.get(item.entry_id)
+            if prior is not None:
+                finalize_result(item, prior)
 
         def waiting_order() -> list[LoadedCompetitionCampaignTask]:
             return sorted(
@@ -679,6 +901,11 @@ class CompetitionCampaignHarness:
         ) as executor:
             while remaining:
                 now = time.monotonic()
+                initial_round_complete = all(
+                    attempts[entry_id] > 0
+                    for entry_id in remaining
+                    if entry_id not in final_results
+                )
                 if deadline is not None and now >= deadline:
                     deadline_stopped = True
                     break
@@ -707,6 +934,11 @@ class CompetitionCampaignHarness:
                 for item in ready:
                     previous = latest_results.get(item.entry_id)
                     metrics = progress_metrics.get(item.entry_id, {})
+                    baseline = continuation_baselines.get(item.entry_id, 0.0)
+                    progress_gain = max(
+                        0.0,
+                        progress_scores.get(item.entry_id, 0.0) - baseline,
+                    )
                     summaries.append(
                         CampaignTaskSummary(
                             entry_id=item.entry_id,
@@ -725,7 +957,9 @@ class CompetitionCampaignHarness:
                             ),
                             effective_limits={
                                 key: value
-                                for key, value in item.effective_limits.model_dump(
+                                for key, value in current_limits[
+                                    item.entry_id
+                                ].model_dump(
                                     mode="json"
                                 ).items()
                                 if value is not None
@@ -745,6 +979,17 @@ class CompetitionCampaignHarness:
                             ),
                             rejected_actions=int(metrics.get("rejected_actions") or 0),
                             failed_tools=int(metrics.get("failed_tools") or 0),
+                            continuation_eligible=(
+                                item.entry_id in continuation_waiting
+                                and continuation_is_eligible(item.entry_id)
+                                and initial_round_complete
+                            ),
+                            continuation_count=(
+                                budget_pool.continuation_counts[item.entry_id]
+                                if budget_pool is not None
+                                else 0
+                            ),
+                            progress_since_last_grant=round(progress_gain, 6),
                         )
                     )
                 remaining_wall_seconds = (
@@ -777,7 +1022,88 @@ class CompetitionCampaignHarness:
                 for item in ready:
                     if item not in ordered_ready:
                         ordered_ready.append(item)
-                ready = ordered_ready
+
+                launchable: list[LoadedCompetitionCampaignTask] = []
+                extension_this_round: set[str] = set()
+                for item in ordered_ready:
+                    entry_id = item.entry_id
+                    if entry_id not in continuation_waiting:
+                        launchable.append(item)
+                        continue
+                    if not initial_round_complete or budget_pool is None:
+                        continue
+                    if not continuation_is_eligible(entry_id):
+                        prior = latest_results.get(entry_id)
+                        if prior is not None:
+                            finalize_result(item, prior)
+                        continue
+                    exhausted_fields = exhausted_fields_by_entry.get(
+                        entry_id,
+                        (),
+                    )
+                    if not budget_pool.structure_allows_extension(
+                        entry_id,
+                        exhausted_fields=exhausted_fields,
+                    ):
+                        prior = latest_results.get(entry_id)
+                        if prior is not None:
+                            finalize_result(item, prior)
+                        continue
+                    progress_gain = max(
+                        0.0,
+                        progress_scores.get(entry_id, 0.0)
+                        - continuation_baselines.get(entry_id, 0.0),
+                    )
+                    extension = budget_pool.extension_for(
+                        entry_id,
+                        active_entry_ids=set(remaining),
+                        progress_gain=progress_gain,
+                        exhausted_fields=exhausted_fields,
+                    )
+                    if extension is None:
+                        # The task remains queued for a later wave while other
+                        # unfinished tasks may release unused allocation.
+                        continue
+                    grant_record = budget_pool.apply_extension(
+                        extension,
+                        active_entry_ids=set(remaining),
+                    )
+                    continuations_granted += 1
+                    continuation_baselines[entry_id] = progress_scores.get(
+                        entry_id,
+                        0.0,
+                    )
+                    current_limits[entry_id] = budget_pool.apply_to_limits(
+                        entry_id,
+                        item.effective_limits,
+                    )
+                    continuation_waiting.discard(entry_id)
+                    extension_this_round.add(entry_id)
+                    if entry_id in latest_results:
+                        latest_results[entry_id] = latest_results[entry_id].model_copy(
+                            update={
+                                "continuation_count": grant_record["sequence"],
+                                "effective_limits": current_limits[
+                                    entry_id
+                                ].model_dump(mode="json"),
+                            }
+                        )
+                    launchable.append(item)
+
+                if not launchable:
+                    if any(
+                        entry_id not in continuation_waiting
+                        for entry_id in remaining
+                    ):
+                        time.sleep(max(0.01, min(spec.pending_retry_seconds, 0.25)))
+                        continue
+                    for entry_id in list(continuation_waiting):
+                        item = remaining.get(entry_id)
+                        prior = latest_results.get(entry_id)
+                        if item is not None and prior is not None:
+                            finalize_result(item, prior)
+                    continue
+                ready = launchable
 
                 slice_upper = max(0.05, float(base_slice_seconds))
                 slice_lower = min(
@@ -823,6 +1149,19 @@ class CompetitionCampaignHarness:
                     futures = []
                     for item in batch:
                         attempts[item.entry_id] += 1
+                        session_exists = (
+                            self.sessions.root
+                            / session_id_for(item)
+                            / "session.json"
+                        ).is_file()
+                        execution_limits = (
+                            current_limits[item.entry_id]
+                            if (
+                                not session_exists
+                                or item.entry_id in extension_this_round
+                            )
+                            else None
+                        )
                         futures.append(
                             (
                                 item,
@@ -831,6 +1170,7 @@ class CompetitionCampaignHarness:
                                     item,
                                     attempts[item.entry_id],
                                     wave_slice_seconds,
+                                    execution_limits,
                                 ),
                             )
                         )
@@ -851,12 +1191,50 @@ class CompetitionCampaignHarness:
                             6,
                         )
                         latest_results[item.entry_id] = outcome
+                        progress_metrics[item.entry_id] = _progress_metrics(outcome)
+                        progress_scores[item.entry_id] = _progress_score(outcome)
+                        if budget_pool is not None and isinstance(outcome.result, Mapping):
+                            snapshot = outcome.result.get("execution_budget")
+                            budget_pool.record_usage(
+                                item.entry_id,
+                                snapshot if isinstance(snapshot, Mapping) else None,
+                            )
+                            raw_exhausted = outcome.result.get(
+                                "budget_exhausted_fields"
+                            )
+                            if isinstance(raw_exhausted, (list, tuple)):
+                                exhausted_fields_by_entry[item.entry_id] = tuple(
+                                    str(field) for field in raw_exhausted
+                                )
                         if outcome.status != "paused":
-                            final_results[item.entry_id] = outcome
-                            remaining.pop(item.entry_id, None)
-                            progress_scores.pop(item.entry_id, None)
-                            progress_metrics.pop(item.entry_id, None)
-                            next_ready.pop(item.entry_id, None)
+                            if (
+                                budget_pool is not None
+                                and outcome.status == "partial"
+                                and outcome.terminal_reason == "budget_exhausted"
+                                and continuation_is_eligible(item.entry_id)
+                            ):
+                                old = latest_results.get(item.entry_id)
+                                if old is not None:
+                                    latest_results[item.entry_id] = old.model_copy(
+                                        update={
+                                            "continuation_count": budget_pool.continuation_counts[
+                                                item.entry_id
+                                            ]
+                                        }
+                                    )
+                                continuation_waiting.add(item.entry_id)
+                                next_ready[item.entry_id] = time.monotonic()
+                                continue
+                            finalized = outcome.model_copy(
+                                update={
+                                    "continuation_count": (
+                                        budget_pool.continuation_counts[item.entry_id]
+                                        if budget_pool is not None
+                                        else 0
+                                    )
+                                }
+                            )
+                            finalize_result(item, finalized)
                             continue
                         try:
                             self.sessions.enable_pause_compensation(
@@ -864,8 +1242,6 @@ class CompetitionCampaignHarness:
                             )
                         except Exception:  # noqa: BLE001 - fake/isolated managers may not persist
                             pass
-                        progress_metrics[item.entry_id] = _progress_metrics(outcome)
-                        progress_scores[item.entry_id] = _progress_score(outcome)
                         now = time.monotonic()
                         if deadline is not None and now >= deadline:
                             deadline_stopped = True
@@ -895,7 +1271,14 @@ class CompetitionCampaignHarness:
                 exit_code=20,
                 error="campaign wall deadline exceeded",
                 attempt_count=attempts[item.entry_id],
-                effective_limits=item.effective_limits.model_dump(mode="json"),
+                continuation_count=(
+                    budget_pool.continuation_counts[item.entry_id]
+                    if budget_pool is not None
+                    else 0
+                ),
+                effective_limits=current_limits[item.entry_id].model_dump(
+                    mode="json"
+                ),
             )
         results = tuple(final_results[item.entry_id] for item in campaign.tasks)
 
@@ -932,6 +1315,21 @@ class CompetitionCampaignHarness:
             error_count=error_count,
             skipped_count=skipped_count,
             requeued_count=requeued_count,
+            continuations_granted=continuations_granted,
+            budget_policy=(
+                spec.budget_policy.model_dump(mode="json")
+                if spec.budget_policy is not None
+                else {}
+            ),
+            budget_pool=(
+                budget_pool.snapshot(set(remaining))
+                if budget_pool is not None
+                else {}
+            ),
+            continuations=tuple(
+                CompetitionBudgetContinuation.model_validate(record)
+                for record in (budget_pool.grant_records if budget_pool is not None else ())
+            ),
             time_slice_seconds=base_slice_seconds,
             scheduling_policy=scheduler_policy,
             scheduler_waves=scheduler_waves,

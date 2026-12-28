@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from agent.kernel.execution_budget import ExecutionBudgetLedger
 from netsec_runtime_v3_contracts import RunEventType, TaskSpec
+
+from .competition_budget import VIOLATION_METRIC_BY_LIMIT
 
 
 _BUDGET_LIMIT_KEYS = (
@@ -206,8 +209,68 @@ def execution_budget_ledger(
     return ledger
 
 
+def persisted_budget_state(
+    database_path: str | Path,
+    run_id: str,
+) -> dict[str, Any] | None:
+    """Rehydrate one persisted Run budget and its latest exhausted metric."""
+
+    path = Path(database_path)
+    if not run_id or not path.is_file():
+        return None
+    from agent.runtime import RuntimeV3SQLiteStore
+
+    store = RuntimeV3SQLiteStore(path)
+    try:
+        task = store.task(run_id)
+        events = store.events(run_id)
+    except (KeyError, ValueError, OSError):
+        return None
+    finally:
+        store.close()
+    manifest = task.metadata.get("execution_budget")
+    if not isinstance(manifest, Mapping):
+        return None
+    ledger = ExecutionBudgetLedger.from_manifest(manifest)
+    ledger.hydrate(events, root_instance_id=task.agent_instance_id)
+    snapshot = ledger.snapshot(task.agent_instance_id)
+    exhausted_fields: list[str] = []
+    metric_to_limit = {
+        metric: field for field, metric in VIOLATION_METRIC_BY_LIMIT.items()
+    }
+    for event in reversed(events):
+        if event.event_type is not RunEventType.OBSERVATION_RECORDED:
+            continue
+        raw_observation = event.payload.get("observation")
+        if not isinstance(raw_observation, Mapping):
+            continue
+        if str(raw_observation.get("kind") or "") != "budget_exhausted":
+            continue
+        observation_payload = raw_observation.get("payload")
+        violation = (
+            observation_payload.get("violation")
+            if isinstance(observation_payload, Mapping)
+            else None
+        )
+        metric = str(violation.get("metric") or "") if isinstance(violation, Mapping) else ""
+        field = metric_to_limit.get(metric)
+        if field:
+            exhausted_fields.append(field)
+            break
+    return {
+        "schema_version": "netsec.runtime_v3_persisted_budget_state/1",
+        "run_id": run_id,
+        "snapshot": snapshot,
+        "exhausted_fields": tuple(exhausted_fields),
+        "extension_count": len(
+            task.metadata.get("budget_extensions") or ()
+        ),
+    }
+
+
 __all__ = [
     "execution_budget_ledger",
+    "persisted_budget_state",
     "prepare_initial_task",
     "reconcile_resume_budget",
     "requested_budget_manifest",

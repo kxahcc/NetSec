@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .challenge_session import ChallengeSessionRecord
 from .competition_bundle import CompetitionResultBundle
+from .headless_budget import persisted_budget_state
 
 
 class SolutionExtraction(BaseModel):
@@ -56,6 +57,8 @@ class CompetitionRunResult:
     evaluator_attempts: int = 0
     agent_instance_count: int = 0
     bundle_path: str = ""
+    execution_budget: dict[str, Any] | None = None
+    budget_exhausted_fields: tuple[str, ...] = ()
 
 
 def persisted_solution_extraction(
@@ -109,6 +112,10 @@ def competition_result_from_bundle(
         if bundle.status in {"partial", "paused"}
         else 20
     )
+    budget_state = persisted_budget_state(bundle.database_path, bundle.run_id)
+    budget_snapshot = (
+        budget_state.get("snapshot") if isinstance(budget_state, dict) else None
+    )
     return CompetitionRunResult(
         challenge_id=bundle.challenge_id,
         session_id=bundle.session_id,
@@ -131,6 +138,14 @@ def competition_result_from_bundle(
         evaluator_attempts=len(bundle.evaluator_attempts),
         agent_instance_count=len(bundle.agent_instances),
         bundle_path=str(bundle_path),
+        execution_budget=(
+            dict(budget_snapshot) if isinstance(budget_snapshot, dict) else None
+        ),
+        budget_exhausted_fields=(
+            tuple(budget_state.get("exhausted_fields") or ())
+            if isinstance(budget_state, dict)
+            else ()
+        ),
     )
 
 
@@ -156,4 +171,10 @@ def competition_result_payload(result: CompetitionRunResult) -> dict[str, object
         "artifact_paths": list(result.artifact_paths),
         "attachment_paths": list(result.attachment_paths),
         "error": result.error,
+        "execution_budget": (
+            dict(result.execution_budget)
+            if isinstance(result.execution_budget, dict)
+            else None
+        ),
+        "budget_exhausted_fields": list(result.budget_exhausted_fields),
     }

@@ -1,0 +1,474 @@
+"""Adaptive shared budget allocation for headless competition campaigns."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+AGGREGATE_LIMIT_FIELDS = (
+    "max_cost_usd",
+    "max_uncached_tokens",
+    "max_total_tokens",
+    "max_tool_calls",
+)
+USAGE_KEY_BY_LIMIT = {
+    "max_cost_usd": "estimated_cost_usd",
+    "max_uncached_tokens": "uncached_tokens",
+    "max_total_tokens": "total_tokens",
+    "max_tool_calls": "tool_calls",
+}
+VIOLATION_METRIC_BY_LIMIT = {
+    "max_cost_usd": "cost_usd",
+    "max_uncached_tokens": "uncached_tokens",
+    "max_total_tokens": "total_tokens",
+    "max_tool_calls": "tool_calls",
+}
+_COST_UNIT = 0.000001
+
+
+class CompetitionBudgetPolicy(BaseModel):
+    """Bounded opt-in policy for sharing one campaign budget pool."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mode: Literal["adaptive_shared"] = "adaptive_shared"
+    max_continuations_per_task: int = Field(default=2, ge=0, le=10)
+    continuation_fraction: float = Field(
+        default=0.5,
+        gt=0.0,
+        le=2.0,
+        allow_inf_nan=False,
+    )
+    max_task_multiplier: float = Field(
+        default=2.0,
+        gt=1.0,
+        le=8.0,
+        allow_inf_nan=False,
+    )
+    min_progress_gain: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=1000.0,
+        allow_inf_nan=False,
+    )
+
+    @model_validator(mode="after")
+    def validate_continuation_bounds(self) -> CompetitionBudgetPolicy:
+        if (
+            self.max_continuations_per_task > 0
+            and self.max_task_multiplier <= 1.0
+        ):
+            raise ValueError(
+                "max_task_multiplier must be greater than 1 when continuation is enabled"
+            )
+        return self
+
+
+def _positive(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(parsed) or parsed <= 0:
+        return None
+    return parsed
+
+
+def _floor_units(field: str, value: float) -> int | float:
+    if field == "max_cost_usd":
+        normalized = round(max(0.0, value), 9)
+        return round(
+            math.floor(normalized / _COST_UNIT) * _COST_UNIT,
+            6,
+        )
+    return max(0, int(math.floor(max(0.0, value))))
+
+
+def _ceil_units(field: str, value: float) -> int | float:
+    if field == "max_cost_usd":
+        normalized = round(max(0.0, value), 9)
+        return round(
+            math.ceil(normalized / _COST_UNIT) * _COST_UNIT,
+            6,
+        )
+    return max(0, int(math.ceil(max(0.0, value))))
+
+
+def _minimum_unit(field: str) -> int | float:
+    return _COST_UNIT if field == "max_cost_usd" else 1
+
+
+def _round_money(value: float) -> float:
+    return round(float(value), 6)
+
+
+def _normalize_limit(field: str, value: float) -> int | float:
+    return _round_money(value) if field == "max_cost_usd" else int(value)
+
+
+def _waterfill_allocations(
+    field: str,
+    budget: float,
+    caps: Mapping[str, float | None],
+) -> dict[str, int | float]:
+    """Allocate one metric by deterministic max-min fairness."""
+
+    ordered = sorted(
+        caps,
+        key=lambda entry_id: (
+            caps[entry_id] is None,
+            caps[entry_id] if caps[entry_id] is not None else math.inf,
+            entry_id,
+        ),
+    )
+    remaining = float(budget)
+    allocations: dict[str, int | float] = {}
+    for position, entry_id in enumerate(ordered):
+        count = len(ordered) - position
+        share = remaining / max(1, count)
+        cap = caps[entry_id]
+        requested = share if cap is None else min(float(cap), share)
+        allocated = _floor_units(field, requested)
+        allocations[entry_id] = _normalize_limit(field, float(allocated))
+        remaining = max(0.0, remaining - float(allocated))
+
+    if field != "max_cost_usd":
+        remainder = int(math.floor(remaining))
+        for entry_id in ordered:
+            if remainder <= 0:
+                break
+            cap = caps[entry_id]
+            current = int(allocations[entry_id])
+            if cap is None or current + 1 <= int(math.floor(cap)):
+                allocations[entry_id] = current + 1
+                remainder -= 1
+    return allocations
+
+
+class CampaignBudgetPool:
+    """Own campaign-level finite allocations and durable usage accounting."""
+
+    def __init__(
+        self,
+        *,
+        policy: CompetitionBudgetPolicy,
+        campaign_limits: Mapping[str, Any],
+        task_caps: Mapping[str, Mapping[str, Any]],
+        scheduler_reserve: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.policy = policy
+        self.campaign_limits = {
+            field: _normalize_limit(field, float(value))
+            for field in AGGREGATE_LIMIT_FIELDS
+            if (value := _positive(campaign_limits.get(field))) is not None
+        }
+        if not self.campaign_limits:
+            raise ValueError(
+                "budget_policy requires at least one aggregate campaign limit"
+            )
+        self.scheduler_reserve = {
+            field: (
+                _normalize_limit(field, float(value))
+                if (value := _positive((scheduler_reserve or {}).get(field)))
+                is not None
+                else 0
+            )
+            for field in AGGREGATE_LIMIT_FIELDS
+        }
+        self.task_caps: dict[str, dict[str, float | None]] = {
+            entry_id: {
+                field: _positive(caps.get(field))
+                for field in AGGREGATE_LIMIT_FIELDS
+            }
+            for entry_id, caps in task_caps.items()
+        }
+        if not self.task_caps:
+            raise ValueError("budget_policy requires at least one campaign task")
+
+        self.initial_allocations: dict[str, dict[str, int | float]] = {
+            entry_id: {} for entry_id in self.task_caps
+        }
+        self.allocations: dict[str, dict[str, int | float]] = {
+            entry_id: {} for entry_id in self.task_caps
+        }
+        self.usage: dict[str, dict[str, int | float]] = {
+            entry_id: {field: 0 for field in AGGREGATE_LIMIT_FIELDS}
+            for entry_id in self.task_caps
+        }
+        self.continuation_counts = {
+            entry_id: 0 for entry_id in self.task_caps
+        }
+        self.grant_records: list[dict[str, Any]] = []
+
+        for field, total in self.campaign_limits.items():
+            reserve = float(self.scheduler_reserve[field])
+            available = float(total) - reserve
+            minimum = _minimum_unit(field) * len(self.task_caps)
+            if available < minimum:
+                raise ValueError(
+                    f"campaign {field} cap {total:g} cannot cover scheduler reserve "
+                    f"{reserve:g} plus a positive fair allocation for every task"
+                )
+            caps = {
+                entry_id: self.task_caps[entry_id][field]
+                for entry_id in self.task_caps
+            }
+            allocated = _waterfill_allocations(field, available, caps)
+            for entry_id, value in allocated.items():
+                if float(value) < float(_minimum_unit(field)):
+                    raise ValueError(
+                        f"campaign {field} cannot fund a positive fair allocation "
+                        f"for task {entry_id!r}"
+                    )
+                self.initial_allocations[entry_id][field] = value
+                self.allocations[entry_id][field] = value
+
+    @staticmethod
+    def usage_from_execution_budget(
+        snapshot: Mapping[str, Any] | None,
+    ) -> dict[str, int | float]:
+        if not isinstance(snapshot, Mapping):
+            return {}
+        run = snapshot.get("run")
+        usage = run.get("usage") if isinstance(run, Mapping) else None
+        if not isinstance(usage, Mapping):
+            return {}
+        values: dict[str, int | float] = {}
+        for field, usage_key in USAGE_KEY_BY_LIMIT.items():
+            raw = usage.get(usage_key)
+            if raw is None or isinstance(raw, bool):
+                continue
+            try:
+                parsed = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(parsed) or parsed < 0:
+                continue
+            values[field] = (
+                _round_money(parsed) if field == "max_cost_usd" else int(parsed)
+            )
+        return values
+
+    def record_usage(
+        self,
+        entry_id: str,
+        snapshot: Mapping[str, Any] | None,
+    ) -> None:
+        for field, value in self.usage_from_execution_budget(snapshot).items():
+            previous = self.usage[entry_id][field]
+            self.usage[entry_id][field] = max(previous, value)
+
+    def apply_to_limits(self, entry_id: str, limits: Any) -> Any:
+        updates = dict(self.allocations[entry_id])
+        if not updates:
+            return limits
+        return limits.model_copy(update=updates)
+
+    def _committed(self, active_entry_ids: set[str]) -> dict[str, float]:
+        committed: dict[str, float] = {}
+        for field, total in self.campaign_limits.items():
+            committed[field] = float(self.scheduler_reserve[field]) + sum(
+                (
+                    max(
+                        float(self.usage[entry_id][field]),
+                        float(self.allocations[entry_id][field]),
+                    )
+                    if entry_id in active_entry_ids
+                    else float(self.usage[entry_id][field])
+                )
+                for entry_id in self.task_caps
+            )
+        return committed
+
+    def remaining(self, active_entry_ids: set[str]) -> dict[str, int | float]:
+        committed = self._committed(active_entry_ids)
+        return {
+            field: _normalize_limit(
+                field,
+                max(0.0, float(total) - committed[field]),
+            )
+            for field, total in self.campaign_limits.items()
+        }
+
+    def extension_for(
+        self,
+        entry_id: str,
+        *,
+        active_entry_ids: set[str],
+        progress_gain: float,
+        exhausted_fields: Sequence[str] = (),
+    ) -> dict[str, Any] | None:
+        """Return a bounded platform-authored extension without mutating state."""
+
+        if entry_id not in self.task_caps or entry_id not in active_entry_ids:
+            return None
+        if self.policy.max_continuations_per_task <= 0:
+            return None
+        if (
+            self.continuation_counts[entry_id]
+            >= self.policy.max_continuations_per_task
+        ):
+            return None
+        if progress_gain + 1e-9 < self.policy.min_progress_gain:
+            return None
+
+        required = [
+            field
+            for field in exhausted_fields
+            if field in self.campaign_limits
+        ]
+        committed = self._committed(active_entry_ids)
+        available_by_field = {
+            field: max(0.0, float(total) - committed[field])
+            for field, total in self.campaign_limits.items()
+        }
+        previous = {
+            field: self.allocations[entry_id][field]
+            for field in self.campaign_limits
+        }
+        granted: dict[str, int | float] = {}
+        effective: dict[str, int | float] = dict(previous)
+
+        for field in self.campaign_limits:
+            declared = self.task_caps[entry_id][field]
+            reference = float(
+                declared
+                if declared is not None
+                else self.initial_allocations[entry_id][field]
+            )
+            max_allowed = _floor_units(
+                field,
+                reference * self.policy.max_task_multiplier,
+            )
+            requested = _floor_units(
+                field,
+                reference * self.policy.continuation_fraction,
+            )
+            current = float(self.allocations[entry_id][field])
+            room = max(0.0, float(max_allowed) - current)
+            delta = min(float(requested), room, available_by_field[field])
+            normalized = _normalize_limit(field, float(_floor_units(field, delta)))
+            if float(normalized) < float(_minimum_unit(field)):
+                continue
+            granted[field] = normalized
+            effective[field] = _normalize_limit(
+                field,
+                current + float(normalized),
+            )
+
+        if required and any(field not in granted for field in required):
+            return None
+        if not granted:
+            return None
+        return {
+            "entry_id": entry_id,
+            "sequence": self.continuation_counts[entry_id] + 1,
+            "progress_gain": round(float(progress_gain), 6),
+            "previous": previous,
+            "granted": granted,
+            "effective": effective,
+        }
+
+    def structure_allows_extension(
+        self,
+        entry_id: str,
+        *,
+        exhausted_fields: Sequence[str] = (),
+    ) -> bool:
+        """Return whether count, progress-independent caps and task ceiling allow a grant."""
+
+        if entry_id not in self.task_caps:
+            return False
+        if (
+            self.policy.max_continuations_per_task <= 0
+            or self.continuation_counts[entry_id]
+            >= self.policy.max_continuations_per_task
+        ):
+            return False
+        required = [
+            field
+            for field in exhausted_fields
+            if field in self.campaign_limits
+        ]
+        rooms: set[str] = set()
+        for field in self.campaign_limits:
+            declared = self.task_caps[entry_id][field]
+            reference = float(
+                declared
+                if declared is not None
+                else self.initial_allocations[entry_id][field]
+            )
+            max_allowed = float(
+                _floor_units(
+                    field,
+                    reference * self.policy.max_task_multiplier,
+                )
+            )
+            requested = float(
+                _floor_units(
+                    field,
+                    reference * self.policy.continuation_fraction,
+                )
+            )
+            room = max_allowed - float(self.allocations[entry_id][field])
+            if min(requested, room) >= float(_minimum_unit(field)):
+                rooms.add(field)
+        if required:
+            return all(field in rooms for field in required)
+        return bool(rooms)
+
+    def apply_extension(
+        self,
+        extension: Mapping[str, Any],
+        *,
+        active_entry_ids: set[str],
+    ) -> dict[str, Any]:
+        entry_id = str(extension["entry_id"])
+        effective = dict(extension["effective"])
+        for field, value in effective.items():
+            if field not in self.campaign_limits:
+                continue
+            self.allocations[entry_id][field] = _normalize_limit(
+                field,
+                float(value),
+            )
+        self.continuation_counts[entry_id] += 1
+        record = {
+            **{key: value for key, value in extension.items() if key != "effective"},
+            "effective": dict(self.allocations[entry_id]),
+            "pool_remaining": self.remaining(active_entry_ids),
+        }
+        self.grant_records.append(record)
+        return record
+
+    def snapshot(self, active_entry_ids: set[str]) -> dict[str, Any]:
+        return {
+            "mode": self.policy.mode,
+            "limits": dict(self.campaign_limits),
+            "scheduler_reserve": dict(self.scheduler_reserve),
+            "allocations": {
+                entry_id: dict(values)
+                for entry_id, values in self.allocations.items()
+            },
+            "usage": {
+                entry_id: dict(values)
+                for entry_id, values in self.usage.items()
+            },
+            "continuation_counts": dict(self.continuation_counts),
+            "remaining": self.remaining(active_entry_ids),
+        }
+
+
+__all__ = [
+    "AGGREGATE_LIMIT_FIELDS",
+    "CampaignBudgetPool",
+    "CompetitionBudgetPolicy",
+    "USAGE_KEY_BY_LIMIT",
+    "VIOLATION_METRIC_BY_LIMIT",
+]

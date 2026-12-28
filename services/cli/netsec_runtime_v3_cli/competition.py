@@ -13,7 +13,11 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agent.runtime import default_runtime_v3_harness_registry
-from netsec_runtime_v3_contracts import ContinuityMode, TargetContext
+from netsec_runtime_v3_contracts import (
+    MAX_TASK_OBJECTIVE_CHARS,
+    ContinuityMode,
+    TargetContext,
+)
 
 from .challenge_session import (
     TERMINAL_SESSION_STATUSES,
@@ -42,6 +46,7 @@ from .headless import (
     apply_execution_selection,
     load_challenge,
 )
+from .headless_budget import persisted_budget_state
 
 
 COMPETITION_SCHEMA_VERSION = "netsec.runtime_v3_competition_task/1"
@@ -79,7 +84,7 @@ class CompetitionTaskSpec(BaseModel):
         COMPETITION_SCHEMA_VERSION
     )
     challenge_id: str = Field(min_length=1, max_length=160)
-    prompt: str = Field(min_length=1, max_length=10000)
+    prompt: str = Field(min_length=1, max_length=MAX_TASK_OBJECTIVE_CHARS)
     target: str = ""
     challenge_file: str = Field(min_length=1, max_length=4000)
     attachments: tuple[str, ...] = Field(default_factory=tuple)
@@ -171,7 +176,16 @@ class CompetitionHarness:
             bundle_path = (
                 Path(record.isolation_root) / "competition_bundle.json"
             )
-            if record.status in TERMINAL_SESSION_STATUSES and bundle_path.is_file():
+            budget_continuable = bool(
+                record.status is SessionStatus.PARTIAL
+                and str(record.result.get("run_reason") or "") == "budget_exhausted"
+                and limit_overrides is not None
+            )
+            if (
+                record.status in TERMINAL_SESSION_STATUSES
+                and bundle_path.is_file()
+                and not budget_continuable
+            ):
                 bundle = load_competition_bundle(bundle_path)
                 if bundle.challenge_id != task.spec.challenge_id:
                     raise ValueError(
@@ -187,7 +201,13 @@ class CompetitionHarness:
                 else manifest_execution
             )
             self._validate_execution_selection(loaded_challenge, execution)
-            if record.status == SessionStatus.PAUSED:
+            if budget_continuable:
+                assert limit_overrides is not None
+                record = self.sessions.resume_for_budget(
+                    session_id,
+                    limit_overrides.model_dump(exclude_none=True),
+                )
+            elif record.status == SessionStatus.PAUSED:
                 record = self.sessions.resume(session_id)
             if record.status in {
                 SessionStatus.QUEUED,
@@ -428,6 +448,10 @@ class CompetitionHarness:
         if (
             self.cleanup_staging
             and record.status in TERMINAL_SESSION_STATUSES
+            and not (
+                record.status is SessionStatus.PARTIAL
+                and str(record.result.get("run_reason") or "") == "budget_exhausted"
+            )
         ):
             self._cleanup_source_stage(record)
         exit_code_value = record.result.get("exit_code")
@@ -439,6 +463,17 @@ class CompetitionHarness:
                 if record.status in {SessionStatus.PARTIAL, SessionStatus.PAUSED}
                 else 20
             )
+        budget_state = persisted_budget_state(bundle.database_path, run_id)
+        budget_snapshot = (
+            budget_state.get("snapshot")
+            if isinstance(budget_state, dict)
+            else None
+        )
+        exhausted_fields = (
+            tuple(budget_state.get("exhausted_fields") or ())
+            if isinstance(budget_state, dict)
+            else ()
+        )
         result = CompetitionRunResult(
             challenge_id=task.spec.challenge_id,
             session_id=record.session_id,
@@ -461,8 +496,26 @@ class CompetitionHarness:
             evaluator_attempts=len(bundle.evaluator_attempts),
             agent_instance_count=len(bundle.agent_instances),
             bundle_path=str(bundle_path),
+            execution_budget=(
+                dict(budget_snapshot)
+                if isinstance(budget_snapshot, dict)
+                else None
+            ),
+            budget_exhausted_fields=exhausted_fields,
         )
         return result
+
+    def release_budget_resumable(self, session_id: str) -> ChallengeSessionRecord:
+        """Clean up a budget-exhausted session once no grant will be issued."""
+
+        record = self.sessions.get(session_id)
+        if (
+            record.status is SessionStatus.PARTIAL
+            and str(record.result.get("run_reason") or "") == "budget_exhausted"
+        ):
+            self._cleanup_source_stage(record)
+            return self.sessions.finalize_budget_partial(session_id)
+        return record
 
     def _cleanup_source_stage(self, record: ChallengeSessionRecord) -> None:
         source = Path(record.source_path).resolve()

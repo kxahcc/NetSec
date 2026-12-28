@@ -73,14 +73,16 @@ OpenAI-compatible provider 使用内置 reviewed pricing；模型未知但没有
 `max_cost_usd`，就必须在 `provider.pricing` 中给出 `input_usd_per_million`、
 `output_usd_per_million`（及可选 `cached_input_usd_per_million`），避免把未知模型误当成免费模型。
 
-多题竞赛应按成熟 Agent 的做法使用两层边界：
+多题竞赛默认使用静态预留，也可以显式启用共享预算池：
 
 1. 每题独立 `ChallengeSession`，各自拥有 workspace、SQLite、artifacts、单题预算和墙钟硬截止；
-2. 外层比赛预算至少覆盖各题上限之和，且不要把同一个有限总预算无分区地交给第一题；
-3. 一题进入 `partial / budget_exhausted`、超时或失败只结束该 Session，后续题继续按自己的边界运行。
+2. 不声明 `budget_policy` 时，外层预算必须至少覆盖各题上限之和，保留旧版可预测语义；
+3. 声明 `budget_policy.mode: adaptive_shared` 时，平台先扣除有界调度器预留，再对整套余额做
+   max-min 公平起始分配；完成题释放的未用额度才能按真实进展续给 `budget_exhausted` 题；
+4. 一题进入 `partial / budget_exhausted`、超时或失败只结束该 Session，后续题继续按自己的边界运行。
 
-这样“给足预算”是指比赛总预算足够覆盖每题上限；单题仍必须保留有限上限，避免某题无限探索或提前
-吞掉后面题目的额度。
+无论哪种模式，任何题都不能突破整套总预算；共享模式下还受单题倍率、最大续算次数、进展门槛和
+未开始题公平保留约束。模型 director 只能建议下一波顺序，不能自行提高预算。
 
 批量运行可直接使用声明式 campaign：
 
@@ -97,7 +99,7 @@ scheduler:
   max_decisions: 8
   max_output_tokens: 600
 limits:
-  max_cost_usd: 1.20
+  max_cost_usd: 1.00
   max_uncached_tokens: 10000000
   max_total_tokens: 60000000
   max_tool_calls: 2560
@@ -108,6 +110,12 @@ default_task_limits:
   max_uncached_tokens: 1000000
   max_total_tokens: 6000000
   max_tool_calls: 256
+budget_policy:
+  mode: adaptive_shared
+  max_continuations_per_task: 2
+  continuation_fraction: 0.5
+  max_task_multiplier: 2.0
+  min_progress_gain: 1.0
 tasks:
   - id: task-01
     task: tasks/task-01.yaml
@@ -119,10 +127,15 @@ tasks:
 netsec competition --campaign campaign.yaml --sessions-dir runtime/competitions --resume
 ```
 
-`limits` 是整套比赛的硬上限；`default_task_limits` 是每题默认边界。若同时声明了整套成本、Token
-或工具上限，预检会要求每题都有有限上限，并要求 `sum(单题上限) <= 整套上限`，预算不足时直接拒绝
-启动，而不是让第一题把后面题目的额度花光。每题有独立 Session、workspace、SQLite 与 artifacts；
-`--resume` 复用已完成 Session，并从暂停点恢复未完成项。
+`limits` 是整套比赛的硬上限；`default_task_limits` 是每题默认边界。没有 `budget_policy` 时，预检要求
+`sum(单题上限) + 调度器预留 <= 整套上限`。启用 `adaptive_shared` 后，总预算可以小于各题声明上限之和：
+平台先计算公平起始额度并冻结到每个 Session，任务完成后只释放“额度减去实际用量”的余额。某题在
+`partial / budget_exhausted` 后只有产生至少 `min_progress_gain` 的新持久进展，且未超过续算次数和
+`max_task_multiplier` 时，才有资格从已释放余额取得下一段有限额度；无进展、无余额或达到边界的题保留
+真实 partial 结果。续算复用同一 Session、`run_id`、事件、证据和 workspace，不会重建已完成步骤。
+
+每题有独立 Session、workspace、SQLite 与 artifacts；`--resume` 复用已完成 Session，并从暂停点恢复
+未完成项。
 
 调度采用轮转时间片：调度器先让所有题获得首轮时间片，再回到未完成题；宽限结束后仍只把
 `partial / failed / cancelled` 视为终止。`time_slice_seconds` 到期发送协作式暂停，Session 在下一个安全
@@ -165,17 +178,21 @@ director 只看不透明 task ID、尝试次数、活动时间、进展计数、
 执行环境、任务预算或终态。平台会把漏掉的题补回波次、拒绝未知 ID、把切片夹在安全范围，并在模型不可用、输出
 非法或预算耗尽时自动回到持久进展排序，不影响比赛继续进行。
 
+启用 `budget_policy` 时，可续算题会在摘要中携带 `continuation_eligible`、累计续算次数和自上次额度以来的
+新增进展。director 可以把更有进展的题排在前面，但授权、额度计算、剩余池校验与同 Run 恢复全部由平台执行；
+director 违规、超时或不可用时仍按确定性进展顺序分配。
+
 每次决策写入 `<sessions-dir>/<campaign_id>.scheduler-decisions.jsonl`，result 中也记录策略、模型决策数、降级数
 与用量。若整场设置了 `limits.max_cost_usd`，该 Provider 必须有显式 `pricing` 或仓库 reviewed pricing；
-无法计价会在启动前拒绝，而不是把 director 调用当作免费。整套成本/Token 上限必须覆盖“各题上限之和 +
-director 预留”。
+无法计价会在启动前拒绝，而不是把 director 调用当作免费。静态模式要求整套上限覆盖“各题上限之和 +
+director 预留”；共享池模式先扣 director 预留，再把余额按公平策略分配给任务。
 
 一条模型或工具调用若正在阻塞，暂停只能在调用返回后的安全点生效；最终仍有单题硬墙钟、总
 wall deadline 和子进程终止作为兜底，因此单题不会无限占用调度器。
 
 ## 预算耗尽后的接续
 
-当 Run 进入 `partial / budget_exhausted`：
+当单个 Web Run 进入 `partial / budget_exhausted`：
 
 1. 在 Run 详情或 Agent Chat 侧栏点击“补充预算并继续”；
 2. 按当前上限追加一个或多个有限预算值；
@@ -184,6 +201,10 @@ wall deadline 和子进程终止作为兜底，因此单题不会无限占用调
 
 相关 API：`POST /runtime-v3/runs/{run_id}:resume`，请求体可携带新的上限字段与 `reason`。实现合同见
 [预算扩展设计](../design/runtime-v3-operator-budget-extension-design.md)。
+
+批量 headless campaign 若声明 `budget_policy.mode: adaptive_shared`，同一机制会由平台在总预算与策略边界内
+自动执行；每次自动续算仍写入同一 `budget_extensions` / `RUN_RESUMED` 审计链，并在 campaign result 记录
+进展增量、上一额度、实际追加量、新额度和池余额。
 
 ## 常见失败
 

@@ -117,12 +117,61 @@ campaign-wide `wall_time_seconds`, aggregate `limits`, optional
 `default_task_limits`, `time_slice_seconds`, `pending_retry_seconds`, an optional
 model `scheduler`, and one or more task-relative entries. Each entry is
 staged as its own deterministic `ChallengeSession`; sessions have isolated
-workspace, SQLite, artifacts and Run budgets. When aggregate cost/token/tool
-ceilings are present, preflight requires every task to have a finite effective
-cap and rejects a campaign whose total is below the sum of those per-task caps.
-One task's timeout, budget exhaustion or failure is recorded in its own entry
-and does not prevent other entries from running. A persisted campaign result is
-written beside the session directories.
+workspace, SQLite, artifacts and Run budgets. By default, when aggregate
+cost/token/tool ceilings are present, preflight requires every task to have a
+finite effective cap and rejects a campaign whose total is below the sum of
+those per-task caps. One task's timeout, budget exhaustion or failure is
+recorded in its own entry and does not prevent other entries from running. A
+persisted campaign result is written beside the session directories.
+
+## Shared pool and bounded continuation
+
+A campaign may explicitly declare `budget_policy` to use one aggregate pool
+instead of static reservations. This is an opt-in policy; omitting it preserves
+the static preflight rule above. The pool policy does not change Scope, model,
+permissions, capability packs, execution environment or terminal authority.
+
+- `mode` is `adaptive_shared`.
+- `max_continuations_per_task` bounds the number of grants to one task.
+- `continuation_fraction` sets each grant relative to the task's declared cap
+  (or its initial fair allocation when no declared cap is finite).
+- `max_task_multiplier` caps the final allocation relative to that same
+  reference, so repeated grants cannot create an unbounded task.
+- `min_progress_gain` is the minimum increase in durable progress score since
+  the previous grant required before another grant is considered.
+
+The platform computes deterministic max-min fair initial allocations for every
+aggregate limit after reserving the bounded scheduler budget. A task's Run
+freezes that allocation as its effective ceiling. Actual usage remains durable
+on the same Run ledger. Unused allocation released by a completed task is the
+only source of additional allocation; unstarted tasks keep their initial fair
+reserve and cannot be starved by an already-running task.
+
+When a task ends `partial / budget_exhausted`, it is eligible for one bounded
+extension only when its authored progress score increased by at least
+`min_progress_gain` since its previous allocation, it has not reached
+`max_continuations_per_task`, the requested next ceiling remains under
+`max_task_multiplier`, and the aggregate pool can fund the extension without
+breaking the campaign ceiling or reserved scheduler budget. An eligible task
+waits while other unfinished tasks consume their allocation; tasks that finish
+below their ceiling release the difference. Ineligible, stalled, exhausted or
+unfunded tasks remain truthful terminal partial results.
+
+The model campaign director may rank currently ready tasks and eligible
+continuation candidates using the same bounded summaries. It cannot set a
+budget, approve an extension, expand a cap or override the platform pool. The
+platform applies grants in the validated order, injects the new finite ceilings
+through the existing operator budget-extension contract, and resumes the same
+`ChallengeSession` and `run_id`. Source staging, workspace, SQLite events,
+evidence, evaluator history and artifacts are preserved across that
+continuation; previous usage is hydrated from the event stream rather than
+reset.
+
+Every grant is recorded in the campaign result with entry ID, sequence,
+progress gain, previous and effective finite ceilings, and the bounded pool
+state. Continuation is unavailable for a task whose wall deadline has expired,
+whose target disposal cannot be verified when the target is ephemeral, or
+whose prior outcome is any reason other than `budget_exhausted`.
 
 The scheduler dispatches in rounds with at most `max_parallel` active tasks.
 Each slice requests a cooperative pause at the next safe checkpoint and requeues
@@ -170,11 +219,13 @@ to 8 and also bounds malformed attempts. `max_total_tokens`,
 `max_uncached_tokens` and `max_cost_usd` may be explicit; otherwise token
 reserve is derived conservatively and cost reserve is derived from reviewed or
 explicit provider pricing whenever the campaign carries an aggregate cost cap.
-An unpriced model cannot participate under a cost ceiling. When aggregate
-campaign limits exist, preflight requires the per-task ceilings plus the
-scheduler reserve to fit inside the campaign ceiling. When a campaign-wide wall
-deadline is present, slice size is automatically capped so every task can
-receive a first turn whenever the deadline permits it.
+An unpriced model cannot participate under a cost ceiling. In the default
+static mode, aggregate campaign limits require the per-task ceilings plus the
+scheduler reserve to fit inside the campaign ceiling. Under
+`budget_policy.mode=adaptive_shared`, the same scheduler reserve is reserved
+first and the remaining pool is allocated by the fair-pool contract above.
+When a campaign-wide wall deadline is present, slice size is automatically
+capped so every task can receive a first turn whenever the deadline permits it.
 
 ## Persistence and recovery
 
@@ -187,9 +238,12 @@ files and never overwrites existing content.
 Secrets remain referenced by the challenge secret source and are never written
 into the competition result.
 
-After a session reaches a terminal state, the result bundle is written, and only
-then is the temporary `.competition/<challenge>/attachments` stage removed by
-default. The original task attachments, session database, result bundle and
+After a session reaches a terminal state, the result bundle is written. The
+temporary `.competition/<challenge>/attachments` stage is removed only for
+final terminal outcomes. A `partial / budget_exhausted` session retains its
+hydrated challenge stage and workspace while it is eligible for a bounded
+continuation; after a denied or final continuation the normal terminal cleanup
+runs. The original task attachments, session database, result bundle and
 retained session artifacts remain the durable data.
 
 ## Verification
@@ -208,3 +262,9 @@ Tests cover:
 - attachment traversal/missing-file rejection;
 - typed result bundle provenance/truthfulness and secret exclusion;
 - SQLite/result/report/artifact collection through the normal session lifecycle.
+- adaptive shared-pool allocation, scheduler-reserve subtraction, fair
+  unstarted-task reservation, monotonic bounded continuations, progress-gated
+  renewal, stalled-task denial, same-Run event/usage preservation and truthful
+  exhaustion when the pool cannot fund another grant;
+- model-director ranking of continuation candidates without authority to set or
+  expand budgets, plus deterministic fallback when the director is unavailable.

@@ -76,6 +76,13 @@ class CampaignTaskSummary(_Frozen):
     evaluator_feedback: int = Field(default=0, ge=0)
     rejected_actions: int = Field(default=0, ge=0)
     failed_tools: int = Field(default=0, ge=0)
+    continuation_eligible: bool = False
+    continuation_count: int = Field(default=0, ge=0)
+    progress_since_last_grant: float = Field(
+        default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
+    )
 
 
 class CampaignSchedulerDecision(_Frozen):
@@ -423,13 +430,18 @@ class ModelCampaignScheduler:
                     "You are the bounded scheduling director for a headless "
                     "multi-task competition campaign. You never solve the tasks, "
                     "call tools, change scope, permissions, models, executors or "
-                    "budgets. Decide only the order of the next fair wave and one "
-                    "shared slice duration. Return only JSON with keys order, "
+                    "budgets. The platform, not you, decides whether an eligible "
+                    "budget-continuation candidate receives an extension. Decide "
+                    "only the order of the next fair wave and one shared slice "
+                    "duration. Return only JSON with keys order, "
                     "slice_seconds and reason. Include every eligible task ID "
                     "exactly once. Prefer tasks with verified evidence progress, "
                     "official evaluator feedback, or cheap decisive verification; "
                     "temporarily deprioritize repeatedly rejected or stalled tasks "
-                    "but never omit them. Do not infer hidden answers or use "
+                    "but never omit them. Among tasks marked continuation_eligible, "
+                    "you may rank those with durable progress and higher "
+                    "progress_since_last_grant first, but you cannot grant or "
+                    "increase any budget. Do not infer hidden answers or use "
                     "benchmark identity, task titles or target names."
                 ),
             },
