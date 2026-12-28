@@ -1769,10 +1769,11 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 
 ## V3.1 七项治理与产品化收口
 
-状态：**VERIFIED（本地门禁、分发构建、隔离安装与仓库治理已完成；`v3.1.0` 标签仍待发布负责人确认）**。
+状态：**VERIFIED（本地与 CI 门禁、分发构建、隔离安装、Kali 回读与仓库治理均已完成；`v3.1.0` 标签仍待发布负责人确认）**。
 完整证据见 [v3.1-productization-baseline-audit.md](v3.1-productization-baseline-audit.md)。
 
-最终干净代码与门禁提交：`3563dc641999b0ba4f035649efa19517f8119b3a`。
+运行时/产品实现提交：`3563dc641999b0ba4f035649efa19517f8119b3a`；
+最终干净代码与 CI 门禁提交：`ad7c9483cea6ad5f5d848ff96dc8fd916f567f4d`。
 
 - 版本：`agent.__version__` 从根 `VERSION` 单一取值（wheel 安装态回退 distribution metadata），
   FastAPI 与 MCP clientInfo 复用同一值；新增版本守卫，消除 `0.1.0` 与 `3.1.0` 分裂。
@@ -1799,6 +1800,18 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 干净提交 `3563dc641` 最终门禁：release gate unit `1649 passed, 6 skipped`、guard `48 passed`、
   R1 `361 passed`、前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；holdout
   `153 passed`、`minimum_passed=153`、`dirty=false`。
+- 首次远端门禁在 `9e1809eed` 上如实失败于隔离安装 smoke：步骤 `cd` 到仓库外临时目录后仍使用相对
+  `artifacts/final-release` 读取结果，触发 `FileNotFoundError`；`ad7c9483c` 改用
+  `Path(os.environ["GITHUB_WORKSPACE"])` 并在 `test_release_branch_policy.py` 锁定工作区路径。
+  同款 Linux 隔离安装流程在 Kali 上复现通过。
+- 最终干净提交 `ad7c9483c` 的 GitHub Actions 全部成功：`main` release gate `52210484371`、文档质量
+  `52210484393`；`release/v3` release gate `52210474907`、文档质量 `52210474812`。CI release gate
+  再次覆盖 unit/guard/R1/holdout、前端检查、8 wheel + portable 构建及隔离 venv CLI smoke。
+- Kali 同步最终 `main` 并重启后：`/health=ok`、`auth_enabled=true`、`/app/=200`；受控临时认证会话回读
+  builtin `17/17`、adapter `106/107`、`missing_count=1`、受管安装 `81`、九项 W3 capability 全部
+  `callable=true`；`readiness?probe=true` 为 `121 available / 1 unverified / 1 unavailable`（缺 gcloud /
+  SageMath 诚实保留）；会话与临时 admin 清理为 `auth_admin=0`、`auth_sessions=0`，`setup_required=true`；
+  Knowledge 四容器持续健康，根分区约 21 GB 可用（73%）。
 - 完整套件暴露的 WebSocket 传输 deadline 与测试 fixture 启动竞态已修复并覆盖回归：内部 deadline
   受平台剩余超时约束，等待服务端真正就绪后执行；相关 API/架构回归 `26 passed`。
 
