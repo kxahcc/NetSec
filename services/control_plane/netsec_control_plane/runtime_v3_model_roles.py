@@ -72,8 +72,8 @@ _CORE_DEFINITIONS: tuple[RuntimeV3ModelRoleDefinition, ...] = (
 )
 
 
-def _configured_domain_agent_path() -> Path:
-    configured = str(os.environ.get("NETSEC_RUNTIME_V3_DOMAIN_AGENT_CONFIG") or "").strip()
+@lru_cache(maxsize=8)
+def _configured_domain_agent_path_value(configured: str) -> Path:
     if configured:
         return Path(configured).expanduser().resolve()
     return (
@@ -82,6 +82,11 @@ def _configured_domain_agent_path() -> Path:
         / "runtime-v3"
         / "domain-agents.yaml"
     ).resolve()
+
+
+def _configured_domain_agent_path() -> Path:
+    configured = str(os.environ.get("NETSEC_RUNTIME_V3_DOMAIN_AGENT_CONFIG") or "").strip()
+    return _configured_domain_agent_path_value(configured)
 
 
 def _load_role_definitions(path: Path) -> tuple[RuntimeV3ModelRoleDefinition, ...]:
@@ -145,6 +150,11 @@ def _cached_role_definitions(path_text: str) -> tuple[RuntimeV3ModelRoleDefiniti
     return _load_role_definitions(Path(path_text))
 
 
+@lru_cache(maxsize=4)
+def _cached_role_names(path_text: str) -> frozenset[str]:
+    return frozenset(item.role for item in _cached_role_definitions(path_text))
+
+
 def runtime_v3_model_role_definitions() -> tuple[RuntimeV3ModelRoleDefinition, ...]:
     return _cached_role_definitions(str(_configured_domain_agent_path()))
 
@@ -172,4 +182,6 @@ def runtime_v3_domain_model_role_names() -> tuple[str, ...]:
 
 def is_runtime_v3_model_role(role: str) -> bool:
     normalized = str(role or "").strip()
-    return bool(normalized) and normalized in set(runtime_v3_model_role_names())
+    return bool(normalized) and normalized in _cached_role_names(
+        str(_configured_domain_agent_path())
+    )
