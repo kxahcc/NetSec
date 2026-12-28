@@ -13,7 +13,6 @@ import {
   Skeleton,
   Tag,
   Tabs,
-  Timeline,
   Typography,
 } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,15 +23,14 @@ import remarkGfm from "remark-gfm";
 import { api, streamRuntimeV3Events } from "../api";
 import { useI18n } from "../i18n";
 import { formatTimestamp } from "../product/time-format";
-import type {
-  RuntimeV3Finding,
-  RuntimeV3RunViewModel,
-} from "../types";
+import type { RuntimeV3RunViewModel } from "../types";
 import { actorLabel } from "./agent-conversation-labels";
 import { RuntimeV3RunControls } from "./runtime-v3-run-controls";
 import { RunCapabilityResultsPanel } from "./capability-results-workspace";
 import { ProductRunProvenance } from "./product-run-provenance";
 import { RuntimeV3WorkspaceSyncPanel } from "./runtime-v3-workspace-sync-panel";
+import { PagedItems } from "./paged-items";
+import { VerifiedFindingCard } from "./verified-finding-card";
 import {
   formatRuntimeV3Bytes,
   formatRuntimeV3Cost,
@@ -231,50 +229,33 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     },
   ];
 
-  const renderFinding = (finding: RuntimeV3Finding) => {
-    const title = finding.title || L("runtimeV3.run.findingFallback");
-    return (
-      <article className="runtime-v3-finding-card" key={finding.finding_id}>
-        <div className="runtime-v3-record-head">
-          <div>
-            <Text strong>{title}</Text>
-            <Text type="secondary" className="runtime-v3-record-id" title={finding.finding_id}>
-              {compactReference(finding.finding_id)}
-            </Text>
-          </div>
-          <Tag color="green">{L("runtimeV3.run.metricFindings")}</Tag>
-        </div>
-        {finding.summary && finding.summary !== title ? <Paragraph>{finding.summary}</Paragraph> : null}
-        <div className="runtime-v3-tag-row">
-          <Text type="secondary">{L("runtimeV3.run.evidenceRefs")}</Text>
-          {finding.evidence_ids.length
-            ? finding.evidence_ids.map((id) => <Tag key={id} title={id}>{compactReference(id)}</Tag>)
-            : <Tag>{L("runtimeV3.run.notAvailable")}</Tag>}
-        </div>
-        <div className="runtime-v3-tag-row">
-          <Text type="secondary">{L("runtimeV3.run.verdictRefs")}</Text>
-          {(verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).length
-            ? (verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).map((id) => <Tag key={id}>{id}</Tag>)
-            : <Tag>{L("runtimeV3.run.notAvailable")}</Tag>}
-        </div>
-        {finding.aliases.length ? (
-          <div className="runtime-v3-tag-row">
-            <Text type="secondary">{L("runtimeV3.run.aliases")}</Text>
-            {finding.aliases.map((alias) => <Tag key={alias}>{alias}</Tag>)}
-          </div>
-        ) : null}
-      </article>
-    );
-  };
-
   const tabs = [
     {
       key: "findings",
       label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabFindings"), count: findings.length }),
       children: findings.length ? (
-        <div className="runtime-v3-record-list">
-          {view.findings.map(renderFinding)}
-        </div>
+        <PagedItems
+          items={view.findings}
+          pageSize={4}
+          className="runtime-v3-verified-findings"
+          pagerClassName="product-list-pager"
+          resetKey={runId}
+          getKey={(finding) => finding.finding_id}
+          renderItem={(finding) => (
+            <VerifiedFindingCard
+              finding={{
+                findingId: finding.finding_id,
+                title: finding.title,
+                summary: finding.summary,
+                evidenceIds: finding.evidence_ids,
+                verdictLabels: verdictsByFinding.get(finding.finding_id) || [],
+                verdictCount: (verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).length,
+                aliases: finding.aliases,
+                runId: summary.run_id,
+              }}
+            />
+          )}
+        />
       ) : (
         <EmptyBlock title={L("runtimeV3.run.noFindings")} hint={L("runtimeV3.run.noFindingsHint")} />
       ),
@@ -293,26 +274,27 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       key: "timeline",
       label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabTimeline"), count: view.timeline.length }),
       children: view.timeline.length ? (
-        <Timeline
-          className="runtime-v3-timeline"
-          items={[...view.timeline].reverse().map((event) => ({
-            key: event.sequence,
-            color: event.event_type.includes("failed") ? "red" : event.event_type.includes("finished") ? "green" : "blue",
-            children: (
-              <div className="runtime-v3-timeline-row">
-                <div className="runtime-v3-timeline-head">
-                  <Text strong>{event.sequence}. {runtimeV3EventLabel(L, event.event_type)}</Text>
-                  <Text type="secondary">
-                    {L("runtimeV3.run.timelineMeta", {
-                      actor: actorLabel(event.actor || "platform", L),
-                      time: formatTimestamp(event.occurred_at),
-                    })}
-                  </Text>
-                </div>
-                {event.summary ? <Paragraph>{event.summary}</Paragraph> : null}
+        <PagedItems
+          items={[...view.timeline].reverse()}
+          pageSize={12}
+          className="runtime-v3-timeline runtime-v3-paged-list"
+          pagerClassName="product-list-pager"
+          resetKey={runId}
+          getKey={(event) => String(event.sequence)}
+          renderItem={(event) => (
+            <article className={`runtime-v3-timeline-card ${event.event_type.includes("failed") ? "failed" : event.event_type.includes("finished") ? "finished" : ""}`}>
+              <div className="runtime-v3-timeline-head">
+                <Text strong>{event.sequence}. {runtimeV3EventLabel(L, event.event_type)}</Text>
+                <Text type="secondary">
+                  {L("runtimeV3.run.timelineMeta", {
+                    actor: actorLabel(event.actor || "platform", L),
+                    time: formatTimestamp(event.occurred_at),
+                  })}
+                </Text>
               </div>
-            ),
-          }))}
+              {event.summary ? <p>{event.summary}</p> : null}
+            </article>
+          )}
         />
       ) : <EmptyBlock title={L("runtimeV3.run.noTimeline")} />,
     },
@@ -320,11 +302,17 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       key: "evidence",
       label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabEvidence"), count: view.evidence.length }),
       children: view.evidence.length ? (
-        <div className="runtime-v3-record-list">
-          {view.evidence.map((item) => {
+        <PagedItems
+          items={view.evidence}
+          pageSize={8}
+          className="runtime-v3-record-list"
+          pagerClassName="product-list-pager"
+          resetKey={runId}
+          getKey={(item) => item.evidence_id}
+          renderItem={(item) => {
             const artifact = view.artifacts.find((candidate) => candidate.artifact_id === item.artifact_id);
             return (
-              <article className="runtime-v3-record-card" key={item.evidence_id}>
+              <article className="runtime-v3-record-card">
                 <div className="runtime-v3-record-head">
                   <div>
                     <Text strong>{item.kind ? runtimeV3ObservationKindLabel(L, item.kind) : item.evidence_id}</Text>
@@ -357,8 +345,8 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 ) : null}
               </article>
             );
-          })}
-        </div>
+          }}
+        />
       ) : <EmptyBlock title={L("runtimeV3.run.noEvidence")} />,
     },
     {
@@ -371,61 +359,94 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         <div className="runtime-v3-execution-grid">
           <section>
             <h4>{L("runtimeV3.run.actionsTitle")}</h4>
-            {view.actions.length ? view.actions.map((item) => (
-              <div className="runtime-v3-mini-card" key={item.action_id}>
-                <SpaceHeader
-                  title={item.summary || L("runtimeV3.run.actionFallback", { id: item.action_id })}
-                  meta={formatTimestamp(item.occurred_at)}
-                  tone={item.status === "accepted" ? "success" : "error"}
-                />
-                <Text type="secondary">{runtimeV3ActionKindLabel(L, item.kind)} · {runtimeV3ActionStatusLabel(L, item.status)} · {item.action_id}</Text>
-              </div>
-            )) : <EmptyBlock title={L("runtimeV3.run.noActions")} />}
+            {view.actions.length ? (
+              <PagedItems
+                items={view.actions}
+                pageSize={6}
+                className="runtime-v3-paged-list"
+                pagerClassName="product-list-pager"
+                resetKey={runId}
+                getKey={(item) => item.action_id}
+                renderItem={(item) => (
+                  <div className="runtime-v3-mini-card">
+                    <SpaceHeader
+                      title={item.summary || L("runtimeV3.run.actionFallback", { id: item.action_id })}
+                      meta={formatTimestamp(item.occurred_at)}
+                      tone={item.status === "accepted" ? "success" : "error"}
+                    />
+                    <Text type="secondary">{runtimeV3ActionKindLabel(L, item.kind)} · {runtimeV3ActionStatusLabel(L, item.status)}</Text>
+                  </div>
+                )}
+              />
+            ) : <EmptyBlock title={L("runtimeV3.run.noActions")} />}
           </section>
           <section>
             <h4>{L("runtimeV3.run.observationsTitle")}</h4>
-            {view.observations.length ? view.observations.map((item) => (
-              <div className="runtime-v3-mini-card" key={item.observation_id}>
-                <SpaceHeader
-                  title={
-                    runtimeV3ObservationSummary(L, item.kind, item.trust_level, item.summary)
-                    || runtimeV3ObservationKindLabel(L, item.kind)
-                    || L("runtimeV3.run.observationLabel", { id: item.observation_id })
-                  }
-                  meta={item.target || formatTimestamp(item.occurred_at)}
-                  tone={runtimeV3ObservationStatusTone(item.status)}
-                />
-                <Text type="secondary">
-                  {runtimeV3ObservationKindLabel(L, item.kind)} · {runtimeV3ObservationStatusLabel(L, item.status)} · {runtimeV3ObservationTrustLabel(L, item.trust_level)}
-                </Text>
-              </div>
-            )) : <EmptyBlock title={L("runtimeV3.run.noObservations")} />}
+            {view.observations.length ? (
+              <PagedItems
+                items={view.observations}
+                pageSize={6}
+                className="runtime-v3-paged-list"
+                pagerClassName="product-list-pager"
+                resetKey={runId}
+                getKey={(item) => item.observation_id}
+                renderItem={(item) => (
+                  <div className="runtime-v3-mini-card">
+                    <SpaceHeader
+                      title={runtimeV3ObservationSummary(L, item.kind, item.trust_level, item.summary) || runtimeV3ObservationKindLabel(L, item.kind) || L("runtimeV3.run.observationLabel", { id: item.observation_id })}
+                      meta={item.target || formatTimestamp(item.occurred_at)}
+                      tone={runtimeV3ObservationStatusTone(item.status)}
+                    />
+                    <Text type="secondary">{runtimeV3ObservationKindLabel(L, item.kind)} · {runtimeV3ObservationStatusLabel(L, item.status)} · {runtimeV3ObservationTrustLabel(L, item.trust_level)}</Text>
+                  </div>
+                )}
+              />
+            ) : <EmptyBlock title={L("runtimeV3.run.noObservations")} />}
           </section>
           <section>
             <h4>{L("runtimeV3.run.claimsTitle")}</h4>
-            {view.claims.length ? view.claims.map((item) => (
-              <div className="runtime-v3-mini-card" key={item.claim_id}>
-                <SpaceHeader
-                  title={item.summary || L("runtimeV3.run.claimFallback", { id: item.claim_id })}
-                  meta={formatTimestamp(item.created_at)}
-                />
-                <Text type="secondary">{item.evidence_ids.join(", ") || L("runtimeV3.run.notAvailable")}</Text>
-              </div>
-            )) : <EmptyBlock title={L("runtimeV3.run.noClaims")} />}
+            {view.claims.length ? (
+              <PagedItems
+                items={view.claims}
+                pageSize={6}
+                className="runtime-v3-paged-list"
+                pagerClassName="product-list-pager"
+                resetKey={runId}
+                getKey={(item) => item.claim_id}
+                renderItem={(item) => (
+                  <div className="runtime-v3-mini-card">
+                    <SpaceHeader
+                      title={item.summary || L("runtimeV3.run.claimFallback", { id: item.claim_id })}
+                      meta={formatTimestamp(item.created_at)}
+                    />
+                    <Text type="secondary">{item.evidence_ids.length ? `${item.evidence_ids.length} ${L("runtimeV3.run.metricEvidence")}` : L("runtimeV3.run.notAvailable")}</Text>
+                  </div>
+                )}
+              />
+            ) : <EmptyBlock title={L("runtimeV3.run.noClaims")} />}
           </section>
           <section>
             <h4>{L("runtimeV3.run.verdictsTitle")}</h4>
-            {view.verdicts.length ? view.verdicts.map((item) => (
-              <div className="runtime-v3-mini-card" key={item.verdict_id}>
-                <SpaceHeader
-                  title={`${runtimeV3VerdictStatusLabel(L, item.status)} · ${L("runtimeV3.run.verdictLabel")} ${item.verdict_id}`}
-                  meta={formatTimestamp(item.created_at)}
-                  tone={item.status === "accepted" ? "success" : item.status === "rejected" ? "error" : "warning"}
-                />
-                <Text>{item.reason || L("runtimeV3.run.noReason")}</Text>
-                <Text type="secondary" className="runtime-v3-record-id">{L("runtimeV3.run.claimLabel")} {item.claim_id}</Text>
-              </div>
-            )) : <EmptyBlock title={L("runtimeV3.run.noVerdicts")} />}
+            {view.verdicts.length ? (
+              <PagedItems
+                items={view.verdicts}
+                pageSize={6}
+                className="runtime-v3-paged-list"
+                pagerClassName="product-list-pager"
+                resetKey={runId}
+                getKey={(item) => item.verdict_id}
+                renderItem={(item) => (
+                  <div className="runtime-v3-mini-card">
+                    <SpaceHeader
+                      title={`${runtimeV3VerdictStatusLabel(L, item.status)} · ${L("runtimeV3.run.verdictLabel")}`}
+                      meta={formatTimestamp(item.created_at)}
+                      tone={item.status === "accepted" ? "success" : item.status === "rejected" ? "error" : "warning"}
+                    />
+                    <Text>{item.reason || L("runtimeV3.run.noReason")}</Text>
+                  </div>
+                )}
+              />
+            ) : <EmptyBlock title={L("runtimeV3.run.noVerdicts")} />}
           </section>
         </div>
       ),
@@ -434,9 +455,15 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       key: "approvals",
       label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabApprovals"), count: pendingApprovals.length }),
       children: view.approvals.length ? (
-        <div className="runtime-v3-record-list">
-          {view.approvals.map((item) => (
-            <article className="runtime-v3-record-card" key={item.approval_id}>
+        <PagedItems
+          items={view.approvals}
+          pageSize={6}
+          className="runtime-v3-record-list"
+          pagerClassName="product-list-pager"
+          resetKey={runId}
+          getKey={(item) => item.approval_id}
+          renderItem={(item) => (
+            <article className="runtime-v3-record-card">
               <div className="runtime-v3-record-head">
                 <div>
                   <SpaceTag tone={runtimeV3ApprovalTone(item.status)}>{runtimeV3ApprovalStatusLabel(L, item.status)}</SpaceTag>
@@ -475,17 +502,23 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 ]}
               />
             </article>
-          ))}
-        </div>
+          )}
+        />
       ) : <EmptyBlock title={L("runtimeV3.run.noApprovals")} />,
     },
     {
       key: "evaluator",
       label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabEvaluator"), count: view.evaluator_feedback.length }),
       children: view.evaluator_feedback.length ? (
-        <div className="runtime-v3-record-list">
-          {[...view.evaluator_feedback].reverse().map((item, index) => (
-            <article className="runtime-v3-record-card" key={`${item.sequence}-${index}`}>
+        <PagedItems
+          items={[...view.evaluator_feedback].reverse()}
+          pageSize={6}
+          className="runtime-v3-record-list"
+          pagerClassName="product-list-pager"
+          resetKey={runId}
+          getKey={(item, index) => `${item.sequence}-${index}`}
+          renderItem={(item) => (
+            <article className="runtime-v3-record-card">
               <div className="runtime-v3-record-head">
                 <SpaceTag tone={runtimeV3EvaluatorTone(item.status)}>{runtimeV3EvaluatorStatusLabel(L, item.status)}</SpaceTag>
                 <Text strong>{item.submission_id || L("runtimeV3.run.evaluatorEvent", { sequence: item.sequence })}</Text>
@@ -493,17 +526,23 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               </div>
               <Paragraph>{item.message || L("runtimeV3.run.evaluatorNoMessage")}</Paragraph>
             </article>
-          ))}
-        </div>
+          )}
+        />
       ) : <EmptyBlock title={L("runtimeV3.run.noEvaluator")} />,
     },
     {
       key: "artifacts",
       label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabArtifacts"), count: view.artifacts.length }),
       children: view.artifacts.length ? (
-        <div className="runtime-v3-record-list">
-          {view.artifacts.map((item) => (
-            <article className="runtime-v3-record-card" key={item.artifact_id}>
+        <PagedItems
+          items={view.artifacts}
+          pageSize={8}
+          className="runtime-v3-record-list"
+          pagerClassName="product-list-pager"
+          resetKey={runId}
+          getKey={(item) => item.artifact_id}
+          renderItem={(item) => (
+            <article className="runtime-v3-record-card">
               <div className="runtime-v3-record-head">
                 <div>
                   <Text strong>{item.artifact_id}</Text>
@@ -522,8 +561,8 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               <Text type="secondary">{L("runtimeV3.run.artifactSize", { size: formatRuntimeV3Bytes(item.size) })}</Text>
               <Text code className="runtime-v3-hash">{L("runtimeV3.run.artifactSha", { sha: item.sha256 })}</Text>
             </article>
-          ))}
-        </div>
+          )}
+        />
       ) : <EmptyBlock title={L("runtimeV3.run.noArtifacts")} />,
     },
     {

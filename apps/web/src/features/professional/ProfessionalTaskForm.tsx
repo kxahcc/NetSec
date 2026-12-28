@@ -3,12 +3,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { useI18n } from "../../i18n";
 import { runtimeV3PackLabel, runtimeV3RoleDescription, runtimeV3RoleLabel, runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
 import type { ProfessionalDraft } from "../../product/handoff";
-import type {
-  ProductMemoryPolicy,
-  ProductModelPolicy,
-  ProductResourceOptions,
-  WorkSessionRecord,
-} from "../../types/product-v3";
+import { MAX_TASK_OBJECTIVE_CHARS } from "../../product/input-limits";
+import type { ProductMemoryPolicy, ProductModelPolicy, ProductResourceOptions, WorkSessionRecord } from "../../types/product-v3";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 import type { ModelProviderRoute } from "../../types/system";
 import {
@@ -325,7 +321,7 @@ export function ProfessionalTaskForm({
         </Col>
       </Row>
       <Form.Item name="objective" label={L("r3.professional.fieldObjective")} rules={[{ required: true, whitespace: true }]}>
-        <TextArea rows={3} maxLength={10000} placeholder={L("r3.professional.fieldObjective")} />
+        <TextArea rows={3} maxLength={MAX_TASK_OBJECTIVE_CHARS} placeholder={L("r3.professional.fieldObjective")} />
       </Form.Item>
       <Row gutter={16}>
         <Col xs={24} lg={8}>

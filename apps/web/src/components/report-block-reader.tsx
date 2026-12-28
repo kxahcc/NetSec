@@ -1,5 +1,4 @@
-import { FileSearchOutlined } from "@ant-design/icons";
-import { Button, Empty, Space, Tag, Typography } from "antd";
+import { Empty, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
 
 import { useI18n } from "../i18n";
@@ -8,7 +7,9 @@ import { formatCount } from "../product/number-format";
 import { formatTimestamp } from "../product/time-format";
 import type { ReportBlock } from "../types/product-v3";
 import { DeliveryOutcomeCard } from "./delivery-outcome-card";
+import { PagedItems } from "./paged-items";
 import { ProofChainViewer } from "./proof-chain-viewer";
+import { VerifiedFindingCard } from "./verified-finding-card";
 import {
   runtimeV3DeliveryModeLabel,
   runtimeV3ContinuityModeLabel,
@@ -144,46 +145,34 @@ export function ReportBlockReader({
           return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("v43.reports.findings.empty")} />;
         }
         return (
-          <div className="v43-finding-list">
-            {block.findings.map((finding) => {
+          <PagedItems
+            items={block.findings}
+            pageSize={4}
+            className="v43-finding-list"
+            pagerClassName="product-list-pager"
+            resetKey={block.block_id}
+            getKey={(finding) => finding.record_id}
+            renderItem={(finding) => {
               const chain = block.proof_chains.find((item) => item.finding_id === finding.finding_id);
-              const title = finding.title || finding.finding_id;
               return (
-                <article className="v43-finding-card" key={finding.record_id}>
-                  <div className="v43-card-top">
-                    <div>
-                      <strong>{title}</strong>
-                      {finding.summary && finding.summary !== title ? (
-                        <Text type="secondary">{finding.summary}</Text>
-                      ) : null}
-                    </div>
-                    {chain ? (
-                      <Tag color={chain.complete ? "green" : "red"}>
-                        {L(chain.complete ? "v43.reports.proof.complete" : "v43.reports.proof.incomplete")}
-                      </Tag>
-                    ) : null}
-                  </div>
-                  <div className="v43-tag-row">
-                    <Tag color="blue">{L("v43.reports.findings.run")} {finding.run_id}</Tag>
-                    {finding.evidence_ids.slice(0, 4).map((id) => <Tag key={id}>{id}</Tag>)}
-                    {finding.evidence_ids.length > 4 ? <Tag>+{finding.evidence_ids.length - 4}</Tag> : null}
-                  </div>
-                  <Space wrap>
-                    {onOpenEvidence && finding.evidence_ids[0] ? (
-                      <Button size="small" icon={<FileSearchOutlined />} onClick={() => onOpenEvidence(finding.evidence_ids[0])}>
-                        {L("v43.reports.proof.openEvidence")}
-                      </Button>
-                    ) : null}
-                    {onOpenRun ? (
-                      <Button size="small" type="primary" onClick={() => onOpenRun(finding.run_id)}>
-                        {L("v43.reports.findings.openRun")}
-                      </Button>
-                    ) : null}
-                  </Space>
-                </article>
+                <VerifiedFindingCard
+                  finding={{
+                    findingId: finding.finding_id,
+                    title: finding.title,
+                    summary: finding.summary,
+                    evidenceIds: finding.evidence_ids,
+                    verdictLabels: [],
+                    verdictCount: finding.verdict_ids.length,
+                    aliases: finding.aliases,
+                    runId: finding.run_id,
+                    proofComplete: chain ? chain.complete : null,
+                  }}
+                  onOpenEvidence={onOpenEvidence}
+                  onOpenRun={onOpenRun}
+                />
               );
-            })}
-          </div>
+            }}
+          />
         );
       case "run_summary":
         return (
@@ -253,9 +242,15 @@ export function ReportBlockReader({
         );
       case "limitations":
         return block.items.length ? (
-          <div className="v43-limitation-list">
-            {block.items.map((item, index) => (
-              <div className="v43-limitation-item" key={`${item.code}:${item.run_id}:${index}`}>
+          <PagedItems
+            items={block.items}
+            pageSize={6}
+            className="v43-limitation-list"
+            pagerClassName="product-list-pager"
+            resetKey={block.block_id}
+            getKey={(item, index) => `${item.code}:${item.run_id}:${index}`}
+            renderItem={(item) => (
+              <div className="v43-limitation-item">
                 <Tag color={limitationTone(item.severity)}>
                   {L(`v43.reports.limitation.severity.${item.severity}`)}
                 </Tag>
@@ -264,8 +259,8 @@ export function ReportBlockReader({
                   {item.run_id ? <Text code>{item.run_id}</Text> : null}
                 </div>
               </div>
-            ))}
-          </div>
+            )}
+          />
         ) : <Text type="secondary">{L("v43.reports.reason.none")}</Text>;
     }
   };

@@ -584,23 +584,28 @@ function RunReportWorkspace({
                 </Space>
               </div>
             </section>
-            <section className="panel v43-final-report">
-              <div className="v43-final-report-head">
-                <div>
-                  <p className="eyebrow">{L("v43.reports.runs.finalReportEyebrow")}</p>
-                  <h3>{L("v43.reports.runs.finalReport")}</h3>
-                  <Text type="secondary">{L("v43.reports.runs.finalReportHint")}</Text>
-                </div>
-              </div>
-              {report.canonical_markdown ? (
-                <div className="report-markdown v43-final-report-body">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.canonical_markdown}</ReactMarkdown>
-                </div>
-              ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("v43.reports.runs.noReport")} />
-              )}
-            </section>
             <ReportBlockReader blocks={report.blocks} onOpenEvidence={onOpenEvidence} />
+            <section className="panel v43-final-report">
+              <Collapse
+                ghost
+                items={[{
+                  key: "canonical-markdown",
+                  label: (
+                    <div>
+                      <strong>{L("v43.reports.runs.finalReport")}</strong>
+                      <Text type="secondary"> · {L("v43.reports.runs.finalReportHint")}</Text>
+                    </div>
+                  ),
+                  children: report.canonical_markdown ? (
+                    <div className="report-markdown v43-final-report-body">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.canonical_markdown}</ReactMarkdown>
+                    </div>
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("v43.reports.runs.noReport")} />
+                  ),
+                }]}
+              />
+            </section>
             {technicalItems.length ? (
               <section className="panel v43-report-technical-panel">
                 <Collapse ghost items={technicalItems} />

@@ -1,0 +1,148 @@
+import {
+  CheckCircleFilled,
+  DatabaseOutlined,
+  EyeOutlined,
+  FileSearchOutlined,
+  SafetyCertificateOutlined,
+} from "@ant-design/icons";
+import { Button, Drawer, Empty, Space, Tag, Typography } from "antd";
+import { useState } from "react";
+
+import { useI18n } from "../i18n";
+import { PagedItems } from "./paged-items";
+
+const { Paragraph, Text } = Typography;
+
+export interface VerifiedFindingCardModel {
+  findingId: string;
+  title: string;
+  summary: string;
+  evidenceIds: string[];
+  verdictLabels: string[];
+  verdictCount?: number;
+  aliases: string[];
+  runId?: string;
+  proofComplete?: boolean | null;
+}
+
+function compactReference(value: string): string {
+  const trimmed = String(value || "").trim();
+  if (trimmed.length <= 24) return trimmed;
+  return `${trimmed.slice(0, 12)}…${trimmed.slice(-7)}`;
+}
+
+export function VerifiedFindingCard({
+  finding,
+  onOpenEvidence,
+  onOpenRun,
+}: {
+  finding: VerifiedFindingCardModel;
+  onOpenEvidence?: (evidenceId: string) => void;
+  onOpenRun?: (runId: string) => void;
+}) {
+  const { L } = useI18n();
+  const [open, setOpen] = useState(false);
+  const title = finding.title || L("runtimeV3.run.findingFallback");
+  const evidenceCount = finding.evidenceIds.length;
+  const verdictCount = finding.verdictCount ?? finding.verdictLabels.length;
+  return (
+    <>
+      <article className="verified-finding-card">
+        <div className="verified-finding-main">
+          <div className="verified-finding-kicker">
+            <CheckCircleFilled />
+            <span>{L("runtimeV3.finding.confirmed")}</span>
+          </div>
+          <h4>{title}</h4>
+          {finding.summary && finding.summary !== title ? (
+            <p className="verified-finding-summary">{finding.summary}</p>
+          ) : (
+            <Text type="secondary">{L("runtimeV3.finding.noSummary")}</Text>
+          )}
+        </div>
+        <div className="verified-finding-side">
+          <div className="verified-finding-meta">
+            <span><DatabaseOutlined /> {L("runtimeV3.finding.evidenceCount", { count: evidenceCount })}</span>
+            {verdictCount ? (
+              <span><SafetyCertificateOutlined /> {L("runtimeV3.finding.verdictCount", { count: verdictCount })}</span>
+            ) : null}
+            {finding.proofComplete === true ? (
+              <Tag color="success">{L("runtimeV3.finding.proofComplete")}</Tag>
+            ) : finding.proofComplete === false ? (
+              <Tag color="warning">{L("runtimeV3.finding.proofIncomplete")}</Tag>
+            ) : null}
+          </div>
+          <Button type="primary" ghost icon={<EyeOutlined />} onClick={() => setOpen(true)}>
+            {L("runtimeV3.finding.details")}
+          </Button>
+        </div>
+      </article>
+      <Drawer
+        open={open}
+        size={680}
+        title={L("runtimeV3.finding.drawerTitle")}
+        onClose={() => setOpen(false)}
+      >
+        <div className="verified-finding-drawer">
+          <section>
+            <span className="verified-finding-label">{L("runtimeV3.finding.confirmed")}</span>
+            <h3>{title}</h3>
+            {finding.summary && finding.summary !== title ? (
+              <Paragraph className="verified-finding-full-copy">{finding.summary}</Paragraph>
+            ) : null}
+          </section>
+          <section className="verified-finding-facts">
+            <div><span>{L("runtimeV3.finding.evidenceCountLabel")}</span><strong>{evidenceCount}</strong></div>
+            <div><span>{L("runtimeV3.finding.verdictCountLabel")}</span><strong>{verdictCount}</strong></div>
+            <div><span>{L("runtimeV3.finding.run")}</span><code>{compactReference(finding.runId || finding.findingId)}</code></div>
+          </section>
+          {finding.verdictLabels.length ? (
+            <section>
+              <span className="verified-finding-label">{L("runtimeV3.finding.verdicts")}</span>
+              <div className="verified-finding-pill-row">
+                {finding.verdictLabels.map((label, index) => <Tag key={`${label}:${index}`}>{label}</Tag>)}
+              </div>
+            </section>
+          ) : null}
+          <section>
+            <span className="verified-finding-label">{L("runtimeV3.finding.evidenceList")}</span>
+            {finding.evidenceIds.length ? (
+              <PagedItems
+                items={finding.evidenceIds}
+                pageSize={8}
+                resetKey={finding.findingId}
+                className="verified-finding-evidence-list"
+                getKey={(id) => id}
+                renderItem={(id) => (
+                  <div className="verified-finding-evidence-row">
+                    <code title={id}>{id}</code>
+                    {onOpenEvidence ? (
+                      <Button size="small" type="link" icon={<FileSearchOutlined />} onClick={() => onOpenEvidence(id)}>
+                        {L("v43.reports.proof.openEvidence")}
+                      </Button>
+                    ) : null}
+                  </div>
+                )}
+              />
+            ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("runtimeV3.run.notAvailable")} />}
+          </section>
+          {finding.aliases.length ? (
+            <section>
+              <span className="verified-finding-label">{L("runtimeV3.finding.aliases")}</span>
+              <div className="verified-finding-pill-row">
+                {finding.aliases.map((alias) => <Tag key={alias}>{alias}</Tag>)}
+              </div>
+            </section>
+          ) : null}
+          {onOpenRun && finding.runId ? (
+            <Space>
+              <Button type="primary" onClick={() => onOpenRun(finding.runId || "")}>
+                {L("v43.reports.findings.openRun")}
+              </Button>
+            </Space>
+          ) : null}
+        </div>
+      </Drawer>
+    </>
+  );
+}

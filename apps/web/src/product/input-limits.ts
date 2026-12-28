@@ -1,0 +1,1 @@
+export const MAX_TASK_OBJECTIVE_CHARS = 32_000;

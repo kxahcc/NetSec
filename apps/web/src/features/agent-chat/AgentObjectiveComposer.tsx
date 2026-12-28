@@ -2,6 +2,7 @@ import { SendOutlined } from "@ant-design/icons";
 import { Button, Input } from "antd";
 
 import { useI18n } from "../../i18n";
+import { MAX_TASK_OBJECTIVE_CHARS } from "../../product/input-limits";
 
 const { TextArea } = Input;
 
@@ -29,7 +30,7 @@ export function AgentObjectiveComposer({
         onChange={(event) => onObjectiveChange(event.target.value)}
         placeholder={L("r3.agent.inputPlaceholder")}
         autoSize={{ minRows: variant === "hero" ? 3 : 2, maxRows: 6 }}
-        maxLength={10000}
+        maxLength={MAX_TASK_OBJECTIVE_CHARS}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
