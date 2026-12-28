@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .runtime_v3_product_models import ProjectRunBrief, WorkSessionRecord
-from .runtime_v3_project_read_model import build_project_run_briefs
+from .runtime_v3_project_runtime_views import build_run_briefs_by_project
 
 
 def _run_sort_key(run: ProjectRunBrief) -> tuple[datetime, str]:
@@ -38,13 +38,14 @@ def hydrate_work_sessions(
     runtime_store: Any,
     product_store: Any,
 ) -> tuple[WorkSessionRecord, ...]:
-    runs_by_project: dict[str, tuple[ProjectRunBrief, ...]] = {}
-    for project_id in sorted({session.project_id for session in sessions if session.project_id}):
-        runs_by_project[project_id] = build_project_run_briefs(
-            project_id,
-            runtime_store=runtime_store,
-            product_store=product_store,
-        )
+    project_ids = sorted(
+        {session.project_id for session in sessions if session.project_id}
+    )
+    runs_by_project = build_run_briefs_by_project(
+        project_ids,
+        runtime_store=runtime_store,
+        product_store=product_store,
+    )
     hydrated: list[WorkSessionRecord] = []
     for session in sessions:
         runs = tuple(

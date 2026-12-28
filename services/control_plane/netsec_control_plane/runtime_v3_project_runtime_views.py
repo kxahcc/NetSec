@@ -164,3 +164,43 @@ def build_project_run_briefs(
     )
     return tuple(briefs)
 
+
+def build_run_briefs_by_project(
+    project_ids: list[str] | tuple[str, ...],
+    *,
+    runtime_store: Any,
+    product_store: RuntimeV3ProductStore,
+) -> dict[str, tuple[ProjectRunBrief, ...]]:
+    """Project run briefs for several projects from one scan of Run rows."""
+
+    requested = set(str(item) for item in project_ids if str(item))
+    if not requested:
+        return {}
+    grouped = project_runs_by_project(runtime_store)
+    projector = RuntimeV3ViewModelProjector()
+    result: dict[str, tuple[ProjectRunBrief, ...]] = {}
+    for project_id in requested:
+        briefs: list[ProjectRunBrief] = []
+        for run_id, task, row in grouped.get(project_id, ()):
+            view = projector.project(run_id, runtime_store)
+            briefs.append(
+                _run_brief(
+                    project_id=project_id,
+                    run_id=run_id,
+                    task=task,
+                    run_row=row,
+                    view=view,
+                    product_store=product_store,
+                )
+            )
+        briefs.sort(
+            key=lambda item: (
+                item.updated_at
+                or datetime.min.replace(tzinfo=timezone.utc),
+                item.run_id,
+            ),
+            reverse=True,
+        )
+        result[project_id] = tuple(briefs)
+    return result
+
