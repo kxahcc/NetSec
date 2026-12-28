@@ -1842,6 +1842,13 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `run.paused`/`run.resumed`/`run.finished`，session/DB/result/report/bundle 全部落盘；最终 session
   目录不含真实 API key 值，仅配置模板含 `DEEPSEEK_API_KEY` 变量名。外部官方平台/G5.4B 边界与既有
   Cybench 9/10 历史结果未由本轮冒充重跑。
+- 提交 `4973a428d` 的 GitHub Actions 独立门禁全部成功：`release/v3` release gate `52230063530`、
+  文档质量 `52230063414`；`main` release gate `52230073404`、文档质量 `52230073363`。
+- Kali 生产已在 `runtime_v3_run_leases=0` 下同步 `main` 至 `4973a428d` 并重启：`/health`
+  `status=ok`、`build_revision=4973a428d`、`auth_enabled=true`；`/auth/status` 为
+  `setup_required=true`、`current_user=null`；`/app/=200`；`auth_admin=0`、`auth_sessions=0`、
+  `runtime_v3_run_leases=0`；Knowledge PostgreSQL/Neo4j/OpenSearch 为 `running/healthy`，reranker
+  为 `running/no-healthcheck`。
 
 ## 当前仓库约束
 
