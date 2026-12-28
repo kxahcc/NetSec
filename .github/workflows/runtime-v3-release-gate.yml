@@ -129,9 +129,10 @@ jobs:
           "$VENV/bin/netsec" serve --check --home "$HOME_DIR" --json > "$GITHUB_WORKSPACE/artifacts/final-release/release-wheel-serve.json"
           python - <<'PY'
           import json
+          import os
           from pathlib import Path
 
-          evidence = Path("artifacts/final-release")
+          evidence = Path(os.environ["GITHUB_WORKSPACE"]) / "artifacts/final-release"
           doctor = json.loads((evidence / "release-wheel-doctor.json").read_text(encoding="utf-8"))
           serve = json.loads((evidence / "release-wheel-serve.json").read_text(encoding="utf-8"))
           assert doctor["status"] == "ready", doctor

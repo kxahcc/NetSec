@@ -132,6 +132,9 @@ def test_release_governance_assets_are_present() -> None:
     assert "release-wheel-venv" in workflow
     assert '"$VENV/bin/netsec" doctor --home' in workflow
     assert '"$VENV/bin/netsec" serve --check --home' in workflow
+    assert 'import os' in workflow
+    assert 'Path(os.environ["GITHUB_WORKSPACE"]) / "artifacts/final-release"' in workflow
+    assert 'evidence = Path("artifacts/final-release")' not in workflow
     assert "release/v3" in workflow
     assert "v*" in workflow
     assert "workflow_dispatch" in workflow
