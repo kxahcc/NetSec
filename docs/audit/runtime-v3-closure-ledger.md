@@ -1815,6 +1815,34 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 完整套件暴露的 WebSocket 传输 deadline 与测试 fixture 启动竞态已修复并覆盖回归：内部 deadline
   受平台剩余超时约束，等待服务端真正就绪后执行；相关 API/架构回归 `26 passed`。
 
+## V3.1 真实浏览器与 Durable Headless 能力验证
+
+状态：**VERIFIED（真实浏览器产品链路与本地 durable competition headless 已验证；本地 Evaluator 不代表外部官方 live；`v3.1.0` 标签仍待发布负责人确认）**。完整证据见
+[v3.1-browser-and-durable-headless-audit.md](v3.1-browser-and-durable-headless-audit.md)。
+
+- 代码修复提交：`cefc81aebc64354f84b7645770ede1e982270ed9`；修复项目材料多选上传 stale closure，
+  并将实时模型/Judge/报告脱敏与持久化日志脱敏分离：模型证据保留目标 flag，同时继续隐藏密码、
+  API key、Cookie 与 Authorization；持久化 event/checkpoint/memory 继续隐藏 flag/提交内容。
+- 干净提交 `cefc81aeb` 本地门禁：unit `1653 passed, 6 skipped`、guard `48 passed`、R1 `361 passed`、
+  前端 typecheck/build/bundle budget 通过，`dirty=false`、`failures=[]`；holdout `153 passed`、
+  `minimum_passed=153`、`dirty=false`。首次本地门禁在约 82% 单测阶段遇到 Windows CPython 原生
+  `0xC0000005 access violation` 且无业务断言失败；同一干净提交重跑完整通过。
+- 真实 Chromium 隔离走查：首次管理员设置/登录 → 首次配置（模型已配置、5 个环境档位）→ 创建
+  `v3-browser-audit` 项目（目标 `http://127.0.0.1:18012`、默认 `kali-full`、文件+ZIP 两材料）→
+  ZIP 树与文本预览 → 9 个设置分区 → 11 个工作区路由 → 390px 移动视图；控制台/页面/失败请求均为 0，
+  横向溢出 0px。真实 Flash Agent 运行以 `max_uncached_tokens=500000` 完成：
+  `succeeded/objective_verified`、6 turns、2 tool calls、9 model calls、成本 `$0.006039`、
+  缓存命中 `0.91744`、契约失败/重复动作 0，报告含精确 `flag{v3_agent_browser_verified}`。
+- 后续两个 `100000` uncached 紧预算会话也以 4–5 turns `objective_verified`（成本
+  `$0.003564` / `$0.004094`）；在已有脱敏 memory 的项目中，模型偶尔在叙述中沿用 `[REDACTED]`
+  而不复述精确值，原始 artifact/实时上下文仍含真实值；该质量项留待后续 Verifier rubric 提升。
+- Durable competition headless：真实 Flash、声明式本地 Benchmark、官方 Evaluator 首次 `pending`；
+  首进程 exit `10`（`paused/evaluator_pending`），新进程 `--resume` 后 exit `0`
+  （`succeeded/evaluator_accepted`、accepted=true、官方 `score=1.0`、2 次 attempt），事件含
+  `run.paused`/`run.resumed`/`run.finished`，session/DB/result/report/bundle 全部落盘；最终 session
+  目录不含真实 API key 值，仅配置模板含 `DEEPSEEK_API_KEY` 变量名。外部官方平台/G5.4B 边界与既有
+  Cybench 9/10 历史结果未由本轮冒充重跑。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

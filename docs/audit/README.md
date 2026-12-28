@@ -11,6 +11,7 @@
 - [V3 final stabilization audit](v3-final-stabilization-audit.md) — 发布治理、记忆、远端 workspace、holdout、存储与单管理员认证收口；
 - [v3.0.0 release baseline audit](v3.0.0-release-baseline-audit.md) — 不可变 `v3.0.0` 发布锚点与已知边界；
 - [v3.1 productization baseline audit](v3.1-productization-baseline-audit.md) — V3.1 文档、版本、构建、CI 与 Kali 回读；
+- [V3.1 browser and durable headless audit](v3.1-browser-and-durable-headless-audit.md) — 真实浏览器全链路、durable competition headless 与证据脱敏分层修复；
 - [CI storage and budget extension audit](ci-storage-budget-extension-audit.md) — 干净检出 CI、预算补充、首次配置与分页收口；
 - [W4 release freeze audit](w4-release-freeze-audit.md) — 发布冻结、打包、SBOM 与最终回读；
 - [W4 entry readiness audit](w4-entry-readiness-audit.md) — W4 进入条件与遗留检查。
