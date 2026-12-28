@@ -65,6 +65,7 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、�
 | P2 版本与真实构建 | VERIFIED | `VERSION` 与 8 个分发包统一为 3.1.0；便携包读取同一版本；wheel/安装入口验证 | 8 个 3.1.0 wheel 与便携包构建成功；安装后的 `netsec --help/init/doctor` 可运行；分发边界与完整门禁通过 |
 | P3 V3.1.0 发布候选收口 | VERIFIED | 最终产品化任务、clean-clone 使用验收、Kali 同步与完整发布门禁 | release/holdout、GitHub Actions、Kali 回读和构建/安装验证全部通过 |
 | P4 创建 `v3.1.0` 发布标签 | TODO | 发布负责人确认后的不可变 annotated tag 与标签门禁 | `main`、`release/v3` 与工作树一致；创建并推送 `v3.1.0` 后标签 CI 成功 |
+| P5 运行态稳态最终复验 | VERIFIED | UI 高密度列表分页、共享预算调度、托管靶场韧性、正式远端 Kali 与 watchdog | 完整 release/holdout、隔离分发安装、真实浏览器走查和远端回读全部通过 |
 
 证据入口：`docs/audit/runtime-v3-closure-ledger.md` 的 V3.1 产品化条目及后续 V3.1 审计。
 

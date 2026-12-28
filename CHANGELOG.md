@@ -41,7 +41,7 @@
 ### Compatibility
 
 - 运行时合同与 API 路径保持 V3.0 兼容；
-- V3.1 尚未发布标签，正式发布需通过完整 release gate、holdout、Kali 回读与 GitHub Actions。
+- V3.1.0 在最终 release gate、holdout、隔离分发安装、真实浏览器走查与远端 Kali 回读通过后发布 annotated tag；`v3.0.0` 保持不变。
 
 ## [3.0.0] - 2026-12-15
 

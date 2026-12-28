@@ -1923,6 +1923,37 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   12 条项目 Run 与报告保留；`auth_admin=0`、`auth_sessions=0`、`run_leases=0`，无目标容器/
   网络/Evaluator 残留，`/auth/status` 回到 `setup_required=true`。
 
+## V3.1 运行态稳态收口（最终发布候选）
+
+状态：**VERIFIED**。完整证据见
+[v3.1-runtime-readiness-closure-audit.md](v3.1-runtime-readiness-closure-audit.md)。
+
+- 运行态实现与修复提交：`47dfc7695`（自适应共享预算）、`18132e6ee`（有界重试与目标恢复）、
+  `4763b7835`（32K operator brief）、`0a43337f0` / `40d94bf1e` / `e7ffa200b`（高密度
+  展示面与窄屏）、`2dff8d164` / `deb06e68d`（角色目录与 WorkSession 性能）、
+  `95bc7c229`（恢复/预算模块拆分）、`aa0c709c8`（瞬时 HTTP 资源失败语义）、
+  `5615e53d7`（剩余密集列表分页与 watchdog 收口）。
+- 干净提交 `5615e53d742e482588e42a5237110f9bd4a62040` 上完整
+  `release_regression_gate.py` 通过：`dirty=false`、`failures=[]`；unit
+  `1705 passed, 6 skipped`、guard `48 passed`、R1 `371 passed`、frontend
+  typecheck/build/bundle budget 全通过。`holdout_gate.py` 为 `156 passed`，最低门槛 153。
+- 8 个 `3.1.0` wheel 重建成功；便携包 `576,614` bytes、199 components、SHA-256
+  `84d5448c4a53c42046966b063dca02d33d1d2f928361e5471a6a0079ea2dcc9d`；隔离 venv 从本轮
+  wheel 安装后 `pip check`、`netsec --help/init/doctor/serve --check` 均通过。
+- 正式运行环境统一为远端 Kali：75 项目、121 WorkSession、120 Run、15,312 事件、155 材料，
+  SQLite `integrity_check=ok`、`runtime_v3_run_leases=0`；Cybench 既有 12 条 Run 保留未重跑。
+- 工具受管 manifest 83 项，`.local/bin` 79 个符号链接 + 4 个小 wrapper，真实工具与语料均在
+  `netsec-tools` / `netsec-corpora`；`/tool-inventory` builtin 17/17、adapter 106/107，
+  唯一缺失为可选 `crypto.sage.factor` 保持 unavailable。
+- Knowledge 四容器恢复：PostgreSQL/Neo4j/OpenSearch healthy；TEI reranker 2.2 GB 模型缓存
+  从备份 VM 迁入远端卷后恢复 HTTP 200，当前策略保持 BM25；检索返回 3 条命中。
+- 真实浏览器全新会话走查：Agent 会话（22）、专业模式（12，按 5 条/页）、项目（75，按 9 条/页）、
+  报告（8 条确认发现、12 份最终报告）、设置（角色 22、MCP 3/3）均可读；390px 窄屏无横向溢出；
+  console 0 error/warning，观察请求全部 200。
+- 验收临时管理员与 session 已清除，`/auth/status` 为 `setup_required=true`；watchdog 使用公开
+  `/health`、连续两次失败抑制并移除默认口令 msfrpcd 管理。旧部署路径 cron 已清除，最终发布后
+  由当前仓库 watchdog 接管。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
