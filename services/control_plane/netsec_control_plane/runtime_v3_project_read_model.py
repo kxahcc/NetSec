@@ -29,8 +29,8 @@ from .runtime_v3_project_runtime_views import (
     _project_runs,
     _run_brief,
     build_project_run_briefs,
-    build_run_agent_tree,
 )
+from .runtime_v3_project_agent_tree import build_run_agent_tree
 
 __all__ = [
     "build_project_capability_results",
