@@ -38,6 +38,16 @@ function readStoredProjectId(): string {
 }
 
 export default function App() {
+  return (
+    <AuthGate>
+      <AuthenticatedApp />
+    </AuthGate>
+  );
+}
+
+// Protected queries mount only after AuthGate has established the session.
+// Starting them outside the gate caches 401 failures before login completes.
+function AuthenticatedApp() {
   const { t, L } = useI18n();
   const queryClient = useQueryClient();
   const { activeWorkspace, activeWorkspaceItem, setActiveWorkspace } = useWorkspaceNavigation();
@@ -108,46 +118,44 @@ export default function App() {
   };
 
   return (
-    <AuthGate>
-      <AppLayout
-        t={t}
-        health={healthQuery.data ?? null}
-        modelLabel={modelLabel}
-        modelReady={modelReady}
-        currentProjectId={currentProjectId}
-        loading={loading}
-        activeWorkspace={activeWorkspace}
-        activeWorkspaceItem={activeWorkspaceItem}
-        onWorkspaceChange={setActiveWorkspace}
+    <AppLayout
+      t={t}
+      health={healthQuery.data ?? null}
+      modelLabel={modelLabel}
+      modelReady={modelReady}
+      currentProjectId={currentProjectId}
+      loading={loading}
+      activeWorkspace={activeWorkspace}
+      activeWorkspaceItem={activeWorkspaceItem}
+      onWorkspaceChange={setActiveWorkspace}
+    >
+      <Suspense
+        fallback={(
+          <section className="panel span-12 workspace-loading-panel">
+            <div className="workspace-loading-card">
+              <span className="loading-dot" />
+              <p>{L("generated.loadingWorkspace")}</p>
+            </div>
+          </section>
+        )}
       >
-        <Suspense
-          fallback={(
-            <section className="panel span-12 workspace-loading-panel">
-              <div className="workspace-loading-card">
-                <span className="loading-dot" />
-                <p>{L("generated.loadingWorkspace")}</p>
-              </div>
-            </section>
-          )}
-        >
-          <AppWorkspaceRouter
-            elements={{
-              agent_chat: <AgentChatPage {...sharedProps} />,
-              professional: <ProfessionalModePage {...sharedProps} />,
-              projects: <ProjectManagementPage {...sharedProps} />,
-              project_tasks: <ProjectTasksPage {...sharedProps} />,
-              assets: <AssetsPage {...sharedProps} />,
-              analytics: <RuntimeV3AnalyticsPage {...sharedProps} />,
-              reports: <ReportsPage {...sharedProps} />,
-              resources: <ResourceCatalogPage onOpenWorkspace={setActiveWorkspace} />,
-              knowledge: <KnowledgePage />,
-              skills: <SkillsPage />,
-              onboarding: <OnboardingPage />,
-              settings: <SettingsPage />,
-            }}
-          />
-        </Suspense>
-      </AppLayout>
-    </AuthGate>
+        <AppWorkspaceRouter
+          elements={{
+            agent_chat: <AgentChatPage {...sharedProps} />,
+            professional: <ProfessionalModePage {...sharedProps} />,
+            projects: <ProjectManagementPage {...sharedProps} />,
+            project_tasks: <ProjectTasksPage {...sharedProps} />,
+            assets: <AssetsPage {...sharedProps} />,
+            analytics: <RuntimeV3AnalyticsPage {...sharedProps} />,
+            reports: <ReportsPage {...sharedProps} />,
+            resources: <ResourceCatalogPage onOpenWorkspace={setActiveWorkspace} />,
+            knowledge: <KnowledgePage />,
+            skills: <SkillsPage />,
+            onboarding: <OnboardingPage />,
+            settings: <SettingsPage />,
+          }}
+        />
+      </Suspense>
+    </AppLayout>
   );
 }

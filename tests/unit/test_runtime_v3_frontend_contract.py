@@ -743,12 +743,29 @@ def test_runtime_machine_enums_have_bilingual_labels() -> None:
         "runtimeV3.terminal.cleanup_unverified",
         "runtimeV3.terminal.unknown",
         "runtimeV3.environmentProfile.kali-full",
+        "runtimeV3.environmentProfile.competition-isolated",
         "runtimeV3.reasoningEffort.low",
         "runtimeV3.reasoningEffort.unknown",
     ):
         assert combined.count(f'"{key}"') == 2, key
     settings = _read("features/settings/model-settings-sections.tsx")
     assert "runtimeV3ReasoningEffortLabel(t, effort)" in settings
+
+
+def test_authenticated_app_queries_mount_only_behind_auth_gate() -> None:
+    source = _read("app/App.tsx")
+    outer = source.split("export default function App()", 1)[1].split(
+        "function AuthenticatedApp()",
+        1,
+    )[0]
+    authenticated = source.split("function AuthenticatedApp()", 1)[1]
+
+    assert "<AuthGate>" in outer
+    assert "<AuthenticatedApp />" in outer
+    assert "useProductProjects" not in outer
+    assert "useQuery(" not in outer
+    assert "useProductProjects" in authenticated
+    assert "useQuery(" in authenticated
 
 
 def test_w3_domain_depth_results_have_bilingual_labels_and_graph_styles() -> None:

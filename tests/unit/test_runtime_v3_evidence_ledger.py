@@ -197,6 +197,89 @@ def test_evidence_identity_cannot_be_rebound_to_different_content() -> None:
         ledger.record_observation(conflicting)
 
 
+def test_replay_preserves_canonical_evidence_description_for_historical_refs(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "historical-evidence-refs.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Replay historical evidence references."),
+    )
+    original = _observation("obs-1", "evidence-1")
+    store.append_event(
+        "run-1",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": original.model_dump(mode="json")},
+        idempotency_key="observation-1",
+    )
+    legacy_verdict = Observation(
+        observation_id="obs-2-verdict",
+        run_id="run-1",
+        step=2,
+        kind="verdict",
+        target=original.target,
+        summary="judge accepted the claim",
+        evidence_refs=(
+            original.evidence_refs[0].model_copy(
+                update={"summary": "legacy copied summary"}
+            ),
+        ),
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": legacy_verdict.model_dump(mode="json")},
+        idempotency_key="verdict-observation",
+    )
+
+    restored = EvidenceLedger()
+    restored.restore_from_events(store.events("run-1"))
+
+    record = restored.evidence("evidence-1")
+    assert record.summary == "observed response"
+    assert record.observation_id == "obs-1"
+    assert record.artifact == original.artifact_refs[0]
+
+
+def test_replay_rejects_immutable_evidence_identity_change_in_later_observation(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "historical-evidence-conflict.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Reject immutable evidence changes."),
+    )
+    original = _observation("obs-1", "evidence-1")
+    store.append_event(
+        "run-1",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": original.model_dump(mode="json")},
+        idempotency_key="observation-1",
+    )
+    later = Observation(
+        observation_id="obs-2-verdict",
+        run_id="run-1",
+        step=2,
+        kind="verdict",
+        target=original.target,
+        summary="judge rejected a conflicting reference",
+        evidence_refs=(
+            original.evidence_refs[0].model_copy(
+                update={"observation_id": "obs-other"}
+            ),
+        ),
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": later.model_dump(mode="json")},
+        idempotency_key="conflicting-observation",
+    )
+
+    with pytest.raises(ValueError, match="evidence identity conflict"):
+        EvidenceLedger().restore_from_events(store.events("run-1"))
+
+
 def test_duplicate_claim_submission_is_idempotent() -> None:
     ledger = EvidenceLedger()
     ledger.record_observation(_observation("obs-1", "evidence-1"))

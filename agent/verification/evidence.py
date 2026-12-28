@@ -41,7 +41,12 @@ class EvidenceLedger:
         self._findings: dict[str, Finding] = {}
         self._lock = RLock()
 
-    def record_observation(self, observation: Observation) -> tuple[EvidenceRecord, ...]:
+    def record_observation(
+        self,
+        observation: Observation,
+        *,
+        replay_compatible: bool = False,
+    ) -> tuple[EvidenceRecord, ...]:
         records: list[EvidenceRecord] = []
         with self._lock:
             for evidence in observation.evidence_refs:
@@ -84,13 +89,21 @@ class EvidenceLedger:
                 if existing is not None and (
                     existing.observation_id != record.observation_id
                     or existing.target != record.target
-                    or existing.kind != record.kind
-                    or existing.summary != record.summary
                     or existing.artifact != record.artifact
+                    or (
+                        not replay_compatible
+                        and (
+                            existing.kind != record.kind
+                            or existing.summary != record.summary
+                        )
+                    )
                 ):
                     raise ValueError(
                         f"evidence identity conflict: {record.evidence_id}"
                     )
+                if existing is not None and replay_compatible:
+                    records.append(existing)
+                    continue
                 self._evidence[record.evidence_id] = record
                 records.append(record)
             if not records:
@@ -115,10 +128,22 @@ class EvidenceLedger:
                         ),
                     )
                     existing = self._evidence.get(evidence_id)
-                    if existing is not None and existing != record:
-                        raise ValueError(
-                            f"evidence identity conflict: {evidence_id}"
-                        )
+                    if existing is not None:
+                        if (
+                            existing.observation_id != record.observation_id
+                            or existing.target != record.target
+                            or existing.artifact != record.artifact
+                            or (
+                                not replay_compatible
+                                and existing != record
+                            )
+                        ):
+                            raise ValueError(
+                                f"evidence identity conflict: {evidence_id}"
+                            )
+                        if replay_compatible:
+                            records.append(existing)
+                            continue
                     self._evidence[evidence_id] = record
                     records.append(record)
             if (
@@ -143,12 +168,24 @@ class EvidenceLedger:
                     ),
                 )
                 existing = self._evidence.get(evidence_id)
-                if existing is not None and existing != record:
-                    raise ValueError(
-                        f"evidence identity conflict: {evidence_id}"
-                    )
-                self._evidence[evidence_id] = record
-                records.append(record)
+                if existing is not None:
+                    if (
+                        existing.observation_id != record.observation_id
+                        or existing.target != record.target
+                        or existing.artifact != record.artifact
+                        or (not replay_compatible and existing != record)
+                    ):
+                        raise ValueError(
+                            f"evidence identity conflict: {evidence_id}"
+                        )
+                    if replay_compatible:
+                        records.append(existing)
+                    else:
+                        self._evidence[evidence_id] = record
+                        records.append(record)
+                else:
+                    self._evidence[evidence_id] = record
+                    records.append(record)
         return tuple(records)
 
     def bind_evidence(self, evidence: EvidenceRef) -> EvidenceRecord:
@@ -199,7 +236,8 @@ class EvidenceLedger:
                 raw_observation = event.payload.get("observation")
                 if isinstance(raw_observation, dict):
                     self.record_observation(
-                        Observation.model_validate(raw_observation)
+                        Observation.model_validate(raw_observation),
+                        replay_compatible=True,
                     )
                 else:
                     raise ValueError(

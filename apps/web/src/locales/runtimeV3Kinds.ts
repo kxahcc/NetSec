@@ -190,6 +190,7 @@ export const RUNTIME_V3_KINDS_ZH: Record<string, string> = {
   "runtimeV3.environmentProfile.kali-full": "Kali 本地虚拟机",
   "runtimeV3.environmentProfile.container-portable": "便携容器",
   "runtimeV3.environmentProfile.competition-sandbox": "比赛平台沙箱",
+  "runtimeV3.environmentProfile.competition-isolated": "隔离竞赛容器",
   "runtimeV3.environmentProfile.mcp-only": "远程 MCP",
   "runtimeV3.environmentProfile.unknown": "未登记环境（{profile}）",
 
@@ -704,6 +705,7 @@ export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
   "runtimeV3.environmentProfile.kali-full": "Kali local VM",
   "runtimeV3.environmentProfile.container-portable": "Portable container",
   "runtimeV3.environmentProfile.competition-sandbox": "Competition platform sandbox",
+  "runtimeV3.environmentProfile.competition-isolated": "Isolated competition container",
   "runtimeV3.environmentProfile.mcp-only": "Remote MCP",
   "runtimeV3.environmentProfile.unknown": "Unregistered environment ({profile})",
 
