@@ -19,6 +19,11 @@
 - 确定项目原创代码采用 Apache License 2.0，并通过 `NOTICE` 明确 CyberStrike 与 Trail of Bits 第三方 Skill 的许可证边界。
 - Headless 与竞赛任务接入统一执行预算账本，支持成本、Token、工具调用硬上限及便携 provider 的 reviewed/explicit 定价；新增可并行的声明式 campaign、按 Agent 持久进展排序的公平波次调度与可恢复时间片，切片暂停不会提前放弃可解题。
 - 为 headless campaign 增加可选的有界模型 director：模型依据持久进展摘要决定公平波次顺序与受限切片，平台保留未知 ID 纠正、公平补位、硬预算预留、确定性降级与逐波决策日志。
+- campaign 新增显式 `adaptive_shared` 总预算池：按 max-min 公平起始额度冻结到各 Session，按真实持久进展自动/有条件续给 `budget_exhausted` 的同一 Run，并记录额度扩展、预算池余额、模型排序与停滞拒绝；静态预留模式保持兼容。
+- 动态目标与外部 API 增加通用韧性边界：能力可声明有界重试、幂等与只读重试策略；超时或响应缺失后先对账，停止/重置后的旧端点不得继续使用；孤立靶场重置/重建与清理回读进入通用运行指导而不引入 benchmark 特判。
+- 任务目标输入上限从 10,000 提升到 32,000 字符，使包含完整平台 API 说明的自然语言启动提示可直接作为项目、Agent Chat 或 headless 任务目标，无需为单个评测平台增加内置 workflow。
+- Run/Report/Project/Agent Chat 展示面增加摘要卡、详情抽屉、显式分页、筛选项和统一层级；确认发现、证据链与高基数列表不再整页展开，窄屏下避免隐藏横向滚动。
+- 修复模型角色目录重复扫描项目根与 WorkSession 列表逐项目重复扫描 Run 的性能缺陷，Agent Chat 首次加载与模型状态接口在远端一致环境下保持可用响应。
 
 ### Changed
 
@@ -30,6 +35,7 @@
 - 将测试通过数基线 ratchet 到当前真实结果，并将 holdout 通过数纳入门禁。
 - 修复独立 wheel 漏声明 `cryptography`/`tenacity` 及未携带 runtime configs 与 Web dist 的发布缺陷。
 - 重构根 README 为产品入口、版本状态、快速启动与文档导航。
+- 增加性能回归测试，确保模型角色目录每次进程只发现一次项目根，并将 WorkSession 列表的 Run 投影合并为单次扫描。
 
 ### Compatibility
 

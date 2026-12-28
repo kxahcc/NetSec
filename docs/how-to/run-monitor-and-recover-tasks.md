@@ -85,8 +85,8 @@ Scope、审批、证据和清理规则约束。
 评测平台的启动说明不需要变成新的内置 workflow。把完整的自然语言说明作为普通任务目标交给 Agent 即可：
 
 - Web：在已授权项目的 Agent 对话中粘贴说明，或在项目材料中加入说明文件后引用它；
-- Headless：把说明写入 challenge YAML 的 `task.objective`，在 `execution` 中选择通用 preset/role，
-  按需给出 `secret_env` 和运行预算；
+- Headless：把说明写入 challenge YAML 的 `task.objective`（单任务目标上限 32,000 字符），在
+  `execution` 中选择通用 preset/role，按需给出 `secret_env` 和运行预算；
 - 凭据：平台 token、VPN 凭证和其他秘密通过 Secret Store/受控环境变量提供，不写进提示、项目材料、
   URL 或 Git；
 - 授权范围：如果平台会动态分配题目地址，在项目/任务的 Scope 中只授权平台明确允许的 API 主机和
