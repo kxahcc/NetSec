@@ -8,8 +8,10 @@ const source = fs.readFileSync(file, "utf8");
 if (!source.includes("api.runtimeV3Runs(100, projectId)")) {
   throw new Error("Runtime analytics must load project-scoped Runtime V3 runs once per query.");
 }
-if (!source.includes("api.runtimeV3Run(selectedRunId)")) {
-  throw new Error("Runtime analytics must fetch detailed evidence only for the selected run.");
+// The selected-run ViewModel must use the current interface locale so generated
+// evidence summaries stay consistent with the surrounding chrome.
+if (!source.includes("api.runtimeV3Run(selectedRunId, locale)")) {
+  throw new Error("Runtime analytics must fetch detailed evidence for the selected run in the current UI locale.");
 }
 for (const retired of ["api.channelJournal", "api.webTraffic", "api.engagementAnalytics", "engagementId"]) {
   if (source.includes(retired)) {

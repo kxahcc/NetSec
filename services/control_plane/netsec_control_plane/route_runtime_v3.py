@@ -77,10 +77,14 @@ def create_runtime_v3_router(
         if authorizer is not None and http_request is not None:
             authorizer(http_request, run_id)
 
-    def view(run_id: str, http_request: Request | None = None) -> Any:
+    def view(
+        run_id: str,
+        http_request: Request | None = None,
+        language: str | None = None,
+    ) -> Any:
         authorize(read_authorizer, http_request, run_id)
         try:
-            return projector.project(run_id, store)
+            return projector.project(run_id, store, language=language)
         except (KeyError, EventStoreError):
             raise HTTPException(status_code=404, detail="runtime v3 run not found") from None
 
@@ -186,8 +190,15 @@ def create_runtime_v3_router(
             raise HTTPException(status_code=400, detail=str(exc)) from None
 
     @router.get("/runs/{run_id}")
-    def get_runtime_v3_run(run_id: str, http_request: Request) -> Any:
-        return view(run_id, http_request)
+    def get_runtime_v3_run(
+        run_id: str,
+        http_request: Request,
+        language: str | None = Query(
+            default=None,
+            pattern="^(zh-CN|en-US)$",
+        ),
+    ) -> Any:
+        return view(run_id, http_request, language)
 
     @router.post("/runs/{run_id}:pause")
     def pause_runtime_v3_run(

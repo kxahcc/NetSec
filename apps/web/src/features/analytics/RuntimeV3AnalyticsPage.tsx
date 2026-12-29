@@ -105,7 +105,7 @@ export function RuntimeV3AnalyticsPage({
   onSelectProject,
   onOpenWorkspace,
 }: RuntimeV3AnalyticsPageProps) {
-  const { L } = useI18n();
+  const { L, locale } = useI18n();
   const projectsQuery = useProductProjects();
   const projects = projectsQuery.projects;
   const projectId = currentProjectId;
@@ -168,8 +168,8 @@ export function RuntimeV3AnalyticsPage({
 
   const selectedSummary = filteredRuns.find((run) => run.run_id === selectedRunId) || null;
   const viewQuery = useQuery({
-    queryKey: ["runtime-v3-run-view", selectedRunId],
-    queryFn: () => api.runtimeV3Run(selectedRunId) as Promise<RuntimeV3RunViewModel>,
+    queryKey: ["runtime-v3-run-view", selectedRunId, locale],
+    queryFn: () => api.runtimeV3Run(selectedRunId, locale) as Promise<RuntimeV3RunViewModel>,
     enabled: Boolean(selectedRunId),
     retry: false,
     refetchInterval: selectedSummary && ["planned", "running", "paused"].includes(selectedSummary.status)

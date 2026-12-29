@@ -116,6 +116,7 @@ def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     report = client.get("/runtime-v3/runs/run-1/report")
     stream = client.get("/runtime-v3/runs/run-1/stream?after=2")
     runs = client.get("/runtime-v3/runs")
+    localized = client.get("/runtime-v3/runs/run-1?language=zh-CN")
 
     assert view.status_code == 200
     body = view.json()
@@ -131,6 +132,8 @@ def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     assert artifacts.json()["artifacts"][0]["download_uri"].endswith(
         "/runtime-v3/runs/run-1/artifacts/artifact-1"
     )
+    assert localized.status_code == 200
+    assert localized.json()["artifacts"][0]["summary"] == "任务产物 · 可下载查看原始内容"
     assert artifact_content.status_code == 200
     assert artifact_content.content == b"verified artifact"
     assert artifact_content.headers["content-type"].startswith("text/plain")

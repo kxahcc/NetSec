@@ -693,8 +693,12 @@ export const api = {
     }),
   searchSkills: (q: string, limit = 30) =>
     requestJson(`/skills:search?q=${encodeURIComponent(q)}&limit=${limit}`),
-  runtimeV3Run: (runId: string) =>
-    requestJson(`/runtime-v3/runs/${encodeURIComponent(runId)}`),
+  runtimeV3Run: (runId: string, language?: "zh-CN" | "en-US") =>
+    requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}${
+        language ? `?language=${encodeURIComponent(language)}` : ""
+      }`,
+    ),
   runtimeV3Runs: (limit = 100, projectId?: string) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (projectId) params.set("project_id", projectId);

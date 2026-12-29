@@ -23,6 +23,12 @@ and content hashes (audit-only fields). The immutable `ReportView.markdown`
 remains an audit snapshot in the typed projection and is never rendered in the
 primary UI; the browser must not treat it as the report reading surface.
 
+`GET /runtime-v3/runs/{run_id}` accepts an optional
+`language=zh-CN|en-US` query parameter for system-projected labels and
+normalized evidence summaries. When omitted, projection falls back to the
+task's response language. The Web console passes the current interface locale
+so generated chrome does not mix languages with the original task text.
+
 The UI must not import obligation/debt/settlement/repair types or infer success
 from model text.
 

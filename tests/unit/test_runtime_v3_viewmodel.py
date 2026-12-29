@@ -918,6 +918,17 @@ def test_viewmodel_presents_human_evidence_and_sanitizes_internal_refs(
     )
     assert "b'" not in view.claims[0].summary
     assert view.verdicts[0].reason == "证据来自 相关记录，可以确认。"
+    english = RuntimeV3ViewModelProjector().project(
+        "run-ui-presentation",
+        store,
+        language="en-US",
+    )
+    assert english.evidence[0].summary == (
+        "Shell command succeeded (exit 0) · output stored in the linked artifact"
+    )
+    assert english.artifacts[0].summary == (
+        "Task artifact · download to inspect raw content"
+    )
 
 
 def test_viewmodel_exposes_effective_run_approval_policy(tmp_path: Path) -> None:

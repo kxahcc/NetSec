@@ -282,6 +282,8 @@ class RuntimeV3ViewModelProjector:
         self,
         run_id: str,
         event_store: EventStorePort,
+        *,
+        language: str | None = None,
     ) -> RunViewModel:
         snapshot_reader = getattr(event_store, "projection_snapshot", None)
         if callable(snapshot_reader):
@@ -294,7 +296,12 @@ class RuntimeV3ViewModelProjector:
             task = event_store.task(run_id)
             run_row = event_store.run_row(run_id)
         harness_metrics = project_harness_metrics(events, task)
-        language = _task_language(task)
+        requested_language = str(language or "").strip()
+        language = (
+            requested_language
+            if requested_language in {"zh-CN", "en-US"}
+            else _task_language(task)
+        )
         observations: list[ObservationView] = []
         observations_by_id: dict[str, Observation] = {}
         actions: list[ActionView] = []

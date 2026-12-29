@@ -127,8 +127,8 @@ export function ProfessionalModePage({
   );
   const activeRunId = selectedRunId || runs[0]?.run_id || "";
   const runViewQuery = useQuery({
-    queryKey: ["runtime-v3-run-view", activeRunId],
-    queryFn: () => api.runtimeV3Run(activeRunId) as Promise<RuntimeV3RunViewModel>,
+    queryKey: ["runtime-v3-run-view", activeRunId, locale],
+    queryFn: () => api.runtimeV3Run(activeRunId, locale) as Promise<RuntimeV3RunViewModel>,
     enabled: Boolean(activeRunId),
     refetchInterval: (query) => {
       const status = query.state.data?.summary.status;

@@ -90,8 +90,8 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   const [evidenceId, setEvidenceId] = useState("");
   const [reportLanguage, setReportLanguage] = useState<"zh-CN" | "en-US">(locale);
   const query = useQuery({
-    queryKey: ["runtime-v3-run-view", runId],
-    queryFn: () => api.runtimeV3Run(runId) as Promise<RuntimeV3RunViewModel>,
+    queryKey: ["runtime-v3-run-view", runId, locale],
+    queryFn: () => api.runtimeV3Run(runId, locale) as Promise<RuntimeV3RunViewModel>,
     enabled: Boolean(runId),
     retry: false,
     refetchInterval: (currentQuery) =>
