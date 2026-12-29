@@ -2006,6 +2006,43 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `output/playwright/readability-acceptance/`（不进入版本库）；用户既有 admin/session 未改动，
   Knowledge 四容器与项目历史数据保持运行/保留。
 
+## V3.1 报告与证据展示面可读性二次收口
+
+状态：**VERIFIED**。
+
+- 展示面收口提交：`c71f179d4`（报告与证据投影、产物预览与 Markdown 渲染）、`c8d99e0fa`
+  （旧式 ASCII 公式安全转为 KaTeX）、`138469774` / `d3b31834e` / `04974835b`
+  （预览标签、Markdown 标题层级与脱敏展示规则）、`3fd986782`（说明文字省略隐藏片段、
+  长分析折叠与排版）、`b1ceba401`（函数名与长数值的内联代码样式）、`9328c0bd5`
+  （执行动作摘要区分证据并保持记录可审计）。
+- 当前有效规则已写入 `docs/design/v4.3-reports-and-evidence-design.md`、
+  `docs/runtime-v3-contracts/07-frontend-run-viewmodel.md`、
+  `docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md` 与
+  `docs/explanation/security-boundaries.md`；主设计未追加日期化补丁。
+- 展示边界：执行输出（Shell、外部 CLI、Python、QuickJS、进程）不在主卡片显示 stdout/stderr，
+  Python bytes、长 hex、内部实体 ID、工作区路径与原始输出被移除；Evidence/Artifact 以动作摘要
+  与可读结果说明展示。被隐藏的片段不再输出 `***` 或括号占位说明，只从可见文案省略；真正密钥、
+  未验收候选结果仍不进入 UI，官方接受的 flag/answer 由 Verified Result 独立展示。
+- Finding/Claim/Verdict 分析进入 Markdown + KaTeX 渲染，长分析默认折叠为可读摘要并提供
+  “展开完整分析”，旧式 `g^(a*b)` 等公式安全转换且不吞乘号；与 Finding 正文重复的 Claim 不再
+  重复渲染，只保留数量标签。字段/标题清理仍保持源语义，不补写 Judge 或 Evaluator 结论。
+- 产物下载前新增产品内预览：Markdown + KaTeX、JSON、UTF-8 文本/代码、图片、PDF 按类型渲染；
+  二进制或超限文件明确说明并提供下载；预览不注入原始 HTML。证据卡片同时展示规范化后的
+  单行执行动作（已移除 secret/实体引用），解决多条 Shell 证据显示完全相同摘要的问题。
+- 真实浏览器验收基于远端 Kali `build_revision=9328c0bd5`：对 15 个历史 Run 的 1,250 条
+  evidence/observation/artifact/claim/verdict/finding 文本扫描，原始代码、stdout 片段、内部 ID、
+  括号脱敏占位与 `***` 命中数为 `0`；证明链确认 5 个 KaTeX 节点、2 个正文段落、5 个行内代码
+  标记，默认折叠且无卡片内滚动条；证据抽屉、产物预览、确认发现卡/抽屉、运行执行页与报告页
+  均实际打开走查。`390×844` 下证明链抽屉宽 390、无横向溢出，正文 14.4px / 行高 25.6px；
+  浏览器 console 0 error / 0 warning。
+- 干净提交 `9328c0bd53595e5f124abcb23fe1ab6e2404b063` 上
+  `release_regression_gate.py`：`dirty=false`、`failures=[]`、`passed=true`；unit
+  `1726 passed, 6 skipped`、guard `48 passed`、Runtime V3 R1 `372 passed`、frontend
+  typecheck/build/bundle budget 全通过。
+- 验收清理：远端临时 Evaluator `127.0.0.1:18991` 已停止并确认不再监听；临时认证 session 已撤销；
+  远端 `/tmp/netsec-*` 验收脚本、token 与迁移 bundle 及本地临时截图/包已清理；项目历史 Run、
+  报告、tools manifest、Knowledge 容器与用户既有账号/session 保留。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
