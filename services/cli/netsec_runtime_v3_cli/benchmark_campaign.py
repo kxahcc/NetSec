@@ -1,0 +1,1006 @@
+"""Challenge-level benchmark suites over the shared competition runtime."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+import os
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from agent.runtime import default_runtime_v3_harness_registry
+from netsec_runtime_v3_contracts import ContinuityMode, TargetContext
+
+from .benchmark_catalog import (
+    BenchmarkCatalogItem,
+    BenchmarkCatalogSnapshot,
+    BenchmarkCatalogSpec,
+    HttpRetryPolicy,
+    fetch_benchmark_catalog,
+    request_with_retries,
+)
+from .challenge_session import ChallengeSessionManager
+from .competition import (
+    CompetitionExecutionSpec,
+    CompetitionLimits,
+    CompetitionTaskSpec,
+    LoadedCompetitionTask,
+    load_competition_task,
+)
+from .competition_budget import CompetitionBudgetPolicy
+from .competition_campaign import (
+    COMPETITION_CAMPAIGN_SCHEMA_VERSION,
+    CompetitionCampaignHarness,
+    CompetitionCampaignLimits,
+    CompetitionCampaignTaskResult,
+    LoadedCompetitionCampaign,
+    load_competition_campaign,
+)
+from .competition_scheduler import CampaignSchedulerSpec
+from .headless_config import HeadlessChallenge
+
+
+BENCHMARK_SUITE_SCHEMA_VERSION = "netsec.runtime_v3_benchmark_suite/1"
+BENCHMARK_SUITE_RESULT_SCHEMA_VERSION = (
+    "netsec.runtime_v3_benchmark_suite_result/1"
+)
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_PROMPT_FIELD = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+_ENTRY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class BenchmarkRoleRoute(_Frozen):
+    match_field: str = Field(default="id", min_length=1, max_length=80)
+    pattern: str = Field(min_length=1, max_length=500)
+    preset_id: str = Field(min_length=1, max_length=160)
+    role: str = Field(min_length=1, max_length=160)
+    task_type: str = Field(min_length=1, max_length=80)
+    capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+
+    @model_validator(mode="after")
+    def validate_route(self) -> BenchmarkRoleRoute:
+        try:
+            re.compile(self.pattern)
+        except re.error as exc:
+            raise ValueError(f"invalid benchmark role route regex: {exc}") from exc
+        if any(not item.strip() or len(item) > 160 for item in self.capability_packs):
+            raise ValueError("benchmark role route capability packs must be non-empty")
+        return self
+
+
+class BenchmarkRoleRouting(_Frozen):
+    default_preset_id: str = Field(default="", max_length=160)
+    default_role: str = Field(default="", max_length=160)
+    default_task_type: str = Field(default="", max_length=80)
+    default_capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    routes: tuple[BenchmarkRoleRoute, ...] = Field(default_factory=tuple)
+
+
+class BenchmarkCampaignSettings(_Frozen):
+    max_parallel: int = Field(default=3, ge=1, le=32)
+    wall_time_seconds: int | None = Field(default=None, ge=1, le=7 * 86400)
+    time_slice_seconds: float = Field(
+        default=1800.0,
+        ge=0.05,
+        le=86400.0,
+        allow_inf_nan=False,
+    )
+    pending_retry_seconds: float = Field(
+        default=30.0,
+        ge=0.0,
+        le=86400.0,
+        allow_inf_nan=False,
+    )
+    limits: CompetitionCampaignLimits = Field(
+        default_factory=CompetitionCampaignLimits
+    )
+    default_task_limits: CompetitionLimits | None = None
+    budget_policy: CompetitionBudgetPolicy | None = None
+    scheduler: CampaignSchedulerSpec | None = None
+
+
+class BenchmarkTargetCloseSpec(_Frozen):
+    url: str = Field(min_length=1, max_length=4000)
+    method: Literal["POST", "PUT", "DELETE"] = "POST"
+    headers: dict[str, str] = Field(default_factory=dict)
+    query: dict[str, str] = Field(default_factory=dict)
+    retry: HttpRetryPolicy = Field(default_factory=HttpRetryPolicy)
+    accepted_http_statuses: tuple[int, ...] = (200,)
+
+    @model_validator(mode="after")
+    def validate_headers(self) -> BenchmarkTargetCloseSpec:
+        if any("\n" in key or "\r" in key for key in self.headers):
+            raise ValueError("benchmark close header names must be single-line")
+        if any("\n" in value or "\r" in value for value in self.headers.values()):
+            raise ValueError("benchmark close header values must be single-line")
+        return self
+
+
+class BenchmarkSuiteSpec(_Frozen):
+    schema_version: Literal[
+        "netsec.runtime_v3_benchmark_suite/1"
+    ] = BENCHMARK_SUITE_SCHEMA_VERSION
+    suite_id: str = Field(min_length=1, max_length=64)
+    catalog: BenchmarkCatalogSpec
+    task_template: str = Field(min_length=1, max_length=4000)
+    session_title_template: str = Field(default="{{title}}", max_length=4000)
+    prompt_template: str = Field(min_length=1, max_length=30000)
+    role_routing: BenchmarkRoleRouting = Field(default_factory=BenchmarkRoleRouting)
+    campaign: BenchmarkCampaignSettings = Field(
+        default_factory=BenchmarkCampaignSettings
+    )
+    close_targets: BenchmarkTargetCloseSpec | None = None
+    reconcile_after_run: bool = True
+
+    @model_validator(mode="after")
+    def validate_suite(self) -> BenchmarkSuiteSpec:
+        if not _SAFE_ID.fullmatch(self.suite_id):
+            raise ValueError("benchmark suite_id contains unsafe characters")
+        template = Path(self.task_template)
+        if template.is_absolute() or ".." in template.parts:
+            raise ValueError(
+                "benchmark task_template must stay under the suite directory"
+            )
+        if not self.session_title_template.strip():
+            raise ValueError("benchmark session_title_template must be non-empty")
+        return self
+
+
+class BenchmarkChallengeOutcome(_Frozen):
+    entry_id: str
+    challenge_id: str
+    title: str
+    preset_id: str = ""
+    role: str = ""
+    task_type: str = ""
+    capability_packs: tuple[str, ...] = ()
+    session_id: str = ""
+    run_id: str = ""
+    runtime_status: str = ""
+    runtime_accepted: bool = False
+    runtime_exit_code: int = 20
+    answer: str = ""
+    error: str = ""
+    official_fields: dict[str, str | int | float | bool | None] = Field(
+        default_factory=dict
+    )
+    official_completed: bool | None = None
+    official_score: float | None = None
+    official_max_score: float | None = None
+    cleanup: dict[str, Any] = Field(default_factory=dict)
+
+
+class BenchmarkSuiteResult(_Frozen):
+    schema_version: Literal[
+        "netsec.runtime_v3_benchmark_suite_result/1"
+    ] = BENCHMARK_SUITE_RESULT_SCHEMA_VERSION
+    suite_id: str
+    status: Literal["completed", "completed_with_failures", "deadline_exceeded"]
+    exit_code: int
+    challenge_count: int
+    runtime_succeeded_count: int
+    runtime_failed_count: int
+    official_completed_count: int | None = None
+    official_completed_max_score_total: float | None = None
+    official_score_total: float | None = None
+    reconciliation_status: Literal["ok", "failed", "skipped"] = "skipped"
+    reconciliation_error: str = ""
+    catalog_snapshot_path: str = ""
+    inputs_root: str = ""
+    campaign_result_path: str = ""
+    result_path: str = ""
+    results: tuple[BenchmarkChallengeOutcome, ...] = ()
+
+
+@dataclass(frozen=True)
+class LoadedBenchmarkSuite:
+    spec: BenchmarkSuiteSpec
+    manifest_path: Path
+    task_template_path: Path
+    task_template: LoadedCompetitionTask
+    base_challenge_payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class BenchmarkRouteDecision:
+    preset_id: str
+    role: str
+    task_type: str
+    capability_packs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class BenchmarkPlannedChallenge:
+    entry_id: str
+    item: BenchmarkCatalogItem
+    title: str
+    decision: BenchmarkRouteDecision
+    prompt: str
+    task_path: Path
+    challenge_path: Path
+
+
+@dataclass(frozen=True)
+class BenchmarkSuitePlan:
+    suite: LoadedBenchmarkSuite
+    challenges: tuple[BenchmarkPlannedChallenge, ...]
+    inputs_root: Path
+    catalog_snapshot_path: Path
+    campaign_path: Path
+    campaign: LoadedCompetitionCampaign
+
+
+def _safe_relative_file(base: Path, value: str, *, label: str) -> Path:
+    root = base.expanduser().resolve()
+    path = (root / value).expanduser().resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError(f"{label} is not an authorized suite-local file: {value}")
+    return path
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        try:
+            if path.read_text(encoding="utf-8") == text:
+                return
+        except OSError:
+            pass
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(text, encoding="utf-8", newline="\n")
+    os.replace(temporary, path)
+
+
+def _copy_file(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    payload = source.read_bytes()
+    if destination.is_file() and destination.read_bytes() == payload:
+        return
+    temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+    temporary.write_bytes(payload)
+    os.replace(temporary, destination)
+
+
+def _route_surface(
+    registry: Any,
+    *,
+    preset_id: str,
+    role: str,
+    task_type: str,
+    adapter_id: str,
+) -> Any | None:
+    resolution = registry.resolve_effective_profile(
+        preset_id=preset_id,
+        role=role,
+        task_type=task_type,
+        target_context=TargetContext.COMPETITION,
+        continuity_mode=ContinuityMode.SINGLE_RUN,
+        adapter_id=adapter_id,
+    )
+    return resolution.role_surface
+
+
+def _validate_routes(suite: LoadedBenchmarkSuite) -> None:
+    registry = default_runtime_v3_harness_registry()
+    routing = suite.spec.role_routing
+    base_task = suite.base_challenge_payload.get("task", {})
+    adapter_id = str(base_task.get("adapter_id") or "")
+    if not adapter_id:
+        raise ValueError("benchmark task template requires a non-empty adapter_id")
+    base_task_type = str(base_task.get("task_type") or "general")
+    base_preset = suite.task_template.spec.execution.preset_id
+    base_role = suite.task_template.spec.execution.role
+    variants = [
+        (
+            routing.default_preset_id or base_preset,
+            routing.default_role or base_role,
+            routing.default_task_type or base_task_type,
+        ),
+        *(
+            (route.preset_id, route.role, route.task_type)
+            for route in routing.routes
+        ),
+    ]
+    for preset_id, role, task_type in variants:
+        _route_surface(
+            registry,
+            preset_id=preset_id,
+            role=role,
+            task_type=task_type,
+            adapter_id=adapter_id,
+        )
+    allowed_match_fields = {
+        "id",
+        "title",
+        "description",
+        *suite.spec.catalog.fields,
+    }
+    for route in routing.routes:
+        if route.match_field not in allowed_match_fields:
+            raise ValueError(
+                f"benchmark role route matches unknown field {route.match_field!r}"
+            )
+
+
+def load_benchmark_suite(path: str | Path) -> LoadedBenchmarkSuite:
+    manifest_path = Path(path).expanduser().resolve()
+    payload = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    spec = BenchmarkSuiteSpec.model_validate(payload)
+    task_template_path = _safe_relative_file(
+        manifest_path.parent,
+        spec.task_template,
+        label="benchmark task_template",
+    )
+    task_template = load_competition_task(task_template_path)
+    base_challenge_payload = (
+        yaml.safe_load(
+            task_template.challenge_path.read_text(encoding="utf-8")
+        )
+        or {}
+    )
+    if not isinstance(base_challenge_payload, Mapping):
+        raise ValueError("benchmark challenge template must be a YAML object")
+    HeadlessChallenge.model_validate(copy.deepcopy(dict(base_challenge_payload)))
+    loaded = LoadedBenchmarkSuite(
+        spec=spec,
+        manifest_path=manifest_path,
+        task_template_path=task_template_path,
+        task_template=task_template,
+        base_challenge_payload=copy.deepcopy(dict(base_challenge_payload)),
+    )
+    _validate_routes(loaded)
+    return loaded
+
+
+def _match_value(item: BenchmarkCatalogItem, field: str) -> str:
+    if field == "id":
+        return item.challenge_id
+    if field == "title":
+        return item.title
+    if field == "description":
+        return item.description
+    return str(item.fields.get(field) or "")
+
+
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float, str)):
+        return str(value)
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _template_values(
+    *,
+    item: BenchmarkCatalogItem,
+    entry_id: str = "",
+    decision: BenchmarkRouteDecision | None = None,
+) -> dict[str, str]:
+    values = {
+        "challenge_id": item.challenge_id,
+        "title": item.title,
+        "description": item.description,
+        "entry_id": entry_id,
+        **{key: _text(value) for key, value in item.fields.items()},
+    }
+    if decision is not None:
+        values.update(
+            {
+                "preset_id": decision.preset_id,
+                "role": decision.role,
+                "task_type": decision.task_type,
+            }
+        )
+    return values
+
+
+def _render_template(template: str, values: Mapping[str, str], *, label: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key not in values:
+            raise ValueError(f"unknown {label} placeholder: {key}")
+        return values[key]
+
+    return _PROMPT_FIELD.sub(replace, template)
+
+
+def _safe_entry_id(challenge_id: str, used: set[str]) -> str:
+    base = re.sub(r"[^A-Za-z0-9_.-]+", "-", challenge_id).strip(".-_")
+    if not base:
+        base = "challenge"
+    if not base[0].isalnum():
+        base = "c-" + base
+    candidate = base[:64]
+    if candidate in used:
+        suffix = hashlib.sha256(challenge_id.encode("utf-8")).hexdigest()[:8]
+        candidate = f"{base[:55]}-{suffix}"
+    counter = 2
+    while candidate in used:
+        suffix = hashlib.sha256(
+            f"{challenge_id}:{counter}".encode("utf-8")
+        ).hexdigest()[:8]
+        candidate = f"{base[:55]}-{suffix}"
+        counter += 1
+    if not _ENTRY_ID.fullmatch(candidate):
+        raise ValueError("failed to derive a safe benchmark entry id")
+    used.add(candidate)
+    return candidate
+
+
+def _decision_for_item(
+    suite: LoadedBenchmarkSuite,
+    item: BenchmarkCatalogItem,
+) -> BenchmarkRouteDecision:
+    routing = suite.spec.role_routing
+    base_task = suite.base_challenge_payload.get("task", {})
+    preset_id = (
+        routing.default_preset_id
+        or suite.task_template.spec.execution.preset_id
+    )
+    role = routing.default_role or suite.task_template.spec.execution.role
+    task_type = routing.default_task_type or str(
+        base_task.get("task_type") or "general"
+    )
+    capability_packs = routing.default_capability_packs
+    for route in routing.routes:
+        if re.search(route.pattern, _match_value(item, route.match_field)):
+            preset_id = route.preset_id
+            role = route.role
+            task_type = route.task_type
+            capability_packs = route.capability_packs
+            break
+    registry = default_runtime_v3_harness_registry()
+    adapter_id = str(
+        suite.base_challenge_payload.get("task", {}).get("adapter_id") or ""
+    )
+    surface = _route_surface(
+        registry,
+        preset_id=preset_id,
+        role=role,
+        task_type=task_type,
+        adapter_id=adapter_id,
+    )
+    base_packs = tuple(
+        str(pack)
+        for pack in (
+            suite.base_challenge_payload.get("task", {}).get("capability_packs")
+            or ()
+        )
+    )
+    domain_packs = (
+        (surface.pack_id, *surface.supporting_pack_ids)
+        if surface is not None
+        else ()
+    )
+    return BenchmarkRouteDecision(
+        preset_id=preset_id,
+        role=role,
+        task_type=task_type,
+        capability_packs=tuple(
+            dict.fromkeys((*base_packs, *capability_packs, *domain_packs))
+        ),
+    )
+
+
+def _write_generated_task(
+    *,
+    suite: LoadedBenchmarkSuite,
+    item: BenchmarkCatalogItem,
+    entry_id: str,
+    title: str,
+    decision: BenchmarkRouteDecision,
+    prompt: str,
+    entry_dir: Path,
+) -> tuple[Path, Path]:
+    challenge_payload = copy.deepcopy(suite.base_challenge_payload)
+    task_payload = challenge_payload.setdefault("task", {})
+    if not isinstance(task_payload, dict):
+        raise ValueError("benchmark challenge template task must be an object")
+    task_payload["task_type"] = decision.task_type
+    task_payload["objective"] = prompt
+    task_payload["capability_packs"] = list(decision.capability_packs)
+    metadata = dict(task_payload.get("metadata") or {})
+    metadata.update(
+        {
+            "title": title[:200],
+            "benchmark_suite_id": suite.spec.suite_id,
+            "benchmark_challenge_id": item.challenge_id,
+            "benchmark_entry_id": entry_id,
+            "benchmark_role": decision.role,
+            "benchmark_preset_id": decision.preset_id,
+            "benchmark_task_type": decision.task_type,
+            "benchmark_catalog_fields": {
+                key: value for key, value in item.fields.items()
+            },
+        }
+    )
+    task_payload["metadata"] = metadata
+    challenge_payload["run_id"] = f"{suite.spec.suite_id}-{entry_id}"[:200]
+    publication = challenge_payload.get("publication")
+    if isinstance(publication, dict) and publication.get("enabled"):
+        publication["work_session_title"] = title
+    secret_env = str(challenge_payload.get("secret_env") or "")
+    if secret_env and not Path(secret_env).is_absolute():
+        challenge_payload["secret_env"] = str(
+            (suite.task_template.challenge_path.parent / secret_env).resolve()
+        )
+    validated_challenge = HeadlessChallenge.model_validate(challenge_payload)
+    challenge_path = entry_dir / "challenge.yaml"
+    _atomic_write(
+        challenge_path,
+        yaml.safe_dump(
+            validated_challenge.model_dump(mode="json"),
+            sort_keys=True,
+            allow_unicode=True,
+        ),
+    )
+    execution = CompetitionExecutionSpec(
+        preset_id=decision.preset_id,
+        role=decision.role,
+    )
+    task_updates = {
+        "challenge_id": item.challenge_id,
+        "prompt": prompt,
+        "challenge_file": "challenge.yaml",
+        "attachments": tuple(
+            relative for relative, _ in suite.task_template.attachment_paths
+        ),
+        "execution": execution,
+    }
+    generated_task = CompetitionTaskSpec.model_validate(
+        {
+            **suite.task_template.spec.model_dump(mode="json"),
+            **task_updates,
+            "execution": execution.model_dump(mode="json"),
+        }
+    )
+    task_path = entry_dir / "task.yaml"
+    _atomic_write(
+        task_path,
+        yaml.safe_dump(
+            generated_task.model_dump(mode="json"),
+            sort_keys=True,
+            allow_unicode=True,
+        ),
+    )
+    return task_path, challenge_path
+
+
+def _read_snapshot(path: Path) -> tuple[BenchmarkCatalogItem, ...]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    snapshot = BenchmarkCatalogSnapshot.model_validate(payload)
+    if not snapshot.items:
+        raise ValueError("benchmark catalog snapshot contains no challenges")
+    return snapshot.items
+
+
+def _write_snapshot(path: Path, items: Sequence[BenchmarkCatalogItem]) -> None:
+    snapshot = BenchmarkCatalogSnapshot(items=tuple(items))
+    _atomic_write(path, snapshot.model_dump_json(indent=2) + "\n")
+
+
+def _plan_benchmark_suite(
+    suite: LoadedBenchmarkSuite,
+    sessions_root: Path,
+    *,
+    resume: bool,
+    transport: Any | None = None,
+) -> BenchmarkSuitePlan:
+    inputs_root = sessions_root / ".benchmark-inputs" / suite.spec.suite_id
+    snapshot_path = inputs_root / "catalog-snapshot.json"
+    if resume and snapshot_path.is_file():
+        items = _read_snapshot(snapshot_path)
+    else:
+        items = fetch_benchmark_catalog(
+            suite.spec.catalog,
+            suite.manifest_path.parent,
+            transport=transport,
+        )
+        _write_snapshot(snapshot_path, items)
+    if len(items) > 256:
+        raise ValueError("benchmark suite may contain at most 256 challenges")
+    used_entry_ids: set[str] = set()
+    planned: list[BenchmarkPlannedChallenge] = []
+    for item in items:
+        entry_id = _safe_entry_id(item.challenge_id, used_entry_ids)
+        decision = _decision_for_item(suite, item)
+        entry_dir = inputs_root / entry_id
+        values = _template_values(
+            item=item,
+            entry_id=entry_id,
+            decision=decision,
+        )
+        prompt = _render_template(
+            suite.spec.prompt_template,
+            values,
+            label="benchmark prompt",
+        ).strip()
+        title = _render_template(
+            suite.spec.session_title_template,
+            values,
+            label="benchmark session title",
+        ).strip()[:200] or item.title or item.challenge_id
+        for relative, source in suite.task_template.attachment_paths:
+            _copy_file(source, entry_dir / relative)
+        task_path, challenge_path = _write_generated_task(
+            suite=suite,
+            item=item,
+            entry_id=entry_id,
+            title=title,
+            decision=decision,
+            prompt=prompt,
+            entry_dir=entry_dir,
+        )
+        planned.append(
+            BenchmarkPlannedChallenge(
+                entry_id=entry_id,
+                item=item,
+                title=title,
+                decision=decision,
+                prompt=prompt,
+                task_path=task_path,
+                challenge_path=challenge_path,
+            )
+        )
+    campaign_payload = {
+        "schema_version": COMPETITION_CAMPAIGN_SCHEMA_VERSION,
+        "campaign_id": suite.spec.suite_id,
+        **suite.spec.campaign.model_dump(mode="json", exclude_none=False),
+        "tasks": [
+            {
+                "id": challenge.entry_id,
+                "task": f"{challenge.entry_id}/task.yaml",
+            }
+            for challenge in planned
+        ],
+    }
+    campaign_path = inputs_root / "campaign.yaml"
+    _atomic_write(campaign_path, yaml.safe_dump(campaign_payload, sort_keys=True))
+    campaign = load_competition_campaign(campaign_path)
+    return BenchmarkSuitePlan(
+        suite=suite,
+        challenges=tuple(planned),
+        inputs_root=inputs_root,
+        catalog_snapshot_path=snapshot_path,
+        campaign_path=campaign_path,
+        campaign=campaign,
+    )
+
+
+def _optional_bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in {0, 1}:
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().casefold()
+        if normalized in {"true", "1", "yes", "completed"}:
+            return True
+        if normalized in {"false", "0", "no", "incomplete", "pending"}:
+            return False
+    return None
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+class BenchmarkSuiteHarness:
+    """Expand a declarative challenge catalog into a durable parallel campaign."""
+
+    def __init__(
+        self,
+        sessions_root: str | Path,
+        *,
+        transport: Any | None = None,
+        provider_builder: Any | None = None,
+        recover_on_start: bool = True,
+    ) -> None:
+        self.sessions_root = Path(sessions_root).expanduser().resolve()
+        self.sessions_root.mkdir(parents=True, exist_ok=True)
+        self.transport = transport
+        self.provider_builder = provider_builder
+        self.recover_on_start = recover_on_start
+
+    def prepare(
+        self,
+        suite_path: str | Path,
+        *,
+        resume: bool = False,
+    ) -> BenchmarkSuitePlan:
+        return _plan_benchmark_suite(
+            load_benchmark_suite(suite_path),
+            self.sessions_root,
+            resume=resume,
+            transport=self.transport,
+        )
+
+    def _close_target(
+        self,
+        suite: LoadedBenchmarkSuite,
+        challenge: BenchmarkPlannedChallenge,
+    ) -> dict[str, Any]:
+        close_spec = suite.spec.close_targets
+        if close_spec is None:
+            return {"status": "not_configured"}
+        values = _template_values(
+            item=challenge.item,
+            entry_id=challenge.entry_id,
+            decision=challenge.decision,
+        )
+        try:
+            query = {
+                key: _render_template(
+                    value,
+                    values,
+                    label="benchmark close query",
+                )
+                for key, value in close_spec.query.items()
+            }
+            response, attempts = request_with_retries(
+                close_spec.method,
+                close_spec.url,
+                headers=close_spec.headers,
+                query=query,
+                retry=close_spec.retry,
+                transport=self.transport,
+            )
+        except Exception as exc:  # noqa: BLE001 - cleanup is recorded honestly
+            return {
+                "status": "failed",
+                "attempts": close_spec.retry.max_attempts,
+                "error": str(exc)[:1000],
+            }
+        if response.status in close_spec.accepted_http_statuses:
+            return {
+                "status": "closed",
+                "attempts": attempts,
+                "http_status": int(response.status),
+            }
+        return {
+            "status": "failed",
+            "attempts": attempts,
+            "http_status": int(response.status),
+            "error": f"benchmark target close returned HTTP {int(response.status)}",
+        }
+
+    def run(
+        self,
+        suite_path: str | Path,
+        *,
+        resume: bool = False,
+        publication_overrides: Mapping[str, Any] | None = None,
+    ) -> BenchmarkSuiteResult:
+        plan = self.prepare(suite_path, resume=resume)
+        by_entry = {item.entry_id: item for item in plan.challenges}
+        cleanup_records: dict[str, dict[str, Any]] = {}
+        task_finalized = None
+        if plan.suite.spec.close_targets is not None:
+
+            def record_cleanup(
+                item: Any,
+                outcome: CompetitionCampaignTaskResult,
+            ) -> None:
+                del outcome
+                challenge = by_entry.get(str(item.entry_id))
+                if challenge is not None:
+                    cleanup_records[str(item.entry_id)] = self._close_target(
+                        plan.suite,
+                        challenge,
+                    )
+
+            task_finalized = record_cleanup
+        manager_kwargs: dict[str, Any] = {
+            "max_workers": plan.suite.spec.campaign.max_parallel,
+            "recover_on_start": bool(resume and self.recover_on_start),
+            "publication_overrides": dict(publication_overrides or {}),
+        }
+        if self.provider_builder is not None:
+            manager_kwargs["provider_builder"] = self.provider_builder
+        manager = ChallengeSessionManager(self.sessions_root, **manager_kwargs)
+        try:
+            campaign_result = CompetitionCampaignHarness(
+                manager,
+                task_finalized=task_finalized,
+            ).run_loaded(plan.campaign, resume=resume)
+        finally:
+            manager.close()
+        if plan.suite.spec.close_targets is not None:
+            for task_result in campaign_result.results:
+                challenge = by_entry.get(task_result.entry_id)
+                if (
+                    challenge is None
+                    or task_result.entry_id in cleanup_records
+                    or task_result.status == "skipped"
+                ):
+                    continue
+                cleanup_records[task_result.entry_id] = self._close_target(
+                    plan.suite,
+                    challenge,
+                )
+
+        reconciliation_status: Literal["ok", "failed", "skipped"] = "skipped"
+        reconciliation_error = ""
+        reconciled_by_id: dict[str, BenchmarkCatalogItem] = {}
+        if plan.suite.spec.reconcile_after_run:
+            try:
+                refreshed = fetch_benchmark_catalog(
+                    plan.suite.spec.catalog,
+                    plan.suite.manifest_path.parent,
+                    transport=self.transport,
+                )
+            except Exception as exc:  # noqa: BLE001 - retain runtime truth
+                reconciliation_status = "failed"
+                reconciliation_error = str(exc)[:1000]
+            else:
+                reconciliation_status = "ok"
+                reconciled_by_id = {
+                    item.challenge_id: item for item in refreshed
+                }
+        outcome_by_entry = {
+            task_result.entry_id: task_result
+            for task_result in campaign_result.results
+        }
+        outcomes: list[BenchmarkChallengeOutcome] = []
+        for challenge in plan.challenges:
+            task_result = outcome_by_entry.get(challenge.entry_id)
+            runtime_payload = (
+                task_result.result if task_result and task_result.result else {}
+            )
+            reconciled = reconciled_by_id.get(challenge.item.challenge_id)
+            official_fields = dict(reconciled.fields) if reconciled else {}
+            official_completed = (
+                _optional_bool(
+                    official_fields.get(plan.suite.spec.catalog.completion_field)
+                )
+                if reconciliation_status == "ok"
+                and plan.suite.spec.catalog.completion_field
+                else None
+            )
+            official_score = (
+                _optional_float(
+                    official_fields.get(plan.suite.spec.catalog.score_field)
+                )
+                if reconciliation_status == "ok"
+                and plan.suite.spec.catalog.score_field
+                else None
+            )
+            official_max_score = (
+                _optional_float(
+                    official_fields.get(plan.suite.spec.catalog.max_score_field)
+                )
+                if reconciliation_status == "ok"
+                and plan.suite.spec.catalog.max_score_field
+                else None
+            )
+            outcomes.append(
+                BenchmarkChallengeOutcome(
+                    entry_id=challenge.entry_id,
+                    challenge_id=challenge.item.challenge_id,
+                    title=challenge.title,
+                    preset_id=challenge.decision.preset_id,
+                    role=challenge.decision.role,
+                    task_type=challenge.decision.task_type,
+                    capability_packs=challenge.decision.capability_packs,
+                    session_id=task_result.session_id if task_result else "",
+                    run_id=str(runtime_payload.get("run_id") or ""),
+                    runtime_status=task_result.status if task_result else "missing",
+                    runtime_accepted=(
+                        bool(task_result.accepted) if task_result else False
+                    ),
+                    runtime_exit_code=(
+                        int(task_result.exit_code) if task_result else 20
+                    ),
+                    answer=str(runtime_payload.get("answer") or ""),
+                    error=str(
+                        task_result.error if task_result else "missing result"
+                    ),
+                    official_fields=official_fields,
+                    official_completed=official_completed,
+                    official_score=official_score,
+                    official_max_score=official_max_score,
+                    cleanup=cleanup_records.get(
+                        challenge.entry_id,
+                        {"status": "not_configured"},
+                    ),
+                )
+            )
+        runtime_succeeded = sum(
+            item.runtime_exit_code == 0 for item in outcomes
+        )
+        runtime_failed = sum(item.runtime_exit_code >= 20 for item in outcomes)
+        official_completed_count: int | None = None
+        completed_max_score_total: float | None = None
+        score_total: float | None = None
+        if reconciliation_status == "ok":
+            if plan.suite.spec.catalog.completion_field:
+                official_completed_count = sum(
+                    item.official_completed is True for item in outcomes
+                )
+            if plan.suite.spec.catalog.max_score_field:
+                completed = [
+                    item
+                    for item in outcomes
+                    if item.official_completed is True
+                ]
+                if all(item.official_max_score is not None for item in completed):
+                    completed_max_score_total = float(
+                        sum(
+                            float(item.official_max_score or 0.0)
+                            for item in completed
+                        )
+                    )
+            if plan.suite.spec.catalog.score_field and all(
+                item.official_score is not None for item in outcomes
+            ):
+                score_total = float(
+                    sum(float(item.official_score or 0.0) for item in outcomes)
+                )
+        result_path = (
+            self.sessions_root
+            / f"{plan.suite.spec.suite_id}.benchmark-result.json"
+        )
+        result = BenchmarkSuiteResult(
+            suite_id=plan.suite.spec.suite_id,
+            status=campaign_result.status,
+            exit_code=campaign_result.exit_code,
+            challenge_count=len(outcomes),
+            runtime_succeeded_count=runtime_succeeded,
+            runtime_failed_count=runtime_failed,
+            official_completed_count=official_completed_count,
+            official_completed_max_score_total=completed_max_score_total,
+            official_score_total=score_total,
+            reconciliation_status=reconciliation_status,
+            reconciliation_error=reconciliation_error,
+            catalog_snapshot_path=str(plan.catalog_snapshot_path),
+            inputs_root=str(plan.inputs_root),
+            campaign_result_path=campaign_result.result_path,
+            result_path=str(result_path),
+            results=tuple(outcomes),
+        )
+        _atomic_write(result_path, result.model_dump_json(indent=2) + "\n")
+        return result
+
+
+def benchmark_suite_result_payload(
+    result: BenchmarkSuiteResult,
+) -> dict[str, Any]:
+    return result.model_dump(mode="json")
+
+
+__all__ = [
+    "BENCHMARK_SUITE_RESULT_SCHEMA_VERSION",
+    "BENCHMARK_SUITE_SCHEMA_VERSION",
+    "BenchmarkCampaignSettings",
+    "BenchmarkChallengeOutcome",
+    "BenchmarkRoleRoute",
+    "BenchmarkRoleRouting",
+    "BenchmarkSuiteHarness",
+    "BenchmarkSuitePlan",
+    "BenchmarkSuiteResult",
+    "BenchmarkSuiteSpec",
+    "BenchmarkTargetCloseSpec",
+    "LoadedBenchmarkSuite",
+    "benchmark_suite_result_payload",
+    "load_benchmark_suite",
+]

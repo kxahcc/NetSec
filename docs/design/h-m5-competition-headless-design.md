@@ -202,15 +202,54 @@ session error/status.
   no solving logic.
 - `competition.py`: manifest validation, attachment staging, execution
   hydration, session submission/resume and frozen bundle selection.
+- `competition_campaign.py`: bounded multi-session scheduling, adaptive shared
+  budget orchestration and permanent-finalization observer; no second Kernel.
+- `competition_scheduler.py` and `competition_budget.py`: deterministic/model
+  fair-wave ordering and the aggregate budget pool; neither may widen authority.
 - `competition_results.py`: extraction schema/validation, bounded answer
   extraction, result DTO and bundle-to-result mapping.
 - `competition_bundle.py`: typed result-bundle schema and deterministic
   projection/writing from session + Run state.
+- `benchmark_catalog.py`: generic bounded local/HTTP catalog decoding,
+  environment-resolved call-time headers and retry policy; no credential is
+  persisted.
+- `benchmark_campaign.py`: catalog-to-competition expansion, first-match Role
+  routing, generated-input persistence, official-state reconciliation and
+  optional idempotent target close. It owns no solving policy.
 - `InProcessDelegationPort`, `AgentKernel`, `RuntimeV3ContextBuilder`,
   `SQLiteMemoryPort` and `AdapterEvaluator` remain the shared execution
   authorities; competition code does not duplicate them.
 
-## 9. Required verification
+## 9. Challenge-level benchmark suites
+
+H5.1 also composes a declarative catalog of challenges into the existing
+campaign harness without changing the Kernel or the competition task contract:
+
+- a suite manifest names a local or HTTP JSON catalog, a base competition task
+  template, a prompt template and optional routed specialist policies;
+- each catalog item becomes one safe campaign entry with its own isolated
+  `ChallengeSession`, `Run`, workspace, SQLite state, budget and optional Web
+  WorkSession publication;
+- first-match routing rules over catalog fields choose `preset_id`, `role` and
+  `task_type`; routed profiles are validated against the versioned registry
+  before any session starts, and the generated challenge receives the union of
+  template, route and domain-surface capability packs;
+- the normal campaign policy remains the only owner of parallelism, fair-wave
+  scheduling, aggregate limits, adaptive shared budget and optional model
+  direction;
+- an optional catalog refresh records only configured official completion,
+  score and flag-count fields; runtime completion is never relabelled as
+  official acceptance when those fields are absent;
+- an optional idempotent close endpoint may reconcile target resources after a
+  challenge task is permanently finalized.
+
+The suite layer is a composition and projection boundary. It does not parse
+benchmark prompts, select tools, alter Judge/Evaluator authority, invent solve
+stages or contain benchmark-specific branches in core Runtime code. Catalog
+snapshots are secret-free and generated inputs remain under the session root so
+resume is deterministic.
+
+## 10. Required verification
 
 The H5.1 gate requires deterministic offline tests covering:
 
@@ -230,6 +269,11 @@ The H5.1 gate requires deterministic offline tests covering:
 6. persisted wall deadline is not reset across resume;
 7. existing challenge-session hard-kill, cancellation, isolation and retention
    regressions remain green.
+8. catalog-driven suite expansion creates one isolated role-routed session per
+   item, rejects invalid routing before execution, preserves configured
+   parallelism/shared-budget behavior, separates runtime from official status,
+   records idempotent cleanup, and keeps resolved credentials out of snapshots
+   and results.
 
 Live competitions remain outside R1. Offline acceptance must pass before any
 real evaluator/target run is used for integration debugging.

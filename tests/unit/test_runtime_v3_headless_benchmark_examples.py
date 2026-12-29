@@ -20,6 +20,9 @@ from netsec_runtime_v3_cli.competition import load_competition_task  # noqa: E40
 from netsec_runtime_v3_cli.competition_campaign import (  # noqa: E402
     load_competition_campaign,
 )
+from netsec_runtime_v3_cli.benchmark_campaign import (  # noqa: E402
+    load_benchmark_suite,
+)
 from netsec_runtime_v3_cli.headless import load_challenge  # noqa: E402
 from netsec_runtime_v3_cli.headless_providers import build_provider_bundle  # noqa: E402
 
@@ -121,6 +124,38 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
     assert campaign_template["limits"]["max_cost_usd"] == 10.0
     assert campaign_template["limits"]["max_uncached_tokens"] == 5_000_000
     assert campaign_template["default_task_limits"]["max_tool_calls"] == 4000
+
+    suite_dir = tmp_path / "tsecbench-suite"
+    shutil.copytree(TSECBENCH_DIR, suite_dir)
+    (suite_dir / "sp.md").write_text(
+        "# TSecBench brief\n\nOperator-supplied evaluation instructions.\n",
+        encoding="utf-8",
+    )
+    suite = load_benchmark_suite(suite_dir / "suite.template.yaml")
+    assert suite.spec.catalog.url == (
+        "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges"
+    )
+    assert suite.spec.catalog.completion_field == "is_completed"
+    assert suite.spec.campaign.max_parallel == 3
+    assert suite.spec.campaign.wall_time_seconds is None
+    assert suite.spec.campaign.default_task_limits is not None
+    assert suite.spec.campaign.default_task_limits.wall_time_seconds == 1440
+    assert suite.spec.campaign.time_slice_seconds == 1500
+    assert suite.spec.campaign.budget_policy is not None
+    assert suite.spec.campaign.budget_policy.mode == "adaptive_shared"
+    assert suite.spec.close_targets is not None
+    assert suite.spec.close_targets.query == {
+        "unique_code": "{{challenge_id}}"
+    }
+    routed_roles = {route.role for route in suite.spec.role_routing.routes}
+    assert {
+        "cryptography_analyst",
+        "reverse_engineer",
+        "binary_and_pwn_analyst",
+        "digital_forensics_analyst",
+        "web_security_analyst",
+        "miscellaneous_challenge_solver",
+    } <= routed_roles
 
 
 def test_minimal_headless_benchmark_runs_through_real_http_evaluator(

@@ -94,7 +94,7 @@ netsec env mcp probe organizer-tools
 检查或控制 headless Run；`resume` 除 `--max-steps` 外也接受 `--max-cost-usd`、
 `--max-uncached-tokens`、`--max-total-tokens` 与 `--max-tool-calls`。
 
-### `netsec competition (--task FILE | --campaign FILE) [--sessions-dir DIR] [--session-id ID] [--resume] [budget overrides]`
+### `netsec competition (--task FILE | --campaign FILE | --benchmark FILE) [--sessions-dir DIR] [--session-id ID] [--resume] [budget overrides]`
 
 为竞赛任务使用隔离的 durable session 生命周期。竞赛 task YAML 的 `limits` 同样接受上述预算上限；
 `--campaign` 会按 `max_parallel` 调度多道题，先按单题与整套预算做预留校验，再让每题运行于独立
@@ -107,6 +107,14 @@ Session；调度按 `time_slice_seconds` 轮转，切片到期是协作式暂停
 单 Session 的 `--task` 模式支持 `--max-steps`、`--max-cost-usd`、`--max-uncached-tokens`、
 `--max-total-tokens`、`--max-tool-calls`；与 `--resume` 组合时在同一 session_id 上追加冻结上限并
 继续原 Run。`--campaign` 不使用这些单任务覆盖参数，而由其预算策略处理续算。
+
+`--benchmark` 读取 `netsec.runtime_v3_benchmark_suite/1` 清单：从本地或 HTTP 的 JSON 题目目录展开
+每题一个独立的 competition task/session，按第一条匹配的 `role_routing` 规则绑定 Preset、Role、
+task-type 和领域能力包，再交给同一 campaign 调度器并行执行。目录 HTTP URL 与请求头支持
+`${ENV:NAME}` 占位符并在调用时解析；凭据不会写入快照、生成清单或结果。`close_targets` 只在
+任务永久终结后调用幂等关闭接口；`reconcile_after_run` 只回读显式映射的官方完成/得分字段。
+命令输出 `netsec.runtime_v3_benchmark_suite_result/1`；`--benchmark` 不接受单任务预算覆盖、
+`--session-id` 或全局 `--work-session-title`，`--resume` 复用已保存的目录快照。
 
 Headless 运行可通过 challenge YAML 的 `publication.enabled: true` 或
 `--publish-home <runtime-home>` 登记到 Web 控制面使用的同一产品数据库；`--project-id`、

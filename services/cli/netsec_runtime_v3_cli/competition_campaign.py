@@ -9,7 +9,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -162,6 +162,9 @@ class CompetitionCampaignTaskResult(_CampaignModel):
     exit_code: int = 20
     terminal_reason: str = ""
     official_status: str = ""
+    preset_id: str = ""
+    role: str = ""
+    official_score: float | None = None
     error: str = ""
     attempt_count: int = 0
     continuation_count: int = 0
@@ -249,6 +252,16 @@ def _positive(value: Any) -> int | float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return parsed if math.isfinite(parsed) and parsed > 0 else None
+
+
+def _finite_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def _effective_task_limits(
@@ -515,9 +528,14 @@ class CompetitionCampaignHarness:
         sessions: ChallengeSessionManager,
         *,
         scheduler: CampaignScheduler | None = None,
+        task_finalized: Callable[
+            [LoadedCompetitionCampaignTask, CompetitionCampaignTaskResult], None
+        ]
+        | None = None,
     ) -> None:
         self.sessions = sessions
         self.scheduler = scheduler
+        self.task_finalized = task_finalized
 
     def _scheduler_for(self, campaign: LoadedCompetitionCampaign) -> CampaignScheduler:
         if self.scheduler is not None:
@@ -822,6 +840,10 @@ class CompetitionCampaignHarness:
                 status=status_value,
                 exit_code=int(prior_payload.get("exit_code") or (10 if terminal_budget_partial else 20)),
                 terminal_reason=str(prior_payload.get("run_reason") or ""),
+                preset_id=str(prior_payload.get("preset_id") or ""),
+                role=str(prior_payload.get("role") or ""),
+                official_status=str(prior_payload.get("official_status") or ""),
+                official_score=_finite_float(prior_payload.get("official_score")),
                 attempt_count=max(1, int(
                     (budget_state or {}).get("extension_count") or 0
                 ) + 1),
@@ -879,6 +901,11 @@ class CompetitionCampaignHarness:
                         session_id_for(item)
                     )
                 except Exception:  # noqa: BLE001 - retain truthful result on cleanup error
+                    pass
+            if self.task_finalized is not None:
+                try:
+                    self.task_finalized(item, outcome)
+                except Exception:  # noqa: BLE001 - observer cannot change result truth
                     pass
 
         for item in recovered_budget_partials_to_release:
@@ -1382,6 +1409,9 @@ def _task_result(
         exit_code=result.exit_code,
         terminal_reason=result.terminal_reason,
         official_status=result.official_status,
+        preset_id=result.preset_id,
+        role=result.role,
+        official_score=result.official_score,
         error=result.error,
         attempt_count=attempt_count,
         effective_limits=limits.model_dump(mode="json"),

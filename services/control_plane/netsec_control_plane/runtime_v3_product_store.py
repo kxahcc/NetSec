@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -62,8 +63,20 @@ class RuntimeV3ProductStore(
             connection.close()
 
     def _initialize(self) -> None:
-        with self._lock, self._connection() as connection:
-            initialize_product_schema(connection)
+        with self._lock:
+            for attempt in range(20):
+                try:
+                    with self._connection() as connection:
+                        initialize_product_schema(connection)
+                    return
+                except sqlite3.OperationalError as exc:
+                    detail = str(exc).casefold()
+                    if (
+                        attempt >= 19
+                        or ("locked" not in detail and "busy" not in detail)
+                    ):
+                        raise
+                    time.sleep(min(0.05 * (attempt + 1), 0.5))
 
     def schema_version(self) -> str:
         with self._connection() as connection:

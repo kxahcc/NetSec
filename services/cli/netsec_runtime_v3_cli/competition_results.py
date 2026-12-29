@@ -54,6 +54,9 @@ class CompetitionRunResult:
     run_id: str = ""
     terminal_reason: str = ""
     official_status: str = ""
+    preset_id: str = ""
+    role: str = ""
+    official_score: float | None = None
     evaluator_attempts: int = 0
     agent_instance_count: int = 0
     bundle_path: str = ""
@@ -135,6 +138,11 @@ def competition_result_from_bundle(
         official_status=(
             bundle.official_verdict.status if bundle.official_verdict else ""
         ),
+        preset_id=bundle.selection.preset_id,
+        role=bundle.selection.role,
+        official_score=(
+            bundle.official_verdict.score if bundle.official_verdict else None
+        ),
         evaluator_attempts=len(bundle.evaluator_attempts),
         agent_instance_count=len(bundle.agent_instances),
         bundle_path=str(bundle_path),
@@ -159,6 +167,9 @@ def competition_result_payload(result: CompetitionRunResult) -> dict[str, object
         "terminal_reason": result.terminal_reason,
         "accepted": result.accepted,
         "official_status": result.official_status,
+        "official_score": result.official_score,
+        "preset_id": result.preset_id,
+        "role": result.role,
         "evaluator_attempts": result.evaluator_attempts,
         "agent_instance_count": result.agent_instance_count,
         "answer": result.answer,

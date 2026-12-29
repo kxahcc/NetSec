@@ -18,6 +18,10 @@ from .headless import (
 )
 from .headless_publication import with_publication_overrides
 from .challenge_session import ChallengeSessionManager
+from .benchmark_campaign import (
+    BenchmarkSuiteHarness,
+    benchmark_suite_result_payload,
+)
 from .competition import (
     CompetitionHarness,
     CompetitionLimits,
@@ -332,6 +336,10 @@ def build_parser() -> argparse.ArgumentParser:
     target = competition.add_mutually_exclusive_group(required=True)
     target.add_argument("--task", help="Competition task YAML")
     target.add_argument("--campaign", help="Competition campaign YAML")
+    target.add_argument(
+        "--benchmark",
+        help="Catalog-driven benchmark suite YAML",
+    )
     competition.add_argument(
         "--sessions-dir",
         default="runtime-v3-competition-sessions",
@@ -492,7 +500,31 @@ def main(argv: list[str] | None = None) -> int:
             return_code = result.exit_code
         elif args.command == "competition":
             publication_overrides = _publication_overrides(args)
-            if args.campaign:
+            if args.benchmark:
+                if _budget_override_values(args, include_steps=True):
+                    raise ValueError(
+                        "budget overrides are only supported with --task"
+                    )
+                if args.session_id:
+                    raise ValueError(
+                        "--session-id is only valid with a single --task"
+                    )
+                if args.work_session_title:
+                    raise ValueError(
+                        "--work-session-title is only valid with --task"
+                    )
+                publication_overrides.pop("work_session_title", None)
+                result = BenchmarkSuiteHarness(
+                    args.sessions_dir,
+                    recover_on_start=args.resume,
+                ).run(
+                    args.benchmark,
+                    resume=args.resume,
+                    publication_overrides=publication_overrides,
+                )
+                payload = benchmark_suite_result_payload(result)
+                return_code = result.exit_code
+            elif args.campaign:
                 if _budget_override_values(args, include_steps=True):
                     raise ValueError(
                         "budget overrides are only supported with --task"

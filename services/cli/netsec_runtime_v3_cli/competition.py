@@ -37,7 +37,6 @@ from .competition_results import (
     persisted_solution_extraction,
 )
 from .competition_resume import (
-    competition_budget_fields,
     is_budget_continuable,
     release_budget_resumable,
 )
@@ -451,40 +450,7 @@ class CompetitionHarness:
             )
         ):
             self._cleanup_source_stage(record)
-        exit_code_value = record.result.get("exit_code")
-        if exit_code_value is None:
-            exit_code_value = (
-                0
-                if record.status is SessionStatus.SUCCEEDED
-                else 10
-                if record.status in {SessionStatus.PARTIAL, SessionStatus.PAUSED}
-                else 20
-            )
-        result = CompetitionRunResult(
-            challenge_id=task.spec.challenge_id,
-            session_id=record.session_id,
-            status=record.status.value,
-            accepted=accepted,
-            answer=answer,
-            exit_code=int(exit_code_value),
-            target=loaded_challenge.config.task.target,
-            database_path=bundle.database_path,
-            result_path=bundle.result_path,
-            report_path=bundle.report_path,
-            artifact_paths=bundle.artifact_paths,
-            attachment_paths=attachment_names,
-            error=record.error,
-            run_id=run_id,
-            terminal_reason=bundle.terminal_reason,
-            official_status=(
-                bundle.official_verdict.status if bundle.official_verdict else ""
-            ),
-            evaluator_attempts=len(bundle.evaluator_attempts),
-            agent_instance_count=len(bundle.agent_instances),
-            bundle_path=str(bundle_path),
-            **competition_budget_fields(bundle.database_path, run_id),
-        )
-        return result
+        return competition_result_from_bundle(bundle, bundle_path)
 
     def release_budget_resumable(self, session_id: str) -> ChallengeSessionRecord:
         return release_budget_resumable(self, session_id)

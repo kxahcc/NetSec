@@ -56,6 +56,7 @@
 | [runtime-v3-operator-budget-extension-design.md](runtime-v3-operator-budget-extension-design.md) | 同一 Run 的原子预算补充、审计与恢复 |
 | [steady-state-task-onboarding-design.md](steady-state-task-onboarding-design.md) | 可复用 adapter profile、任务 manifest 与预检 |
 | [v3.1-productization-design.md](v3.1-productization-design.md) | V3.1 文档、构建、仓库治理与发布边界 |
+| [v3.1.2-foundation-and-challenge-orchestration-design.md](v3.1.2-foundation-and-challenge-orchestration-design.md) | 基础能力修复、挑战级建模、角色路由与并行编排边界 |
 | [v4.0-r4-product-capability-experience-design.md](v4.0-r4-product-capability-experience-design.md) | 产品能力、评估体验、结果与可视化总体设计 |
 | [v4.1-assessment-plan-and-surface-foundation-design.md](v4.1-assessment-plan-and-surface-foundation-design.md) | 评估计划、WorkItem 与攻击面基础 |
 | [v4.2-run-analytics-and-process-design.md](v4.2-run-analytics-and-process-design.md) | Run 分析、过程指标与缓存/成本投影 |

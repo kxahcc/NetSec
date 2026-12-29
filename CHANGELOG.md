@@ -11,6 +11,11 @@
   同时提供排序、项目元数据与就地删除，删除操作采用保留运行、证据和报告审计历史的软删除。
 - Headless challenge 可通过 `publication` 或 `--publish-home` 登记到控制面同一 RuntimeHome；
   项目、工作会话、Run 与产物在浏览器中同步可见，控制面恢复线程不会重复执行外部 headless Run。
+- Headless `competition` 增加 `--benchmark suite.yaml`：从本地或 HTTP 题目目录展开每题独立的
+  Competition Session，按声明式首匹配规则把题目路由到专业 Role 与领域能力包，复用既有并行调度、
+  `adaptive_shared` 预算池和可选模型 director；支持外部完成状态对账与终态靶场幂等关闭。
+- TSecBench 模板增加挑战级 Suite 入口，提供专业 Role 路由、3 路并发上限、共享预算与模型
+  director 示例；运行结果分别记录本地执行状态与平台官方完成/得分字段。
 
 ### Fixed
 
@@ -24,6 +29,10 @@
   `max_uncached_tokens` 为主预算，避免缓存的重复上下文提前耗尽累计 Token 配额。
 - 修复项目/会话删除后当前选择与会话上下文不同步、快速选择器排序不刷新，以及删除当前项目后
   触发无效子资源刷新等前端状态问题。
+- 修复多个 headless 子会话并发首次发布到同一 RuntimeHome 时的产品 schema 唯一键竞争和事件库
+  `database is locked` 启动竞争；源码开发模式下子进程也会继承发布所需的服务包路径。
+- 任务卡片、任务详情、Agent 实例树与运行摘要中的目标文本统一通过 Markdown 渲染，行内代码、
+  列表和公式不再以原始反引号或纯文本显示。
 
 ## [3.1.1] - 2026-12-29
 

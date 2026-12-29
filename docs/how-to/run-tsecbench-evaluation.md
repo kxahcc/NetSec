@@ -52,6 +52,7 @@ export BENCHMARK_TOKEN='<tsecbench-task-token>'
 - [challenge.template.yaml](../../examples/headless/tsecbench/challenge.template.yaml)
 - [task.template.yaml](../../examples/headless/tsecbench/task.template.yaml)
 - [campaign.template.yaml](../../examples/headless/tsecbench/campaign.template.yaml)
+- [suite.template.yaml](../../examples/headless/tsecbench/suite.template.yaml)
 
 实际运行时在一个不进入 Git 的运行目录准备文件：
 
@@ -78,7 +79,45 @@ export BENCHMARK_TOKEN='<tsecbench-task-token>'
 - `sp.md`：作为附件交给模型。`task.yaml` 中的短提示要求模型先读附件，再把环境变量中的
   token 用于平台 API，且不得打印或写入报告。
 
-## 运行单个 TSecBench Session
+## 运行挑战级 Benchmark Suite（推荐）
+
+多题评测使用 `suite.template.yaml`。它从 TSecBench 的
+`GET ${BENCHMARK_BASE_URL}/openapi/v1/challenges` 读取题目目录，把每个 `unique_code`
+展开为独立隔离的 Competition Session/Run，并通过角色路由让密码学、逆向、Pwn、取证、
+Web、API、OSINT 等题目优先由对应专业 Role 执行。一个题目的上下文、超时或预算耗尽不再
+占用其他题目的执行槽位。
+
+准备运行目录时，把 `suite.template.yaml`、`task.template.yaml`、
+`challenge.template.yaml` 和平台提供的 `sp.md` 放在同一目录，按实际授权值与 Provider
+配置修改模板；凭据只能通过环境变量或本机未跟踪的 `secret_env` 提供：
+
+```bash
+netsec competition \
+  --benchmark .tmp/tsecbench-run/suite.template.yaml \
+  --sessions-dir .tmp/tsecbench-sessions
+```
+
+模板中的关键约束：
+
+- `max_parallel: 3` 对应单次评测最多同时启动 3 道题的平台限制；
+- 单题 24 分钟墙钟上限刻意小于 25 分钟调度片，使未结束的题先按单题超时收敛并触发
+  `close_targets`，避免暂停会话仍占用平台活跃靶场名额；3.1.3 再以验证进展驱动的预算续算和
+  可恢复性策略替代这一保守基线；
+- 每条 `role_routing.routes` 按顺序匹配题目目录字段；缺少匹配时回退到模板声明的
+  `main / main_agent` 与基础 `general` 任务类型（可按实际题目命名调整路由正则）；
+- 每个生成的 Challenge 只允许操作自己的 `unique_code`，并继承原模板的
+  `scope_targets`、`tool_env_allowlist`、Provider 和 `publication`；
+- Campaign 使用 `adaptive_shared` 共享预算与可选模型 Director；Director 只能调整题目
+  顺序和时间片，不能扩大 Scope、预算、模型或权限；
+- 终态任务会调用幂等的 `close_targets` 释放靶场，结束后再次读取题目目录，把
+  `is_completed`、`correct_flag_count`、`flag_count`、`total_score` 等已声明字段写入
+  `*.benchmark-result.json`。
+
+运行后检查 `*.benchmark-result.json`。`runtime_status` 只表示本地隔离 Run 是否完成；
+`official_completed`、`official_fields` 和 `official_completed_max_score_total` 才来自
+TSecBench 的平台回读。凭据解析只发生在 HTTP 调用时，不会写入目录快照、生成清单或结果。
+
+## 单会话模式（兼容）
 
 先在主机验证 VPN；随后用便携包运行：
 
@@ -123,8 +162,9 @@ Run 与证据，因此在控制面运行的同机浏览器里可以直接看到�
 
 ## 预算与多会话调度
 
-单个 TSecBench 任务本身已经包含多道题，优先给一个 Session 设置完整总预算，让模型根据
-SP 在题间自主规划：
+多题评测优先使用 `suite.template.yaml` 的共享预算策略，让既有 Campaign 调度器在题目之间
+分配时间片与续算额度。模板中的 `limits` 是整套评测总额，`default_task_limits` 是单题初始
+上限；`budget_policy.mode: adaptive_shared` 会在总上限内按公平波次和有界进展续算。
 
 ```yaml
 limits:
@@ -141,7 +181,7 @@ limits:
 上例是面向 6 小时平台窗口的长会话基线，留出 10 分钟收尾余量；如果平台或合同预算更低，
 只下调对应上限，不要把缓存 Token 当作实际成本上限。
 
-如果平台提供多个独立 Session，再使用
+只有在平台已经给出多个彼此独立、无法从统一题目目录发现的 Session 时，才使用
 [campaign.template.yaml](../../examples/headless/tsecbench/campaign.template.yaml)：
 把每个 Session 放入独立目录，声明 `budget_policy.mode: adaptive_shared`，并按需启用
 `scheduler.mode: model`。director 只看到任务级进展摘要与剩余预算，不接收题目原文、

@@ -124,6 +124,67 @@ those per-task caps. One task's timeout, budget exhaustion or failure is
 recorded in its own entry and does not prevent other entries from running. A
 persisted campaign result is written beside the session directories.
 
+## Catalog-driven benchmark suite
+
+A benchmark suite is a declarative composition over the same
+`CompetitionHarness`, `ChallengeSessionManager` and campaign scheduler. It is
+not a second Kernel or workflow engine. Its manifest declares:
+
+- a bounded challenge catalog source: one local JSON/YAML file or one HTTP JSON
+  endpoint, explicit item/identity/description/field paths, and optional
+  bounded HTTP retries;
+- a base competition task template and prompt template;
+- first-match routing rules over catalog identity/title/description or mapped
+  scalar fields, selecting `preset_id`, `role` and domain `task_type`;
+- the normal campaign policy (parallelism, fair-wave timing, aggregate limits,
+  optional adaptive shared budget and optional model director);
+- optional post-run catalog reconciliation and an idempotent HTTP close action.
+
+The suite harness performs this deterministic sequence before any session
+starts:
+
+1. validates the manifest, safe relative template paths, template attachments,
+   routing regexes and every routed Preset/Role/task-type combination against
+   the versioned Harness registry;
+2. reads the catalog into a bounded, secret-free snapshot containing only the
+   explicitly configured identity, title, description and mapped fields;
+3. derives one safe campaign entry ID per challenge and renders one isolated
+   competition task plus one generated challenge template containing the routed
+   Role, prompt and union of template, route and domain-surface capability packs;
+4. persists the snapshot, generated manifests and the composed campaign under
+   the session root so resume uses the same challenge plan;
+5. runs the composed campaign through `CompetitionCampaignHarness` with
+   `max_parallel` bounded by the operator policy.
+
+Every catalog item therefore becomes its own isolated WorkSession/Run and can
+run under a specialist Role without another challenge's context, target state
+or budget consuming its execution slot. Existing campaign ordering, time
+slices, aggregate ceilings, adaptive shared allocation and model-director
+boundaries apply unchanged. Delegation inside each challenge remains
+model-owned and bounded by the frozen Role profile.
+
+Environment placeholders (`${ENV:NAME}`) are resolved only at HTTP call time
+for catalog/close URLs and headers. Resolved values, headers, credentials and
+unmapped catalog fields never enter generated manifests, snapshots, campaign
+results or suite results. A missing credential or invalid route fails before
+any session starts.
+
+Runtime completion and official benchmark completion are separate facts.
+Runtime `accepted`/session status comes from the normal competition result;
+official completion, flag counts and score come only from optional post-run
+catalog reconciliation and only when the manifest names their field paths.
+Missing external fields remain unknown and are never inferred from a model
+answer. `netsec competition --benchmark suite.yaml` emits a
+`netsec.runtime_v3_benchmark_suite_result/1` document with per-challenge Role,
+session/Run identity, runtime status, bounded answer, configured official fields
+and cleanup status.
+
+When configured, the idempotent close hook runs after a task is permanently
+finalized by the campaign and once for already-terminal recovered tasks. It
+uses the same environment-resolved headers as the catalog, cannot expand target
+scope, and records failure without changing the task's truthful runtime or
+official outcome.
+
 ## Shared pool and bounded continuation
 
 A campaign may explicitly declare `budget_policy` to use one aggregate pool

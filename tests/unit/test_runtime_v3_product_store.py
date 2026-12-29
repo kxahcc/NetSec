@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -315,3 +317,23 @@ def test_product_schema_rejects_unknown_future_version(tmp_path: Path) -> None:
         )
     with pytest.raises(RuntimeError, match="unsupported runtime v3 product schema"):
         RuntimeV3ProductStore(future)
+
+
+def test_event_and_product_stores_can_bootstrap_one_database_concurrently(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "concurrent-bootstrap.sqlite3"
+    barrier = threading.Barrier(8, timeout=5)
+
+    def initialize(index: int) -> None:
+        barrier.wait()
+        if index % 2:
+            RuntimeV3SQLiteStore(database)
+        else:
+            RuntimeV3ProductStore(database)
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(initialize, range(8)))
+
+    assert RuntimeV3ProductStore(database).schema_version() == PRODUCT_SCHEMA_VERSION
+    assert RuntimeV3SQLiteStore(database).path == database

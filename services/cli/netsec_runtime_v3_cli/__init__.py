@@ -12,6 +12,12 @@ from typing import Any
 
 _LAZY_EXPORTS = {
     "ChallengeSessionManager": (".challenge_session", "ChallengeSessionManager"),
+    "BenchmarkSuiteHarness": (".benchmark_campaign", "BenchmarkSuiteHarness"),
+    "BenchmarkSuiteResult": (".benchmark_campaign", "BenchmarkSuiteResult"),
+    "benchmark_suite_result_payload": (
+        ".benchmark_campaign",
+        "benchmark_suite_result_payload",
+    ),
     "ChallengeSessionRecord": (".challenge_session", "ChallengeSessionRecord"),
     "SessionRetention": (".challenge_session", "SessionRetention"),
     "SessionStatus": (".challenge_session", "SessionStatus"),
@@ -31,6 +37,8 @@ _LAZY_EXPORTS = {
 
 __all__ = [
     "ChallengeSessionManager",
+    "BenchmarkSuiteHarness",
+    "BenchmarkSuiteResult",
     "ChallengeSessionRecord",
     "CompetitionHarness",
     "CompetitionRunResult",
@@ -44,6 +52,7 @@ __all__ = [
     "SessionStatus",
     "SubprocessHeadlessRunner",
     "competition_result_payload",
+    "benchmark_suite_result_payload",
     "load_challenge",
     "load_competition_task",
 ]

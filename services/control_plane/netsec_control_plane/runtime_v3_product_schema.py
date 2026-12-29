@@ -37,12 +37,12 @@ CREATE TABLE IF NOT EXISTS runtime_v3_product_schema (
 
 def initialize_product_schema(connection: sqlite3.Connection) -> None:
     connection.execute(_SCHEMA_DDL)
-    row = connection.execute(
+    initial_row = connection.execute(
         "SELECT value FROM runtime_v3_product_schema "
         "WHERE key = 'schema_version'"
     ).fetchone()
-    if row is not None:
-        _validate_schema_version(str(row["value"]))
+    if initial_row is not None:
+        _validate_schema_version(str(initial_row["value"]))
     connection.executescript(PROJECT_CONFIG_SCHEMA)
     connection.executescript(PROJECT_RECORD_SCHEMA)
     connection.executescript(WORK_SESSION_SCHEMA)
@@ -53,6 +53,16 @@ def initialize_product_schema(connection: sqlite3.Connection) -> None:
     connection.executescript(NOTIFICATION_SCHEMA)
     connection.execute("BEGIN IMMEDIATE")
     try:
+        # Re-read after acquiring the write lock. Two worker processes may
+        # bootstrap an empty RuntimeHome concurrently; the initial SELECT can
+        # legitimately observe an empty table on both sides before either one
+        # inserts the singleton schema row.
+        row = connection.execute(
+            "SELECT value FROM runtime_v3_product_schema "
+            "WHERE key = 'schema_version'"
+        ).fetchone()
+        if row is not None:
+            _validate_schema_version(str(row["value"]))
         _ensure_column(
             connection,
             "runtime_v3_project_snapshots",

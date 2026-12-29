@@ -56,9 +56,23 @@ class SubprocessHeadlessRunner:
         ]
         if resume:
             command.append("--resume")
+        cli_root = Path(__file__).resolve().parents[1]
+        repo_root = Path(agent.__file__).resolve().parents[1]
+        service_roots = tuple(
+            candidate
+            for candidate in (
+                cli_root.parent / "control_plane",
+                cli_root.parent / "web_intel",
+                cli_root.parent / "execution",
+                cli_root.parent / "knowledge",
+                cli_root.parent / "skills",
+            )
+            if candidate.is_dir()
+        )
         python_paths = (
-            Path(__file__).resolve().parents[1],
-            Path(agent.__file__).resolve().parents[1],
+            cli_root,
+            *service_roots,
+            repo_root,
             Path(netsec_runtime_v3_contracts.__file__).resolve().parents[1],
         )
         environment = dict(os.environ)

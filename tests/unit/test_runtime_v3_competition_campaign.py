@@ -238,6 +238,36 @@ def test_campaign_isolates_one_failed_task_and_continues_others(tmp_path: Path) 
     assert saved["results"][1]["accepted"] is True
 
 
+def test_campaign_task_finalized_observer_cannot_change_result(
+    tmp_path: Path,
+) -> None:
+    campaign_path = _write_campaign(tmp_path, fail_first=False, max_parallel=2)
+    observed: list[str] = []
+
+    def observe(item, outcome) -> None:
+        observed.append(item.entry_id)
+        assert outcome.exit_code == 0
+        raise RuntimeError("observer failure must not alter campaign truth")
+
+    manager = ChallengeSessionManager(
+        tmp_path / "observer-sessions",
+        max_workers=2,
+        provider_builder=_provider_builder,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(
+            manager,
+            task_finalized=observe,
+        ).run(campaign_path)
+    finally:
+        manager.close()
+
+    assert result.status == "completed"
+    assert result.accepted_count == 2
+    assert set(observed) == {"first", "second"}
+
+
 def test_campaign_rejects_total_budget_below_sum_of_task_caps(tmp_path: Path) -> None:
     campaign_path = _write_campaign(tmp_path, total_cost=0.23)
 
