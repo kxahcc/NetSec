@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,7 @@ from typing import Any
 from agent.kernel.execution_budget import ExecutionBudgetLedger
 from netsec_runtime_v3_contracts import RunEventType, TaskSpec
 
-from .competition_budget import VIOLATION_METRIC_BY_LIMIT
+from .competition_budget import USAGE_KEY_BY_LIMIT, VIOLATION_METRIC_BY_LIMIT
 
 
 _BUDGET_LIMIT_KEYS = (
@@ -87,6 +88,7 @@ def _budget_metadata(source: Mapping[str, Any]) -> dict[str, Any]:
         key: source[key]
         for key in (
             "max_steps",
+            "max_steps_revised_from",
             "execution_budget",
             "run_budget_policy",
             "budget_extensions",
@@ -209,6 +211,41 @@ def execution_budget_ledger(
     return ledger
 
 
+def _tightest_budget_fields(
+    snapshot: Mapping[str, Any] | None,
+) -> tuple[str, ...]:
+    """Infer the limiting fields when an older event omitted violation details."""
+
+    if not isinstance(snapshot, Mapping):
+        return ()
+    run = snapshot.get("run")
+    if not isinstance(run, Mapping):
+        return ()
+    limits = run.get("limits")
+    usage = run.get("usage")
+    if not isinstance(limits, Mapping) or not isinstance(usage, Mapping):
+        return ()
+    candidates: list[tuple[float, str]] = []
+    for field, usage_key in USAGE_KEY_BY_LIMIT.items():
+        try:
+            limit = float(limits.get(field) or 0.0)
+            used = float(usage.get(usage_key) or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(limit) or limit <= 0:
+            continue
+        remaining_ratio = max(0.0, limit - max(0.0, used)) / limit
+        candidates.append((remaining_ratio, field))
+    if not candidates:
+        return ()
+    tightest = min(ratio for ratio, _field in candidates)
+    return tuple(
+        field
+        for ratio, field in candidates
+        if abs(ratio - tightest) <= 1e-12
+    )
+
+
 def persisted_budget_state(
     database_path: str | Path,
     run_id: str,
@@ -235,6 +272,7 @@ def persisted_budget_state(
     ledger.hydrate(events, root_instance_id=task.agent_instance_id)
     snapshot = ledger.snapshot(task.agent_instance_id)
     exhausted_fields: list[str] = []
+    budget_stop_seen = False
     metric_to_limit = {
         metric: field for field, metric in VIOLATION_METRIC_BY_LIMIT.items()
     }
@@ -246,6 +284,7 @@ def persisted_budget_state(
             continue
         if str(raw_observation.get("kind") or "") != "budget_exhausted":
             continue
+        budget_stop_seen = True
         observation_payload = raw_observation.get("payload")
         violation = (
             observation_payload.get("violation")
@@ -257,11 +296,14 @@ def persisted_budget_state(
         if field:
             exhausted_fields.append(field)
             break
+    if budget_stop_seen and not exhausted_fields:
+        exhausted_fields.extend(_tightest_budget_fields(snapshot))
     return {
         "schema_version": "netsec.runtime_v3_persisted_budget_state/1",
         "run_id": run_id,
         "snapshot": snapshot,
         "exhausted_fields": tuple(exhausted_fields),
+        "max_steps": int(task.metadata.get("max_steps") or 0),
         "extension_count": len(
             task.metadata.get("budget_extensions") or ()
         ),

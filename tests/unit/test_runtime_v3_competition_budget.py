@@ -12,6 +12,8 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "cli"))
 
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
+from netsec_runtime_v3_contracts import RunEventType, TaskSpec  # noqa: E402
 from netsec_runtime_v3_cli.challenge_session import ChallengeSessionManager  # noqa: E402
 from netsec_runtime_v3_cli.competition_budget import (  # noqa: E402
     CampaignBudgetPool,
@@ -22,6 +24,7 @@ from netsec_runtime_v3_cli.competition_campaign import (  # noqa: E402
     load_competition_campaign,
 )
 from netsec_runtime_v3_cli.competition_results import CompetitionRunResult  # noqa: E402
+from netsec_runtime_v3_cli.headless_budget import persisted_budget_state  # noqa: E402
 
 
 def _write_entry(root: Path, entry_id: str) -> Path:
@@ -408,3 +411,73 @@ def test_campaign_budget_policy_rejects_yaml_without_aggregate_limits(
 
     with pytest.raises(ValueError, match="requires at least one aggregate campaign limit"):
         load_competition_campaign(campaign_path)
+
+
+def test_persisted_budget_state_reports_tightest_projected_limit(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "runtime-v3.sqlite3"
+    task = TaskSpec(
+        task_id="task-budget-projection",
+        objective="Report the projected budget reserve stop.",
+        task_type="general",
+        metadata={
+            "max_steps": 5,
+            "execution_budget": {
+                "run_limits": {
+                    "max_cost_usd": 5.0,
+                    "max_uncached_tokens": 10_000,
+                    "max_total_tokens": 1_000,
+                    "max_tool_calls": 100,
+                },
+                "root_instance_id": "budget-root",
+                "root_role": "main_agent",
+                "agent_limits_by_role": {},
+            },
+        },
+    )
+    store = RuntimeV3SQLiteStore(database)
+    try:
+        store.create_run("run-budget-projection", task)
+        store.append_event(
+            "run-budget-projection",
+            RunEventType.RUN_STARTED,
+            {},
+        )
+        store.append_event(
+            "run-budget-projection",
+            RunEventType.MODEL_DECISION,
+            {
+                "agent_instance_id": "budget-root",
+                "usage": {
+                    "prompt_tokens": 900,
+                    "cached_prompt_tokens": 800,
+                    "uncached_prompt_tokens": 100,
+                    "completion_tokens": 10,
+                    "estimated_cost_usd": 0.01,
+                },
+            },
+        )
+        store.append_event(
+            "run-budget-projection",
+            RunEventType.OBSERVATION_RECORDED,
+            {
+                "observation": {
+                    "observation_id": "obs-budget-reserve",
+                    "run_id": "run-budget-projection",
+                    "step": 2,
+                    "kind": "budget_exhausted",
+                    "status": "blocked",
+                    "source_capability": "execution_budget",
+                    "payload": {"projected_budget": True},
+                }
+            },
+        )
+    finally:
+        store.close()
+
+    state = persisted_budget_state(database, "run-budget-projection")
+
+    assert state is not None
+    assert state["exhausted_fields"] == ("max_total_tokens",)
+    assert state["max_steps"] == 5

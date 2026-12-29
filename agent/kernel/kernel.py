@@ -112,9 +112,13 @@ from agent.kernel.kernel_support import (
     canonical_json as _canonical_json,
     event_belongs_to_instance as _event_belongs_to_instance,
 )
+from agent.kernel.resume_guidance import (
+    ResumeGuidanceMixin,
+    combine_runtime_guidance,
+)
 
 
-class AgentKernel(ReportDeliveryMixin):
+class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
     """Action-observation kernel with evaluator authority and durable event history."""
     def __init__(
         self,
@@ -226,6 +230,13 @@ class AgentKernel(ReportDeliveryMixin):
             limit=self.context_builder.memory_record_limit,
         )
         compaction = self._context_compactions.get(run_id)
+        runtime_guidance = combine_runtime_guidance(
+            self._resume_guidance_for(run_id),
+            context_budget_guidance(
+                self.execution_budget, task=task, run_id=run_id,
+                max_steps=self.max_steps, step=step,
+            ),
+        )
         context = self.context_builder.build(
             run_id=run_id,
             step=step,
@@ -239,10 +250,7 @@ class AgentKernel(ReportDeliveryMixin):
             transcript=tuple(self._transcripts.get(run_id, ())),
             context_compaction=compaction,
             remaining_steps=max(0, self.max_steps - step),
-            runtime_guidance=context_budget_guidance(
-                self.execution_budget, task=task, run_id=run_id,
-                max_steps=self.max_steps, step=step,
-            ),
+            runtime_guidance=runtime_guidance,
         )
         self._last_context_samples[run_id] = build_context_metric_sample(
             run_id=run_id, task=task, context=context,
@@ -3106,23 +3114,13 @@ class AgentKernel(ReportDeliveryMixin):
         started = any(
             event.event_type == RunEventType.RUN_STARTED for event in own_events
         )
-        if not started:
-            self._append_event(
-                run_id,
-                RunEventType.RUN_STARTED,
-                {"task_id": task.task_id},
-                actor="platform",
-                idempotency_key="run-started",
-            )
-        elif existing[-1].event_type != RunEventType.RUN_RESUMED:
-            resume_sequence = existing[-1].sequence if existing else 0
-            self._append_event(
-                run_id,
-                RunEventType.RUN_RESUMED,
-                {"event_cursor": resume_sequence},
-                actor="operator",
-                idempotency_key=f"run-resumed:{resume_sequence}",
-            )
+        self._record_resume_state(
+            run_id,
+            task=task,
+            existing=existing,
+            latest_state_event=latest_state_event,
+            started=started,
+        )
         self.event_store.set_run_status(run_id, RunStatus.RUNNING)
         return _RunRestore(
             observations=tuple(observations),

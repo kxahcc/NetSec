@@ -80,6 +80,11 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
     )
     assert tsecbench.config.task.task_type == "general"
     assert tsecbench.config.provider["environment"]["supports_shell"] is True
+    assert tsecbench.config.limits.max_total_tokens is None
+    assert tsecbench.config.limits.wall_time_seconds == 21000
+    assert tsecbench.config.limits.max_cost_usd == 5.0
+    assert tsecbench.config.limits.max_uncached_tokens == 2_500_000
+    assert tsecbench.config.limits.max_tool_calls == 4000
     task = tsecbench.config.task.compile_task(task_id="tsecbench-template")
     task = task.model_copy(
         update={
@@ -109,6 +114,11 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
     )
     assert campaign_template["budget_policy"]["mode"] == "adaptive_shared"
     assert campaign_template["scheduler"]["mode"] == "model"
+    assert "max_total_tokens" not in campaign_template["limits"]
+    assert "max_total_tokens" not in campaign_template["default_task_limits"]
+    assert campaign_template["limits"]["max_cost_usd"] == 10.0
+    assert campaign_template["limits"]["max_uncached_tokens"] == 5_000_000
+    assert campaign_template["default_task_limits"]["max_tool_calls"] == 4000
 
 
 def test_minimal_headless_benchmark_runs_through_real_http_evaluator(

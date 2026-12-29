@@ -40,6 +40,23 @@ Runtime V3 的所有执行都落到同一个 `run_id` 事件流。本页说明�
 3. 提交后继续同一 `run_id`，已执行的步骤、证据与改动保留；
 4. 恢复前后值进入 `budget_extensions` 与 `RUN_RESUMED` 事件。
 
+Headless CLI 可直接在同一 Run 上追加预算，不需要改原 YAML 或重新开跑：
+
+```bash
+netsec run --task challenge.yaml --resume \
+  --max-cost-usd 0.50 --max-uncached-tokens 500000
+
+netsec competition --task competition.yaml \
+  --sessions-dir runtime/competitions \
+  --session-id my-session --resume \
+  --max-cost-usd 4.72 --max-uncached-tokens 2096000 --max-tool-calls 3866
+```
+
+追加预算只允许提高同一个 Run 的冻结上限，不清零已用量；恢复后 Runtime 会向模型明确注入
+“预算已扩展、继续当前状态”的上下文提示，避免模型把之前的 `budget_exhausted` 中断误当成任务结束。
+`max_total_tokens` 会把缓存命中的上下文 Token 也累计进去，长会话应优先使用
+`max_cost_usd` 与 `max_uncached_tokens` 作为主要预算。
+
 如果 Run 因模型、工具或平台失败终止，只有可恢复原因才允许恢复；审批、Scope 或目标本身变化需要
 创建新的执行，不能伪装成原 Run 正常继续。
 

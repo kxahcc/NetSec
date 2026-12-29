@@ -60,8 +60,9 @@ secret_env: .env.benchmark
 
 limits:
   max_steps: 10000
-  wall_time_seconds: 14400
-  max_cost_usd: 2.00
-  max_uncached_tokens: 1000000
-  max_total_tokens: 6000000
-  max_tool_calls: 2000
+  # Long multi-challenge baseline. Adjust downward only to the task's actual
+  # platform ceiling; keep max_total_tokens unset because cache hits accumulate.
+  wall_time_seconds: 21000
+  max_cost_usd: 5.00
+  max_uncached_tokens: 2500000
+  max_tool_calls: 4000

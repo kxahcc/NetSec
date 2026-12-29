@@ -45,7 +45,7 @@ Run 可以约束五项上限：
 | `max_cost_usd` | 估算与已报告成本累计上限；未定价模型不凭空估算成本 |
 | `max_uncached_tokens` | 未命中缓存提示词 + 生成 Token 上限 |
 | `max_tool_calls` | 实际执行的工具调用上限 |
-| `max_total_tokens` | Run/根角色累计输入与输出 Token 上限，按最紧约束生效 |
+| `max_total_tokens` | Run/根角色累计输入（含缓存命中）与输出 Token 上限，按最紧约束生效 |
 | `max_steps` | 模型决策步数上限 |
 
 预算在 Run 创建时冻结。项目、会话与 Run 只可收紧上游上限；`0` 表示对应全局字段不限制。
@@ -53,6 +53,10 @@ Run 可以约束五项上限：
 硬预算不是“按历史平均花费继续跑”：运行时按调用前投影保留 5% 收尾余量，并使用保守的成本投影。
 因此如果一道题历史上平均花费 `$0.05`，应给它配置高于峰值的单题上限，而不是只给 `$0.05`。达到硬上限会
 成为 `partial / budget_exhausted`，不会伪装成完成。
+
+`max_total_tokens` 是累计吞吐上限，不是计费上限：缓存命中的重复提示词也会计入。长时限、高缓存命中
+的 Agent 会话应以 `max_cost_usd` 和 `max_uncached_tokens` 控制经济预算；只有确实需要限制累计上下文
+吞吐时才设置 `max_total_tokens`。
 
 ## Headless 与竞赛预算
 
@@ -64,7 +68,6 @@ limits:
   wall_time_seconds: 3600
   max_cost_usd: 0.12
   max_uncached_tokens: 1000000
-  max_total_tokens: 6000000
   max_tool_calls: 256
 ```
 
@@ -101,14 +104,12 @@ scheduler:
 limits:
   max_cost_usd: 1.00
   max_uncached_tokens: 10000000
-  max_total_tokens: 60000000
   max_tool_calls: 2560
 default_task_limits:
   max_steps: 96
   wall_time_seconds: 3600
   max_cost_usd: 0.12
   max_uncached_tokens: 1000000
-  max_total_tokens: 6000000
   max_tool_calls: 256
 budget_policy:
   mode: adaptive_shared

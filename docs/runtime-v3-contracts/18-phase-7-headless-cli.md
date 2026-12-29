@@ -79,6 +79,18 @@ rehydrates observations, evidence, artifact pointers and tool state from the
 same store. Control markers live under the event-store directory and are
 removed when the run reaches a non-paused terminal state.
 
+`run --resume`, `resume` and single-task `competition --resume` accept finite
+budget overrides (`--max-cost-usd`, `--max-uncached-tokens`, optional
+`--max-total-tokens`, `--max-tool-calls`, and the applicable step override).
+Extensions only raise the frozen ceiling of the same Run; they never reset
+usage, evidence, workspace or target history. The resumed context receives an
+operator continuation notice describing the extension and instructs the model
+to continue from current state instead of repeating a previous `finish` unless
+the objective and report obligations are actually complete. Optional
+`max_total_tokens` counts cumulative prompt tokens including cache hits; long
+benchmark sessions should normally budget with `max_cost_usd` and
+`max_uncached_tokens` instead.
+
 ## Modes
 
 - `local_full`: existing environment/tool adapters;

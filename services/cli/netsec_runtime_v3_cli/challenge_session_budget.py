@@ -117,6 +117,7 @@ def resume_budget_session(
     )
     if not isinstance(current_limits, Mapping):
         raise ValueError("cannot read the persisted Run budget before continuation")
+    current_max_steps = int(state.get("max_steps") or 0)
     increased = False
     for key in (
         "max_steps",
@@ -128,7 +129,14 @@ def resume_budget_session(
         raw = limit_overrides.get(key)
         if raw is None:
             continue
-        current_value = float(current_limits.get(key) or 0.0)
+        current_value = (
+            float(current_max_steps)
+            if key == "max_steps"
+            else float(current_limits.get(key) or 0.0)
+        )
+        if key == "max_steps" and current_value <= 0:
+            increased = True
+            continue
         if current_value <= 0:
             raise ValueError(
                 f"cannot convert unlimited persisted budget field to finite: {key}"

@@ -104,6 +104,18 @@ docker run --rm --network host \
 Run。模型通过平台 API 自行读取题目列表、启动/关闭靶场、提交 flag、重试和对账；Runtime
 不会在 Kernel 中预置 TSecBench 专用步骤。
 
+如果长会话因费用或未缓存 Token 预算进入 `partial/budget_exhausted`，应继续同一个
+`session_id`，而不是删除 session 重开：
+
+```bash
+netsec competition --task .tmp/tsecbench-run/task.yaml \
+  --sessions-dir .tmp/tsecbench-sessions \
+  --session-id <existing-session-id> --resume \
+  --max-cost-usd 4.72 --max-uncached-tokens 2096000 --max-tool-calls 3866
+```
+
+恢复只提高冻结上限，不清零已用量、证据、报告或平台进度；模型会收到继续执行的预算扩展提示。
+
 ## 预算与多会话调度
 
 单个 TSecBench 任务本身已经包含多道题，优先给一个 Session 设置完整总预算，让模型根据
@@ -112,12 +124,17 @@ SP 在题间自主规划：
 ```yaml
 limits:
   max_steps: 10000
-  wall_time_seconds: 14400
-  max_cost_usd: 2.00
-  max_uncached_tokens: 1000000
-  max_total_tokens: 6000000
-  max_tool_calls: 2000
+  wall_time_seconds: 21000
+  max_cost_usd: 5.00
+  max_uncached_tokens: 2500000
+  max_tool_calls: 4000
 ```
+
+对长时限评测，经济预算以 `max_cost_usd` 和 `max_uncached_tokens` 为主。不要顺手设置
+`max_total_tokens`：它会把每一轮重复携带的缓存提示词也累计进去，在缓存命中率很高时可能
+远早于费用和未缓存预算触发停机。如果确有“累计上下文吞吐”上限需求，再显式设置该项。
+上例是面向 6 小时平台窗口的长会话基线，留出 10 分钟收尾余量；如果平台或合同预算更低，
+只下调对应上限，不要把缓存 Token 当作实际成本上限。
 
 如果平台提供多个独立 Session，再使用
 [campaign.template.yaml](../../examples/headless/tsecbench/campaign.template.yaml)：

@@ -461,6 +461,59 @@ def test_budget_extension_uses_the_tightest_policy_ceiling(
     assert updated.metadata["execution_budget"]["run_limits"]["max_cost_usd"] == 0.15
 
 
+def test_budget_extension_keeps_unchanged_effective_limits(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    task = TaskSpec(
+        task_id="task-preserve-effective",
+        objective="Preserve unchanged ceilings in the extension record.",
+        task_type="general",
+        metadata={
+            "max_steps": 12,
+            "execution_budget": {
+                "run_limits": {
+                    "max_cost_usd": 5.0,
+                    "max_uncached_tokens": 2_500_000,
+                    "max_total_tokens": 15_000_000,
+                    "max_tool_calls": 4_000,
+                },
+                "root_role": "main_agent",
+                "agent_limits_by_role": {},
+            },
+        },
+    )
+    store.create_run("run-preserve-effective", task)
+    store.append_event(
+        "run-preserve-effective",
+        RunEventType.RUN_STARTED,
+        {},
+    )
+    store.append_event(
+        "run-preserve-effective",
+        RunEventType.RUN_FINISHED,
+        {"status": "partial", "reason": "budget_exhausted"},
+    )
+
+    updated = store.extend_run_budget(
+        "run-preserve-effective",
+        max_total_tokens=1_000_000_000,
+    )
+    extension = updated.metadata["budget_extensions"][-1]
+
+    assert extension["previous"] == {
+        "max_steps": 12,
+        "max_cost_usd": 5.0,
+        "max_uncached_tokens": 2_500_000,
+        "max_tool_calls": 4_000,
+        "max_total_tokens": 15_000_000,
+    }
+    assert extension["effective"] == {
+        **extension["previous"],
+        "max_total_tokens": 1_000_000_000,
+    }
+
+
 def test_recoverable_resume_rejects_a_forged_budget_extension(
     tmp_path: Path,
 ) -> None:

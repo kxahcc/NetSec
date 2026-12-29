@@ -16,7 +16,11 @@ from .headless import (
     request_control,
 )
 from .challenge_session import ChallengeSessionManager
-from .competition import CompetitionHarness, competition_result_payload
+from .competition import (
+    CompetitionHarness,
+    CompetitionLimits,
+    competition_result_payload,
+)
 from .competition_campaign import (
     CompetitionCampaignHarness,
     competition_campaign_result_payload,
@@ -54,6 +58,64 @@ def _json_argument(parser: argparse.ArgumentParser) -> None:
         dest="json_output",
         help="Emit machine-readable JSON (all CLI onboarding commands already use JSON)",
     )
+
+
+def _budget_override_arguments(
+    parser: argparse.ArgumentParser,
+    *,
+    include_steps: bool = False,
+) -> None:
+    if include_steps:
+        parser.add_argument(
+            "--max-steps",
+            type=int,
+            default=None,
+            help="Extend max_steps when resuming an existing run",
+        )
+    parser.add_argument(
+        "--max-cost-usd",
+        type=float,
+        default=None,
+        help="Set or extend the finite cost ceiling",
+    )
+    parser.add_argument(
+        "--max-uncached-tokens",
+        type=int,
+        default=None,
+        help="Set or extend the finite uncached-token ceiling",
+    )
+    parser.add_argument(
+        "--max-total-tokens",
+        type=int,
+        default=None,
+        help="Optional set or extension of the cumulative total-token ceiling",
+    )
+    parser.add_argument(
+        "--max-tool-calls",
+        type=int,
+        default=None,
+        help="Set or extend the finite tool-call ceiling",
+    )
+
+
+def _budget_override_values(
+    args: argparse.Namespace,
+    *,
+    include_steps: bool = False,
+) -> dict[str, int | float]:
+    values: dict[str, int | float] = {}
+    if include_steps and getattr(args, "max_steps", None) is not None:
+        values["max_steps"] = int(args.max_steps)
+    for attribute in (
+        "max_cost_usd",
+        "max_uncached_tokens",
+        "max_total_tokens",
+        "max_tool_calls",
+    ):
+        value = getattr(args, attribute, None)
+        if value is not None:
+            values[attribute] = value
+    return values
 
 
 def _environment_add_parser(commands: Any) -> None:
@@ -207,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--task", required=True, help="Challenge YAML file")
     run.add_argument("--resume", action="store_true", help="Resume a paused or partial run")
     run.add_argument("--max-steps", type=int, default=None)
+    _budget_override_arguments(run)
     for command, help_text in (
         ("status", "Inspect one headless Runtime V3 run"),
         ("pause", "Request pause for a running headless run"),
@@ -217,6 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
     resume = commands.add_parser("resume", help="Resume a paused or partial headless run")
     resume.add_argument("--task", required=True, help="Challenge YAML file")
     resume.add_argument("--max-steps", type=int, default=None)
+    _budget_override_arguments(resume)
     competition = commands.add_parser(
         "competition",
         help="Run one declarative competition task or a bounded campaign",
@@ -235,6 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Resume or inspect existing durable competition session(s)",
     )
+    _budget_override_arguments(competition, include_steps=True)
     return parser
 
 
@@ -336,6 +401,9 @@ def main(argv: list[str] | None = None) -> int:
                 run_kwargs["resume"] = True
             if args.max_steps is not None:
                 run_kwargs["max_steps_override"] = args.max_steps
+            budget_overrides = _budget_override_values(args)
+            if budget_overrides:
+                run_kwargs["limit_overrides"] = budget_overrides
             result = (
                 HeadlessRunner().run(challenge, **run_kwargs)
                 if run_kwargs
@@ -366,15 +434,21 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "resume":
             challenge = load_challenge(args.task)
             clear_control(challenge, "pause")
+            budget_overrides = _budget_override_values(args)
             result = HeadlessRunner().run(
                 challenge,
                 resume=True,
                 max_steps_override=args.max_steps,
+                limit_overrides=budget_overrides or None,
             )
             payload = _headless_result_payload(result)
             return_code = result.exit_code
         elif args.command == "competition":
             if args.campaign:
+                if _budget_override_values(args, include_steps=True):
+                    raise ValueError(
+                        "budget overrides are only supported with --task"
+                    )
                 if args.session_id:
                     raise ValueError(
                         "--session-id is only valid with a single --task"
@@ -396,11 +470,21 @@ def main(argv: list[str] | None = None) -> int:
                 return_code = result.exit_code
             else:
                 manager = ChallengeSessionManager(args.sessions_dir)
+                budget_overrides = _budget_override_values(
+                    args,
+                    include_steps=True,
+                )
+                limit_overrides = (
+                    CompetitionLimits(**budget_overrides)
+                    if budget_overrides
+                    else None
+                )
                 try:
                     result = CompetitionHarness(manager).run(
                         args.task,
                         session_id=args.session_id,
                         resume=args.resume,
+                        limit_overrides=limit_overrides,
                     )
                 finally:
                     manager.close()

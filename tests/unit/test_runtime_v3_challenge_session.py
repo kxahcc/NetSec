@@ -462,9 +462,11 @@ class _BudgetedSessionModel:
     def __init__(self, *, finish: bool) -> None:
         self.finish = finish
         self.last_usage: dict[str, int | float] = {}
+        self.contexts: list[object] = []
 
     def decide(self, context, capabilities):
-        del context, capabilities
+        del capabilities
+        self.contexts.append(context)
         self.last_usage = {
             "prompt_tokens": 300,
             "cached_prompt_tokens": 0,
@@ -493,13 +495,16 @@ def test_budget_continuation_resumes_same_run_and_preserves_workspace(
     seed = tmp_path / "seed.txt"
     seed.write_text("seed", encoding="utf-8")
     builder_calls = 0
+    models: list[_BudgetedSessionModel] = []
 
     def provider_builder(provider, *, task, secrets, mcp_tools):
         nonlocal builder_calls
         del provider, task, secrets, mcp_tools
         builder_calls += 1
+        model = _BudgetedSessionModel(finish=builder_calls > 1)
+        models.append(model)
         return ProviderBundle(
-            model=_BudgetedSessionModel(finish=builder_calls > 1),
+            model=model,
             tools=_NoSessionTools(),
             verifier=ConstantVerifier("accepted"),
             evidence_ledger=EvidenceLedger(),
@@ -529,7 +534,7 @@ def test_budget_continuation_resumes_same_run_and_preserves_workspace(
 
         manager.resume_for_budget(
             "budget-continuation",
-            {"max_cost_usd": 0.05},
+            {"max_cost_usd": 0.05, "max_steps": 8},
         )
         resumed = manager.wait("budget-continuation", timeout=20)
     finally:
@@ -551,4 +556,22 @@ def test_budget_continuation_resumes_same_run_and_preserves_workspace(
         store.close()
     assert resume_event.payload["budget_extension"]["previous"]["max_cost_usd"] == 0.02
     assert resume_event.payload["budget_extension"]["effective"]["max_cost_usd"] == 0.05
+    assert resume_event.payload["budget_extension"]["effective"]["max_steps"] == 8
     assert task.metadata["execution_budget"]["run_limits"]["max_cost_usd"] == 0.05
+    assert task.metadata["max_steps"] == 8
+    resumed_guidance = tuple(
+        item
+        for context in models[-1].contexts
+        for item in context.workboard.capability_guidance
+    )
+    assert any(
+        "Operator extended the Run budget" in item
+        and "max_cost_usd" in item
+        and "0.02 -> 0.05" in item
+        for item in resumed_guidance
+    )
+    assert any(
+        "still working" in str(entry)
+        for context in models[-1].contexts
+        for entry in context.history
+    )

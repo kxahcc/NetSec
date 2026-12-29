@@ -390,7 +390,6 @@ class RuntimeV3SQLiteStore:
                     "max_tool_calls": None,
                     "max_total_tokens": None,
                 }
-                effective = dict(previous)
 
                 manifest_raw = metadata.get("execution_budget")
                 manifest = (
@@ -459,6 +458,7 @@ class RuntimeV3SQLiteStore:
                     policy.get("max_total_tokens"),
                     integer=True,
                 )
+                effective = dict(previous)
 
                 budget_fields_requested = any(
                     value is not None

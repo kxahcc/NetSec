@@ -80,16 +80,21 @@ netsec env mcp probe organizer-tools
 
 ## Headless 与竞赛
 
-### `netsec run --task FILE [--resume] [--max-steps N]`
+### `netsec run --task FILE [--resume] [--max-steps N] [--max-cost-usd X] [--max-uncached-tokens N] [--max-total-tokens N] [--max-tool-calls N]`
 
 执行声明式 challenge YAML。`--resume` 恢复相同任务。`limits` 除步数与墙钟时间外，还接受
 `max_cost_usd`、`max_uncached_tokens`、`max_total_tokens`、`max_tool_calls` 四类预算上限。
+恢复 partial/budget_exhausted Run 时，可直接用上述 `--max-*` 参数追加预算，不必修改原 challenge
+文件或新建 Run；追加只提高冻结上限，不清零已用量。`max_total_tokens` 会把缓存命中的提示 Token
+也累计进去，长会话应优先用 `max_cost_usd` 与 `max_uncached_tokens` 控制预算，仅在确有累计上下文
+吞吐上限需求时设置 `max_total_tokens`。
 
 ### `netsec status|pause|cancel|resume --task FILE`
 
-检查或控制 headless Run；`resume` 可附 `--max-steps`。
+检查或控制 headless Run；`resume` 除 `--max-steps` 外也接受 `--max-cost-usd`、
+`--max-uncached-tokens`、`--max-total-tokens` 与 `--max-tool-calls`。
 
-### `netsec competition (--task FILE | --campaign FILE) [--sessions-dir DIR] [--session-id ID] [--resume]`
+### `netsec competition (--task FILE | --campaign FILE) [--sessions-dir DIR] [--session-id ID] [--resume] [budget overrides]`
 
 为竞赛任务使用隔离的 durable session 生命周期。竞赛 task YAML 的 `limits` 同样接受上述预算上限；
 `--campaign` 会按 `max_parallel` 调度多道题，先按单题与整套预算做预留校验，再让每题运行于独立
@@ -99,6 +104,9 @@ Session；调度按 `time_slice_seconds` 轮转，切片到期是协作式暂停
 `max_decisions`、`max_output_tokens`、`max_cost_usd`、`max_total_tokens`、
 `max_uncached_tokens`、`min_time_slice_seconds`）；它只决定公平波次顺序与切片，不扩大权限或预算。
 省略 `scheduler` 时使用无额外模型调用的持久进展轮转；模型输出非法或预算耗尽时自动降级。
+单 Session 的 `--task` 模式支持 `--max-steps`、`--max-cost-usd`、`--max-uncached-tokens`、
+`--max-total-tokens`、`--max-tool-calls`；与 `--resume` 组合时在同一 session_id 上追加冻结上限并
+继续原 Run。`--campaign` 不使用这些单任务覆盖参数，而由其预算策略处理续算。
 
 ## 退出码与输出
 

@@ -2079,6 +2079,21 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 验收清理：临时审计 session 已撤销，Playwright 浏览器会话已关闭，本轮生成的浏览器截图、临时 wheel/venv、
   便携包、门禁 JSON 与远端临时 Git bundle 已清理；正式仓库、持久运行状态、历史材料与 Knowledge 数据保留。
 
+## V3.1 TSecBench 首次真实运行与预算续跑修复
+
+状态：**机制修复通过定向测试；清理后真实重跑等待 DeepSeek Provider 恢复**。完整事实、失败快照与
+修复明细见 [v3.1-tsecbench-live-budget-audit.md](v3.1-tsecbench-live-budget-audit.md)。
+
+- 首次 TSecBench live 运行记录 `7/40` 题、`1,800` 分；没有把临时结果或失败运行冒充最终基线；
+- `max_total_tokens` 会计入每轮重复的缓存提示词；长 TSecBench 会话改为仅使用费用与未缓存 Token
+  作为经济预算，TSecBench 模板不再设置累计总 Token 上限；
+- 修复预算扩展 `effective` 丢字段、`max_steps` 续跑身份冲突、reserve 终止耗尽字段为空，以及补预算
+  恢复后缺少显式继续上下文的问题；
+- `run --resume`、`resume` 和单任务 `competition --resume` 现可直接接收预算覆盖参数，在同一
+  Run/Session 上继续；
+- 因 DeepSeek 响应停滞，用户结束本次平台评测；本地进程、VPN 容器和凭据已清理，SQLite、报告、
+  证据和日志保留用于审计。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

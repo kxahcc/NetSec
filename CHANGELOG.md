@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 修复补预算恢复时 `budget_extensions.effective` 丢失未变更上限，以及延长 `max_steps` 后
+  恢复内存 TaskSpec 与持久快照不一致导致的 `RunIdentityConflict`。
+- Headless `run`、`resume` 与单任务 `competition` 增加显式补预算参数；恢复使用同一 Run/Session，
+  并在模型上下文中明确提示预算已扩展、应继续当前工作而不是机械重复 finish。
+- 预算 reserve 终止路径未写入 `violation` 时，持久预算投影会从最紧约束恢复
+  `budget_exhausted_fields`，不再返回空列表。
+- TSecBench 默认模板移除 `max_total_tokens`；长会话以 `max_cost_usd` 和
+  `max_uncached_tokens` 为主预算，避免缓存的重复上下文提前耗尽累计 Token 配额。
+
 ## [3.1.1] - 2026-12-29
 
 ### Added

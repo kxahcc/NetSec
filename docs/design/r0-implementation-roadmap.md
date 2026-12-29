@@ -78,7 +78,7 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、�
 | 任务 | 当前状态 | 当前范围与退出条件 |
 | --- | --- | --- |
 | E1 Headless 打包与最小 benchmark | VERIFIED | portable bundle + Dockerfile、确定性与真实模型闭环、用户报告保留、本地精确 Evaluator |
-| E2 TSecBench 托管接入 | IN PROGRESS | SP 模板、`scope_targets`/`tool_env_allowlist` 边界与运行手册已备；等待真实 token/VPN 执行 live 与外部评分对账 |
+| E2 TSecBench 托管接入 | IN PROGRESS | 首次 live 已记录 7/40、1,800 分；已修复 IPv6 回退、预算续跑、耗尽字段和恢复上下文；等待 DeepSeek 恢复后新建干净会话重跑并做外部评分对账 |
 | E3 能力与性能专项优化 | PENDING | 依据真实 benchmark 的得分、预算、缓存、轮次、工具失败和延迟数据决定，不针对单一 benchmark 写 Kernel 特判 |
 
 ## V3 最终稳定收口（S1–S7）

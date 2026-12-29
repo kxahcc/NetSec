@@ -84,7 +84,9 @@ from .headless_resume import (  # noqa: E402
     prepare_headless_resume,
     target_generation,
 )
+from .headless_limits import apply_limit_overrides  # noqa: E402
 from .headless_reports import preserve_user_reports  # noqa: E402
+
 
 __all__ = [
     "ConstantEvaluator",
@@ -310,9 +312,12 @@ class HeadlessRunner:
         domain_agent_registry: Any | None = None,
         resume: bool = False,
         max_steps_override: int | None = None,
+        limit_overrides: Mapping[str, Any] | None = None,
         ephemeral_target_manager: Any | None = None,
     ) -> HeadlessResult:
-        config = challenge.config
+        config = apply_limit_overrides(
+            challenge.config, limit_overrides, limit_model=LimitConfig.model_validate
+        )
         base = challenge.base_dir
         database_path = _resolve(base, config.paths.database)
         artifact_dir = _resolve(base, config.paths.artifacts)

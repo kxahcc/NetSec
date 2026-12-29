@@ -20,6 +20,7 @@ from agent.kernel.execution_budget import (  # noqa: E402
     ExecutionBudgetLimits,
 )
 from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
+from netsec_runtime_v3_cli.cli import build_parser  # noqa: E402
 from netsec_runtime_v3_cli.headless import (  # noqa: E402
     HeadlessRunner,
     ProviderBundle,
@@ -209,6 +210,93 @@ def test_headless_budget_exhaustion_can_be_extended_on_same_run(tmp_path: Path) 
     assert task.metadata["execution_budget"]["run_limits"]["max_cost_usd"] == 0.05
     final_payload = json.loads(Path(resumed.result_path).read_text(encoding="utf-8"))
     assert final_payload["execution_budget"]["run"]["usage"]["estimated_cost_usd"] == 0.04
+
+
+def test_headless_resume_accepts_explicit_budget_overrides(tmp_path: Path) -> None:
+    path = _write_challenge(
+        tmp_path,
+        limits={"max_steps": 10, "wall_time_seconds": 30, "max_cost_usd": 0.02},
+    )
+    first_model = MeteredModel(estimated_cost_usd=0.02)
+    first = HeadlessRunner().run(
+        load_challenge(path),
+        provider_builder=_builder(first_model),
+    )
+    assert first.status == RunStatus.PARTIAL
+
+    second_model = MeteredModel(estimated_cost_usd=0.02, finish=True)
+    resumed = HeadlessRunner().run(
+        load_challenge(path),
+        provider_builder=_builder(second_model),
+        resume=True,
+        limit_overrides={"max_cost_usd": 0.05},
+    )
+
+    assert resumed.status == RunStatus.SUCCEEDED
+    store = RuntimeV3SQLiteStore(resumed.database_path)
+    try:
+        event = next(
+            event
+            for event in reversed(store.events(resumed.run_id))
+            if event.event_type is RunEventType.RUN_RESUMED
+        )
+        task = store.task(resumed.run_id)
+    finally:
+        store.close()
+    assert event.payload["budget_extension"]["previous"]["max_cost_usd"] == 0.02
+    assert event.payload["budget_extension"]["effective"]["max_cost_usd"] == 0.05
+    assert (
+        task.metadata["execution_budget"]["run_limits"]["max_cost_usd"]
+        == 0.05
+    )
+
+
+def test_cli_exposes_budget_overrides_for_resume_and_competition() -> None:
+    parser = build_parser()
+
+    run_args = parser.parse_args(
+        [
+            "run",
+            "--task",
+            "challenge.yaml",
+            "--resume",
+            "--max-cost-usd",
+            "0.05",
+            "--max-uncached-tokens",
+            "120000",
+            "--max-total-tokens",
+            "240000",
+            "--max-tool-calls",
+            "32",
+        ]
+    )
+    assert run_args.max_cost_usd == 0.05
+    assert run_args.max_uncached_tokens == 120000
+    assert run_args.max_total_tokens == 240000
+    assert run_args.max_tool_calls == 32
+
+    competition_args = parser.parse_args(
+        [
+            "competition",
+            "--task",
+            "task.yaml",
+            "--session-id",
+            "benchmark-session",
+            "--resume",
+            "--max-steps",
+            "120",
+            "--max-cost-usd",
+            "4.72",
+            "--max-uncached-tokens",
+            "2096000",
+            "--max-tool-calls",
+            "3866",
+        ]
+    )
+    assert competition_args.max_steps == 120
+    assert competition_args.max_cost_usd == 4.72
+    assert competition_args.max_uncached_tokens == 2096000
+    assert competition_args.max_tool_calls == 3866
 
 
 def test_ledger_enforces_run_total_tokens_in_projection() -> None:
