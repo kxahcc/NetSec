@@ -2106,6 +2106,25 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   源任务标记 `execution_owner=headless_cli`，控制面恢复线程跳过外部执行；
 - 真实浏览器走查确认搜索/排序/删除、当前项目切换、headless Run 可见性与无控制台错误。
 
+## V3.1.2 基础能力与挑战级并行编排首批切片
+
+状态：**离线切片通过；V3.1.2 尚未整体收口，未升版本号、未移动或创建发布标签**。设计与验收口径见
+[v3.1.2-foundation-and-challenge-orchestration-design.md](../design/v3.1.2-foundation-and-challenge-orchestration-design.md)。
+
+- 代码提交 `29f96859c` 增加通用 `competition --benchmark suite.yaml`：本地/HTTP 目录展开为
+  每题独立的 Competition Task/Session，首匹配规则绑定专业 Preset/Role/task-type 与域能力包，
+  复用既有 `CompetitionCampaignHarness` 的并发、公平波次、`adaptive_shared` 预算池与模型 director；
+- 目录快照不持久化 URL/headers/凭据，运行时与官方完成/得分字段分离，终态支持幂等目标关闭，
+  Campaign 增加只读 finalization observer 以承载清理；凭据只在 HTTP 调用时解析；
+- 修复并行 headless 发布首次打开同一 RuntimeHome 时的产品/事件 SQLite schema 初始化竞争，
+  补齐源码模式子进程的服务包路径，并增加并发 bootstrap 回归；
+- 任务卡片、详情、Agent 树与运行摘要的 Markdown 展示由 `57d78dc87` 修复并完成真实浏览器复核；
+- 验证：`python tests/gates/runtime_v3_fast_gate.py` 在提交前工作树上为 `1084 passed, 2 skipped`；
+  `tests/guard` 为 `48 passed`；新增 suite/HTTP 凭据/并发/清理/恢复回归均通过；`ruff` 与
+  `git diff --check` 通过；
+- 尚未收口：外部平台提交回执到 canonical challenge result / UI Finding 的完整映射、以及真实
+  外部 benchmark 的并行 A/B 验收仍待完成，不能用本轮离线结果宣称竞赛得分提升。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
