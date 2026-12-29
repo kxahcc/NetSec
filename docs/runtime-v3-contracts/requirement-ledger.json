@@ -3933,6 +3933,29 @@
       "blocking": true,
       "notes": "Controlled Benchmark A/B preparation accepts only whitelisted budget_policy, scheduler, proof_graph and fixed max_parallel overrides. It copies only explicit suite/task/challenge/attachment/local-catalog inputs; never copies .env*, secrets, SQLite, artifacts, logs or sessions; preserves a secret_env path reference without reading content into output; validates every generated suite with the canonical loader; runs variants sequentially with publication disabled; and summarizes official score/completion, runtime status, cost, cache, duplicate/contract failures, cleanup, campaign continuations/scheduler usage and proof-graph decision metrics. Missing bundles/context samples remain null/missing. Original suite result artifacts remain traceable and no raw answers/flags/transcripts are copied into the summary. Live A/B was not run and remains a separate 3.1.5 operator gate.",
       "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.1.5-RELEASE-READINESS",
+      "phase": "3.1.5",
+      "owner": "distribution-and-release-governance",
+      "status": "verified",
+      "design_section": "docs/design/v3.1.5-stable-closure-and-benchmark-ablation-design.md §7; docs/runtime-v3-contracts/20-production-readiness-contract.md Admission rule",
+      "tests": [
+        "tests/unit/test_runtime_v3_distribution_boundaries.py",
+        "tests/unit/test_runtime_v3_benchmark_ablation.py",
+        "tests/unit/test_runtime_v3_headless_benchmark_examples.py"
+      ],
+      "evidence": [
+        "scripts/build_runtime_v3_distributions.py",
+        "deploy/runtime-v3/build_portable_bundle.py",
+        "services/cli/netsec_runtime_v3_cli/benchmark_ablation.py",
+        "scripts/run_runtime_v3_ablation.py",
+        "docs/design/v3.1.5-stable-closure-and-benchmark-ablation-design.md",
+        "docs/audit/runtime-v3-closure-ledger.md"
+      ],
+      "blocking": true,
+      "notes": "On one exact clean commit, the full offline release regression, guard, R1 and frontend build gates pass; all eight independent wheels build; a new isolated virtual environment installs all wheels with dependencies and runs netsec --help, a temporary-home init and doctor with exit code zero and no required-not-ready checks; the portable bundle builds with expected entrypoint/manifest and contains no .env*, top-level runtime state, tests, .git or .tmp. Live external benchmark A/B was not executed and remains explicitly PLANNED; no version bump, tag movement, push or release-branch sync was performed by this slice.",
+      "verification_scope": "kernel"
     }
   ]
 }

@@ -2267,6 +2267,36 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   工具执行隔离、自动学习或真实榜单提升；未启动 live benchmark 或同模型 A/B，仍需在 V3.1.5 与
   3.1.2/3.1.3 的开关和基线一起做干净评测验收。
 
+## V3.1.5 稳定收口与下一轮评测
+
+状态：**离线收口 VERIFIED；授权 live Benchmark A/B 尚未执行**。未升版本号、未移动或创建发布
+标签、未推送、未同步发布分支。设计与评测口径见
+[v3.1.5-stable-closure-and-benchmark-ablation-design.md](../design/v3.1.5-stable-closure-and-benchmark-ablation-design.md)。
+
+- 代码提交 `4007873a7` 增加 `benchmark_ablation.py` 与
+  `scripts/run_runtime_v3_ablation.py`：只允许覆盖 `budget_policy`、`scheduler`、
+  `context_selection_policy` 与固定 `max_parallel`；不修改模型、Provider、Scope、Evaluator 或总
+  预算；不复制 `.env*`、凭据、SQLite、缓存、artifact、日志和 sessions；秘密文件只保留源路径引用；
+- 每个变体由正式 `load_benchmark_suite` 重新校验，串行运行并使用独立 sessions root 和关闭
+  publication；汇总读取官方 suite result、competition bundle、campaign result 与
+  `MODEL_DECISION.context_sample`，比较官方分数/完成数、成本、缓存、重复/合同失败、清理、
+  续算、Director 与 proof-graph 节点/边/义务/分支/前沿计数；缺失 bundle/context sample 记
+  `null/missing`，不得当作 0；
+- 提交 `4007873a752f1f87e237908dad21541939841c36` 的完整发布回归门禁：unit
+  `1826 passed, 6 skipped`、guard `48 passed`、R1 `373 passed`、前端 typecheck/build 与 bundle
+  budget 全部通过，`failures=[]`；`test_runtime_v3_distribution_boundaries.py` 为 `4 passed`；
+- 在同一干净提交上成功构建八个独立 wheel（版本号保持当前 `3.1.1`，未自行 bump）。在全新隔离
+  venv 安装全部 wheel 与依赖后，从仓库外工作目录执行 `netsec --help` 退出 0；临时 home
+  `netsec init --json` 退出 0、schema 为 `netsec.runtime_v3_init/1`；`netsec doctor --json`
+  退出 0、schema 为 `netsec.runtime_v3_doctor/1`，无必需未就绪项；
+- 便携包构建成功（`.tmp/netsec-runtime-v3-portable.tar.gz`，653,593 bytes，219 components），
+  manifest 为 `netsec.runtime_v3.portable_bundle/1`，包含 `entrypoint.sh`/`Dockerfile`/
+  `PORTABLE_MANIFEST.json`；归档检查未发现 `.env*`、顶层 `runtime/`、`tests/`、`.git/` 或
+  `.tmp/`；
+- 本轮没有连接真实 TSecBench 或其他外部 benchmark，也没有同模型 A/B 结果。V3.1.2–3.1.4
+  的真实得分、成本、错误放弃率、恢复率与算法增量仍为待测项；只有明确授权并固定同一模型、
+  题目和总预算运行后，才可进入 live 比较结论。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
