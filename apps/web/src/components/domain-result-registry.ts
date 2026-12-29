@@ -269,14 +269,23 @@ export function domainFieldPriority(group: DomainResultGroup): readonly string[]
   return GROUP_FIELD_PRIORITIES[group] || GROUP_FIELD_PRIORITIES.unknown;
 }
 
+const NON_DISPLAY_RESULT_FIELDS = new Set([
+  "submission_id",
+  "pattern_sha256",
+  "value_sha256",
+]);
+
 export function orderedResultFields(
   attributes: Record<string, unknown>,
   group: DomainResultGroup,
   limit: number,
 ): Array<[string, unknown]> {
   const priority = domainFieldPriority(group);
-  const entries = Object.entries(attributes || {}).filter(([, value]) =>
-    value !== null && value !== undefined && value !== "",
+  const entries = Object.entries(attributes || {}).filter(([key, value]) =>
+    !NON_DISPLAY_RESULT_FIELDS.has(key)
+    && value !== null
+    && value !== undefined
+    && value !== "",
   );
   entries.sort(([left], [right]) => {
     const leftIndex = priority.indexOf(left);

@@ -251,6 +251,9 @@ export function runtimeV3UserTarget(L: Localizer, target: string | null | undefi
   if (lowered.startsWith("workspace://") || lowered.includes("runtime-v3-workspaces")) {
     return L("runtimeV3.run.workspaceTarget");
   }
+  if (lowered === "official_evaluator") {
+    return L("v43.reports.delivery.official");
+  }
   return raw;
 }
 

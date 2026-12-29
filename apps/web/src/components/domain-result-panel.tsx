@@ -29,7 +29,9 @@ import {
   runtimeV3ObservationKindLabel,
   runtimeV3ObservationStatusLabel,
   runtimeV3ObservationStatusTone,
+  runtimeV3ObservationTrustLabel,
   runtimeV3StructuredFieldLabel,
+  runtimeV3UserTarget,
 } from "./runtime-v3-format";
 
 const { Text } = Typography;
@@ -132,7 +134,13 @@ function FieldRows({
       {fields.map(([key, value]) => (
         <div className="g54c-field-row" key={key}>
           <span title={key}>{runtimeV3StructuredFieldLabel(L, key)}</span>
-          <strong>{observedText(stringifyValue(value, L, separator)) || L("r3.common.notAvailable")}</strong>
+          <strong>
+            {observedText(
+              group === "competition" && key === "status" && typeof value === "string"
+                ? deliveryStatusLabel(L, value)
+                : stringifyValue(value, L, separator),
+            ) || L("r3.common.notAvailable")}
+          </strong>
         </div>
       ))}
     </div>
@@ -167,7 +175,7 @@ function CoverageRow({ item, group }: { item: CapabilityResultCoverage; group: D
             {L(`r4.coverage.state.${item.state}`)}
           </Tag>
           <Tag color="geekblue">{runtimeV3CoverageSurfaceLabel(L, item.surface)}</Tag>
-          <Text strong>{observedText(item.subject) || L("r3.common.notAvailable")}</Text>
+          <Text strong>{runtimeV3UserTarget(L, item.subject)}</Text>
         </Space>
       </div>
       {item.summary ? <ReadableExcerpt text={observedText(item.summary) || item.summary} limit={320} /> : null}
@@ -486,12 +494,7 @@ export function CapabilityResultPanel({
               {
                 key: "trust",
                 label: L("g54c.result.meta.trustLevel"),
-                children: result.trust_level || L("r3.common.notAvailable"),
-              },
-              {
-                key: "redaction",
-                label: L("g54c.result.meta.redactionState"),
-                children: L(`g54c.result.redaction.${result.redaction_state}`),
+                children: runtimeV3ObservationTrustLabel(L, result.trust_level),
               },
               ...(!result.delivery ? [] : [{
                 key: "delivery",

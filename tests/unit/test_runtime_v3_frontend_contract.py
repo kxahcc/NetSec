@@ -1015,6 +1015,7 @@ def test_v4_1_machine_identifiers_use_shared_bilingual_formatters() -> None:
     assert "export function runtimeV3CapabilityLabel(" in formatter
     assert "export function runtimeV3ProviderLabel(" in formatter
     assert formatter.count("`runtimeV3.observationKind.${normalized}`") >= 2
+    assert 'lowered === "official_evaluator"' in formatter
     assert "runtimeV3CapabilityLabel(L" in _read("features/assets/AssetsPage.tsx")
     assert "runtimeV3ProviderLabel(L" in _read("features/projects/ProjectOverviewPanel.tsx")
     quick_start = _read("features/projects/AssessmentQuickStartDrawer.tsx")
@@ -1596,14 +1597,20 @@ def test_g54c_normalized_result_presentation_contract() -> None:
         "artifact_ids",
         "unclassified",
         "truncated",
-        "redaction_state",
         "trust_level",
+        "runtimeV3UserTarget",
+        "runtimeV3ObservationTrustLabel",
         "Children.toArray(children)",
         "showCapabilityLabel",
         "capabilityLabel !== rawCapabilityId",
         "normalizeReadableText(compactSignal.summary, 180)",
     ):
         assert token in panel, token
+    assert "redaction_state" not in panel
+    assert "NON_DISPLAY_RESULT_FIELDS" in registry
+    assert '"submission_id"' in registry
+    assert '"pattern_sha256"' in registry
+    assert '"value_sha256"' in registry
     for forbidden in ("JSON.parse(", "verdict", "finding_id", "official_claim"):
         assert forbidden not in panel, forbidden
 
