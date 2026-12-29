@@ -21,6 +21,7 @@ import {
   runtimeV3CoverageSurfaceLabel,
   runtimeV3EnvironmentProfileLabel,
   runtimeV3EvaluatorStatusLabel,
+  runtimeV3ObservationKindLabel,
   runtimeV3OptionalPresetLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
@@ -171,6 +172,14 @@ export function ReportBlockReader({
               getKey={(finding) => finding.record_id}
               renderItem={(finding) => {
                 const chain = block.proof_chains.find((item) => item.finding_id === finding.finding_id);
+                const evidenceItems = (chain?.evidence || []).map((item) => ({
+                  evidenceId: item.evidence_id,
+                  kind: item.kind,
+                  label: item.kind ? runtimeV3ObservationKindLabel(L, item.kind) : undefined,
+                  summary: item.summary,
+                  actionSummary: item.action_summary,
+                  target: item.target,
+                }));
                 return (
                   <VerifiedFindingCard
                     finding={{
@@ -183,6 +192,7 @@ export function ReportBlockReader({
                       aliases: finding.aliases,
                       runId: finding.run_id,
                       proofComplete: chain ? chain.complete : null,
+                      evidenceItems,
                       verifiedResult: block.findings.length === 1
                         ? acceptedByRun.get(finding.run_id) || null
                         : null,

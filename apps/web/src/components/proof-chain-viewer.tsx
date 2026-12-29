@@ -166,6 +166,9 @@ export function ProofChainViewer({
                           ? runtimeV3ObservationKindLabel(L, item.kind)
                           : L("v43.reports.proof.nodeEvidence")}
                       </Text>
+                      {item.action_summary ? (
+                        <code className="v43-action-summary">{item.action_summary}</code>
+                      ) : null}
                       <ReadableExcerpt text={item.summary} limit={240} />
                       <Text type="secondary">{runtimeV3UserTarget(L, item.target)}</Text>
                       {onOpenEvidence ? (

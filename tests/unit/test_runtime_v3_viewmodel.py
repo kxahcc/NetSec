@@ -862,6 +862,22 @@ def test_viewmodel_presents_human_evidence_and_sanitizes_internal_refs(
     )
     store.append_event(
         "run-ui-presentation",
+        RunEventType.MODEL_DECISION,
+        {
+            "step": 0,
+            "action_id": "action-shell-human",
+            "action": {
+                "kind": "tool",
+                "tool_id": "shell.exec",
+                "arguments": {
+                    "command": "python3 work/decode.py --token=super-secret",
+                },
+            },
+        },
+        idempotency_key="decision-shell-human",
+    )
+    store.append_event(
+        "run-ui-presentation",
         RunEventType.OBSERVATION_RECORDED,
         {"observation": shell_observation.model_dump(mode="json")},
         idempotency_key="obs-shell-human",
@@ -902,6 +918,8 @@ def test_viewmodel_presents_human_evidence_and_sanitizes_internal_refs(
     )
 
     view = RuntimeV3ViewModelProjector().project("run-ui-presentation", store)
+    assert view.observations[0].action_summary == "python3 work/decode.py"
+    assert view.evidence[0].action_summary == "python3 work/decode.py"
     assert view.observations[0].summary == "Shell 命令执行成功（退出码 0） · 输出已收起到关联产物"
     assert view.evidence[0].summary == "Shell 命令执行成功（退出码 0） · 输出已收起到关联产物"
     assert view.artifacts[0].summary == "任务产物 · 可下载查看原始内容"

@@ -171,6 +171,7 @@ def build_proof_chains(run_id: str, view: Any) -> tuple[ProofChainView, ...]:
                         observation_id=item.observation_id,
                         kind=item.kind,
                         summary=item.summary,
+                        action_summary=item.action_summary,
                         target=item.target,
                         artifact_id=item.artifact_id,
                         observed_at=item.observed_at,

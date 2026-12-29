@@ -1871,6 +1871,7 @@ class ObservationView(V3Model):
     kind: str
     status: str
     summary: str = ""
+    action_summary: str = ""
     target: str = ""
     trust_level: str = "target"
     occurred_at: datetime = Field(default_factory=utc_now)
@@ -1890,6 +1891,7 @@ class EvidenceView(V3Model):
     observation_id: str = ""
     kind: str = ""
     summary: str = ""
+    action_summary: str = ""
     target: str = ""
     artifact_id: str = ""
     observed_at: datetime = Field(default_factory=utc_now)

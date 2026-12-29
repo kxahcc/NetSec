@@ -54,6 +54,7 @@ class ProofEvidenceNode(ProductModel):
     observation_id: str = ""
     kind: str = ""
     summary: str = ""
+    action_summary: str = ""
     target: str = ""
     artifact_id: str = ""
     observed_at: datetime | None = None

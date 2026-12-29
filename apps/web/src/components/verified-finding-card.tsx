@@ -24,6 +24,7 @@ export interface VerifiedFindingEvidenceModel {
   evidenceId: string;
   label?: string;
   summary?: string;
+  actionSummary?: string;
   target?: string;
   kind?: string;
 }
@@ -168,6 +169,9 @@ export function VerifiedFindingCard({
                             </Text>
                             {item.summary ? (
                               <ReadableExcerpt text={item.summary} limit={200} />
+                            ) : null}
+                            {item.actionSummary ? (
+                              <code className="verified-finding-action-summary">{item.actionSummary}</code>
                             ) : null}
                             {item.target ? (
                               <Text type="secondary">{runtimeV3UserTarget(L, item.target)}</Text>

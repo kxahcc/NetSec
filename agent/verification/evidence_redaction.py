@@ -185,8 +185,8 @@ def clean_omitted_text(value: Any) -> str:
     """Remove redaction placeholders from prose while preserving readable spacing."""
 
     text = str(value or "")
-    text = _SECRET_ASSIGNMENT_OMISSION.sub("", text)
     text = _SECRET_CLI_OMISSION.sub("", text)
+    text = _SECRET_ASSIGNMENT_OMISSION.sub("", text)
     text = _AUTH_SCHEME_OMISSION.sub("", text)
     text = _LEGACY_REDACTION_LABEL.sub("", text)
     text = text.replace("[REDACTED]", "")

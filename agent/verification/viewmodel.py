@@ -190,6 +190,34 @@ def _presentation_target(value: object) -> str:
     return "workspace://" if raw.startswith("workspace://") else raw
 
 
+def _execution_action_summary(
+    action: Mapping[str, Any] | None,
+    *,
+    kind: str,
+    language: str,
+) -> str:
+    if not isinstance(action, Mapping):
+        return ""
+    if str(action.get("kind") or "").casefold() != "tool":
+        return ""
+    if str(kind or "").casefold() not in _RAW_OUTPUT_KINDS:
+        return ""
+    arguments = action.get("arguments")
+    if not isinstance(arguments, Mapping):
+        return ""
+    command = str(arguments.get("command") or "").strip()
+    if not command or "\n" in command or "\r" in command:
+        return ""
+    cleaned = re.sub(
+        r"\s+",
+        " ",
+        _sanitize_user_text(command, language=language),
+    ).strip()
+    if not cleaned:
+        return ""
+    return f"{cleaned[:83].rstrip()}…" if len(cleaned) > 84 else cleaned
+
+
 def _action_summary(
     kind: str,
     summary: object,
@@ -291,6 +319,8 @@ class RuntimeV3ViewModelProjector:
         duplicate_action_count = 0
         action_by_id: dict[str, dict[str, object]] = {}
         action_step_by_id: dict[str, int] = {}
+        action_by_step: dict[int, dict[str, object]] = {}
+        observation_actions: dict[str, str] = {}
         accepted_tool_signatures: set[str] = set()
         repeatable_tool_signatures: set[str] = set()
         accepted_tool_signature_by_step: dict[int, str] = {}
@@ -304,9 +334,9 @@ class RuntimeV3ViewModelProjector:
                         event.payload.get("action_id") or event.action_id
                     )
                     action_by_id[action_id] = dict(action)
-                    action_step_by_id[action_id] = int(
-                        event.payload.get("step") or 0
-                    )
+                    action_step = int(event.payload.get("step") or 0)
+                    action_step_by_id[action_id] = action_step
+                    action_by_step[action_step] = dict(action)
             elif event.event_type in {
                 RunEventType.ACTION_ACCEPTED,
                 RunEventType.ACTION_REJECTED,
@@ -402,6 +432,12 @@ class RuntimeV3ViewModelProjector:
                             repeatable_tool_signatures.discard(accepted_signature)
                     if observation.error_code == ActionErrorCode.INVALID_ARGUMENT:
                         contract_failure_count += 1
+                    observation_action = _execution_action_summary(
+                        action_by_step.get(observation.step),
+                        kind=observation.kind,
+                        language=language,
+                    )
+                    observation_actions[observation.observation_id] = observation_action
                     observations.append(
                         ObservationView(
                             observation_id=observation.observation_id,
@@ -415,6 +451,7 @@ class RuntimeV3ViewModelProjector:
                                 language=language,
                                 limit=320,
                             ),
+                            action_summary=observation_action,
                             target=_presentation_target(observation.target),
                             trust_level=observation.trust_level,
                             occurred_at=observation.observed_at,
@@ -435,6 +472,7 @@ class RuntimeV3ViewModelProjector:
                             self._evidence_view(
                                 item,
                                 observation=observation,
+                                action_summary=observation_action,
                                 language=language,
                             ),
                         )
@@ -460,6 +498,10 @@ class RuntimeV3ViewModelProjector:
                             item,
                             observation=observations_by_id.get(
                                 item.observation_id
+                            ),
+                            action_summary=observation_actions.get(
+                                item.observation_id,
+                                "",
                             ),
                             language=language,
                         ),
@@ -640,6 +682,7 @@ class RuntimeV3ViewModelProjector:
             item.evidence_id: self._evidence_view(
                 item,
                 observation=observations_by_id.get(item.observation_id),
+                action_summary=observation_actions.get(item.observation_id, ""),
                 language=language,
             )
             for item in ledger.evidence_records()
@@ -1023,6 +1066,7 @@ class RuntimeV3ViewModelProjector:
         evidence: Any,
         *,
         observation: Observation | None = None,
+        action_summary: str = "",
         language: str = "en-US",
     ) -> EvidenceView:
         kind = str(
@@ -1040,6 +1084,7 @@ class RuntimeV3ViewModelProjector:
                 language=language,
                 limit=320,
             ),
+            action_summary=action_summary,
             target=_presentation_target(evidence.target),
             artifact_id=evidence.artifact.artifact_id if evidence.artifact else "",
             observed_at=evidence.observed_at,

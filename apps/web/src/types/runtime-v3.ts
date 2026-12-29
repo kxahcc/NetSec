@@ -329,6 +329,7 @@ export interface RuntimeV3Observation {
   kind: string;
   status: string;
   summary: string;
+  action_summary?: string;
   target: string;
   trust_level: string;
   occurred_at: string;
@@ -339,6 +340,7 @@ export interface RuntimeV3Evidence {
   observation_id: string;
   kind: string;
   summary: string;
+  action_summary?: string;
   target: string;
   artifact_id: string;
   observed_at: string;

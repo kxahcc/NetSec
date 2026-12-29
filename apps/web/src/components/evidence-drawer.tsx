@@ -71,6 +71,12 @@ export function EvidenceDrawer({
                   limit={320}
                   className="v43-evidence-readable-summary"
                 />
+                {evidence.action_summary ? (
+                  <>
+                    <span>{L("v43.reports.evidence.action")}</span>
+                    <code className="v43-action-summary">{evidence.action_summary}</code>
+                  </>
+                ) : null}
               </div>
             </div>
             <div className="v43-evidence-grid">

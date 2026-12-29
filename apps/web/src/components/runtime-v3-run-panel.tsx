@@ -291,6 +291,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                           ? runtimeV3ObservationKindLabel(L, evidence.kind)
                           : L("runtimeV3.run.observationsTitle"),
                         summary: evidence?.summary,
+                        actionSummary: evidence?.action_summary,
                         target: evidence?.target,
                       };
                     }),
@@ -378,6 +379,9 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                   </div>
                   <Text type="secondary">{formatTimestamp(item.observed_at)}</Text>
                 </div>
+                {item.action_summary ? (
+                  <code className="runtime-v3-action-summary">{item.action_summary}</code>
+                ) : null}
                 {item.summary ? <ReadableExcerpt text={item.summary} limit={320} /> : null}
                 <Descriptions
                   size="small"
@@ -392,6 +396,15 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 />
                 {item.artifact_id ? (
                   <div className="runtime-v3-record-actions">
+                    {artifact ? (
+                      <Button
+                        size="small"
+                        icon={<EyeOutlined />}
+                        onClick={() => setPreviewArtifact(artifact)}
+                      >
+                        {L("v43.reports.artifact.preview")}
+                      </Button>
+                    ) : null}
                     <Button
                       size="small"
                       icon={<DownloadOutlined />}

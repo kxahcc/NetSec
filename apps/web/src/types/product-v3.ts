@@ -1240,6 +1240,7 @@ export interface ProofEvidenceNode {
   observation_id: string;
   kind: string;
   summary: string;
+  action_summary?: string;
   target: string;
   artifact_id: string;
   observed_at: string | null;

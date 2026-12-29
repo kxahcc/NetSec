@@ -421,6 +421,24 @@
   align-items: center;
 }
 
+.v43-action-summary,
+.runtime-v3-action-summary,
+.verified-finding-action-summary {
+  display: inline-block;
+  justify-self: start;
+  max-width: 100%;
+  padding: 0.16rem 0.42rem;
+  border: 1px solid rgba(163, 184, 204, 0.38);
+  border-radius: 6px;
+  background: #eef4f9;
+  color: #34536f;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 560;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+
 .v43-artifact-preview {
   display: grid;
   gap: 0.8rem;

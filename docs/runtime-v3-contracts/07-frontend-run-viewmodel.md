@@ -92,6 +92,11 @@ Controls:
   `（敏感内容已隐去）` or `(sensitive content removed)` are forbidden in visible
   copy. Official accepted values remain available through the independent
   Verified Result surface;
+- execution-output observation and evidence views carry a separate sanitized
+  `action_summary` for a single-line command, while the output itself stays in
+  the artifact. Evidence cards and drawers show this action label as compact
+  inline code so otherwise identical shell executions remain distinguishable
+  without exposing stdout/stderr;
 - model-authored Finding summaries, Claim summaries and Verdict reasons are
   rendered through the shared Markdown + KaTeX reader rather than the plain-text
   excerpt flattener. Newlines and Markdown structure must be preserved, and
