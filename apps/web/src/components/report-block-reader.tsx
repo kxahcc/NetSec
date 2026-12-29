@@ -240,7 +240,6 @@ export function ReportBlockReader({
       case "proof":
         return (
           <>
-            {acceptedResult ? <VerifiedResultPanel result={acceptedResult} /> : null}
             <div className="v43-tag-row">
               <Tag>{L("v43.reports.findings.evidence")} {formatCount(block.evidence_count)}</Tag>
               <Tag>{L("v43.reports.findings.verdicts")} {formatCount(block.verdict_count)}</Tag>
@@ -288,6 +287,7 @@ export function ReportBlockReader({
 
   return (
     <div className="v43-report-blocks">
+      {acceptedResult ? <VerifiedResultPanel result={acceptedResult} /> : null}
       {blocks.map((block) => (
         <section className={`v43-report-block ${block.availability}`} key={block.block_id}>
           <div className="v43-report-block-head">

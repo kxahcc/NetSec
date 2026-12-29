@@ -1825,6 +1825,7 @@ def test_high_cardinality_cards_use_explicit_pagination_not_inner_scroll() -> No
 
 def test_professional_report_and_verified_result_reading_contract() -> None:
     reports = _read("features/reports/ReportsPage.tsx")
+    report_reader = _read("components/report-block-reader.tsx")
     verified = _read("components/verified-finding-card.tsx")
     evidence_drawer = _read("components/evidence-drawer.tsx")
     run_panel = _read("components/runtime-v3-run-panel.tsx")
@@ -1849,11 +1850,15 @@ def test_professional_report_and_verified_result_reading_contract() -> None:
     assert "ReactMarkdown" not in professional
     assert "MarkdownView" in professional
     assert "onLanguageChange" in professional
+    assert "hideLeadingHeading" in professional
     assert 'import ReactMarkdown from "react-markdown"' in markdown_view
     assert "remarkGfm" in markdown_view
     assert "remarkMath" in markdown_view
     assert "rehypeKatex" in markdown_view
     assert 'import "katex/dist/katex.min.css"' in markdown_view
+    assert "normalizeMarkdown" in markdown_view
+    assert 'output.push("$$", displayMath[1], "$$")' in markdown_view
+    assert report_reader.count("acceptedResult ? <VerifiedResultPanel") == 1
     assert "normalizeReadableText" in readable
     assert "ReadableExcerpt" in verified
     assert "VerifiedResultPanel" in verified

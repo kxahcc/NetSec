@@ -97,6 +97,7 @@ export function ProfessionalReportReader({
       <MarkdownView
         markdown={document.markdown}
         className="report-markdown professional-report-markdown"
+        hideLeadingHeading
       />
     </section>
   );

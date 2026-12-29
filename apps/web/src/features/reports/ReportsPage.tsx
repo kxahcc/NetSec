@@ -528,6 +528,7 @@ function RunReportWorkspace({
   const objective = summaryBlock && summaryBlock.block_kind === "run_summary"
     ? summaryBlock.objective
     : selectedRun?.objective || L("runtimeV3.run.fallbackTitle");
+  const reportHeading = selectedRun?.title || objective;
   const acceptedResult = verifiedResultFromDeliveryOutcome(report?.delivery_outcome);
   return (
     <div className="span-12 v43-run-report-layout">
@@ -585,7 +586,10 @@ function RunReportWorkspace({
               <div className="v43-report-summary-head">
                 <div>
                   <p className="eyebrow">{L("v43.reports.viewRuns")}</p>
-                  <h2>{objective}</h2>
+                  <h2>{reportHeading}</h2>
+                  {objective && reportHeading !== objective ? (
+                    <Paragraph type="secondary">{objective}</Paragraph>
+                  ) : null}
                   <Space wrap>
                     <Tag color={statusTone(selectedRun?.status || "")}>{runtimeV3StatusLabel(L, selectedRun?.status || "")}</Tag>
                     <Tag color={reportStatusTone(report.status)}>
