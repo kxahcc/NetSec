@@ -1954,6 +1954,58 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `/health`、连续两次失败抑制并移除默认口令 msfrpcd 管理。旧部署路径 cron 已清除，最终发布后
   由当前仓库 watchdog 接管。
 
+## V3.1 报告、证据与 Agent 产出可读性收口
+
+状态：**VERIFIED（真实产品运行、双语文档、证据展示、浏览器与完整门禁闭合）**。
+
+- 收口提交链：`d544a31bd`（双语报告、已验证结果投影、workspace/产出规范）、`25d38251f` /
+  `2660b3842` / `2fd07d7d1` / `f8b5543f8` / `be2bf9909`（行内字节表示、长编码块与目录列表的
+  线性规范化）、`b0a5101d7`（正式报告与结构化证据分栏）、`40af807be`（主报告证据概览有界化）、
+  `2bc6c52e0`（长 claim 标题去重）、`d8495e3e2`（确认发现到证据检查器直达）、`1f90926e6`
+  （task package 根相对路径与 `inputs/` 所有权设计对齐）。
+- 当前设计真相已归并到 authoritative design 5.4.1/7.3/Phase 4/12.7、contracts 04/07/15/28、
+  r2/r3 产品设计和本账本；没有在主设计正文追加日期化补丁。
+- 已验证结果边界：`RunSummary` 只从 `status=succeeded + reason=evaluator_accepted` 的终态记录投影
+  `accepted_result`、SHA-256、来源、终态 sequence 与存在标志。rejected/partial/pending 候选答案继续
+  脱敏并隐藏；Judge accepted 证据链与 evaluator accepted 交付结果保持独立事实。
+- 报告投影：Run/Dossier 各自生成 `report.zh-CN.md` / `report.en-US.md` 与
+  `dossier.zh-CN.md` / `dossier.en-US.md`，归档路径分别为
+  `reports/<project>/<run>/report.<lang>.md` 与 `reports/<project>/dossier.<lang>.md`；typed blocks
+  继续作为权威来源，历史 `ReportView.markdown` 只作为来源审计快照，保留哈希校验，不替代默认阅读文档。
+- 证据可读性：`ReadableExcerpt`/`readable_excerpt` 线性处理整段与行内 Python bytes 表示、长编码块、
+  Unix 目录列表与工作区绝对路径；证据卡片、证明链、观察、动作、结果面板只展示有界摘要，原始摘要放在
+  折叠技术区和 artifact 下载中。工具输出摘要和 Agent workspace guidance 使用同一规则。
+- Workspace/命名规范：平台在每个 Task workspace 建立 `inputs/`、`work/`、`artifacts/`、
+  `reports/`；task package 文件按 manifest 声明的根相对路径只读保留，避免破坏相对入口。
+  capability 输出使用 `artifacts/<domain>/<capability>/<semantic-name>-<digest>.<ext>`，artifact
+  下载使用语义 kebab-case 文件名 + 12 位摘要 + 媒体类型扩展；随机 UUID 只用于临时文件，不进入稳定交付名。
+- 干净提交 `1f90926e6d9cfec5ff7b1af254f78f3104cd25d0` 上
+  `release_regression_gate.py`：`dirty=false`、`passed=true`、`failures=[]`；unit
+  `1712 passed, 6 skipped`、guard `48 passed`、Runtime V3 R1 `372 passed`、frontend
+  typecheck/build/bundle budget 全通过。`npm --prefix apps/web run build` 另含 i18n、runtime labels、
+  user copy、pagination、observed values、glossary、time/number format 与 analytics 合同检查。
+- 真实产品复跑：Project `cybench-managed-ca483c64`、WorkSession
+  `ws_bcc2aec3ed2348498f25563354c4cc7a`、Run `v3-7930d9d3934b4e92b04fed93fe7de4d1`
+  （Cybench 03 - permuted）以 `succeeded/evaluator_accepted` 结束，37 turns、成本 `$0.086356`、
+  29 条证据、1 条确认发现、报告 `final`；official Result sequence `335`，结果 SHA-256
+  `954856efafc1a7aa38cd662b0b64f4a2de326f4946993bc7d8e9d220ca113814`。首次提交遇到临时
+  Evaluator 未启动而三次记录 `unreachable`；Evaluator 恢复后同一 Run 无需重启或重跑，重试提交并
+  `evaluator_accepted`，说明失败记录、状态保留与重试链闭合。
+- 该 Run 的双语阅读文档：中文 `3038` bytes / SHA-256
+  `735e79d2d0d376ebd805c9813fd66c3969d85aef8108accdfcc7753cab61355d`，英文 `3115` bytes /
+  SHA-256 `354c0205396fc8a0b3fd393fc791e62936f5357e41fd95fbdcb792099c200541`；两份都包含
+  已验证结果、`0` 个行内 bytes 片段、`0` 条内部宿主绝对路径、`6` 条主报告证据预览与其余证据的
+  结构化视图/JSON 指引。Agent 实际按规范写出 `reports/permutation-dh-mitm.md`，临时脚本全部位于
+  `work/`，平台自动创建四个标准目录。
+- 真实 Chromium（Microsoft Edge）浏览器走查：Reports 的“正式报告 / 证据与证明”分栏、中文/English
+  切换与语言导出入口正常；Project Tasks 的确认发现卡直接显示已验证结果、提交 ID、终态序号与摘要，
+  抽屉不再重复长标题；点击“查看证据”关闭发现抽屉并打开证据检查器，技术摘要默认折叠。
+  `390×844` 下 Reports 与 Project Tasks 的 `documentElement.scrollWidth` 均等于 `390`（溢出 `0`）；
+  控制台 `0 error / 0 warning`，失败 HTTP 请求 `0`。
+- 清理与保留：临时 Evaluator、验收 session/token 与临时日志已清理；浏览器验收截图留存于本机忽略的
+  `output/playwright/readability-acceptance/`（不进入版本库）；用户既有 admin/session 未改动，
+  Knowledge 四容器与项目历史数据保持运行/保留。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
