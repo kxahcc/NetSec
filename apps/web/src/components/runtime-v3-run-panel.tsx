@@ -16,7 +16,7 @@ import {
   Typography,
 } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -27,6 +27,7 @@ import { productQueryKeys } from "../product/product-query-keys";
 import { formatTimestamp } from "../product/time-format";
 import type { RuntimeV3RunViewModel } from "../types";
 import { actorLabel } from "./agent-conversation-labels";
+import { EvidenceDrawer } from "./evidence-drawer";
 import { RuntimeV3RunControls } from "./runtime-v3-run-controls";
 import { RunCapabilityResultsPanel } from "./capability-results-workspace";
 import { ProductRunProvenance } from "./product-run-provenance";
@@ -104,6 +105,8 @@ function EmptyBlock({ title, hint }: { title: string; hint?: string }) {
 export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   const { L, locale } = useI18n();
   const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState("findings");
+  const [evidenceId, setEvidenceId] = useState("");
   const query = useQuery({
     queryKey: ["runtime-v3-run-view", runId],
     queryFn: () => api.runtimeV3Run(runId) as Promise<RuntimeV3RunViewModel>,
@@ -115,6 +118,10 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         : false,
     refetchIntervalInBackground: true,
   });
+  useEffect(() => {
+    setActiveTab("findings");
+    setEvidenceId("");
+  }, [runId]);
   useEffect(() => {
     const status = query.data?.summary.status;
     if (!runId || !query.data || !status || !["planned", "running", "paused"].includes(status)) return undefined;
@@ -301,6 +308,10 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                   aliases: finding.aliases,
                   runId: summary.run_id,
                   verifiedResult: findings.length === 1 ? verifiedResult : null,
+                }}
+                onOpenEvidence={(id) => {
+                  setActiveTab("evidence");
+                  if (reportDetail) setEvidenceId(id);
                 }}
               />
             )}
@@ -740,7 +751,24 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         ]}
       />
 
-      <Tabs className="runtime-v3-run-tabs" items={tabs} />
+      <Tabs
+        className="runtime-v3-run-tabs"
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={tabs}
+      />
+      <EvidenceDrawer
+        open={Boolean(evidenceId)}
+        evidenceId={evidenceId}
+        detail={reportDetail}
+        onClose={() => setEvidenceId("")}
+        downloadingArtifactId={
+          artifactDownload.isPending
+            ? reportDetail?.evidence.find((item) => item.evidence_id === evidenceId)?.artifact_id || ""
+            : ""
+        }
+        onDownloadArtifact={(artifactId) => artifactDownload.mutate(artifactId)}
+      />
     </section>
   );
 }

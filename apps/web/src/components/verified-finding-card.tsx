@@ -176,7 +176,15 @@ export function VerifiedFindingCard({
                         ) : <code title={id}>{id}</code>}
                       </div>
                       {onOpenEvidence ? (
-                        <Button size="small" type="link" icon={<FileSearchOutlined />} onClick={() => onOpenEvidence(id)}>
+                        <Button
+                          size="small"
+                          type="link"
+                          icon={<FileSearchOutlined />}
+                          onClick={() => {
+                            setOpen(false);
+                            onOpenEvidence(id);
+                          }}
+                        >
                           {L("v43.reports.proof.openEvidence")}
                         </Button>
                       ) : null}
