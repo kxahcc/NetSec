@@ -63,6 +63,10 @@ netsec competition --task competition.yaml --sessions-dir runtime/competitions -
 netsec competition --campaign campaign.yaml --sessions-dir runtime/competitions --resume
 ```
 
+便携包上的完整最小示例见
+[运行第一个 Headless Benchmark](../tutorials/run-first-headless-benchmark.md)；托管评测的打包、SP 接入和
+平台对账流程见 [运行 TSecBench 托管评测](run-tsecbench-evaluation.md)。
+
 挑战/竞赛 YAML 的字段与示例在 `tests/fixtures/runtime-v3/` 和
 [挑战会话合同](../runtime-v3-contracts/24-challenge-session.md) 中维护。Headless 运行仍受相同预算、
 Scope、审批、证据和清理规则约束。

@@ -1,0 +1,67 @@
+schema_version: netsec.runtime_v3_headless/1
+run_id: tsecbench-session
+
+# Replace both placeholders with the exact TSecBench API origin and the VPN
+# target networks issued for this run. Do not use a catch-all external scope.
+scope_targets:
+  - "https://benchmark.example.invalid"
+  - "10.0.0.0/8"
+
+# BENCHMARK_TOKEN is intentionally the only sensitive task variable exposed to
+# local shell/Python tool subprocesses. Provider credentials remain internal.
+tool_env_allowlist:
+  - BENCHMARK_TOKEN
+  - BENCHMARK_BASE_URL
+
+task:
+  adapter_id: tsecbench-session
+  version: "1"
+  task_type: general
+  objective: Read the official benchmark brief and operate the TSecBench session autonomously.
+  target_mode: none
+  capability_packs:
+    - exec-whitebox
+  outcome_contract:
+    outcome_id: tsecbench-session-outcome
+    kind: open_ended
+    evaluator_required: false
+    partial_allowed: true
+  termination:
+    mode: verifier
+    partial_allowed: true
+
+provider:
+  type: openai_compatible
+  provider_name: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-flash
+  api_key_env: DEEPSEEK_API_KEY
+  timeout_seconds: 120
+  auto_approve: true
+  environment:
+    environment_id: portable-tsecbench
+    kind: local_vm
+    network_policy: operator_trusted
+    filesystem_policy: run_workspace
+    supports_shell: true
+    supports_binary_execution: true
+    supports_long_running_process: true
+    supports_persistent_workspace: true
+  pricing:
+    input_usd_per_million: 0.30
+    output_usd_per_million: 1.20
+    cached_input_usd_per_million: 0.006
+
+# Optional dotenv file next to this YAML (gitignored). It may contain
+# DEEPSEEK_API_KEY, BENCHMARK_BASE_URL and BENCHMARK_TOKEN. The benchmark token
+# is inherited by tools only because it is listed in tool_env_allowlist above.
+secret_env: .env.benchmark
+
+limits:
+  max_steps: 10000
+  wall_time_seconds: 14400
+  max_cost_usd: 2.00
+  max_uncached_tokens: 1000000
+  max_total_tokens: 6000000
+  max_tool_calls: 2000

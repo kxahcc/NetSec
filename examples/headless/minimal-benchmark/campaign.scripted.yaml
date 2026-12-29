@@ -1,0 +1,21 @@
+schema_version: netsec.runtime_v3_competition_campaign/1
+campaign_id: minimal-headless-smoke
+max_parallel: 2
+wall_time_seconds: 120
+time_slice_seconds: 30
+pending_retry_seconds: 1
+limits:
+  max_total_tokens: 200000
+  max_uncached_tokens: 100000
+  max_tool_calls: 64
+budget_policy:
+  mode: adaptive_shared
+  max_continuations_per_task: 1
+  continuation_fraction: 0.25
+  max_task_multiplier: 1.25
+  min_progress_gain: 1.0
+tasks:
+  - id: smoke-a
+    task: task.scripted.yaml
+  - id: smoke-b
+    task: task.scripted.yaml

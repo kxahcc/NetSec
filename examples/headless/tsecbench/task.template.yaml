@@ -1,0 +1,19 @@
+schema_version: netsec.runtime_v3_competition_task/1
+challenge_id: tsecbench-session
+prompt: |
+  Operate the TSecBench evaluation session described in `sp.md`.
+
+  Read the complete brief first. Use `BENCHMARK_BASE_URL` and `BENCHMARK_TOKEN`
+  from the process environment for every platform API call. Do not print,
+  persist, or include either value in reports. Work autonomously, manage target
+  start/stop/retry and reconciliation according to the brief, and before
+  finishing write concise Chinese and English reports under `reports/` using
+  matching semantic filenames ending in `.zh-CN.md` and `.en-US.md`.
+challenge_file: challenge.template.yaml
+attachments:
+  - sp.md
+extraction:
+  mode: model_answer
+execution:
+  preset_id: main
+  role: main_agent

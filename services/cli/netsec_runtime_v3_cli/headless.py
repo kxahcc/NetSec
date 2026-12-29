@@ -84,6 +84,7 @@ from .headless_resume import (  # noqa: E402
     prepare_headless_resume,
     target_generation,
 )
+from .headless_reports import preserve_user_reports  # noqa: E402
 
 __all__ = [
     "ConstantEvaluator",
@@ -158,6 +159,8 @@ class HeadlessChallenge(_Frozen):
     task: TaskAdapterSpec
     execution: ExecutionSelection = Field(default_factory=ExecutionSelection)
     provider: dict[str, Any] = Field(default_factory=dict)
+    scope_targets: tuple[str, ...] = Field(default_factory=tuple)
+    tool_env_allowlist: tuple[str, ...] = Field(default_factory=tuple)
     paths: PathConfig = Field(default_factory=PathConfig)
     limits: LimitConfig = Field(default_factory=LimitConfig)
     secret_env: str = ""
@@ -333,6 +336,22 @@ class HeadlessRunner:
                 raise ValueError("max_steps must be between 1 and 10000")
             configured_max_steps = max_steps_override
         task = config.task.compile_task(task_id=f"task-{config.run_id}")
+        configured_scope_targets = tuple(
+            dict.fromkeys(
+                item
+                for item in (*config.scope_targets, task.target)
+                if str(item or "").strip()
+            )
+        )
+        if configured_scope_targets:
+            task = task.model_copy(
+                update={
+                    "metadata": {
+                        **task.metadata,
+                        "scope_targets": list(configured_scope_targets),
+                    }
+                }
+            )
         if not bool(config.provider.get("operator_channel", False)):
             task = task.model_copy(
                 update={
@@ -426,6 +445,7 @@ class HeadlessRunner:
                     "_workspace_directory": str(workspace),
                     "_artifact_directory": str(artifact_dir),
                     "_memory_port": memory_port,
+                    "_tool_env_allowlist": list(config.tool_env_allowlist),
                     "_cost_accounting_required": bool(
                         (config.limits.max_cost_usd or 0) > 0
                     ),
@@ -526,6 +546,7 @@ class HeadlessRunner:
                 target_context.dispose_unfinished(config.run_id, task)
                 raise
             view = RuntimeV3ViewModelProjector().project(config.run_id, store)
+            preserve_user_reports(workspace, artifact_dir)
             result_path = artifact_dir / "result.json"
             report_path = artifact_dir / "report.md"
             exit_code = exit_code_for(result.status)

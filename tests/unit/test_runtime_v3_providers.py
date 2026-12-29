@@ -83,6 +83,28 @@ def test_local_process_does_not_inherit_platform_credentials(
     assert result.stdout.strip() == "||visible"
 
 
+def test_local_process_allows_only_explicit_task_environment_names(monkeypatch) -> None:
+    monkeypatch.setenv("BENCHMARK_TOKEN", "benchmark-task-token")
+    monkeypatch.setenv("OPENAI_API_KEY", "platform-secret")
+    monkeypatch.setenv("SAFE_RUNTIME_MARKER", "visible")
+
+    result = LocalProcessRunner(
+        timeout_seconds=5,
+        env_allowlist=("BENCHMARK_TOKEN",),
+    ).run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os; print('|'.join((os.environ.get('BENCHMARK_TOKEN',''), "
+                "os.environ.get('OPENAI_API_KEY',''), os.environ.get('SAFE_RUNTIME_MARKER',''))))"
+            ),
+        ]
+    )
+
+    assert result.stdout.strip() == "benchmark-task-token||visible"
+
+
 def test_local_process_runner_honors_timeout() -> None:
     with pytest.raises(ToolTimeoutError):
         LocalProcessRunner(timeout_seconds=0.1).run(

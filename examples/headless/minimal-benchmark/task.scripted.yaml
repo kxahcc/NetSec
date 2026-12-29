@@ -1,0 +1,19 @@
+schema_version: netsec.runtime_v3_competition_task/1
+challenge_id: minimal-headless-scripted
+prompt: |
+  Complete the local benchmark in the current workspace.
+
+  Read `challenge.txt` and `encoded.txt`, recover the exact flag, and submit it
+  through the declared submission action. Use only the authorized workspace and
+  local evaluator. Do not guess the answer.
+challenge_file: challenge.scripted.yaml
+attachments:
+  - challenge.txt
+  - encoded.txt
+  - reports/scripted-smoke.zh-CN.md
+  - reports/scripted-smoke.en-US.md
+extraction:
+  mode: official_evaluator
+execution:
+  preset_id: main
+  role: main_agent

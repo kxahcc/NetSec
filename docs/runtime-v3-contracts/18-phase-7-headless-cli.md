@@ -58,12 +58,19 @@ A challenge file declares:
 - TaskAdapterSpec;
 - provider/plugin selection;
 - optional secret environment file;
+- optional `scope_targets` network authorization values (when omitted, a fixed
+  `task.target` remains the fallback scope);
+- optional `tool_env_allowlist` naming task-level environment variables that
+  local process executables may inherit; provider API-key variables are excluded
+  from this path;
 - optional MCP/tool injection;
 - run ID and filesystem locations;
 - step and wall-clock limits.
 
-Secrets are injected into the provider bundle only and never copied into TaskSpec,
-prompt context, structured results or reports.
+Secrets are injected into the provider bundle and never copied into TaskSpec,
+prompt context, structured results or reports. Local process runners inherit
+only explicitly allowlisted task environment names; other credential-like names
+remain filtered by the process-environment boundary.
 
 `status` is read-only and projects the same SQLite event store. `pause` and
 `cancel` write bounded run-scoped control requests consumed by the Kernel at

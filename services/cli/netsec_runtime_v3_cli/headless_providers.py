@@ -29,9 +29,7 @@ from agent.runtime import (  # noqa: E402
     InMemoryApprovalGate,
     InProcessDelegationPort,
     ModelProviderAdapter,
-    PolicyEngine,
     RuntimeV3HarnessRegistry,
-    ScopeEnvelope,
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
@@ -63,6 +61,7 @@ from netsec_execution_service import (  # noqa: E402
     workspace_runtime_is_local,
 )
 from .portable_pricing import portable_cost_estimator  # noqa: E402
+from . import headless_boundaries  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -288,6 +287,11 @@ def _openai_compatible_bundle(
         environment,
         workspace=workspace,
     )
+    process_runner = headless_boundaries.configure_process_runner(
+        process_runner,
+        allowlist=config.get("_tool_env_allowlist", ()),
+        api_key_env=config.get("api_key_env"),
+    )
     if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
         boundary_reason = ephemeral_execution_boundary_reason(
             environment,
@@ -295,10 +299,7 @@ def _openai_compatible_bundle(
         )
         if boundary_reason:
             raise ValueError(boundary_reason)
-    policy = PolicyEngine(
-        scope=ScopeEnvelope((task.target,) if task.target else ()),
-        workspace=workspace,
-    )
+    policy = headless_boundaries.build_policy(task, workspace)
     registry = build_domain_pack_registry(
         workspace=workspace,
         process_runner=process_runner,

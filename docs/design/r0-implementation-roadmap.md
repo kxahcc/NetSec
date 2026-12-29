@@ -69,6 +69,17 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、�
 
 证据入口：`docs/audit/runtime-v3-closure-ledger.md` 的 V3.1 产品化条目及后续 V3.1 审计。
 
+## 下一阶段：评测与能力迭代
+
+详细边界与基线证据见
+[Headless benchmark baseline audit](../audit/v3.1-headless-benchmark-baseline-audit.md)。
+
+| 任务 | 当前状态 | 当前范围与退出条件 |
+| --- | --- | --- |
+| E1 Headless 打包与最小 benchmark | VERIFIED | portable bundle + Dockerfile、确定性与真实模型闭环、用户报告保留、本地精确 Evaluator |
+| E2 TSecBench 托管接入 | IN PROGRESS | SP 模板、`scope_targets`/`tool_env_allowlist` 边界与运行手册已备；等待真实 token/VPN 执行 live 与外部评分对账 |
+| E3 能力与性能专项优化 | PENDING | 依据真实 benchmark 的得分、预算、缓存、轮次、工具失败和延迟数据决定，不针对单一 benchmark 写 Kernel 特判 |
+
 ## V3 最终稳定收口（S1–S7）
 
 | 收口项 | 当前状态 | 当前退出范围 |

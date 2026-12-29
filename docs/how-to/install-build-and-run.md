@@ -96,6 +96,9 @@ python deploy/runtime-v3/build_portable_bundle.py --output .tmp/netsec-runtime-v
 ```
 
 便携包面向无控制面的 headless/竞赛运行，不包含 Web、Knowledge 服务或 Kali 工具链。
+首次跑通完整 headless benchmark 见
+[运行第一个 Headless Benchmark](../tutorials/run-first-headless-benchmark.md)；托管评测的包边界与
+运行清单见 [运行 TSecBench 托管评测](run-tsecbench-evaluation.md)。
 
 ## 验证构建
 

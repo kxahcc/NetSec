@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import sys
+import threading
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "cli"))
+sys.path.insert(0, str(ROOT / "services" / "execution"))
+
+from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
+from netsec_runtime_v3_cli.competition import load_competition_task  # noqa: E402
+from netsec_runtime_v3_cli.competition_campaign import (  # noqa: E402
+    load_competition_campaign,
+)
+from netsec_runtime_v3_cli.headless import load_challenge  # noqa: E402
+from netsec_runtime_v3_cli.headless_providers import build_provider_bundle  # noqa: E402
+
+
+EXAMPLE_DIR = ROOT / "examples" / "headless" / "minimal-benchmark"
+TSECBENCH_DIR = ROOT / "examples" / "headless" / "tsecbench"
+
+
+def _load_evaluator_module():
+    path = EXAMPLE_DIR / "evaluator.py"
+    spec = importlib.util.spec_from_file_location("minimal_benchmark_evaluator", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _replace_port(path: Path, port: int) -> None:
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    evaluator = payload["task"]["evaluator"]
+    evaluator["submission"]["url"] = f"http://127.0.0.1:{port}/submit"
+    evaluator["scope_targets"] = [f"http://127.0.0.1:{port}"]
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+
+def test_headless_benchmark_examples_load_and_keep_secrets_external(
+    tmp_path: Path,
+) -> None:
+    scripted_task = load_competition_task(EXAMPLE_DIR / "task.scripted.yaml")
+    live_task = load_competition_task(EXAMPLE_DIR / "task.live.yaml")
+    campaign = load_competition_campaign(EXAMPLE_DIR / "campaign.scripted.yaml")
+
+    assert scripted_task.spec.challenge_id == "minimal-headless-scripted"
+    assert live_task.spec.challenge_id == "minimal-headless-live"
+    assert live_task.challenge_path.name == "challenge.live.yaml"
+    assert [name for name, _path in live_task.attachment_paths] == [
+        "challenge.txt",
+        "encoded.txt",
+    ]
+    live_payload = yaml.safe_load(
+        live_task.challenge_path.read_text(encoding="utf-8")
+    )
+    assert live_payload["provider"]["api_key_env"] == "DEEPSEEK_API_KEY"
+    assert live_payload["secret_env"] == ".env.provider"
+    assert "api_key" not in live_payload["provider"]
+    assert len(campaign.tasks) == 2
+    assert campaign.spec.budget_policy is not None
+    assert campaign.spec.budget_policy.mode == "adaptive_shared"
+
+    tsecbench = load_challenge(TSECBENCH_DIR / "challenge.template.yaml")
+    assert tsecbench.config.scope_targets == (
+        "https://benchmark.example.invalid",
+        "10.0.0.0/8",
+    )
+    assert tsecbench.config.tool_env_allowlist == (
+        "BENCHMARK_TOKEN",
+        "BENCHMARK_BASE_URL",
+    )
+    assert tsecbench.config.task.task_type == "general"
+    assert tsecbench.config.provider["environment"]["supports_shell"] is True
+    task = tsecbench.config.task.compile_task(task_id="tsecbench-template")
+    task = task.model_copy(
+        update={
+            "metadata": {
+                **task.metadata,
+                "scope_targets": list(tsecbench.config.scope_targets),
+            }
+        }
+    )
+    bundle = build_provider_bundle(
+        {
+            **tsecbench.config.provider,
+            "_workspace_directory": str(tmp_path / "workspace"),
+            "_artifact_directory": str(tmp_path / "artifacts"),
+            "_tool_env_allowlist": list(tsecbench.config.tool_env_allowlist),
+        },
+        task=task,
+        secrets={},
+        mcp_tools=(),
+    )
+    assert bundle.tools.runtime.policy.scope.authorize(
+        "https://benchmark.example.invalid/openapi/v1/challenges"
+    ).allowed
+    assert bundle.tools.runtime.policy.scope.authorize("http://10.1.2.3:8080").allowed
+    campaign_template = yaml.safe_load(
+        (TSECBENCH_DIR / "campaign.template.yaml").read_text(encoding="utf-8")
+    )
+    assert campaign_template["budget_policy"]["mode"] == "adaptive_shared"
+    assert campaign_template["scheduler"]["mode"] == "model"
+
+
+def test_minimal_headless_benchmark_runs_through_real_http_evaluator(
+    tmp_path: Path,
+    capsys,
+) -> None:
+    module = _load_evaluator_module()
+    server = module.create_server("127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = int(server.server_address[1])
+        work = tmp_path / "minimal-benchmark"
+        shutil.copytree(EXAMPLE_DIR, work)
+        _replace_port(work / "challenge.scripted.yaml", port)
+
+        code = cli_main(
+            [
+                "competition",
+                "--task",
+                str(work / "task.scripted.yaml"),
+                "--sessions-dir",
+                str(tmp_path / "sessions"),
+            ]
+        )
+        captured = capsys.readouterr()
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+    assert code == 0, captured.out + captured.err
+    payload = json.loads(captured.out)
+    assert payload["schema_version"] == "netsec.runtime_v3_competition_result/1"
+    assert payload["status"] == "succeeded"
+    assert payload["terminal_reason"] == "evaluator_accepted"
+    assert payload["accepted"] is True
+    assert payload["official_status"] == "accepted"
+    assert payload["evaluator_attempts"] == 1
+    assert payload["exit_code"] == 0
+    assert Path(payload["database_path"]).is_file()
+    assert Path(payload["report_path"]).is_file()
+    bundle_path = Path(payload["bundle_path"])
+    assert bundle_path.name == "competition_bundle.json"
+    assert json.loads(bundle_path.read_text(encoding="utf-8"))["accepted"] is True
+    session_root = Path(payload["database_path"]).parents[1]
+    preserved_reports = session_root / "artifacts" / "user-reports"
+    assert (preserved_reports / "scripted-smoke.zh-CN.md").is_file()
+    assert (preserved_reports / "scripted-smoke.en-US.md").is_file()
+    assert any("user-reports" in path for path in payload["artifact_paths"])
+
+
+def test_minimal_headless_campaign_runs_two_isolated_sessions(
+    tmp_path: Path,
+    capsys,
+) -> None:
+    module = _load_evaluator_module()
+    server = module.create_server("127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = int(server.server_address[1])
+        work = tmp_path / "minimal-benchmark"
+        shutil.copytree(EXAMPLE_DIR, work)
+        _replace_port(work / "challenge.scripted.yaml", port)
+
+        code = cli_main(
+            [
+                "competition",
+                "--campaign",
+                str(work / "campaign.scripted.yaml"),
+                "--sessions-dir",
+                str(tmp_path / "campaign-sessions"),
+            ]
+        )
+        captured = capsys.readouterr()
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+    assert code == 0, captured.out + captured.err
+    payload = json.loads(captured.out)
+    assert payload["schema_version"] == "netsec.runtime_v3_competition_campaign_result/1"
+    assert payload["status"] == "completed"
+    assert payload["task_count"] == 2
+    assert payload["accepted_count"] == 2
+    assert payload["budget_policy"]["mode"] == "adaptive_shared"
+    sessions = {item["session_id"] for item in payload["results"]}
+    assert len(sessions) == 2
+    assert Path(payload["result_path"]).is_file()

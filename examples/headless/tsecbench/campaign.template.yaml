@@ -1,0 +1,39 @@
+# Optional multi-session example. Use this only when the operator has multiple
+# independent TSecBench sessions that should be scheduled across shared budget.
+schema_version: netsec.runtime_v3_competition_campaign/1
+campaign_id: tsecbench-multi-session
+max_parallel: 2
+wall_time_seconds: 14400
+time_slice_seconds: 1800
+pending_retry_seconds: 30
+limits:
+  max_cost_usd: 4.00
+  max_total_tokens: 12000000
+  max_uncached_tokens: 2000000
+  max_tool_calls: 4000
+default_task_limits:
+  max_steps: 10000
+  wall_time_seconds: 14400
+  max_cost_usd: 2.00
+  max_uncached_tokens: 1000000
+  max_total_tokens: 6000000
+  max_tool_calls: 2000
+budget_policy:
+  mode: adaptive_shared
+  max_continuations_per_task: 2
+  continuation_fraction: 0.35
+  max_task_multiplier: 2.0
+  min_progress_gain: 1.0
+scheduler:
+  mode: model
+  provider_from_task: session-a
+  max_decisions: 8
+  max_output_tokens: 600
+  max_cost_usd: 0.05
+  max_total_tokens: 20000
+  min_time_slice_seconds: 60
+tasks:
+  - id: session-a
+    task: session-a/task.yaml
+  - id: session-b
+    task: session-b/task.yaml

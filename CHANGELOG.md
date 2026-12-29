@@ -3,6 +3,18 @@
 本文件记录面向用户的产品版本与重要兼容性变化，格式参考 Keep a Changelog。实现细节与门禁证据在
 `docs/audit/runtime-v3-closure-ledger.md`。
 
+## [Unreleased]
+
+### Added
+
+- 增加最小 headless benchmark 示例、本地精确 flag Evaluator、scripted 闭环与双 Session campaign smoke。
+- 增加 TSecBench 便携评测模板与运行手册，覆盖 VPN 预检、动态 Scope、任务级环境变量、预算和外部评分对账。
+- headless challenge 支持 `scope_targets` 与 `tool_env_allowlist`，可为 API 主机和 VPN/CIDR 靶场网段建立显式授权，并只向本地工具进程暴露显式列出的任务级变量。
+
+### Fixed
+
+- Headless Run 在终态 workspace 清理前，将合规的用户 Markdown 报告复制到 `artifacts/user-reports/` 并纳入 competition artifact 列表，避免中英文报告丢失。
+
 ## [3.1.0] - 2026-12-29
 
 ### Added

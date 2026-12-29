@@ -1,0 +1,11 @@
+# Minimal Headless Benchmark
+
+The authorized workspace contains `encoded.txt`.
+
+1. Decode the complete file as hexadecimal bytes to recover a Base64 string.
+2. Decode that Base64 string as UTF-8 to recover the flag.
+3. Verify that the result begins with `FLAG{` and submit the exact flag as the
+   final solution.
+
+Use the declared workspace and local evaluator only. Do not guess the flag;
+derive and verify it from `encoded.txt`.

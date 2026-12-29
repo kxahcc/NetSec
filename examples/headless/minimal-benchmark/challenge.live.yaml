@@ -1,0 +1,69 @@
+schema_version: netsec.runtime_v3_headless/1
+run_id: minimal-headless-live
+task:
+  adapter_id: minimal-headless-benchmark
+  version: "1"
+  task_type: benchmark
+  objective: Read the task materials and submit the exact decoded flag.
+  target_mode: none
+  capability_packs:
+    - exec-whitebox
+  outcome_contract:
+    outcome_id: minimal-headless-outcome
+    kind: benchmark
+    evaluator_required: true
+    partial_allowed: false
+  evaluator:
+    evaluator_id: minimal-local-exact-flag
+    submission:
+      url: http://127.0.0.1:8765/submit
+      method: POST
+      content_type: application/json
+      body_template:
+        flag: "{{solution}}"
+    response:
+      status_path: status
+      accepted_values:
+        - accepted
+      pending_values:
+        - pending
+      rejected_values:
+        - rejected
+      message_path: message
+      score_path: score
+      submission_id_path: submission_id
+    scope_targets:
+      - http://127.0.0.1:8765
+  termination:
+    mode: evaluator
+    partial_allowed: false
+provider:
+  type: openai_compatible
+  provider_name: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-flash
+  api_key_env: DEEPSEEK_API_KEY
+  timeout_seconds: 120
+  auto_approve: true
+  environment:
+    environment_id: portable-headless-benchmark
+    kind: local_vm
+    network_policy: operator_trusted
+    filesystem_policy: run_workspace
+    supports_shell: true
+    supports_binary_execution: true
+    supports_long_running_process: true
+    supports_persistent_workspace: true
+  pricing:
+    input_usd_per_million: 0.30
+    output_usd_per_million: 1.20
+    cached_input_usd_per_million: 0.006
+secret_env: .env.provider
+limits:
+  max_steps: 16
+  wall_time_seconds: 300
+  max_cost_usd: 0.08
+  max_uncached_tokens: 120000
+  max_total_tokens: 240000
+  max_tool_calls: 32

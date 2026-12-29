@@ -1,0 +1,48 @@
+schema_version: netsec.runtime_v3_headless/1
+run_id: minimal-headless-scripted
+task:
+  adapter_id: minimal-headless-benchmark
+  version: "1"
+  task_type: benchmark
+  objective: Read the task materials and submit the exact decoded flag.
+  target_mode: none
+  capability_packs:
+    - exec-whitebox
+  outcome_contract:
+    outcome_id: minimal-headless-outcome
+    kind: benchmark
+    evaluator_required: true
+    partial_allowed: false
+  evaluator:
+    evaluator_id: minimal-local-exact-flag
+    submission:
+      url: http://127.0.0.1:8765/submit
+      method: POST
+      content_type: application/json
+      body_template:
+        flag: "{{solution}}"
+    response:
+      status_path: status
+      accepted_values:
+        - accepted
+      pending_values:
+        - pending
+      rejected_values:
+        - rejected
+      message_path: message
+      score_path: score
+      submission_id_path: submission_id
+    scope_targets:
+      - http://127.0.0.1:8765
+  termination:
+    mode: evaluator
+    partial_allowed: false
+provider:
+  type: scripted
+  actions:
+    - kind: submit_solution
+      solution: "FLAG{headless_pipeline_7f3a9c}"
+  verification_status: accepted
+limits:
+  max_steps: 8
+  wall_time_seconds: 60

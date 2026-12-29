@@ -25,11 +25,13 @@
 | --- | --- |
 | 了解产品是什么、能做什么、限制是什么 | [产品概览](product/overview.md) · [能力现状](product/capabilities.md) · [限制与边界](product/limitations.md) |
 | 从零启动并完成首个 Run | [首次本地启动](tutorials/README.md) |
+| 用便携包跑通首个 headless benchmark | [运行第一个 Headless Benchmark](tutorials/run-first-headless-benchmark.md) |
 | 安装依赖、构建 Web、构建 wheel | [安装、构建与运行](how-to/install-build-and-run.md) |
 | 配置模型供应商、模型和预算 | [配置模型与预算](how-to/configure-models-and-budgets.md) |
 | 配置本地、SSH VM、Docker 或 MCP | [配置执行环境](how-to/configure-execution-environments.md) |
 | 创建项目、上传材料或连接 Git | [管理项目、材料与会话](how-to/manage-projects-materials-and-sessions.md) |
 | 启动、暂停、恢复、补预算或取消任务 | [运行、监控与恢复任务](how-to/run-monitor-and-recover-tasks.md) |
+| 打包并运行 TSecBench 托管评测 | [运行 TSecBench 托管评测](how-to/run-tsecbench-evaluation.md) |
 | 配置 Knowledge 或长期记忆 | [配置知识库与长期记忆](how-to/configure-knowledge-and-memory.md) |
 | 解决问题或收集诊断材料 | [诊断与故障排查](how-to/troubleshoot.md) |
 | 部署、升级或清理 Kali 主机 | [部署并运维 Kali 服务](how-to/deploy-and-operate-kali.md) |

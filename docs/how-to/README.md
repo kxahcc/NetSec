@@ -18,6 +18,7 @@
 
 - [管理项目、材料与会话](manage-projects-materials-and-sessions.md)：授权范围、RoE、上传/Git 材料和会话边界。
 - [运行、监控与恢复任务](run-monitor-and-recover-tasks.md)：Run、审批、预算补充、暂停/恢复与报告。
+- [运行 TSecBench 托管评测](run-tsecbench-evaluation.md)：便携评测镜像、SP 任务清单、VPN 预检、预算与外部评分对账。
 - [诊断与故障排查](troubleshoot.md)：从健康检查、认证、模型、工具和环境逐层定位问题。
 
 ## 维护者

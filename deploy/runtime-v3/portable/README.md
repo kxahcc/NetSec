@@ -5,6 +5,13 @@ capability/provider runtime and CLI. It intentionally excludes the Web UI,
 control-plane service, PostgreSQL requirement, full Kali image, development
 skills library and repository artifacts.
 
+This archive is the default packaging boundary for external headless benchmark
+runners. Build its `Dockerfile` when the benchmark platform expects a container
+image, inject model/benchmark credentials through the container environment, and
+mount only task inputs plus the durable session directory. See the repository
+[first headless benchmark tutorial](../../../docs/tutorials/run-first-headless-benchmark.md)
+and [TSecBench evaluation guide](../../../docs/how-to/run-tsecbench-evaluation.md).
+
 ## Run
 
 ```sh
@@ -43,6 +50,10 @@ the challenge. The acceptance environment pins Python 3.13,
 - pure Python/QuickJS tasks without Kali-only binaries.
 
 Missing tools are capability observations, not import/startup failures.
+Challenge files may declare `scope_targets` for the authorized API/container
+network scope and `tool_env_allowlist` for explicitly selected task-level
+environment variables that local tools may read. Provider credentials are never
+included in that allowlist by default.
 
 For a hosted competition, the challenge manifest can use the built-in
 OpenAI-compatible provider without adding a Python plugin:

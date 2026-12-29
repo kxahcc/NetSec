@@ -6,6 +6,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -21,6 +23,7 @@ from netsec_runtime_v3_cli.headless import (  # noqa: E402
     load_challenge,
     request_control,
 )
+from netsec_runtime_v3_cli.headless_providers import build_provider_bundle  # noqa: E402
 from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
 from netsec_execution_service import TargetMaterialization  # noqa: E402
 from agent.runtime import RuntimeV3ViewModelProjector  # noqa: E402
@@ -128,6 +131,81 @@ def test_headless_runner_writes_result_report_and_matching_v3_database(
     )
     assert view.summary.status == RunStatus.SUCCEEDED
     assert view.report.status == "final"
+
+
+def test_headless_scope_targets_cover_api_and_dynamic_target_network(
+    tmp_path: Path,
+) -> None:
+    import yaml
+
+    challenge_path = _write_challenge(tmp_path)
+    payload = yaml.safe_load(challenge_path.read_text(encoding="utf-8"))
+    payload["scope_targets"] = ["http://api.tsec.local", "10.0.0.0/8"]
+    payload["tool_env_allowlist"] = ["BENCHMARK_TOKEN"]
+    challenge_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    captured: dict[str, TaskSpec] = {}
+    provider_configs: list[dict] = []
+
+    def provider_builder(config, *, task, secrets, mcp_tools):
+        del secrets, mcp_tools
+        provider_configs.append(dict(config))
+        captured["task"] = task
+        return ProviderBundle(
+            model=QueueModel(
+                [AgentAction(kind=ActionKind.FINISH, finish_reason="done")]
+            ),
+            tools=NoTools(),
+            verifier=AcceptedVerifier(),
+        )
+
+    result = HeadlessRunner().run(
+        load_challenge(challenge_path),
+        provider_builder=provider_builder,
+    )
+
+    assert result.status == RunStatus.SUCCEEDED
+    task = captured["task"]
+    assert "http://api.tsec.local" in task.metadata["scope_targets"]
+    assert "10.0.0.0/8" in task.metadata["scope_targets"]
+    assert provider_configs[0]["_tool_env_allowlist"] == ["BENCHMARK_TOKEN"]
+    bundle = build_provider_bundle(
+        {
+            "type": "openai_compatible",
+            "base_url": "http://127.0.0.1:9/v1",
+            "model": "scope-test",
+            "api_key_env": "DEEPSEEK_API_KEY",
+            "_tool_env_allowlist": ["BENCHMARK_TOKEN"],
+            "pricing": {
+                "input_usd_per_million": 0.0,
+                "output_usd_per_million": 0.0,
+            },
+        },
+        task=task,
+        secrets={},
+        mcp_tools=(),
+    )
+    policy = bundle.tools.runtime.policy
+    assert policy.scope.authorize("http://api.tsec.local/openapi/v1/challenges").allowed
+    assert policy.scope.authorize("http://10.42.7.9:8080").allowed
+    assert not policy.scope.authorize("http://192.168.1.2:8080").allowed
+
+    with pytest.raises(ValueError, match="must not include the provider api_key_env"):
+        build_provider_bundle(
+            {
+                "type": "openai_compatible",
+                "base_url": "http://127.0.0.1:9/v1",
+                "model": "scope-test",
+                "api_key_env": "BENCHMARK_TOKEN",
+                "_tool_env_allowlist": ["BENCHMARK_TOKEN"],
+                "pricing": {
+                    "input_usd_per_million": 0.0,
+                    "output_usd_per_million": 0.0,
+                },
+            },
+            task=task,
+            secrets={},
+            mcp_tools=(),
+        )
 
 
 def test_headless_ephemeral_target_is_materialized_and_disposed_around_isolated_run(

@@ -94,9 +94,32 @@ class ProcessResult:
 
 
 class LocalProcessRunner:
-    def __init__(self, *, timeout_seconds: float = 120, output_limit: int = 1_000_000) -> None:
+    def __init__(
+        self,
+        *,
+        timeout_seconds: float = 120,
+        output_limit: int = 1_000_000,
+        env_allowlist: Sequence[str] = (),
+    ) -> None:
         self.timeout_seconds = timeout_seconds
         self.output_limit = output_limit
+        self.env_allowlist = tuple(
+            dict.fromkeys(
+                name
+                for name in (str(item).strip() for item in env_allowlist)
+                if name
+            )
+        )
+        if any("=" in name or "\x00" in name for name in self.env_allowlist):
+            raise ValueError("LocalProcessRunner env_allowlist contains an invalid name")
+
+    def _inherited_environment(self) -> dict[str, str]:
+        environment = inherited_process_environment()
+        for name in self.env_allowlist:
+            value = os.environ.get(name)
+            if value is not None:
+                environment[name] = value
+        return environment
 
     def run(
         self,
@@ -113,7 +136,7 @@ class LocalProcessRunner:
         process = subprocess.Popen(
             list(argv),
             cwd=cwd,
-            env={**inherited_process_environment(), **(env or {})},
+            env={**self._inherited_environment(), **(env or {})},
             stdin=subprocess.PIPE if input_text is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -189,6 +212,7 @@ class LocalProcessRunner:
     ) -> "PersistentShellSession":
         return PersistentShellSession(
             cwd=cwd,
+            env=self._inherited_environment(),
             timeout_seconds=float(
                 self.timeout_seconds if timeout_seconds is None else timeout_seconds
             ),
@@ -207,7 +231,7 @@ class LocalProcessRunner:
         return InteractiveProcessSession(
             argv,
             cwd=cwd,
-            env=env,
+            env={**self._inherited_environment(), **(env or {})},
             timeout_seconds=timeout_seconds,
             output_limit=int(output_limit or self.output_limit),
         ).start()

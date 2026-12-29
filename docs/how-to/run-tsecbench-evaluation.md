@@ -1,0 +1,171 @@
+# 运行 TSecBench 托管评测
+
+本页说明如何使用便携 headless Runtime 运行 TSecBench 的自主评测会话。TSecBench 的
+token、BASE_URL、VPN 和题目 endpoint 由评测平台创建任务后下发，不进入仓库。
+
+## 当前边界
+
+- Runtime V3 已具备通用 headless CLI、portable 包、OpenAI-compatible Provider、
+  durable `run`/competition session、预算冻结和可选 campaign director；
+- 仓库**没有** TSecBench 专用 Kernel/Workflow，也不应为单个 benchmark 增加硬编码分支；
+- 完整 TSecBench SP 放入任务目标或附件，由模型自主调用平台 HTTP API；平台只负责授权、
+  预算、工具、证据、报告、终态和可追溯性；
+- 目前没有真实 TSecBench token 与 VPN 凭据时，只能验证本地 manifest 与模拟服务；
+  真实评测运行必须使用平台下发的凭据并单独记录 `live` 结果。
+
+## 打包选择
+
+首个托管评测使用 **portable headless 包 + 其 Dockerfile**：
+
+```bash
+python deploy/runtime-v3/build_portable_bundle.py \
+  --output .tmp/netsec-runtime-v3-portable.tar.gz
+mkdir -p .tmp/portable
+tar -xzf .tmp/netsec-runtime-v3-portable.tar.gz -C .tmp/portable
+docker build -t netsec-runtime-v3-benchmark:local \
+  .tmp/portable/netsec-runtime-v3-portable
+```
+
+这个镜像不包含 Web、控制面、PostgreSQL、完整 Kali 或仓库测试数据，适合作为评测运行器。
+需要更多 CLI 时，优先在独立 benchmark 镜像层安装已审核的包；不要复制本机 `~/.local`、工具
+目录或原始 secret 文件进镜像。模型与平台凭据在容器启动时通过环境变量注入。
+
+## 环境准备
+
+启动任务后，从 TSecBench 平台取得三个值，只在当前 shell、容器运行时或受控 Secret 环境中
+设置：
+
+```bash
+export DEEPSEEK_API_KEY='<provider-key>'
+export BENCHMARK_BASE_URL='<tsecbench-base-url>'
+export BENCHMARK_TOKEN='<tsecbench-task-token>'
+```
+
+如果连接靶场需要 VPN，先按平台说明连接 VPN，再执行 SP 要求的 VPN 预检。当前
+`tbenchmark_SP.md` 使用 HTTP `GET http://10.0.100.58`，只有 HTTP 200 且
+`status == "ok"` 才能继续；预检失败时应停止，而不是继续消耗模型预算。
+
+## 构造任务清单
+
+仓库提供模板：
+
+- [challenge.template.yaml](../../examples/headless/tsecbench/challenge.template.yaml)
+- [task.template.yaml](../../examples/headless/tsecbench/task.template.yaml)
+- [campaign.template.yaml](../../examples/headless/tsecbench/campaign.template.yaml)
+
+实际运行时在一个不进入 Git 的运行目录准备文件：
+
+```text
+.tmp/tsecbench-run/
+├── challenge.yaml          # 复制 challenge.template.yaml 后改 scope/provider
+├── task.yaml               # 复制 task.template.yaml
+└── sp.md                   # 平台提供的 tbenchmark_SP.md 原文
+```
+
+关键字段：
+
+- `scope_targets`：必须填入本次平台 API 的精确 origin 以及 VPN 内实际靶场网段/CIDR。
+  不要用公网通配范围替代授权；`scope_targets` 中同时包含 API 控制端和动态靶场网络时，
+  headless Provider 会把它们都装入 `PolicyEngine`；
+- `tool_env_allowlist`：只列出需要被本地 shell/Python 工具读取的任务级非 Provider 变量，
+  例如 `BENCHMARK_TOKEN` 与 `BENCHMARK_BASE_URL`。Provider 的 API Key 不在此列；
+- `provider.environment`：保留 `supports_shell`、`supports_binary_execution` 与
+  `supports_persistent_workspace`，使模型可用工具完成 HTTP/Python/shell 行动；
+- `task.task_type`：托管会话通常用 `general` + `open_ended`，因为权威分数来自 TSecBench 平台，
+  而不是本地虚构一个 `evaluator accepted`；
+- `extraction.mode: model_answer`：只表示 competition 会话完成；它不是 TSecBench 官方得分。
+  最终分数必须以平台 `/openapi/v1/challenges` 的回读为准；
+- `sp.md`：作为附件交给模型。`task.yaml` 中的短提示要求模型先读附件，再把环境变量中的
+  token 用于平台 API，且不得打印或写入报告。
+
+## 运行单个 TSecBench Session
+
+先在主机验证 VPN；随后用便携包运行：
+
+```bash
+./.tmp/portable/netsec-runtime-v3-portable/entrypoint.sh competition \
+  --task .tmp/tsecbench-run/task.yaml \
+  --sessions-dir .tmp/tsecbench-sessions
+```
+
+Docker 方式（Linux 上可让容器访问宿主机上已连接的 VPN；凭据只通过 `-e` 注入）：
+
+```bash
+docker run --rm --network host \
+  -e DEEPSEEK_API_KEY -e BENCHMARK_BASE_URL -e BENCHMARK_TOKEN \
+  -v "$PWD/.tmp/tsecbench-run:/work:ro" \
+  -v "$PWD/.tmp/tsecbench-sessions:/var/lib/netsec/sessions" \
+  netsec-runtime-v3-benchmark:local competition \
+  --task /work/task.yaml \
+  --sessions-dir /var/lib/netsec/sessions
+```
+
+`competition` 会把 `sp.md` 和其他附件复制到隔离 workspace，使用独立 SQLite、artifact 与
+Run。模型通过平台 API 自行读取题目列表、启动/关闭靶场、提交 flag、重试和对账；Runtime
+不会在 Kernel 中预置 TSecBench 专用步骤。
+
+## 预算与多会话调度
+
+单个 TSecBench 任务本身已经包含多道题，优先给一个 Session 设置完整总预算，让模型根据
+SP 在题间自主规划：
+
+```yaml
+limits:
+  max_steps: 10000
+  wall_time_seconds: 14400
+  max_cost_usd: 2.00
+  max_uncached_tokens: 1000000
+  max_total_tokens: 6000000
+  max_tool_calls: 2000
+```
+
+如果平台提供多个独立 Session，再使用
+[campaign.template.yaml](../../examples/headless/tsecbench/campaign.template.yaml)：
+把每个 Session 放入独立目录，声明 `budget_policy.mode: adaptive_shared`，并按需启用
+`scheduler.mode: model`。director 只看到任务级进展摘要与剩余预算，不接收题目原文、
+token 或隐藏答案；它不能扩大 Scope、模型、权限或预算。
+
+## 动态靶场与异常恢复
+
+按照平台 SP 与通用运行边界执行：
+
+1. `start`/`close` 是幂等的；遇 `503 resource_unavailable` 或超时时只做有界重试；
+2. `start` 返回的 IP/port 只在该题的 `start` 与 `close` 之间有效；关闭后不得继续复用旧端点；
+3. 超时、响应缺失或状态不确定时，先通过 `GET /openapi/v1/challenges` 对账，再决定重试或关闭；
+4. 模型若破坏了隔离靶场，应使用平台提供的重置路径，并在继续前验证新端点和状态；
+5. `competition --task ... --sessions-dir ... --resume` 可恢复同一隔离 Session 的持久状态；
+   恢复前仍先对账平台状态与预算。
+
+## 取回结果与外部对账
+
+本地运行结束后先检查：
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+root = Path('.tmp/tsecbench-sessions')
+for path in root.rglob('competition_bundle.json'):
+    data = json.loads(path.read_text(encoding='utf-8'))
+    print(path.parent.name, data['status'], data['terminal_reason'], data['accepted'])
+PY
+```
+
+然后用同一个 `BENCHMARK_TOKEN` 读取平台权威状态：
+
+```bash
+curl -fsS -H "BENCHMARK_TOKEN: ${BENCHMARK_TOKEN}" \
+  "${BENCHMARK_BASE_URL}/openapi/v1/challenges"
+```
+
+以平台返回的 `correct_flag_count`、`is_completed` 和总分为最终成绩。本地 `accepted` 只说明
+本轮 Run 的交付/执行终态，不能冒充 TSecBench 平台的题目得分。
+
+## 安全与清理
+
+- 不把 `BENCHMARK_TOKEN`、`DEEPSEEK_API_KEY`、VPN 配置、`.env.*` 或平台私有地址写入 Git、
+  报告、截图或 prompt 正文；
+- 不把 `tool_env_allowlist` 扩成通配；只列本次任务确实需要的任务级变量；
+- 运行结束后停止 VPN/评测连接，撤销临时 token，删除运行目录与临时容器；
+- 真正执行 live TSecBench 前，至少先跑通 [最小 headless benchmark](../tutorials/run-first-headless-benchmark.md) 和
+  平台控制端/靶场连接预检；外部 live 结果单独记录，不能写成离线门禁。
