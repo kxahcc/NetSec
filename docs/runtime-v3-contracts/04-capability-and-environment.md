@@ -71,13 +71,17 @@ manifest so task entry points keep working; they, like `inputs/`, are read-only 
 moved just to make the tree look uniform. The same layout and ownership rule is stated in model
 guidance and capability descriptors.
 
-For every substantive completed task, the Agent writes paired user-facing deliverables
-`reports/<semantic-kebab-name>.zh-CN.md` and `reports/<semantic-kebab-name>.en-US.md`.
+For every substantive task marked `require_user_reports`, the Agent writes paired user-facing
+deliverables `reports/<semantic-kebab-name>.zh-CN.md` and
+`reports/<semantic-kebab-name>.en-US.md` before `submit_solution` or `finish`.
 Both files are complete, domain-appropriate reports (CTF write-up, vulnerability assessment,
 reverse/forensic analysis, recon/OSINT, or general analysis), not internal run logs. They must
 exclude platform entity IDs, evidence/observation/artifact IDs, report hashes, workspace absolute
 paths, raw stdout/bytes and internal runner terminology. Internal provenance stays in the platform
 projection and JSON technical export.
+When either required language is missing, has zero bytes or exceeds the bounded report size, the
+Kernel records a `completion_blocked` observation and refuses to call the evaluator or enter a
+terminal finish state until the Agent writes both reports.
 Capability-generated outputs use
 `artifacts/<domain>/<capability>/<semantic-name>-<digest>.<ext>` with ASCII
 lowercase kebab-case components. They do not use random UUID filenames or

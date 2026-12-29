@@ -77,6 +77,16 @@ def _write_competition(tmp_path: Path) -> tuple[Path, SubmitModel, Path]:
     attachment = tmp_path / "files" / "challenge.bin"
     attachment.parent.mkdir()
     attachment.write_bytes(b"competition-attachment-marker")
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "competition-writeup.zh-CN.md").write_text(
+        "# 解题报告\n\n完整解题过程与验证结果。\n",
+        encoding="utf-8",
+    )
+    (reports / "competition-writeup.en-US.md").write_text(
+        "# Write-up\n\nComplete solution and validation.\n",
+        encoding="utf-8",
+    )
     challenge = {
         "schema_version": "netsec.runtime_v3_headless/1",
         "run_id": "competition-challenge",
@@ -108,7 +118,11 @@ def _write_competition(tmp_path: Path) -> tuple[Path, SubmitModel, Path]:
         "prompt": "Read the attached artifact and submit the official answer.",
         "target": "https://competition-target.test/challenge",
         "challenge_file": "challenge.yaml",
-        "attachments": ["files/challenge.bin"],
+        "attachments": [
+            "files/challenge.bin",
+            "reports/competition-writeup.zh-CN.md",
+            "reports/competition-writeup.en-US.md",
+        ],
         "extraction": {"mode": "official_evaluator"},
     }
     task_path = tmp_path / "competition.yaml"
@@ -150,7 +164,9 @@ def test_competition_harness_reads_task_attachments_and_official_result(
     assert result.answer == "FLAG{competition-fixture}"
     assert result.exit_code == 0
     assert result.target == "https://competition-target.test/challenge"
-    assert result.attachment_paths == ("files/challenge.bin",)
+    assert "files/challenge.bin" in result.attachment_paths
+    assert "reports/competition-writeup.zh-CN.md" in result.attachment_paths
+    assert "reports/competition-writeup.en-US.md" in result.attachment_paths
     assert Path(result.database_path).is_file()
     assert Path(result.result_path).is_file()
     assert Path(result.report_path).is_file()
@@ -229,11 +245,25 @@ def test_cli_runs_competition_task_end_to_end(tmp_path: Path, capsys) -> None:
         yaml.safe_dump(challenge),
         encoding="utf-8",
     )
+    reports = tmp_path / "reports"
+    reports.mkdir(exist_ok=True)
+    (reports / "competition-writeup.zh-CN.md").write_text(
+        "# 解题报告\n\n完整解题过程与验证结果。\n",
+        encoding="utf-8",
+    )
+    (reports / "competition-writeup.en-US.md").write_text(
+        "# Write-up\n\nComplete solution and validation.\n",
+        encoding="utf-8",
+    )
     task = {
         "schema_version": "netsec.runtime_v3_competition_task/1",
         "challenge_id": "competition-cli-task",
         "prompt": "Run the CLI competition harness.",
         "challenge_file": "challenge.yaml",
+        "attachments": [
+            "reports/competition-writeup.zh-CN.md",
+            "reports/competition-writeup.en-US.md",
+        ],
         "extraction": {"mode": "official_evaluator"},
     }
     task_path = tmp_path / "competition.yaml"

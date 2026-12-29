@@ -29,6 +29,7 @@ def _ensure_runtime_paths() -> None:
 
 _ensure_runtime_paths()
 
+from agent.kernel.deliverables import should_require_user_reports  # noqa: E402
 from agent.runtime import (  # noqa: E402
     AdapterEvaluator,
     AgentKernel,
@@ -353,6 +354,18 @@ class HeadlessRunner:
             max_steps=configured_max_steps,
             source_path=challenge.source_path,
         )
+        if (
+            should_require_user_reports(task.task_type)
+            or bool(task.metadata.get("competition"))
+        ):
+            task = task.model_copy(
+                update={
+                    "metadata": {
+                        **task.metadata,
+                        "require_user_reports": True,
+                    }
+                }
+            )
         if resume and not database_path.is_file():
             raise ValueError(
                 f"cannot resume missing headless run: {config.run_id}"
@@ -507,6 +520,7 @@ class HeadlessRunner:
                     control_check=requested_control,
                     terminal_cleanup=target_context.terminal_cleanup,
                     execution_budget=execution_budget_ledger,
+                    workspace_directory=workspace,
                 ).run(task, run_id=config.run_id)
             except Exception:
                 target_context.dispose_unfinished(config.run_id, task)

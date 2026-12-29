@@ -218,6 +218,16 @@ def write_competition_fixture(tmp_path: Path, *, run_id: str) -> Path:
     attachment = tmp_path / "files" / "brief.txt"
     attachment.parent.mkdir(parents=True, exist_ok=True)
     attachment.write_text("bounded competition brief", encoding="utf-8")
+    reports = tmp_path / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "competition-writeup.zh-CN.md").write_text(
+        "# 解题报告\n\n完整解题过程与验证结果。\n",
+        encoding="utf-8",
+    )
+    (reports / "competition-writeup.en-US.md").write_text(
+        "# Write-up\n\nComplete solution and validation.\n",
+        encoding="utf-8",
+    )
     (tmp_path / "secrets.env").write_text(
         "G51A_API_KEY=secret-g51a-bundle-marker\n",
         encoding="utf-8",
@@ -256,7 +266,11 @@ def write_competition_fixture(tmp_path: Path, *, run_id: str) -> Path:
         "prompt": "Solve the cross-domain challenge and submit the official answer.",
         "target": "https://competition.test/challenge",
         "challenge_file": "challenge.yaml",
-        "attachments": ["files/brief.txt"],
+        "attachments": [
+            "files/brief.txt",
+            "reports/competition-writeup.zh-CN.md",
+            "reports/competition-writeup.en-US.md",
+        ],
         "extraction": {"mode": "official_evaluator"},
     }
     task_path = tmp_path / "competition.yaml"

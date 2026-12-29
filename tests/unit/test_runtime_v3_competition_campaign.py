@@ -77,6 +77,16 @@ def _write_task(
 ) -> Path:
     task_dir = campaign_root / entry_id
     task_dir.mkdir(parents=True, exist_ok=True)
+    reports = task_dir / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "challenge-writeup.zh-CN.md").write_text(
+        "# 解题报告\n\n完整解题过程与验证结果。\n",
+        encoding="utf-8",
+    )
+    (reports / "challenge-writeup.en-US.md").write_text(
+        "# Write-up\n\nComplete solution and validation.\n",
+        encoding="utf-8",
+    )
     challenge = {
         "schema_version": "netsec.runtime_v3_headless/1",
         "run_id": f"{entry_id}-run",
@@ -115,6 +125,10 @@ def _write_task(
         "challenge_id": f"{entry_id}-challenge",
         "prompt": "Read the task and submit the official answer.",
         "challenge_file": "challenge.yaml",
+        "attachments": [
+            "reports/challenge-writeup.zh-CN.md",
+            "reports/challenge-writeup.en-US.md",
+        ],
         "extraction": {"mode": "official_evaluator"},
     }
     if limits is not None:

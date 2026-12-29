@@ -736,7 +736,7 @@ class ProviderNativeModelCall:
             "use work/ for disposable scripts and downloads, write "
             "durable referenced outputs under artifacts/<domain>/<capability>/ with "
             "semantic lowercase kebab-case names, and place human-facing Markdown "
-            "deliverables under reports/. Before finish for a substantive task, write "
+            "deliverables under reports/. Before submit_solution or finish for a substantive task, write "
             "two equivalent complete reports: reports/<semantic-kebab-name>.zh-CN.md "
             "and reports/<semantic-kebab-name>.en-US.md. Structure them for their domain: "
             "CTF write-ups cover challenge understanding, solution reasoning, derivation "

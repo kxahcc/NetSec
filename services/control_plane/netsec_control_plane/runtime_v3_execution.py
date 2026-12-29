@@ -1229,6 +1229,10 @@ class RuntimeV3RunManager:
                 lease=self._leases.get(spec.run_id),
                 execution_budget=execution_budget,
                 terminal_cleanup=terminal_cleanup,
+                workspace_directory=(
+                    self.workspace_directory / _spec_safe(task.task_id)
+                ),
+                deliverable_sync=bundle.workspace_live_sync,
             )
             with self._lock:
                 self._kernels[spec.run_id] = kernel

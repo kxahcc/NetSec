@@ -461,6 +461,9 @@ claim、evidence summary 或最终报告。
 但不得把同一语言正文伪装成双语版本。用户文档不得包含平台实体 ID、证据/观察/产物编号、
 报告哈希、工作区绝对路径、原始 stdout、Python bytes 表示或内部 event/runner 术语；这些
 审计事实只保留在 typed projection、结构化 JSON 导出和受控 artifact 中。
+专业任务的 `submit_solution` 与 `finish` 受报告交付门禁约束：缺少任一等价语言报告（或文件为
+空、超限）时，Kernel 记录 `completion_blocked` observation 并阻塞提交/终态，要求 Agent 补齐
+两份报告后再提交或结束，避免 evaluator accepted 后直接终态而丢失面向用户的报告交付。
 
 ### 5.5 降级语义
 

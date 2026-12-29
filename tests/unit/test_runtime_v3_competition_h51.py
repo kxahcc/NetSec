@@ -90,6 +90,16 @@ def _write_fixture(
     attachment = tmp_path / "files" / "brief.txt"
     attachment.parent.mkdir(parents=True, exist_ok=True)
     attachment.write_text("read this challenge brief", encoding="utf-8")
+    reports = tmp_path / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "competition-writeup.zh-CN.md").write_text(
+        "# 解题报告\n\n完整解题过程与验证结果。\n",
+        encoding="utf-8",
+    )
+    (reports / "competition-writeup.en-US.md").write_text(
+        "# Write-up\n\nComplete solution and validation.\n",
+        encoding="utf-8",
+    )
     (tmp_path / "secrets.env").write_text(
         "H51_API_KEY=secret-h51-bundle-marker\n",
         encoding="utf-8",
@@ -131,7 +141,11 @@ def _write_fixture(
         "prompt": "Read the attached brief and deliver the official answer.",
         "target": "https://competition.test/challenge",
         "challenge_file": "challenge.yaml",
-        "attachments": ["files/brief.txt"],
+        "attachments": [
+            "files/brief.txt",
+            "reports/competition-writeup.zh-CN.md",
+            "reports/competition-writeup.en-US.md",
+        ],
         "extraction": {"mode": "official_evaluator"},
     }
     if execution is not None:

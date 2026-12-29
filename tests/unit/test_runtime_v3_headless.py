@@ -59,6 +59,19 @@ class NoTools:
         raise AssertionError("tool must not run")
 
 
+def _seed_bilingual_reports(base: Path) -> None:
+    reports = base / "workspace" / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "challenge-writeup.zh-CN.md").write_text(
+        "# 解题报告\n\n完整解题过程与验证结果。\n",
+        encoding="utf-8",
+    )
+    (reports / "challenge-writeup.en-US.md").write_text(
+        "# Write-up\n\nComplete solution and validation.\n",
+        encoding="utf-8",
+    )
+
+
 def _write_challenge(tmp_path: Path) -> Path:
     challenge = {
         "schema_version": "netsec.runtime_v3_headless/1",
@@ -234,6 +247,7 @@ def test_headless_ephemeral_target_is_materialized_and_disposed_around_isolated_
     path.write_text(yaml.safe_dump(payload), encoding="utf-8")
     challenge = load_challenge(path)
     lifecycle = LifecycleDouble()
+    _seed_bilingual_reports(tmp_path)
 
     result = HeadlessRunner().run(
         challenge,
@@ -605,6 +619,7 @@ def test_headless_official_evaluator_acceptance_is_terminal_authority(
 
     path = tmp_path / "ctf.yaml"
     path.write_text(yaml.safe_dump(challenge), encoding="utf-8")
+    _seed_bilingual_reports(tmp_path)
     result = HeadlessRunner().run(load_challenge(path))
 
     assert result.status == RunStatus.SUCCEEDED

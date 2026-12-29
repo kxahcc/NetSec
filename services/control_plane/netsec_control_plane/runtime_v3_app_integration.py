@@ -16,6 +16,8 @@ from netsec_execution_service import (
     load_runtime_v3_environment_profile,
 )
 
+from agent.kernel.deliverables import task_requires_user_reports
+
 from .control_plane_errors import ControlPlaneContractError
 from .runtime_v3_product_scope import authorize_product_scope
 from .runtime_v3_project_scope import normalize_task_resource_scope_targets
@@ -462,6 +464,10 @@ def install_runtime_v3_product_surface(
                 "work_session_id": work_session_id,
                 "work_session_version": int(work_session_version or 0),
                 "source_kind": source_kind,
+                "require_user_reports": task_requires_user_reports(
+                    task_type,
+                    source_kind=source_kind,
+                ),
                 "config_snapshot_id": config.config_snapshot_id,
                 "policy_sha256": config.policy_sha256,
                 "project_resource_policy": config.resource_policy.model_dump(

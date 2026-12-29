@@ -326,6 +326,7 @@ class CompetitionHarness:
         metadata = {
             **dict(base_task.metadata),
             "competition": True,
+            "require_user_reports": True,
             "competition_challenge_id": task.spec.challenge_id,
             "competition_extraction_mode": task.spec.extraction.mode,
             "competition_extraction_pattern": task.spec.extraction.pattern,

@@ -29,10 +29,13 @@ report schema.
 - rejected/inconclusive Judge decisions never create a finding;
 - aliases and accepted verdict IDs survive display deduplication;
 - report output is generated from canonical evidence/findings with provenance;
-- before finishing a substantive task, the Agent writes user-facing `reports/<slug>.zh-CN.md` and
-  `reports/<slug>.en-US.md` deliverables with equivalent content; the domain profile follows the
-  task (CTF write-up, vulnerability assessment with analysis/PoC/risk/remediation, reverse/forensic
-  analysis, recon/OSINT, or general analysis);
+- before `submit_solution` or `finish` for a substantive task, the Agent writes user-facing
+  `reports/<slug>.zh-CN.md` and `reports/<slug>.en-US.md` deliverables with equivalent content;
+  the domain profile follows the task (CTF write-up, vulnerability assessment with
+  analysis/PoC/risk/remediation, reverse/forensic analysis, recon/OSINT, or general analysis);
+- the Kernel blocks `submit_solution` and `finish` with a `completion_blocked` observation while
+  either required report is missing, empty or oversized; it does not call the evaluator or enter
+  terminal state until both bounded reports exist;
 - user-facing reports contain no platform entity IDs, report/evidence hashes, workspace absolute
   paths, raw stdout/bytes, runner terms or internal enum values; these remain available only in the
   typed JSON/technical export and audit projections;

@@ -34,7 +34,7 @@ def append_operational_guidance(
         "relative paths; both are read-only inputs. work/ is for disposable scripts, "
         "downloads and scratch files; artifacts/ is for durable referenced outputs "
         "with lowercase kebab-case paths under artifacts/<domain>/<capability>/; "
-        "reports/ is for human-readable Markdown deliverables. Before finish for a "
+        "reports/ is for human-readable Markdown deliverables. Before submit_solution or finish for a "
         "substantive task, produce equivalent reports/<semantic-kebab-name>.zh-CN.md "
         "and reports/<semantic-kebab-name>.en-US.md with a domain-appropriate reader "
         "structure: CTF write-ups (challenge, reasoning, derivation or exploit, "
