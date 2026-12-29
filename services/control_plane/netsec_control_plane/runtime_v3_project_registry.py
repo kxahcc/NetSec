@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS runtime_v3_projects (
     scope_snapshot_id TEXT NOT NULL,
     scope_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    retired_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_rv3_projects_owner
 ON runtime_v3_projects(owner_user_id, created_at DESC);
@@ -87,10 +88,15 @@ class ProjectRecordStoreMixin:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 existing = connection.execute(
-                    "SELECT project_id FROM runtime_v3_projects WHERE project_id = ?",
+                    "SELECT project_id, retired_at FROM runtime_v3_projects "
+                    "WHERE project_id = ?",
                     (project_id,),
                 ).fetchone()
                 if existing is not None:
+                    if existing["retired_at"]:
+                        raise ValueError(
+                            "project already exists in deleted state; choose a new project_id"
+                        )
                     raise ValueError("project already exists")
                 connection.execute(
                     """
@@ -165,7 +171,8 @@ class ProjectRecordStoreMixin:
     def get_project(self, project_id: str) -> ProjectRecord:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT * FROM runtime_v3_projects WHERE project_id = ?",
+                "SELECT * FROM runtime_v3_projects "
+                "WHERE project_id = ? AND retired_at IS NULL",
                 (project_id,),
             ).fetchone()
         if row is None:
@@ -182,6 +189,7 @@ class ProjectRecordStoreMixin:
                 rows = connection.execute(
                     """
                     SELECT * FROM runtime_v3_projects
+                    WHERE retired_at IS NULL
                     ORDER BY created_at DESC, project_id
                     """
                 ).fetchall()
@@ -189,12 +197,42 @@ class ProjectRecordStoreMixin:
                 rows = connection.execute(
                     """
                     SELECT * FROM runtime_v3_projects
-                    WHERE owner_user_id = ?
+                    WHERE owner_user_id = ? AND retired_at IS NULL
                     ORDER BY created_at DESC, project_id
                     """,
                     (owner_user_id,),
                 ).fetchall()
         return tuple(self._project_from_row(row) for row in rows)
+
+    def retire_project(
+        self,
+        project_id: str,
+        *,
+        actor_id: str = "operator",
+        reason: str = "project deleted by operator",
+    ) -> None:
+        now = utc_now()
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT retired_at FROM runtime_v3_projects WHERE project_id = ?",
+                    (project_id,),
+                ).fetchone()
+                if row is None:
+                    raise KeyError(f"unknown project: {project_id}")
+                if row["retired_at"]:
+                    connection.commit()
+                    return
+                connection.execute(
+                    "UPDATE runtime_v3_projects SET retired_at = ?, updated_at = ? "
+                    "WHERE project_id = ?",
+                    (now.isoformat(), now.isoformat(), project_id),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
 
     def save_project_authorization(
         self,

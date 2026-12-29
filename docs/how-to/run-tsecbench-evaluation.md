@@ -116,6 +116,11 @@ netsec competition --task .tmp/tsecbench-run/task.yaml \
 
 恢复只提高冻结上限，不清零已用量、证据、报告或平台进度；模型会收到继续执行的预算扩展提示。
 
+模板默认启用 `publication`，headless 运行会在同一 RuntimeHome 的产品数据库中登记项目、工作会话、
+Run 与证据，因此在控制面运行的同机浏览器里可以直接看到任务与报告。若 headless 进程与控制面使用
+不同的 home，用 `--publish-home /path/to/runtime` 指向控制面的 durable home；`--no-publish` 可关闭
+登记。`publication.runtime_home` 留空时使用 `NETSEC_HOME`，否则使用仓库默认 `runtime/`。
+
 ## 预算与多会话调度
 
 单个 TSecBench 任务本身已经包含多道题，优先给一个 Session 设置完整总预算，让模型根据

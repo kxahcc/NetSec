@@ -1,6 +1,7 @@
 import { FolderOpenOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
-import { Alert, Button, Select, Space, Tag, Typography } from "antd";
+import { Alert, Button, Space, Tag, Typography } from "antd";
 
+import { ProjectQuickSelect } from "../../components/project-quick-select";
 import { useI18n } from "../../i18n";
 import type { ProductView } from "../../types/product-v3";
 import { resourcePolicySummary } from "./agent-chat-support";
@@ -76,12 +77,12 @@ export function AgentAuthorizationCard({
         </Button>
         {currentProjectId ? (
           <>
-            <Select
-              aria-label={L("r3.context.selectPlaceholder")}
+            <ProjectQuickSelect
+              ariaLabel={L("r3.context.selectPlaceholder")}
               value={currentProjectId || undefined}
               placeholder={L("r3.context.selectPlaceholder")}
-              options={projects.map((project) => ({ value: project.project_id, label: project.title || project.project_id }))}
-              onChange={(value) => onSelectProject(String(value))}
+              projects={projects}
+              onChange={onSelectProject}
               className="r3-confirm-project-select"
             />
             <Button onClick={onOpenProjects}>{L("r3.common.openProjects")}</Button>

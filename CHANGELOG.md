@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- 项目列表、项目选择器、Agent 会话与专业任务会话统一支持搜索、排序和删除管理；项目上下文选择器
+  同时提供排序、项目元数据与就地删除，删除操作采用保留运行、证据和报告审计历史的软删除。
+- Headless challenge 可通过 `publication` 或 `--publish-home` 登记到控制面同一 RuntimeHome；
+  项目、工作会话、Run 与产物在浏览器中同步可见，控制面恢复线程不会重复执行外部 headless Run。
+
 ### Fixed
 
 - 修复补预算恢复时 `budget_extensions.effective` 丢失未变更上限，以及延长 `max_steps` 后
@@ -15,6 +22,8 @@
   `budget_exhausted_fields`，不再返回空列表。
 - TSecBench 默认模板移除 `max_total_tokens`；长会话以 `max_cost_usd` 和
   `max_uncached_tokens` 为主预算，避免缓存的重复上下文提前耗尽累计 Token 配额。
+- 修复项目/会话删除后当前选择与会话上下文不同步、快速选择器排序不刷新，以及删除当前项目后
+  触发无效子资源刷新等前端状态问题。
 
 ## [3.1.1] - 2026-12-29
 

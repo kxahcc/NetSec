@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Any
-
 from .runtime_v3_product_models import (
     ProjectRunLaunchResponse,
     WorkSessionKind,
@@ -23,6 +21,8 @@ class RuntimeV3WorkSessionRuntimeMixin:
         if self._start_run is None:
             raise RuntimeError("runtime v3 run starter is not attached")
         session = self.product_store.get_work_session(work_session_id)
+        if session.status.value == "archived":
+            raise ValueError("archived work session cannot start new runs")
         project_id = session.project_id or request.project_id.strip()
         if not project_id:
             raise ValueError("agent_chat run requires a confirmed project_id")

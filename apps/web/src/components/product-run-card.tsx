@@ -33,6 +33,8 @@ export function ProductRunCard({
     ? L("r3.tasks.sourceAgentChat")
     : run.source_kind === "professional_task"
       ? L("r3.tasks.sourceProfessional")
+      : run.source_kind === "headless"
+        ? L("r3.tasks.sourceHeadless")
       : run.source_kind
         ? L("r3.tasks.unknownSource")
         : "";

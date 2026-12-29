@@ -322,6 +322,7 @@ export function ProfessionalModePage({
           error={sessionsQuery.isError ? (sessionsQuery.error as Error) : null}
           onRetry={() => void sessionsQuery.refetch()}
           onSelect={selectSession}
+          onDeleted={(id) => { if (id === selectedSessionId) { setSelectedSessionId(""); setSelectedRunId(""); setNewTask(true); } }}
         />
 
         <section className="panel r3-professional-main">

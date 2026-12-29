@@ -331,7 +331,7 @@ class CompetitionHarness:
             "competition_extraction_mode": task.spec.extraction.mode,
             "competition_extraction_pattern": task.spec.extraction.pattern,
             "target_context": TargetContext.COMPETITION.value,
-            "work_session_id": session_id,
+            "headless_session_id": session_id,
         }
         task_updates: dict[str, object] = {
             "objective": objective,

@@ -16,8 +16,9 @@ from .runtime_v3_trigger_store import TRIGGER_SCHEMA
 from .runtime_v3_work_session_store import WORK_SESSION_SCHEMA
 
 
-PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/10"
+PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/11"
 _ADDITIVE_MIGRATIONS = {
+    "netsec.runtime_v3_product_schema/10",
     "netsec.runtime_v3_product_schema/9",
     "netsec.runtime_v3_product_schema/8",
     "netsec.runtime_v3_product_schema/7",
@@ -75,6 +76,12 @@ def initialize_product_schema(connection: sqlite3.Connection) -> None:
             "runtime_v3_project_snapshots",
             "memory_policy_json",
             "TEXT NOT NULL DEFAULT '{}'",
+        )
+        _ensure_column(
+            connection,
+            "runtime_v3_projects",
+            "retired_at",
+            "TEXT",
         )
         _ensure_column(
             connection,

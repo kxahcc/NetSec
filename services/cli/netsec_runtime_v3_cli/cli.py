@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 from .headless import (
@@ -15,6 +16,7 @@ from .headless import (
     load_challenge,
     request_control,
 )
+from .headless_publication import with_publication_overrides
 from .challenge_session import ChallengeSessionManager
 from .competition import (
     CompetitionHarness,
@@ -116,6 +118,45 @@ def _budget_override_values(
         if value is not None:
             values[attribute] = value
     return values
+
+
+def _publication_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--publish-home",
+        default=None,
+        help="Publish this headless Run into the product database at this runtime home",
+    )
+    parser.add_argument(
+        "--no-publish",
+        action="store_true",
+        help="Disable publication configured by the challenge",
+    )
+    parser.add_argument("--project-id", default=None)
+    parser.add_argument("--project-title", default=None)
+    parser.add_argument("--work-session-title", default=None)
+
+
+def _publication_overrides(args: argparse.Namespace) -> dict[str, Any]:
+    if getattr(args, "no_publish", False):
+        if getattr(args, "publish_home", None):
+            raise ValueError("--no-publish cannot be combined with --publish-home")
+        return {"enabled": False}
+    values: dict[str, Any] = {}
+    publish_home = getattr(args, "publish_home", None)
+    if publish_home:
+        values["enabled"] = True
+        values["runtime_home"] = str(Path(publish_home).expanduser().resolve())
+    for attribute in ("project_id", "project_title", "work_session_title"):
+        value = getattr(args, attribute, None)
+        if value is not None:
+            values["enabled"] = True
+            values[attribute] = value
+    return values
+
+
+def _published_challenge(path_value: str, args: argparse.Namespace) -> Any:
+    challenge = load_challenge(path_value)
+    return with_publication_overrides(challenge, _publication_overrides(args))
 
 
 def _environment_add_parser(commands: Any) -> None:
@@ -270,6 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--resume", action="store_true", help="Resume a paused or partial run")
     run.add_argument("--max-steps", type=int, default=None)
     _budget_override_arguments(run)
+    _publication_arguments(run)
     for command, help_text in (
         ("status", "Inspect one headless Runtime V3 run"),
         ("pause", "Request pause for a running headless run"),
@@ -277,10 +319,12 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         child = commands.add_parser(command, help=help_text)
         child.add_argument("--task", required=True, help="Challenge YAML file")
+        _publication_arguments(child)
     resume = commands.add_parser("resume", help="Resume a paused or partial headless run")
     resume.add_argument("--task", required=True, help="Challenge YAML file")
     resume.add_argument("--max-steps", type=int, default=None)
     _budget_override_arguments(resume)
+    _publication_arguments(resume)
     competition = commands.add_parser(
         "competition",
         help="Run one declarative competition task or a bounded campaign",
@@ -300,6 +344,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Resume or inspect existing durable competition session(s)",
     )
     _budget_override_arguments(competition, include_steps=True)
+    _publication_arguments(competition)
     return parser
 
 
@@ -315,6 +360,8 @@ def _headless_result_payload(result: HeadlessResult) -> dict[str, object]:
         "report_path": result.report_path,
         "report_status": result.report_status,
         "answer": result.answer,
+        "project_id": result.project_id,
+        "work_session_id": result.work_session_id,
     }
 
 
@@ -395,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError(f"unsupported env command: {args.env_command}")
             return_code = 0
         elif args.command == "run":
-            challenge = load_challenge(args.task)
+            challenge = _published_challenge(args.task, args)
             run_kwargs: dict[str, object] = {}
             if args.resume:
                 run_kwargs["resume"] = True
@@ -412,11 +459,11 @@ def main(argv: list[str] | None = None) -> int:
             payload = _headless_result_payload(result)
             return_code = result.exit_code
         elif args.command == "status":
-            challenge = load_challenge(args.task)
+            challenge = _published_challenge(args.task, args)
             payload = HeadlessRunner().status(challenge)
             return_code = 0
         elif args.command in {"pause", "cancel"}:
-            challenge = load_challenge(args.task)
+            challenge = _published_challenge(args.task, args)
             state = HeadlessRunner().status(challenge)
             if state["status"] not in {"planned", "running", "paused"}:
                 raise ValueError(
@@ -432,7 +479,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             return_code = 0
         elif args.command == "resume":
-            challenge = load_challenge(args.task)
+            challenge = _published_challenge(args.task, args)
             clear_control(challenge, "pause")
             budget_overrides = _budget_override_values(args)
             result = HeadlessRunner().run(
@@ -444,6 +491,7 @@ def main(argv: list[str] | None = None) -> int:
             payload = _headless_result_payload(result)
             return_code = result.exit_code
         elif args.command == "competition":
+            publication_overrides = _publication_overrides(args)
             if args.campaign:
                 if _budget_override_values(args, include_steps=True):
                     raise ValueError(
@@ -458,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.sessions_dir,
                     max_workers=campaign.spec.max_parallel,
                     recover_on_start=args.resume,
+                    publication_overrides=publication_overrides,
                 )
                 try:
                     result = CompetitionCampaignHarness(manager).run_loaded(
@@ -469,7 +518,10 @@ def main(argv: list[str] | None = None) -> int:
                 payload = competition_campaign_result_payload(result)
                 return_code = result.exit_code
             else:
-                manager = ChallengeSessionManager(args.sessions_dir)
+                manager = ChallengeSessionManager(
+                    args.sessions_dir,
+                    publication_overrides=publication_overrides,
+                )
                 budget_overrides = _budget_override_values(
                     args,
                     include_steps=True,

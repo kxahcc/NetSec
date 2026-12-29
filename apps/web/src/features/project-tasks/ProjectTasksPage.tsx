@@ -39,7 +39,7 @@ import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 
 const { Paragraph, Text } = Typography;
 
-const SOURCE_OPTIONS = ["agent_chat", "professional_task"];
+const SOURCE_OPTIONS = ["agent_chat", "professional_task", "headless"];
 const STATUS_OPTIONS = ["planned", "running", "paused", "succeeded", "partial", "failed", "cancelled"];
 const PAGE_SIZE = 20;
 
@@ -54,6 +54,7 @@ function presetLabel(L: (key: string) => string, presetId: string): string {
 function sourceLabel(L: (key: string) => string, sourceKind: string): string {
   if (sourceKind === "agent_chat") return L("r3.tasks.sourceAgentChat");
   if (sourceKind === "professional_task") return L("r3.tasks.sourceProfessional");
+  if (sourceKind === "headless") return L("r3.tasks.sourceHeadless");
   return sourceKind || L("r3.common.unknown");
 }
 

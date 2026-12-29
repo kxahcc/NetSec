@@ -37,15 +37,30 @@ def target_generation(task: TaskSpec) -> int:
 
 
 def _with_persisted_target(task: TaskSpec, persisted: TaskSpec) -> TaskSpec:
-    if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
-        return task
     metadata = dict(task.metadata)
-    for key in ("target_lifecycle_handle", "scope_targets", "environment"):
+    platform_keys = (
+        "project_id",
+        "work_session_id",
+        "work_session_version",
+        "config_snapshot_id",
+        "scope_snapshot_id",
+        "source_kind",
+        "execution_owner",
+        "headless_session_id",
+    )
+    for key in platform_keys:
         if key in persisted.metadata:
             metadata[key] = persisted.metadata[key]
+    if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+        for key in ("target_lifecycle_handle", "scope_targets", "environment"):
+            if key in persisted.metadata:
+                metadata[key] = persisted.metadata[key]
+        target = persisted.target
+    else:
+        target = task.target
     return task.model_copy(
         update={
-            "target": persisted.target,
+            "target": target,
             "metadata": metadata,
         }
     )

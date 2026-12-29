@@ -74,6 +74,51 @@
   min-width: 180px;
 }
 
+.r3-project-quick-select {
+  min-width: 180px;
+}
+
+.r3-project-select-popup {
+  min-width: 320px;
+}
+
+.r3-project-select-sort {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.25rem 0.35rem 0.4rem;
+  border-bottom: 1px solid rgba(217, 224, 232, 0.85);
+}
+
+.r3-project-select-option {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.r3-project-select-option > div {
+  display: grid;
+  min-width: 0;
+  gap: 0.12rem;
+}
+
+.r3-project-select-option strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.r3-project-select-option span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .r3-context-label,
 .r3-group-label {
   display: block;
@@ -148,8 +193,47 @@
   }
 }
 
+.r3-project-list-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(128px, 158px);
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+}
+
+.r3-project-list-tools .r3-search-input {
+  margin-bottom: 0;
+}
+
 .r3-search-input {
   margin-bottom: 0.85rem;
+}
+
+.r3-project-list-card-shell,
+.r3-session-card-shell {
+  position: relative;
+  min-width: 0;
+}
+
+.r3-project-list-card-shell > .r3-project-list-card,
+.r3-session-card-shell > .r3-session-card,
+.r3-session-card-shell > .r3-professional-session-card {
+  padding-right: 2.45rem;
+}
+
+.r3-project-list-card-shell > .r3-record-delete-button,
+.r3-session-card-shell > .r3-record-delete-button {
+  position: absolute;
+  top: 0.48rem;
+  right: 0.42rem;
+  z-index: 1;
+  opacity: 0.62;
+}
+
+.r3-project-list-card-shell > .r3-record-delete-button:hover,
+.r3-session-card-shell > .r3-record-delete-button:hover,
+.r3-project-list-card-shell > .r3-record-delete-button:focus-visible,
+.r3-session-card-shell > .r3-record-delete-button:focus-visible {
+  opacity: 1;
 }
 
 .r3-project-list,

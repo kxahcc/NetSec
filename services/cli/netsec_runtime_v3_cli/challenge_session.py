@@ -24,7 +24,6 @@ from .headless import (
     HeadlessResult,
     HeadlessRunner,
     LoadedHeadlessChallenge,
-    PathConfig,
     build_provider_bundle,
     load_challenge,
 )
@@ -36,6 +35,10 @@ from .challenge_session_budget import (
     resume_session_record,
 )
 from .headless_controls import request_control
+from .headless_publication import (
+    headless_database_path,
+    isolate_challenge_for_session,
+)
 from .challenge_session_models import (
     SESSION_SCHEMA_VERSION,
     TERMINAL_SESSION_STATUSES,
@@ -88,6 +91,7 @@ class ChallengeSessionManager:
         runner: Any | None = None,
         provider_builder: Any = build_provider_bundle,
         recover_on_start: bool = True,
+        publication_overrides: Mapping[str, Any] | None = None,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -98,6 +102,7 @@ class ChallengeSessionManager:
         else:
             self.runner = HeadlessRunner()
         self.provider_builder = provider_builder
+        self.publication_overrides = dict(publication_overrides or {})
         self._executor = ThreadPoolExecutor(
             max_workers=max(1, int(max_workers)),
             thread_name_prefix="runtime-v3-session",
@@ -173,16 +178,10 @@ class ChallengeSessionManager:
         loaded: LoadedHeadlessChallenge,
         session_dir: Path,
     ) -> LoadedHeadlessChallenge:
-        paths = PathConfig(
-            database="state/runtime-v3.sqlite3",
-            artifacts="artifacts",
-            workspace="workspace",
-        )
-        return LoadedHeadlessChallenge(
-            config=loaded.config.model_copy(update={"paths": paths}),
-            base_dir=session_dir,
-            secret_values=loaded.secret_values,
-            source_path=loaded.source_path,
+        return isolate_challenge_for_session(
+            loaded,
+            session_dir,
+            self.publication_overrides,
         )
 
     def submit(
@@ -318,9 +317,11 @@ class ChallengeSessionManager:
                 workspace_seed,
                 overwrite=not resume,
             )
-            database_path = (
-                self._session_dir(session_id) / loaded.config.paths.database
-            ).resolve()
+            database_path = headless_database_path(
+                loaded.config,
+                loaded.base_dir,
+                self._session_dir(session_id) / loaded.config.paths.database,
+            )
             run_resume = bool(resume and database_path.is_file())
             result = self.runner.run(
                 effective_loaded,
@@ -410,6 +411,7 @@ class ChallengeSessionManager:
                 "report_path": result.report_path,
                 "report_status": result.report_status,
                 "answer": result.answer,
+                "project_id": result.project_id, "work_session_id": result.work_session_id,
             },
             error=error,
             paused_at=paused_at,

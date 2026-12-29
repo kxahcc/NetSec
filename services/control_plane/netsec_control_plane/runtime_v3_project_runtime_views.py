@@ -34,6 +34,14 @@ def _task_project_id(task: TaskSpec) -> str:
     return str(task.metadata.get("project_id") or "")
 
 
+def run_execution_owner(runtime_store: Any, run_id: str) -> str:
+    try:
+        task = runtime_store.task(run_id)
+    except (KeyError, ValueError):
+        return ""
+    return str(task.metadata.get("execution_owner") or "")
+
+
 def _project_runs(
     project_id: str,
     runtime_store: Any,
@@ -79,7 +87,7 @@ def _work_session_metadata(
         except KeyError:
             session = None
         if session is not None:
-            kind = kind or session.kind.value
+            kind = session.kind.value
             version = version or session.current_version
             title = title or session.title
     return session_id, kind, version, title, str(task.metadata.get("title") or "")

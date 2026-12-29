@@ -91,6 +91,24 @@ the objective and report obligations are actually complete. Optional
 benchmark sessions should normally budget with `max_cost_usd` and
 `max_uncached_tokens` instead.
 
+## Product publication
+
+A headless challenge may declare `publication.enabled: true` or receive
+`--publish-home PATH` / `--no-publish` on `run`, `resume`, `status`, `pause`,
+`cancel` and `competition`. Publication writes the Run events, evidence and
+content-addressed artifacts into the selected RuntimeHome, registers the
+project and a WorkSession, and links the Run to them in the same product
+database used by the Web console. `--project-id`, `--project-title` and
+`--work-session-title` override registration labels; omitted project IDs use a
+stable adapter-derived headless project. Resuming the same Run reuses its
+project and WorkSession rather than creating duplicates.
+
+Published Runs carry `execution_owner=headless_cli` in their frozen TaskSpec.
+The control-plane recovery supervisor skips those Runs so merely opening the
+Web service cannot start a second executor behind the headless process. The
+same stored metadata allows Web read models and project-task views to project
+the external Run without benchmark-specific branches.
+
 ## Modes
 
 - `local_full`: existing environment/tool adapters;

@@ -72,6 +72,12 @@ netsec cancel --task challenge.yaml
 netsec resume --task challenge.yaml
 ```
 
+如希望 headless 运行同步出现在 Web 的“项目管理”“项目任务”和会话列表中，可在 challenge YAML 中启用
+`publication.enabled: true`，或在命令中传 `--publish-home <runtime-home>`。`--project-id`、
+`--project-title`、`--work-session-title` 可指定登记信息，`--no-publish` 可关闭；恢复同一 Run 会复用
+原项目与工作会话，不会重复创建。项目与会话删除在 Web 中保留运行、证据和报告审计历史，存在活动运行时
+需要先取消或结束运行。
+
 隔离竞赛会话：
 
 ```bash

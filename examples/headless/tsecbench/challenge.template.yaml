@@ -58,6 +58,15 @@ provider:
 # is inherited by tools only because it is listed in tool_env_allowlist above.
 secret_env: .env.benchmark
 
+# Publish the autonomous Run into the same RuntimeHome used by the Web control
+# plane. Leave runtime_home empty to use NETSEC_HOME or the repository runtime/.
+publication:
+  enabled: true
+  runtime_home: ""
+  project_id: tsecbench-evaluations
+  project_title: TSecBench Evaluations
+  work_session_title: Autonomous TSecBench session
+
 limits:
   max_steps: 10000
   # Long multi-challenge baseline. Adjust downward only to the task's actual

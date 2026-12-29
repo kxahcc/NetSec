@@ -752,9 +752,13 @@
 
 .r3-agent-session-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(140px, 0.75fr);
+  grid-template-columns: minmax(0, 1.35fr) minmax(104px, 0.58fr) minmax(140px, 0.9fr);
   gap: 0.55rem;
   margin-bottom: 0.65rem;
+}
+
+.r3-professional-sessions .r3-agent-session-toolbar {
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 0.5fr);
 }
 
 .r3-agent-session-toolbar .ant-select {

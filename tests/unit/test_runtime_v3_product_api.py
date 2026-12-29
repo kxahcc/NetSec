@@ -394,6 +394,89 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     assert client.get("/runtime-v3/projects/missing-project").status_code == 404
 
 
+def test_project_and_session_delete_hide_records_and_preserve_runtime_runs(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    _create_project(client, "eng-delete-clean")
+    _create_project(client, "eng-delete-keep")
+    session = client.post(
+        "/runtime-v3/projects/eng-delete-clean/work-sessions",
+        json={"kind": "agent_chat", "title": "Temporary headless chat"},
+    )
+    assert session.status_code == 201, session.text
+    session_id = session.json()["session"]["work_session_id"]
+
+    deleted_session = client.delete(f"/runtime-v3/work-sessions/{session_id}")
+    assert deleted_session.status_code == 200, deleted_session.text
+    assert deleted_session.json()["deleted"] is True
+    project_sessions = client.get(
+        "/runtime-v3/projects/eng-delete-clean/work-sessions"
+    )
+    assert project_sessions.status_code == 200, project_sessions.text
+    assert project_sessions.json()["work_sessions"] == []
+    archived_start = client.post(
+        f"/runtime-v3/work-sessions/{session_id}/runs",
+        json={"objective": "Must not start from a deleted session."},
+    )
+    assert archived_start.status_code == 400, archived_start.text
+    assert "archived work session" in archived_start.json()["detail"]
+
+    deleted_project = client.delete("/runtime-v3/projects/eng-delete-clean")
+    assert deleted_project.status_code == 200, deleted_project.text
+    assert deleted_project.json() == {
+        "schema_version": "netsec.runtime_v3_project_delete/1",
+        "project_id": "eng-delete-clean",
+        "deleted": True,
+    }
+    visible = client.get("/runtime-v3/projects")
+    assert visible.status_code == 200, visible.text
+    assert {item["project_id"] for item in visible.json()} == {"eng-delete-keep"}
+    assert client.get("/runtime-v3/projects/eng-delete-clean").status_code == 404
+
+
+def test_project_and_session_delete_reject_active_runs(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    _create_project(client, "eng-delete-active")
+    response = client.post(
+        "/runtime-v3/projects/eng-delete-active/work-sessions",
+        json={"kind": "agent_chat", "title": "Active run owner"},
+    )
+    assert response.status_code == 201, response.text
+    session_id = response.json()["session"]["work_session_id"]
+    surface = client.app.state.runtime_v3_product_surface
+    manager = surface.manager
+    task = TaskSpec(
+        task_id="task-delete-active",
+        objective="Keep the project and session visible while active.",
+        task_type="general",
+        metadata={
+            "project_id": "eng-delete-active",
+            "work_session_id": session_id,
+            "source_kind": "agent_chat",
+        },
+    )
+    manager.store.create_run("run-delete-active", task)
+    manager.store.append_event(
+        "run-delete-active",
+        RunEventType.RUN_STARTED,
+        {"task_id": task.task_id},
+        actor="platform",
+    )
+
+    session_delete = client.delete(f"/runtime-v3/work-sessions/{session_id}")
+    assert session_delete.status_code == 409, session_delete.text
+    assert "active runs" in session_delete.json()["detail"]
+    project_delete = client.delete("/runtime-v3/projects/eng-delete-active")
+    assert project_delete.status_code == 409, project_delete.text
+    assert "active runs" in project_delete.json()["detail"]
+    assert client.get("/runtime-v3/projects/eng-delete-active").status_code == 200
+
+
 def test_r2_project_create_rename_and_scope_validation_preserve_history(
     tmp_path: Path,
     monkeypatch,

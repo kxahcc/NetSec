@@ -1,7 +1,8 @@
 import { AppstoreOutlined, SettingOutlined } from "@ant-design/icons";
-import { Button, Select, Space, Tag, Typography } from "antd";
+import { Button, Space, Tag, Typography } from "antd";
 
 import { useI18n } from "../i18n";
+import { ProjectQuickSelect } from "./project-quick-select";
 import {
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
@@ -88,21 +89,15 @@ export function ProductProjectContextBar({
         </Space>
       </div>
       <div className="r3-project-context-actions">
-        <Select
-          aria-label={L("r3.context.selectPlaceholder")}
+        <ProjectQuickSelect
+          ariaLabel={L("r3.context.selectPlaceholder")}
           loading={loading}
           value={selected?.project_id || undefined}
           placeholder={L("r3.context.selectPlaceholder")}
-          showSearch
-          optionFilterProp="label"
-          popupMatchSelectWidth={false}
           className="r3-project-context-select"
-          options={projects.map((project) => ({
-            value: project.project_id,
-            label: `${project.title || project.project_id} · ${project.config_snapshot.scope_snapshot.allowed_roots[0] || project.project_id}`,
-          }))}
-          onChange={(value) => {
-            if (value && value !== currentProjectId) onSelectProject(String(value));
+          projects={projects}
+          onChange={(projectId) => {
+            if (projectId && projectId !== currentProjectId) onSelectProject(projectId);
           }}
         />
         <Button icon={<SettingOutlined />} onClick={onOpenProjects}>

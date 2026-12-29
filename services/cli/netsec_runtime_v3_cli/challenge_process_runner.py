@@ -22,6 +22,7 @@ from .headless import (
     HeadlessResult,
     LoadedHeadlessChallenge,
 )
+from .headless_publication import resolve_publication_paths
 
 
 class SubprocessHeadlessRunner:
@@ -94,9 +95,15 @@ class SubprocessHeadlessRunner:
         if forced_status is not None:
             process.kill()
         stdout, stderr = process.communicate()
+        publication_paths = resolve_publication_paths(
+            challenge.config.publication,
+            challenge.base_dir,
+        )
         database_path = (
-            challenge.base_dir / challenge.config.paths.database
-        ).resolve()
+            publication_paths.database_path
+            if publication_paths is not None
+            else (challenge.base_dir / challenge.config.paths.database).resolve()
+        )
         artifact_dir = (
             challenge.base_dir / challenge.config.paths.artifacts
         ).resolve()
@@ -132,4 +139,6 @@ class SubprocessHeadlessRunner:
             report_path=str(payload["report_path"]),
             report_status=str(payload["report_status"]),
             answer=str(payload.get("answer") or ""),
+            project_id=str(payload.get("project_id") or ""),
+            work_session_id=str(payload.get("work_session_id") or ""),
         )

@@ -2094,6 +2094,18 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 因 DeepSeek 响应停滞，用户结束本次平台评测；本地进程、VPN 容器和凭据已清理，SQLite、报告、
   证据和日志保留用于审计。
 
+## V3.1 项目/会话管理与 Headless 产品同步
+
+状态：**VERIFIED**。实现与浏览器证据见
+[v3.1-collection-management-and-headless-publication-audit.md](v3.1-collection-management-and-headless-publication-audit.md)。
+
+- 项目与工作会话增加保留审计历史的删除管理，存在活动 Run 时返回冲突；schema 升级到
+  `netsec.runtime_v3_product_schema/11`；
+- 项目列表、全局项目选择器、Agent 会话与专业任务会话统一支持搜索、排序和删除；
+- headless `publication` / `--publish-home` 把项目、工作会话、Run 与产物写入 Web 同一 RuntimeHome；
+  源任务标记 `execution_owner=headless_cli`，控制面恢复线程跳过外部执行；
+- 真实浏览器走查确认搜索/排序/删除、当前项目切换、headless Run 可见性与无控制台错误。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

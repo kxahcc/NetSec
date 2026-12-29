@@ -17,6 +17,7 @@
 - [V3.1 runtime readiness closure audit](v3.1-runtime-readiness-closure-audit.md) — UI 高密度分页、共享预算调度、托管靶场韧性、正式远端 Kali 与 watchdog 最终收口；
 - [V3.1 headless benchmark baseline audit](v3.1-headless-benchmark-baseline-audit.md) — portable 评测打包、最小 benchmark 真实模型闭环、报告保留与 TSecBench 接入边界；
 - [V3.1 TSecBench live budget audit](v3.1-tsecbench-live-budget-audit.md) — 首次真实 TSecBench 运行、预算续跑与恢复缺陷修复；
+- [V3.1 collection management and headless publication audit](v3.1-collection-management-and-headless-publication-audit.md) — 项目/会话搜索、排序、审计保留删除与 headless 产品面同步；
 - [CI storage and budget extension audit](ci-storage-budget-extension-audit.md) — 干净检出 CI、预算补充、首次配置与分页收口；
 - [W4 release freeze audit](w4-release-freeze-audit.md) — 发布冻结、打包、SBOM 与最终回读；
 - [W4 entry readiness audit](w4-entry-readiness-audit.md) — W4 进入条件与遗留检查。

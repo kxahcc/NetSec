@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any
 from uuid import uuid4
 
 from .runtime_v3_product_models import (
@@ -185,9 +185,13 @@ class WorkSessionStoreMixin:
         *,
         project_id: str | None = None,
         kind: WorkSessionKind | None = None,
+        include_archived: bool = False,
     ) -> tuple[WorkSessionRecord, ...]:
         clauses: list[str] = []
         params: list[Any] = []
+        if not include_archived:
+            clauses.append("status != ?")
+            params.append("archived")
         if project_id is not None:
             clauses.append("project_id = ?")
             params.append(project_id)
@@ -202,6 +206,69 @@ class WorkSessionStoreMixin:
                 tuple(params),
             ).fetchall()
         return tuple(self._session_from_row(row) for row in rows)
+
+    def archive_work_session(
+        self,
+        work_session_id: str,
+        *,
+        actor_id: str = "operator",
+        reason: str = "deleted by operator",
+    ) -> WorkSessionRecord:
+        current = self.get_work_session(work_session_id)
+        if current.status.value == "archived":
+            return current
+        now = utc_now()
+        version_number = current.current_version + 1
+        metadata = {
+            **dict(current.metadata),
+            "archived_at": now.isoformat(),
+            "archived_by": str(actor_id or "operator"),
+            "archive_reason": str(reason or "deleted by operator")[:1000],
+        }
+        updated = current.model_copy(
+            update={
+                "status": WorkSessionStatus.ARCHIVED,
+                "metadata": metadata,
+                "current_version": version_number,
+                "updated_at": now,
+            }
+        )
+        version = WorkSessionVersion(
+            version=version_number,
+            title=current.title,
+            objective=current.objective,
+            delivery_contract=current.delivery_contract,
+            metadata=metadata,
+            execution_defaults=current.execution_defaults,
+            created_by=str(actor_id or "operator"),
+            created_at=now,
+        )
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    """
+                    UPDATE runtime_v3_work_sessions
+                    SET status = ?, metadata_json = ?, current_version = ?,
+                        updated_at = ?
+                    WHERE work_session_id = ?
+                    """,
+                    (
+                        WorkSessionStatus.ARCHIVED.value,
+                        canonical_json(metadata),
+                        version_number,
+                        now.isoformat(),
+                        work_session_id,
+                    ),
+                )
+                self._insert_work_session_version(
+                    connection, work_session_id, version
+                )
+                connection.commit()
+                return updated
+            except Exception:
+                connection.rollback()
+                raise
 
     def update_work_session(
         self,

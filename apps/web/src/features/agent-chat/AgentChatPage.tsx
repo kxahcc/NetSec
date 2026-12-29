@@ -337,6 +337,7 @@ export function AgentChatPage({
                 projects={projects}
                 selectedSessionId={selectedSessionId}
                 onSelect={openSession}
+                onDeleted={(id) => { if (id === selectedSessionId) { setSelectedSessionId(""); setInspectedRunId(""); } }}
               />
             </div>
           ) : null}
@@ -350,6 +351,7 @@ export function AgentChatPage({
             projects={projects}
             selectedSessionId={selectedSessionId}
             onSelect={openSession}
+            onDeleted={(id) => { if (id === selectedSessionId) { setSelectedSessionId(""); setInspectedRunId(""); } }}
           />
 
           <AgentChatThread

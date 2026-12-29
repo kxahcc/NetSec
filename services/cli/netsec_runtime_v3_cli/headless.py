@@ -5,12 +5,10 @@ import sqlite3
 import sys
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Literal, Mapping
+from typing import Any, Callable, Mapping
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -44,14 +42,10 @@ from agent.runtime import (  # noqa: E402
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
-    ContinuityMode,
     RunStatus,
     RunEventType,
-    TaskAdapterSpec,
     TaskSpec,
     TargetLifecycleMode,
-    TargetContext,
-    TerminationReason,
 )
 
 from .headless_providers import (  # noqa: E402
@@ -84,7 +78,24 @@ from .headless_resume import (  # noqa: E402
     prepare_headless_resume,
     target_generation,
 )
+from .headless_config import (  # noqa: E402
+    ExecutionSelection,
+    HeadlessChallenge,
+    HeadlessInfrastructureError,
+    HeadlessPersistenceError,
+    HeadlessResult,
+    LimitConfig,
+    LoadedHeadlessChallenge,
+    PathConfig,
+)
 from .headless_limits import apply_limit_overrides  # noqa: E402
+from .headless_publication import (  # noqa: E402
+    HeadlessPublicationState,
+    normalize_publication_runtime_home,
+    prepare_headless_publication,
+    publication_task,
+    resolve_publication_paths,
+)
 from .headless_reports import preserve_user_reports  # noqa: E402
 
 
@@ -116,88 +127,6 @@ __all__ = [
 ]
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class PathConfig(_Frozen):
-    database: str = "state/runtime-v3.sqlite3"
-    artifacts: str = "artifacts"
-    workspace: str = "workspace"
-
-
-class LimitConfig(_Frozen):
-    max_steps: int = Field(default=96, ge=1, le=10000)
-    wall_time_seconds: int = Field(default=3600, ge=1, le=86400)
-    max_cost_usd: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
-    max_uncached_tokens: int | None = Field(default=None, ge=0)
-    max_total_tokens: int | None = Field(default=None, ge=0)
-    max_tool_calls: int | None = Field(default=None, ge=0)
-
-
-class ExecutionSelection(_Frozen):
-    """Optional declarative Preset/Role binding for a headless Run."""
-
-    preset_id: str = Field(default="", max_length=160)
-    role: str = Field(default="", max_length=160)
-    target_context: TargetContext | None = None
-    continuity_mode: ContinuityMode | None = None
-
-    @property
-    def configured(self) -> bool:
-        return bool(
-            self.preset_id
-            or self.role
-            or self.target_context is not None
-            or self.continuity_mode is not None
-        )
-
-
-class HeadlessChallenge(_Frozen):
-    schema_version: Literal["netsec.runtime_v3_headless/1"] = (
-        "netsec.runtime_v3_headless/1"
-    )
-    run_id: str = Field(min_length=1, max_length=200)
-    task: TaskAdapterSpec
-    execution: ExecutionSelection = Field(default_factory=ExecutionSelection)
-    provider: dict[str, Any] = Field(default_factory=dict)
-    scope_targets: tuple[str, ...] = Field(default_factory=tuple)
-    tool_env_allowlist: tuple[str, ...] = Field(default_factory=tuple)
-    paths: PathConfig = Field(default_factory=PathConfig)
-    limits: LimitConfig = Field(default_factory=LimitConfig)
-    secret_env: str = ""
-    mcp_tools: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
-
-
-@dataclass(frozen=True)
-class LoadedHeadlessChallenge:
-    config: HeadlessChallenge
-    base_dir: Path
-    secret_values: Mapping[str, str]
-    source_path: str = ""
-
-
-@dataclass(frozen=True)
-class HeadlessResult:
-    run_id: str
-    status: RunStatus
-    reason: TerminationReason
-    exit_code: int
-    database_path: str
-    result_path: str
-    report_path: str
-    report_status: str
-    answer: str = ""
-
-
-class HeadlessInfrastructureError(RuntimeError):
-    """Execution infrastructure failed before a Runtime V3 run was created."""
-
-
-class HeadlessPersistenceError(RuntimeError):
-    """Artifact persistence failed after Runtime V3 had already created the run."""
-
-
 def _parse_env(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     if not path.is_file():
@@ -215,6 +144,7 @@ def load_challenge(path: str | Path) -> LoadedHeadlessChallenge:
     challenge_path = Path(path).expanduser().resolve()
     payload = yaml.safe_load(challenge_path.read_text(encoding="utf-8")) or {}
     config = HeadlessChallenge.model_validate(payload)
+    config = normalize_publication_runtime_home(config, challenge_path.parent)
     secrets = _parse_env(
         (challenge_path.parent / config.secret_env).resolve()
         if config.secret_env
@@ -285,7 +215,14 @@ def apply_execution_selection(
 class HeadlessRunner:
     def status(self, challenge: LoadedHeadlessChallenge) -> dict[str, Any]:
         config = challenge.config
-        database_path = _resolve(challenge.base_dir, config.paths.database)
+        publication_paths = resolve_publication_paths(
+            config.publication, challenge.base_dir
+        )
+        database_path = (
+            publication_paths.database_path
+            if publication_paths is not None
+            else _resolve(challenge.base_dir, config.paths.database)
+        )
         store = RuntimeV3SQLiteStore(database_path)
         try:
             view = RuntimeV3ViewModelProjector().project(config.run_id, store)
@@ -319,12 +256,28 @@ class HeadlessRunner:
             challenge.config, limit_overrides, limit_model=LimitConfig.model_validate
         )
         base = challenge.base_dir
-        database_path = _resolve(base, config.paths.database)
+        publication_paths = resolve_publication_paths(config.publication, base)
+        database_path = (
+            publication_paths.database_path
+            if publication_paths is not None
+            else _resolve(base, config.paths.database)
+        )
+        memory_path = (
+            publication_paths.memory_database_path
+            if publication_paths is not None
+            else database_path.with_name("memory.sqlite3")
+        )
         artifact_dir = _resolve(base, config.paths.artifacts)
+        artifact_store_dir = (
+            publication_paths.artifact_store_dir
+            if publication_paths is not None
+            else artifact_dir
+        )
         workspace = _resolve(base, config.paths.workspace)
         try:
             workspace.mkdir(parents=True, exist_ok=True)
             artifact_dir.mkdir(parents=True, exist_ok=True)
+            artifact_store_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise HeadlessInfrastructureError(
                 f"filesystem initialization failed: {exc}"
@@ -433,9 +386,32 @@ class HeadlessRunner:
         task = target_context.apply(task)
         materialized_task = task
         provider_config = target_context.provider_config
+        publication_state: HeadlessPublicationState | None = None
+        if publication_paths is not None:
+            try:
+                from netsec_control_plane.runtime_v3_product_store import (
+                    RuntimeV3ProductStore,
+                )
+
+                product_store = RuntimeV3ProductStore(database_path)
+                publication_state = prepare_headless_publication(
+                    product_store=product_store,
+                    task=task,
+                    run_id=config.run_id,
+                    publication=config.publication,
+                )
+                task = publication_task(task, publication_state)
+            except Exception as exc:  # noqa: BLE001 - publication boundary
+                target_context.cleanup_unused(config.run_id, task)
+                store.close()
+                if isinstance(exc, (ValueError, KeyError)):
+                    raise
+                raise HeadlessInfrastructureError(
+                    f"headless publication failed: {exc}"
+                ) from exc
 
         try:
-            memory_port = SQLiteMemoryPort(database_path.with_name("memory.sqlite3"))
+            memory_port = SQLiteMemoryPort(memory_path)
         except (OSError, sqlite3.Error) as exc:
             target_context.cleanup_unused(config.run_id, task)
             store.close()
@@ -448,7 +424,7 @@ class HeadlessRunner:
                     **provider_config,
                     "_base_dir": str(base),
                     "_workspace_directory": str(workspace),
-                    "_artifact_directory": str(artifact_dir),
+                    "_artifact_directory": str(artifact_store_dir),
                     "_memory_port": memory_port,
                     "_tool_env_allowlist": list(config.tool_env_allowlist),
                     "_cost_accounting_required": bool(
@@ -489,6 +465,8 @@ class HeadlessRunner:
                     configured_max_steps=configured_max_steps,
                 )
                 clear_control(challenge, "pause")
+            if publication_state is not None:
+                publication_state.link_run()
 
             execution_budget_ledger = build_execution_budget_ledger(
                 task,
@@ -594,6 +572,10 @@ class HeadlessRunner:
                 report_path=str(report_path),
                 report_status=view.report.status,
                 answer=result.answer,
+                project_id=(publication_state.project_id if publication_state else ""),
+                work_session_id=(
+                    publication_state.work_session_id if publication_state else ""
+                ),
             )
         finally:
             if "result" in locals() and result.status != RunStatus.PAUSED:

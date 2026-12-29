@@ -108,6 +108,13 @@ Session；调度按 `time_slice_seconds` 轮转，切片到期是协作式暂停
 `--max-total-tokens`、`--max-tool-calls`；与 `--resume` 组合时在同一 session_id 上追加冻结上限并
 继续原 Run。`--campaign` 不使用这些单任务覆盖参数，而由其预算策略处理续算。
 
+Headless 运行可通过 challenge YAML 的 `publication.enabled: true` 或
+`--publish-home <runtime-home>` 登记到 Web 控制面使用的同一产品数据库；`--project-id`、
+`--project-title`、`--work-session-title` 可覆盖自动登记信息，`--no-publish` 可关闭。`run`、`resume`、
+`status`、`pause`、`cancel` 与 `competition` 接受这些参数。登记的项目、工作会话和 Run 会出现在项目
+管理、项目任务和 Agent/专业会话列表中；运行时产物仍写入控制面对应的 artifact store，且控制面恢复
+线程不会重新执行标记为 `execution_owner=headless_cli` 的外部 headless Run。
+
 ## 退出码与输出
 
 CLI 的成功/失败由进程退出码表达；机器可读数据优先使用 `--json`。不要把 `unavailable` 能力状态误当成

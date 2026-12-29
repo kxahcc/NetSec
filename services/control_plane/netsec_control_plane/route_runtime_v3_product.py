@@ -28,6 +28,9 @@ from .runtime_v3_product_models import (
 from .route_runtime_v3_product_reads import (
     register_runtime_v3_product_read_routes,
 )
+from .route_runtime_v3_product_lifecycle import (
+    register_runtime_v3_collection_lifecycle_routes,
+)
 from .route_runtime_v3_assessment import register_runtime_v3_assessment_routes
 from .route_runtime_v3_project_materials import register_runtime_v3_project_material_routes
 from .route_runtime_v3_memory import register_runtime_v3_memory_routes
@@ -65,6 +68,14 @@ def register_runtime_v3_product_routes(
             raise HTTPException(status_code=404, detail="work session not found") from None
         session_authorizer(http_request, session)
         return session
+
+    register_runtime_v3_collection_lifecycle_routes(
+        router,
+        service=service,
+        require_project=require_project,
+        require_session=require_session,
+        actor_resolver=actor_resolver,
+    )
 
     @router.get("/projects", response_model=tuple[ProjectView, ...])
     def list_projects(http_request: Request) -> tuple[ProjectView, ...]:

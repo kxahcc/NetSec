@@ -23,6 +23,7 @@ import {
   type AnalyticsCacheMode,
 } from "../../components/runtime-v3-analytics-insights";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import { ProjectQuickSelect } from "../../components/project-quick-select";
 import {
   formatRuntimeV3Cost,
   runtimeV3MediaTypeLabel,
@@ -348,14 +349,11 @@ export function RuntimeV3AnalyticsPage({
         {projects.length > 1 ? (
           <div className="runtime-v3-project-picker">
             <Text type="secondary">{L("analytics.project")}</Text>
-            <Select
+            <ProjectQuickSelect
               value={projectId || undefined}
               placeholder={L("analytics.projectPlaceholder")}
-              onChange={(value) => onSelectProject?.(String(value))}
-              options={projects.map((project) => ({
-                value: project.project_id,
-                label: `${project.title || project.project_id} · ${project.config_snapshot.scope_snapshot.allowed_roots[0] || project.project_id}`,
-              }))}
+              projects={projects}
+              onChange={(value) => onSelectProject?.(value)}
             />
           </div>
         ) : null}

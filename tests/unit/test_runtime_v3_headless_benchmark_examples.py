@@ -85,6 +85,8 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
     assert tsecbench.config.limits.max_cost_usd == 5.0
     assert tsecbench.config.limits.max_uncached_tokens == 2_500_000
     assert tsecbench.config.limits.max_tool_calls == 4000
+    assert tsecbench.config.publication.enabled is True
+    assert tsecbench.config.publication.project_id == "tsecbench-evaluations"
     task = tsecbench.config.task.compile_task(task_id="tsecbench-template")
     task = task.model_copy(
         update={

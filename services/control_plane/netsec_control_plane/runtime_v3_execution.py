@@ -76,6 +76,7 @@ from netsec_execution_service import (
 )
 from .runtime_v3_target_lifecycle import RuntimeV3TargetLifecycle, resolve_inventory_environment, resolve_task_environment
 from .runtime_v3_resume import execute_resume_transition
+from .runtime_v3_project_runtime_views import run_execution_owner
 from .runtime_v3_run_validation import (
     merged_task_metadata as _merged_task_metadata,
     policy_resolution_metadata as _policy_resolution_metadata,
@@ -1086,10 +1087,10 @@ class RuntimeV3RunManager:
     def recover_running(self) -> tuple[str, ...]:
         recovered: list[str] = []
         projector = RuntimeV3ViewModelProjector()
-        for row in self.store.runs_by_statuses(
-            (RunStatus.PLANNED, RunStatus.RUNNING)
-        ):
+        for row in self.store.runs_by_statuses((RunStatus.PLANNED, RunStatus.RUNNING)):
             run_id = str(row["run_id"])
+            if run_execution_owner(self.store, run_id) == "headless_cli":
+                continue
             try:
                 status = projector.project(run_id, self.store).summary.status
             except Exception:

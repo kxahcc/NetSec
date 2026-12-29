@@ -39,6 +39,7 @@ from .runtime_v3_report_projection import (
     render_report_export,
 )
 from .runtime_v3_project_operations import RuntimeV3ProjectOperationsMixin
+from .runtime_v3_product_deletion import RuntimeV3CollectionDeletionMixin
 from .runtime_v3_resource_catalog import (
     build_project_resource_matrix,
     collect_unified_resource_catalog,
@@ -65,8 +66,7 @@ from .runtime_v3_model_policy import (
 
 
 class RuntimeV3ProductService(
-    RuntimeV3ProjectOperationsMixin,
-    RuntimeV3WorkSessionRuntimeMixin,
+    RuntimeV3CollectionDeletionMixin, RuntimeV3ProjectOperationsMixin, RuntimeV3WorkSessionRuntimeMixin
 ):
     """Own R2 product metadata while leaving Runtime V3 event truth untouched."""
 
@@ -263,6 +263,8 @@ class RuntimeV3ProductService(
         request: WorkSessionUpdateRequest,
     ) -> WorkSessionView:
         current = self.product_store.get_work_session(work_session_id)
+        if current.status.value == "archived":
+            raise ValueError("archived work session is read-only")
         config_snapshot_id = ""
         project_config = None
         if current.project_id:

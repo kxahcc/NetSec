@@ -25,6 +25,16 @@ Product state is exposed by the project/WorkSession routes:
   operation identities;
 - `/runtime-v3/projects/{project_id}/tasks` and `/read-model` expose
   backend-filtered project tasks and rebuildable cumulative projections.
+- `DELETE /runtime-v3/projects/{project_id}` retires the project from active
+  lists and selectors while preserving immutable snapshots, Runs, evidence and
+  reports; `DELETE /runtime-v3/work-sessions/{work_session_id}` archives the
+  session for the same audit-preserving reason. Either request fails with 409
+  while a linked Run is planned, running or paused.
+
+Project and WorkSession lists support client-side search and sorting in the
+console. Every project selector uses the same searchable/sortable control and
+surfaces deletion without changing selection as a side effect. Deleting the
+current project lets the shell select the next remaining project.
 
 The catalog endpoint is `GET /runtime-v3/projects/{project_id}/catalog`. It is
 derived from the installed capability registry, domain Agent registry,

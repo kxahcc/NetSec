@@ -105,6 +105,12 @@ export const productApi = {
       body: JSON.stringify(body),
     }),
 
+  deleteProject: (projectId: string) =>
+    requestJson<{ project_id: string; deleted: boolean }>(
+      `/runtime-v3/projects/${enc(projectId)}`,
+      { method: "DELETE" },
+    ),
+
   expandProjectScope: (projectId: string, roots: string[], reason = "scope expanded") =>
     requestJson<ProductView>(`/runtime-v3/projects/${enc(projectId)}/scope-roots`, {
       method: "POST",
@@ -209,6 +215,12 @@ export const productApi = {
     requestJson<WorkSessionView>(
       `/runtime-v3/work-sessions/${enc(workSessionId)}`,
       { method: "PATCH", body: JSON.stringify(body) },
+    ),
+
+  deleteWorkSession: (workSessionId: string) =>
+    requestJson<{ work_session_id: string; deleted: boolean }>(
+      `/runtime-v3/work-sessions/${enc(workSessionId)}`,
+      { method: "DELETE" },
     ),
 
   startWorkSessionRun: (

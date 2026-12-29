@@ -1,5 +1,4 @@
 import {
-  AppstoreOutlined,
   EditOutlined,
   FolderOpenOutlined,
   MessageOutlined,
@@ -8,30 +7,31 @@ import {
   ReloadOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
-import { App as AntApp, Button, Empty, Input, Pagination, Space, Tag, Typography } from "antd";
+import { App as AntApp, Button, Empty, Pagination, Space, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
+import { DeleteProjectButton } from "../../components/delete-project-button";
 import { ProductLoadingPanel, ProductMessagePanel, ProductRetryPanel } from "../../components/product-state-panel";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import {
   runtimeV3ContinuityModeLabel,
   runtimeV3TargetContextLabel,
 } from "../../components/runtime-v3-format";
-import { Badge } from "../../components/ui";
 import { useI18n } from "../../i18n";
 import { userFacingErrorMessage } from "../../product/error-message";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
 import { formatCount } from "../../product/number-format";
 import { usePaging } from "../../product/table-paging";
-import { formatTimestamp } from "../../product/time-format";
 import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
 import type { ProductResourcePolicy, ProductView } from "../../types/product-v3";
 import { ProjectFormDrawer, type ProjectFormSubmission } from "./ProjectFormDrawer";
+import { ProjectListCard } from "./ProjectListCard";
+import { ProjectListTools, filterAndSortProjects, type ProjectSort } from "./ProjectListTools";
 import { ProjectMaterialsPanel } from "./ProjectMaterialsPanel";
 import { ProjectMaterialFailureNotice } from "./ProjectMaterialFailureNotice";
 import { ProjectMemoryPanel } from "./ProjectMemoryPanel";
@@ -69,6 +69,7 @@ export function ProjectManagementPage({
     ? L("g54p.common.selectProject")
     : L("g54p.projects.none");
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<ProjectSort>("recent");
   const [createOpen, setCreateOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
@@ -107,16 +108,10 @@ export function ProjectManagementPage({
     enabled: Boolean(selected),
   });
 
-  const filteredProjects = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return projects;
-    return projects.filter((project) => {
-      const roots = project.config_snapshot.scope_snapshot.allowed_roots || [];
-      return project.title.toLowerCase().includes(query)
-        || project.project_id.toLowerCase().includes(query)
-        || roots.some((root) => root.toLowerCase().includes(query));
-    });
-  }, [projects, search]);
+  const filteredProjects = useMemo(
+    () => filterAndSortProjects(projects, search, sort),
+    [projects, search, sort],
+  );
   const projectPaging = usePaging(
     9,
     (total) => L("r3.projects.pagerTotal", { total }),
@@ -133,7 +128,7 @@ export function ProjectManagementPage({
   }, [clampProjects, filteredProjects.length]);
   useEffect(() => {
     resetProjects();
-  }, [resetProjects, search]);
+  }, [resetProjects, search, sort]);
   const visibleProjects = filteredProjects.slice(
     (projectPage - 1) * projectPageSize,
     projectPage * projectPageSize,
@@ -298,43 +293,22 @@ export function ProjectManagementPage({
                 <h2>{L("r3.projects.listTitle")}</h2>
               </div>
             </div>
-            <Input
-              allowClear
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={L("r3.projects.searchPlaceholder")}
-              aria-label={L("r3.projects.searchPlaceholder")}
-              className="r3-search-input"
+            <ProjectListTools
+              search={search}
+              onSearchChange={setSearch}
+              sort={sort}
+              onSortChange={setSort}
             />
             {filteredProjects.length ? (
               <>
                 <div className="r3-project-list" role="list">
                   {visibleProjects.map((project) => (
-                    <button
+                    <ProjectListCard
                       key={project.project_id}
-                      type="button"
-                      className={`r3-project-list-card${project.project_id === currentProjectId ? " selected" : ""}`}
-                      aria-pressed={project.project_id === currentProjectId}
-                      onClick={() => onSelectProject(project.project_id)}
-                    >
-                      <span className="r3-project-list-card-head">
-                        <AppstoreOutlined aria-hidden />
-                        <strong>{project.title || project.project_id}</strong>
-                        {project.project_id === currentProjectId ? <Badge tone="info">{L("r3.projects.selected")}</Badge> : null}
-                      </span>
-                      <span className="r3-project-list-roots">
-                        {project.config_snapshot.scope_snapshot.allowed_roots.slice(0, 2).join(" · ")}
-                        {project.config_snapshot.scope_snapshot.allowed_roots.length > 2
-                          ? ` · ${L("r3.context.moreRoots", { count: project.config_snapshot.scope_snapshot.allowed_roots.length - 2 })}`
-                          : ""}
-                      </span>
-                      <span className="r3-project-list-meta">
-                        <span>{L("r3.context.version", { version: project.config_snapshot.version })}</span>
-                        <span>{formatCount(project.run_count)} {L("r3.projects.metricRuns")}</span>
-                        <span>{formatCount(project.work_session_count)} {L("r3.projects.metricSessions")}</span>
-                      </span>
-                      <Text type="secondary" className="r3-meta">{formatTimestamp(project.created_at)}</Text>
-                    </button>
+                      project={project}
+                      selected={project.project_id === currentProjectId}
+                      onSelect={onSelectProject}
+                    />
                   ))}
                 </div>
                 {filteredProjects.length > projectPageSize ? (
@@ -372,6 +346,7 @@ export function ProjectManagementPage({
                       <h2>{selected.title || selected.project_id}</h2>
                     </div>
                     <Space wrap>
+                      <DeleteProjectButton project={selected} />
                       <Button icon={<EditOutlined />} onClick={() => { setFormError(""); setEditOpen(true); }}>{L("r3.common.edit")}</Button>
                       <Button icon={<FolderOpenOutlined />} onClick={() => onOpenWorkspace?.("project_tasks")}>{L("r3.common.openTasks")}</Button>
                     </Space>
