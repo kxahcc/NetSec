@@ -1832,6 +1832,7 @@ def test_professional_report_and_verified_result_reading_contract() -> None:
     assert "ReadableExcerpt" in verified
     assert "VerifiedResultPanel" in verified
     assert "verifiedResult" in verified
+    assert "titleRepeatsSummary" in verified
     assert "ReadableExcerpt" in evidence_drawer
     assert "TechnicalRawText" in evidence_drawer
     assert "ReadableExcerpt" in run_panel
@@ -1841,5 +1842,6 @@ def test_professional_report_and_verified_result_reading_contract() -> None:
     assert ".verified-result-panel" in runtime_css
     assert ".readable-excerpt" in runtime_css
     assert i18n.count('"runtimeV3.finding.verifiedResult"') == 2
+    assert i18n.count('"runtimeV3.finding.verifiedFindingTitle"') == 2
     assert report_i18n.count('"v43.reports.language.zh-CN"') == 2
     assert report_i18n.count('"v43.reports.language.en-US"') == 2

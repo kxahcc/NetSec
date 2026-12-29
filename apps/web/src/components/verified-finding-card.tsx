@@ -46,6 +46,16 @@ function compactReference(value: string): string {
   return `${trimmed.slice(0, 12)}…${trimmed.slice(-7)}`;
 }
 
+function normalizedCopy(value: string): string {
+  return String(value || "").trim().replace(/\s+/g, " ");
+}
+
+function titleRepeatsSummary(title: string, summary: string): boolean {
+  const left = normalizedCopy(title).replace(/(?:…|\.\.\.)$/u, "");
+  const right = normalizedCopy(summary);
+  return Boolean(left && right && (right.startsWith(left) || left.startsWith(right)));
+}
+
 export function VerifiedFindingCard({
   finding,
   onOpenEvidence,
@@ -57,7 +67,11 @@ export function VerifiedFindingCard({
 }) {
   const { L } = useI18n();
   const [open, setOpen] = useState(false);
-  const title = finding.title || L("runtimeV3.run.findingFallback");
+  const rawTitle = finding.title || L("runtimeV3.run.findingFallback");
+  const repeatedTitle = titleRepeatsSummary(rawTitle, finding.summary);
+  const title = repeatedTitle
+    ? L("runtimeV3.finding.verifiedFindingTitle")
+    : rawTitle;
   const evidenceCount = finding.evidenceIds.length;
   const verdictCount = finding.verdictCount ?? finding.verdictLabels.length;
   const evidenceById = new Map(
@@ -75,7 +89,7 @@ export function VerifiedFindingCard({
           {finding.verifiedResult ? (
             <VerifiedResultPanel result={finding.verifiedResult} compact />
           ) : null}
-          {finding.summary && finding.summary !== title ? (
+          {finding.summary && (repeatedTitle || finding.summary !== rawTitle) ? (
             <ReadableExcerpt
               text={finding.summary}
               limit={260}
@@ -115,7 +129,7 @@ export function VerifiedFindingCard({
             {finding.verifiedResult ? (
               <VerifiedResultPanel result={finding.verifiedResult} />
             ) : null}
-            {finding.summary && finding.summary !== title ? (
+            {finding.summary && (repeatedTitle || finding.summary !== rawTitle) ? (
               <ReadableExcerpt
                 text={finding.summary}
                 limit={1200}
