@@ -105,7 +105,7 @@ V3.1.4 的设计、失败模式和非目标见
 | V3.1.4 当前切片 | 状态 | 退出范围 |
 | --- | --- | --- |
 | 3.1.4-A 证明图工作记忆与义务投影 | VERIFIED（离线） | durable 图投影、官方/证据/覆盖/清理义务、legacy 默认与 `proof_graph` 显式开启、自然语言 workboard、内部 ID 排除、上下文样本计数与确定性 bounded 选择 |
-| 3.1.4-B 证明义务搜索与分支恢复 | PLANNED | 在 A 的稳定图上加入模型提出的 AND/OR 分支、隔离/缓存、回滚/切换与预算约束，并用可验证奖励回传；未完成前不宣称搜索能力已验证 |
+| 3.1.4-B 证明义务树与验证前沿 | VERIFIED（离线） | 模型通过 `reflect.proof_plan` 提出有界 AND/OR 义务树；平台只用 durable 证据、accepted finding、官方完成或 cleanup 状态判定叶节点，按可验证性、priority/focus、深度输出有界前沿；resume 从 Reflect action 重建；不宣称 MCTS、学习型策略或真实得分收益 |
 
 V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 [基础能力、挑战建模与并行编排设计](v3.1.2-foundation-and-challenge-orchestration-design.md)。

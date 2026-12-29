@@ -1329,8 +1329,9 @@ user 消息投影；不能只把 observation 重新拼接，否则模型看不�
 V3.1.4 允许在保持 append-only history 和稳定前缀不变的前提下，显式启用证明图工作记忆：
 从 durable observation/evidence/verdict/finding/官方回执派生证明义务与自然语言事实，再选择
 有界的 recent observations 与 evidence pointers。模型只看到自然语言条件、已验证事实和下一步
-证据检查，不看到内部图 ID/hash；不得用图相关性替代 scope、policy、evidence binding、Judge/Evaluator
-或 cleanup 权威。具体合同见
+证据检查，不看到内部图 ID/hash；模型可通过 `reflect` 提交有界 AND/OR 证明计划，priority/focus
+只能影响验证前沿顺序，节点 satisfied 只能由平台证据、官方回执或清理状态计算；不得用图相关性
+替代 scope、policy、evidence binding、Judge/Evaluator 或 cleanup 权威。具体合同见
 [V3.1.4 证明图上下文与证明义务搜索设计](v3.1.4-proof-graph-context-and-obligation-search-design.md)。
 
 评测/比赛模式默认不启用跨 run knowledge/skill memory。普通模式中的 memory 必须绑定

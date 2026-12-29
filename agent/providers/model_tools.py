@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -15,6 +16,7 @@ from netsec_runtime_v3_contracts import (
     ActionKind,
     CapabilityDescriptor,
     EffectClass,
+    ProofPlan,
     is_resident_base_capability,
     platform_only_fields,
 )
@@ -40,6 +42,7 @@ class NativeToolCatalog:
     tools: tuple[dict[str, Any], ...]
     capability_names: Mapping[str, str]
     control_names: Mapping[str, ActionKind]
+    proof_plan_enabled: bool = False
 
     def action_from_call(self, invocation: ProviderToolInvocation) -> dict[str, Any]:
         name = invocation.name
@@ -66,6 +69,18 @@ class NativeToolCatalog:
                 "kind": kind.value,
                 "reflection": str(arguments.get("reflection") or ""),
             }
+            if "proof_plan" in arguments:
+                if not self.proof_plan_enabled:
+                    raise ModelProtocolError(
+                        "proof_plan is only enabled in proof_graph context mode"
+                    )
+                try:
+                    proof_plan = ProofPlan.model_validate(arguments["proof_plan"])
+                except ValueError as exc:
+                    raise ModelProtocolError(f"invalid proof_plan: {exc}") from exc
+                action["arguments"] = {
+                    "proof_plan": proof_plan.model_dump(mode="json")
+                }
         elif kind == ActionKind.DELEGATE:
             raw_effort = str(arguments.get("reasoning_effort") or "")
             try:
@@ -132,9 +147,15 @@ class NativeToolCatalog:
                     "observation": str(action.get("observation") or "")
                 }
             if kind == ActionKind.REFLECT.value:
-                return str(spec["name"]), {
+                arguments = {
                     "reflection": str(action.get("reflection") or "")
                 }
+                raw_arguments = action.get("arguments")
+                if isinstance(raw_arguments, Mapping) and isinstance(
+                    raw_arguments.get("proof_plan"), Mapping
+                ):
+                    arguments["proof_plan"] = dict(raw_arguments["proof_plan"])
+                return str(spec["name"]), arguments
             if kind == ActionKind.DELEGATE.value:
                 arguments = {
                     "role": str(action.get("role") or ""),
@@ -249,6 +270,8 @@ def provider_tool_parameters(input_schema: Mapping[str, Any]) -> dict[str, Any]:
 def native_action_tools(
     allowed_actions: Sequence[ActionKind],
     capabilities: Sequence[CapabilityDescriptor],
+    *,
+    proof_plan_enabled: bool = False,
 ) -> NativeToolCatalog:
     allowed = set(allowed_actions)
     tools: list[dict[str, Any]] = []
@@ -281,11 +304,15 @@ def native_action_tools(
             continue
         name = str(spec["name"])
         control_names[name] = kind
-        tools.append({"type": "function", "function": dict(spec)})
+        visible_spec = copy.deepcopy(spec)
+        if kind == ActionKind.REFLECT and not proof_plan_enabled:
+            visible_spec["parameters"]["properties"].pop("proof_plan", None)
+        tools.append({"type": "function", "function": visible_spec})
     return NativeToolCatalog(
         tools=tuple(tools),
         capability_names=MappingProxyType(capability_names),
         control_names=MappingProxyType(control_names),
+        proof_plan_enabled=proof_plan_enabled,
     )
 
 

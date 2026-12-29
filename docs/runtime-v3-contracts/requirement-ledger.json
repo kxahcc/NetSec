@@ -3875,7 +3875,39 @@
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,
-      "notes": "Opt-in context_selection_policy.mode=proof_graph derives a deterministic read-only graph from durable observations, evidence, artifacts, accepted verdicts/findings and official evaluator facts. It derives official-completion, required-evidence, coverage-gap, pending-cleanup and generic evidence requirements; selects bounded recent observations/evidence by verification strength, obligation relevance, graph degree, trust, generation and recency; and exposes only natural-language open requirements, verified facts and next evidence checks to the model. Legacy remains the default and preserves the previous newest-first selection; invalid policies fall back with generic guidance. Append-only history, stable prefix and canonical evidence are not rewritten. HarnessContextSample records only mode and graph/obligation counts. This slice verifies 3.1.4-A only; 3.1.4-B AND/OR obligation search and branch recovery remain planned, and no live benchmark A/B was run.",
+      "notes": "Opt-in context_selection_policy.mode=proof_graph derives a deterministic read-only graph from durable observations, evidence, artifacts, accepted verdicts/findings and official evaluator facts. It derives official-completion, required-evidence, coverage-gap, pending-cleanup and generic evidence requirements; selects bounded recent observations/evidence by verification strength, obligation relevance, graph degree, trust, generation and recency; and exposes only natural-language open requirements, verified facts and next evidence checks to the model. Legacy remains the default and preserves the previous newest-first selection; invalid policies fall back with generic guidance. Append-only history, stable prefix and canonical evidence are not rewritten. HarnessContextSample records only mode and graph/obligation counts. Proof-obligation tree search is tracked separately as V3.1.4-PROOF-OBLIGATION-SEARCH; no live benchmark A/B was run.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.1.4-PROOF-OBLIGATION-SEARCH",
+      "phase": "3.1.4",
+      "owner": "runtime-proof-search",
+      "status": "verified",
+      "design_section": "docs/design/v3.1.4-proof-graph-context-and-obligation-search-design.md §5.3/§10.2; docs/runtime-v3-contracts/06-context-memory-and-trust.md Proof-plan frontier; docs/runtime-v3-contracts/02-action-observation-errors.md Reflect proof_plan",
+      "tests": [
+        "tests/unit/test_runtime_v3_proof_search.py",
+        "tests/unit/test_runtime_v3_proof_graph.py",
+        "tests/unit/test_runtime_v3_context.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_contracts.py",
+        "tests/unit/test_runtime_v3_base_tools.py",
+        "tests/unit/test_runtime_v3_agent_surface.py",
+        "tests/unit/test_runtime_v3_official_evaluator_receipts.py"
+      ],
+      "evidence": [
+        "agent/harness/proof_search.py",
+        "agent/harness/proof_graph.py",
+        "agent/providers/model_tools.py",
+        "agent/providers/model_runtime.py",
+        "agent/kernel/control_tool_registry.py",
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "packages/contracts/netsec_runtime_v3_contracts/harness_metrics_contracts.py",
+        "examples/headless/tsecbench/suite.template.yaml",
+        "docs/design/v3.1.4-proof-graph-context-and-obligation-search-design.md",
+        "docs/decisions/0003-proof-graph-working-memory.md"
+      ],
+      "blocking": true,
+      "notes": "In opt-in proof_graph mode, native reflect accepts an optional bounded ProofPlan with at most 32 nodes, one root, depth six, three focus nodes, unique labels, AND/OR operators and restricted verification signals. Non-Reflect tools reject the field, legacy/non-proof-graph catalogs omit it, and invalid tree shapes are protocol-rejected. The platform evaluates only platform-verifiable leaves (accepted finding, official complete, cleanup verified, status-ok evidence kind), evaluates AND/OR status deterministically, prunes satisfied OR alternatives, and ranks a bounded open frontier using priority/focus, verifiability and depth without letting model text set satisfied. The latest valid plan is read from durable Reflect action arguments for replay/resume; invalid later proposals retain the prior valid plan or fall back to base next checks. Model-visible frontier uses sanitized labels and generic hints with no internal IDs/hashes. This implements bounded deterministic best-first obligation search, not MCTS, learned policy, branch-local execution isolation or live score improvement.",
       "verification_scope": "kernel"
     }
   ]

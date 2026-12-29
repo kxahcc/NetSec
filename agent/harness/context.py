@@ -210,6 +210,9 @@ def _model_visible_action_history(action: Mapping[str, Any]) -> dict[str, Any]:
         payload["observation"] = str(action.get("observation") or "")
     elif kind == "reflect":
         payload["reflection"] = str(action.get("reflection") or "")
+        arguments = action.get("arguments")
+        if isinstance(arguments, Mapping) and arguments.get("proof_plan"):
+            payload["proof_plan"] = arguments["proof_plan"]
     elif kind == "delegate":
         payload.update(
             {
@@ -514,12 +517,11 @@ class RuntimeV3ContextBuilder:
             else self.evidence_pointer_limit
         )
         proof_context = build_proof_context(
-            task=task,
-            observations=observations,
-            evidence_limit=evidence_limit,
-            observation_limit=recent_limit,
+            task=task, observations=observations,
+            evidence_limit=evidence_limit, observation_limit=recent_limit,
             latest_evaluator_feedback=latest_evaluator_feedback,
             pending_mutation_ids=pending_mutation_ids,
+            transcript=transcript,
             redact=_redact,
         )
         memory_limit = (
@@ -660,11 +662,7 @@ class RuntimeV3ContextBuilder:
                 "target": _redact(evidence.target[:160]),
                 "summary": _redact(evidence.summary[:160]),
                 "artifact_available": evidence.artifact is not None,
-                "artifact_ref": (
-                    evidence.artifact.artifact_id
-                    if evidence.artifact is not None
-                    else ""
-                ),
+                "artifact_ref": getattr(evidence.artifact, "artifact_id", ""),
             }
             for evidence in proof_context.evidence_refs
         ]
@@ -904,6 +902,11 @@ class RuntimeV3ContextBuilder:
                 open_requirements=proof_context.open_requirements,
                 verified_facts=proof_context.verified_facts,
                 next_evidence_checks=proof_context.next_evidence_checks,
+                proof_frontier=proof_context.proof_frontier,
+                proof_branch_count=proof_context.proof_branch_count,
+                proof_branch_satisfied_count=(
+                    proof_context.proof_branch_satisfied_count
+                ),
                 proof_selection_mode=proof_context.selection_mode,
                 proof_node_count=proof_context.node_count,
                 proof_edge_count=proof_context.edge_count,

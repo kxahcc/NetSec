@@ -1679,6 +1679,89 @@ class CapabilityResolution(V3Model):
     unavailable_reason: str = ""
 
 
+_PROOF_EVIDENCE_SIGNAL = re.compile(
+    r"^evidence:[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$"
+)
+
+
+class ProofPlanNode(V3Model):
+    """One model-proposed obligation in an AND/OR proof tree."""
+
+    label: str = Field(min_length=1, max_length=160)
+    parent: str = Field(default="", max_length=160)
+    operator: Literal["and", "or"] = "and"
+    verification_signal: str = Field(default="", max_length=160)
+    priority: int = Field(default=50, ge=0, le=100)
+    focus: bool = False
+
+    @model_validator(mode="after")
+    def validate_verification_signal(self) -> ProofPlanNode:
+        signal = self.verification_signal.strip()
+        if signal and signal not in {
+            "accepted_finding",
+            "official_complete",
+            "cleanup_verified",
+        } and not _PROOF_EVIDENCE_SIGNAL.fullmatch(signal):
+            raise ValueError("unsupported proof verification_signal")
+        return self
+
+
+class ProofPlan(V3Model):
+    """Bounded model-authored proof-obligation tree; status stays platform-owned."""
+
+    revision: int = Field(default=1, ge=1, le=10000)
+    nodes: tuple[ProofPlanNode, ...] = Field(min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def validate_tree(self) -> ProofPlan:
+        by_label: dict[str, ProofPlanNode] = {}
+        for node in self.nodes:
+            key = node.label.strip().casefold()
+            if not key:
+                raise ValueError("proof plan node label must not be blank")
+            if key in by_label:
+                raise ValueError("proof plan node labels must be unique")
+            by_label[key] = node
+        roots = [node for node in self.nodes if not node.parent.strip()]
+        if len(roots) != 1:
+            raise ValueError("proof plan requires exactly one root node")
+        if sum(node.focus for node in self.nodes) > 3:
+            raise ValueError("proof plan may mark at most three focus nodes")
+        parent_keys: dict[str, str] = {}
+        for node in self.nodes:
+            key = node.label.strip().casefold()
+            parent = node.parent.strip().casefold()
+            if parent:
+                if parent == key:
+                    raise ValueError("proof plan node cannot be its own parent")
+                if parent not in by_label:
+                    raise ValueError("proof plan parent label does not exist")
+                parent_keys[key] = parent
+            seen: set[str] = {key}
+            depth = 1
+            current = parent
+            while current:
+                if current in seen:
+                    raise ValueError("proof plan must not contain a cycle")
+                seen.add(current)
+                depth += 1
+                if depth > 6:
+                    raise ValueError("proof plan depth must not exceed six")
+                current = parent_keys.get(current, "")
+        has_children = {
+            node.parent.strip().casefold()
+            for node in self.nodes
+            if node.parent.strip()
+        }
+        for node in self.nodes:
+            key = node.label.strip().casefold()
+            if key in has_children and node.verification_signal.strip():
+                raise ValueError(
+                    "proof plan internal nodes cannot declare verification_signal"
+                )
+        return self
+
+
 class AgentAction(V3Model):
     kind: ActionKind
     reason: str = Field(default="", max_length=4000)
@@ -1781,6 +1864,15 @@ class CoverageRubricItem(V3Model):
     required: bool = True
 
 
+class ProofBranchView(V3Model):
+    """Model-visible status of one proposed proof-obligation branch."""
+
+    label: str = Field(min_length=1, max_length=160)
+    relation: Literal["and", "or", "leaf"] = "leaf"
+    status: Literal["open", "satisfied"] = "open"
+    next_check: str = Field(default="", max_length=400)
+
+
 class ContextWorkboard(V3Model):
     open_observation_count: int = Field(default=0, ge=0)
     latest_error: str = ""
@@ -1804,6 +1896,9 @@ class ContextWorkboard(V3Model):
     open_requirements: tuple[str, ...] = Field(default_factory=tuple)
     verified_facts: tuple[str, ...] = Field(default_factory=tuple)
     next_evidence_checks: tuple[str, ...] = Field(default_factory=tuple)
+    proof_frontier: tuple[ProofBranchView, ...] = Field(default_factory=tuple)
+    proof_branch_count: int = Field(default=0, ge=0)
+    proof_branch_satisfied_count: int = Field(default=0, ge=0)
     proof_selection_mode: Literal["legacy", "proof_graph"] = "legacy"
     proof_node_count: int = Field(default=0, ge=0)
     proof_edge_count: int = Field(default=0, ge=0)

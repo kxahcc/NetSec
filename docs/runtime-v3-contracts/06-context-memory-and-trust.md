@@ -74,6 +74,21 @@ append-only `history`, stable prefix or canonical evidence. Legacy selection is
 the default; missing/invalid policy fields fall back to legacy with generic
 operator guidance rather than exposing the policy value.
 
+In the same opt-in mode, `reflect` exposes an optional bounded `proof_plan`
+argument. The plan may contain at most 32 uniquely labelled nodes, one root,
+depth six and three focus nodes; internal nodes cannot carry verification
+signals. Allowed leaf signals are `accepted_finding`, `official_complete`,
+`cleanup_verified` and `evidence:<kind>`. Platform code evaluates AND/OR status
+only from canonical evidence/findings/official/cleanup state; model priority,
+focus and text cannot mark a node satisfied. The latest valid plan is recovered
+from durable Reflect action arguments after resume, its open leaf frontier is
+bounded by `max_checks`, and an invalid later proposal falls back to the previous
+valid plan or the base next-evidence checks without terminating the Run.
+Model-visible frontier entries contain only sanitized labels, relation/status
+and a generic verification hint. No inner ID, raw hash or internal state is
+exposed, and a satisfied proposed plan never overrides base requirements or
+terminal authority.
+
 H4.1 fixes the ContextBuilder compaction contract:
 
 - the frozen `model_bindings["planner"]` supplies the effective role `max_context_tokens`;
@@ -149,7 +164,7 @@ H6.1 samples context only as bounded counters and hashes (`HarnessContextSample`
 stable prefix identity, history/observation/evidence pointer counts, active and
 resident tool counts, tool-surface hash, control-action count, compaction
 generation, context-selection mode, proof node/edge/open/satisfied requirement
-counts and per-layer memory recall counts. The sample is stored on
+counts, proof branch/frontier counts and per-layer memory recall counts. The sample is stored on
 `model.decision` for metrics and never enters `ModelVisibleContext`. Memory
 scope violations are computed from raw recall scope keys before projection and
 surfaced as a typed gate; the sample omits the keys themselves.

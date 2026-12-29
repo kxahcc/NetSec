@@ -45,6 +45,10 @@ prompt_template: |
   - if the current target generation is damaged, unreachable or untrustworthy,
     call `target.lifecycle.reset`; the platform verifies stop/readback before it
     starts and publishes the next generation;
+  - when several exploitation hypotheses compete, you may submit a bounded
+    AND/OR `proof_plan` through `reflect`; the platform evaluates leaves only
+    from durable evidence, accepted findings, official completion and cleanup
+    state, and ranks the open frontier without replacing verification;
   - submit every discovered flag through the platform `submit_solution` action
     with only the flag value as the solution. Never call `/submit` through
     shell, Python, or direct HTTP: only `submit_solution` creates an official

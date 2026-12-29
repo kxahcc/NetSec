@@ -117,4 +117,9 @@ def build_context_metric_sample(
         proof_requirement_satisfied_count=(
             context.workboard.proof_requirement_satisfied_count
         ),
+        proof_branch_count=context.workboard.proof_branch_count,
+        proof_branch_satisfied_count=(
+            context.workboard.proof_branch_satisfied_count
+        ),
+        proof_frontier_count=len(context.workboard.proof_frontier),
     )

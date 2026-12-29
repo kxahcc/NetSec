@@ -196,6 +196,9 @@ class HarnessContextSample(V3Model):
     proof_edge_count: int = Field(default=0, ge=0)
     proof_requirement_open_count: int = Field(default=0, ge=0)
     proof_requirement_satisfied_count: int = Field(default=0, ge=0)
+    proof_branch_count: int = Field(default=0, ge=0)
+    proof_branch_satisfied_count: int = Field(default=0, ge=0)
+    proof_frontier_count: int = Field(default=0, ge=0)
 
 
 class HarnessMetricsReport(V3Model):

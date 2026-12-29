@@ -12,10 +12,12 @@ from netsec_runtime_v3_contracts import (
     EvaluatorFeedback,
     EvidenceRef,
     Observation,
+    ProofBranchView,
     TaskSpec,
 )
 
 from agent.runtime.coverage_context import coverage_gap_dimensions
+from agent.harness.proof_search import evaluate_proof_plan, latest_proof_plan
 
 
 Redact = Callable[[str], str]
@@ -94,6 +96,9 @@ class ProofContextProjection:
     open_requirements: tuple[str, ...] = ()
     verified_facts: tuple[str, ...] = ()
     next_evidence_checks: tuple[str, ...] = ()
+    proof_frontier: tuple[ProofBranchView, ...] = ()
+    proof_branch_count: int = 0
+    proof_branch_satisfied_count: int = 0
     selection_mode: PolicyMode = "legacy"
     node_count: int = 0
     edge_count: int = 0
@@ -618,7 +623,9 @@ def _graph_projection(
     graph: ProofGraph,
     policy: ProofGraphPolicy,
     *,
+    transcript: Sequence[Mapping[str, Any]],
     latest_evaluator_feedback: EvaluatorFeedback | None,
+    pending_mutation_ids: Sequence[str],
     redact: Redact,
 ) -> ProofContextProjection:
     degree = _degree_map(graph.edges)
@@ -774,12 +781,44 @@ def _graph_projection(
         and len(facts) < policy.max_facts
     ):
         facts.insert(0, f"Official progress: {completed} of {total} result(s) confirmed.")
+    evidence_kinds_ok = {
+        node.evidence_kind.casefold()
+        for node in graph.nodes
+        if node.kind == "evidence" and node.evidence_kind and node.status == "ok"
+    }
+    accepted_finding = any(
+        item.kind == "verdict" and item.status == "ok" for item in observations
+    )
+    plan, plan_guidance = latest_proof_plan(transcript)
+    frontier, branch_count, branch_satisfied, plan_satisfied = evaluate_proof_plan(
+        plan,
+        accepted_finding=accepted_finding,
+        official_complete=evaluator_accepted and completion == "complete",
+        cleanup_verified=not pending_mutation_ids,
+        evidence_kinds_ok=evidence_kinds_ok,
+        max_checks=policy.max_checks,
+        redact=redact,
+    )
+    if plan_satisfied:
+        plan_guidance = (
+            *plan_guidance,
+            "The proposed proof plan's declared signals are currently satisfied. "
+            "Platform requirements and official verification still determine completion.",
+        )
     verified_facts = tuple(dict.fromkeys(facts[: policy.max_facts]))
-    next_checks = tuple(
+    base_checks = tuple(
         dict.fromkeys(
             requirement.check
             for requirement in graph.requirements
             if requirement.open and requirement.check
+        )
+    )
+    next_checks = tuple(
+        dict.fromkeys(
+            (
+                *(item.next_check for item in frontier if item.next_check),
+                *base_checks,
+            )
         )
     )[: policy.max_checks]
     return ProofContextProjection(
@@ -788,11 +827,15 @@ def _graph_projection(
         open_requirements=open_requirements[: policy.max_checks],
         verified_facts=verified_facts,
         next_evidence_checks=next_checks,
+        proof_frontier=frontier,
+        proof_branch_count=branch_count,
+        proof_branch_satisfied_count=branch_satisfied,
         selection_mode="proof_graph",
         node_count=len(graph.nodes),
         edge_count=len(graph.edges),
         open_requirement_count=sum(item.open for item in graph.requirements),
         satisfied_requirement_count=sum(not item.open for item in graph.requirements),
+        guidance=plan_guidance,
     )
 
 
@@ -804,6 +847,7 @@ def build_proof_context(
     observation_limit: int,
     latest_evaluator_feedback: EvaluatorFeedback | None = None,
     pending_mutation_ids: Sequence[str] = (),
+    transcript: Sequence[Mapping[str, Any]] = (),
     redact: Redact = lambda value: str(value or ""),
 ) -> ProofContextProjection:
     policy, guidance = _policy_for(
@@ -834,7 +878,9 @@ def build_proof_context(
         observations,
         graph,
         policy,
+        transcript=transcript,
         latest_evaluator_feedback=latest_evaluator_feedback,
+        pending_mutation_ids=pending_mutation_ids,
         redact=redact,
     )
 

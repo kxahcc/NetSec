@@ -591,7 +591,13 @@ class ProviderNativeModelCall:
         self.last_model_invocation = True
         validate_action_registry()
         capabilities = model_visible_capabilities(capabilities)
-        catalog = native_action_tools(context.allowed_actions, capabilities)
+        catalog = native_action_tools(
+            context.allowed_actions,
+            capabilities,
+            proof_plan_enabled=(
+                context.workboard.proof_selection_mode == "proof_graph"
+            ),
+        )
         evaluator_instruction = (
             context.completion_instruction
             if ActionKind.SUBMIT_SOLUTION in context.allowed_actions
@@ -814,6 +820,10 @@ class ProviderNativeModelCall:
             current_state["next_evidence_checks"] = list(
                 context.workboard.next_evidence_checks
             )
+            current_state["proof_frontier"] = [
+                item.model_dump(mode="json")
+                for item in context.workboard.proof_frontier
+            ]
         state_content = "Current state: " + json.dumps(
             current_state, ensure_ascii=False, sort_keys=True
         )

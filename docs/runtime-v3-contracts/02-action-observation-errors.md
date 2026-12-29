@@ -25,6 +25,14 @@ The production model prompt must expose every action the task can use. For
 benchmark/ctf tasks this includes `submit_solution`; omitting it makes official
 evaluator success impossible even when the model has enough evidence.
 
+When proof-graph context is enabled, `reflect` may additionally accept a bounded
+`proof_plan` object. It is a proposal for an AND/OR obligation tree; model
+priority/focus can order work but cannot mark a node or the objective satisfied.
+The Kernel persists the plan with the Reflect action, while the Harness derives
+status only from canonical observations, evidence, verdict/finding, official
+evaluator and cleanup facts. Non-Reflect tools reject this argument, and native
+tool exposure omits it when proof-graph mode is disabled.
+
 `TaskSpec.allowed_actions` is the single action surface for a task. The context
 builder, native tool catalog and Kernel authorization all consume it. Registry
 completeness is checked before every model call, control tools are emitted only

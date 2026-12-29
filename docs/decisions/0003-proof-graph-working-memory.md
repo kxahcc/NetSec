@@ -2,7 +2,7 @@
 
 ## 状态
 
-已确认，适用于 Runtime V3.1.4-A；3.1.4-B 的证明义务搜索沿用本决策约束。
+已确认，适用于 Runtime V3.1.4-A/B 的证明图工作记忆与有界义务前沿。
 
 ## 背景
 
@@ -20,6 +20,11 @@
 4. 模型只看到自然语言开放条件、已验证事实和下一步证据检查，不看到内部 ID/hash；
 5. 默认保持 legacy，策略显式启用；非法策略回退 legacy，不影响 Run 正确性；
 6. 只记录无正文的节点/边/义务计数用于 A/B，不把启发式排序写成真实能力提升。
+7. 3.1.4-B 允许模型在 `reflect` 可选参数中提交有界 AND/OR 证明义务树；模型只能提出标签、
+   父子关系、AND/OR、priority/focus 与受限验证信号，所有 satisfied 状态只由 durable
+   evidence、accepted finding、官方完成和 cleanup 状态计算；
+8. 平台以确定性 best-first 前沿排序当前可验证叶节点并限制数量；不宣称 MCTS、学习型策略或
+   分支执行隔离，模型提案不能关闭基础义务、官方终态或清理门禁。
 
 ## 选择原因
 
@@ -45,13 +50,16 @@
 ## 相关实现
 
 - `agent/harness/proof_graph.py`
+- `agent/harness/proof_search.py`
 - `agent/harness/context.py`
 - `agent/providers/model_runtime.py`
+- `agent/providers/model_tools.py`
+- `agent/kernel/control_tool_registry.py`
 - `agent/harness/harness_context.py`
 - `packages/contracts/netsec_runtime_v3_contracts/models.py`
 - `packages/contracts/netsec_runtime_v3_contracts/harness_metrics_contracts.py`
 
 ## 后续变更及替代关系
 
-3.1.4-B 可在本图投影上增加模型提出的分支/合并义务，但必须保留来源、代次、预算、回滚和官方验证约束。
+后续可在本图投影上增加更强搜索或受控分支执行，但必须保留来源、代次、预算、回滚和官方验证约束。
 若改用学习型选择器，仍需保留 legacy A/B 基线和无正文可观察性。

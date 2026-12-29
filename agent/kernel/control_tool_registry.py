@@ -35,7 +35,9 @@ _CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
         "name": "reflect",
         "description": (
             "Record a concise reflection on hypotheses, contradictions and "
-            "the next useful direction."
+            "the next useful direction. When proof-graph mode is enabled, may "
+            "also submit a bounded AND/OR proof_plan; it is a proposal and "
+            "cannot mark itself verified."
         ),
         "parameters": {
             "type": "object",
@@ -43,6 +45,36 @@ _CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
                 "reflection": {
                     "type": "string",
                     "description": "Concise reflection.",
+                },
+                "proof_plan": {
+                    "type": "object",
+                    "description": (
+                        "Optional bounded AND/OR proof obligation tree. Only "
+                        "platform evidence can satisfy a node."
+                    ),
+                    "properties": {
+                        "revision": {"type": "integer", "minimum": 1, "maximum": 10000},
+                        "nodes": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {"type": "string"},
+                                    "parent": {"type": "string"},
+                                    "operator": {"type": "string", "enum": ["and", "or"]},
+                                    "verification_signal": {"type": "string"},
+                                    "priority": {"type": "integer", "minimum": 0, "maximum": 100},
+                                    "focus": {"type": "boolean"},
+                                },
+                                "required": ["label"],
+                                "additionalProperties": False,
+                            },
+                        },
+                    },
+                    "required": ["nodes"],
+                    "additionalProperties": False,
                 }
             },
             "required": ["reflection"],
