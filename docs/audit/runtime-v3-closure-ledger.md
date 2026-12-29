@@ -2165,6 +2165,25 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `submit_solution`、partial→complete receipt、competition bundle、canonical Finding 到
   产品 ViewModel 全链路验证多 flag 官方确认结果可恢复且可展示。
 
+## V3.1.3 可验证进展预算调度首批切片
+
+状态：**离线切片 VERIFIED；V3.1.3 尚未整体收口，外部动态靶场生命周期与恢复仍待实现**。
+权威设计见 [v3.1.3-verified-progress-and-target-recovery-design.md](../design/v3.1.3-verified-progress-and-target-recovery-design.md)。
+
+- 提交 `fd7ed556f` 增加 `budget_policy.mode: verified_progress`：只从上次游标之后的
+  durable Run 事件计算 `verified_gain`，对官方 confirmed result 去重，强信号优先于有界弱
+  证据；duplicate/拒绝/失败不会伪装为新进展；
+- 依据归一化资源消耗与 Beta(1,1) productive-slice 后验计算续算优先级，平台仅在
+  `verified_gain >= min_progress_gain`、首轮公平分配完成、单题乘数和总池允许时批准有限
+  同 Run 续算；模型 Director 只能收到摘要并排序，不能授予或修改预算；
+- 以原子 `*.progress-state.json` 保存事件游标、累计进展、续算基线、后验计数和使用量基线，
+  resume 不重复出售旧事件；状态损坏或事件库不可读时自动续算 fail-closed；
+- 验证：影响面 fast gate 为 `98 passed`；competition progress/budget/campaign/scheduler/
+  harness/suite/docs/architecture 定向回归为 `83 passed`；Ruff、`git diff --check` 通过；
+  未启动 live benchmark，不能据此宣称真实得分提升；
+- 尚未完成：外部平台的声明式 start/stop/status/reset、代次、地址 lease、503/超时对账与
+  破坏后恢复还没有接入真实 Adapter 执行路径，继续作为 V3.1.3 下一片实现。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
