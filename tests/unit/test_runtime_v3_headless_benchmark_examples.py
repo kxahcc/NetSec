@@ -74,13 +74,15 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
 
     tsecbench = load_challenge(TSECBENCH_DIR / "challenge.template.yaml")
     assert tsecbench.config.scope_targets == (
-        "https://benchmark.example.invalid",
         "10.0.0.0/8",
     )
-    assert tsecbench.config.tool_env_allowlist == (
-        "BENCHMARK_TOKEN",
-        "BENCHMARK_BASE_URL",
-    )
+    assert tsecbench.config.tool_env_allowlist == ()
+    lifecycle = tsecbench.config.external_target_lifecycle
+    assert lifecycle is not None
+    assert lifecycle.start.idempotent is True
+    assert lifecycle.stop.idempotent is True
+    assert lifecycle.target_scope_targets == ("10.0.0.0/8",)
+    assert lifecycle.control_scope == ("${ENV:BENCHMARK_BASE_URL}",)
     assert tsecbench.config.task.task_type == "general"
     assert tsecbench.config.provider["environment"]["supports_shell"] is True
     assert tsecbench.config.limits.max_total_tokens is None
@@ -110,14 +112,14 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
         secrets={},
         mcp_tools=(),
     )
-    assert bundle.tools.runtime.policy.scope.authorize(
+    assert not bundle.tools.runtime.policy.scope.authorize(
         "https://benchmark.example.invalid/openapi/v1/challenges"
     ).allowed
     assert bundle.tools.runtime.policy.scope.authorize("http://10.1.2.3:8080").allowed
     campaign_template = yaml.safe_load(
         (TSECBENCH_DIR / "campaign.template.yaml").read_text(encoding="utf-8")
     )
-    assert campaign_template["budget_policy"]["mode"] == "adaptive_shared"
+    assert campaign_template["budget_policy"]["mode"] == "verified_progress"
     assert campaign_template["scheduler"]["mode"] == "model"
     assert "max_total_tokens" not in campaign_template["limits"]
     assert "max_total_tokens" not in campaign_template["default_task_limits"]
@@ -142,7 +144,7 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
     assert suite.spec.campaign.default_task_limits.wall_time_seconds == 1440
     assert suite.spec.campaign.time_slice_seconds == 1500
     assert suite.spec.campaign.budget_policy is not None
-    assert suite.spec.campaign.budget_policy.mode == "adaptive_shared"
+    assert suite.spec.campaign.budget_policy.mode == "verified_progress"
     assert suite.spec.role_routing.planner is not None
     assert suite.spec.role_routing.planner.mode == "model"
     assert {route.id for route in suite.spec.role_routing.routes} >= {

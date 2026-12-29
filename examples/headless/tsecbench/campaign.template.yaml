@@ -17,7 +17,7 @@ default_task_limits:
   max_uncached_tokens: 2500000
   max_tool_calls: 4000
 budget_policy:
-  mode: adaptive_shared
+  mode: verified_progress
   max_continuations_per_task: 2
   continuation_fraction: 0.35
   max_task_multiplier: 2.0

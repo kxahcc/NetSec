@@ -1,17 +1,72 @@
 schema_version: netsec.runtime_v3_headless/1
 run_id: tsecbench-session
 
-# Replace both placeholders with the exact TSecBench API origin and the VPN
-# target networks issued for this run. Do not use a catch-all external scope.
+# Replace this placeholder with the exact VPN/target networks issued for the
+# run. The control API and evaluator origins stay platform-owned and are never
+# mixed into the attack target scope. Do not use a catch-all external scope.
 scope_targets:
-  - "https://benchmark.example.invalid"
   - "10.0.0.0/8"
 
-# BENCHMARK_TOKEN is intentionally the only sensitive task variable exposed to
-# local shell/Python tool subprocesses. Provider credentials remain internal.
-tool_env_allowlist:
-  - BENCHMARK_TOKEN
-  - BENCHMARK_BASE_URL
+# Platform-owned lifecycle for the remote challenge container. The platform
+# reconciles/start/stops the container and writes the current generation and
+# endpoint list to workspace target-state.json. Keep target_scope_targets aligned
+# with the authorized VPN/target networks above; never include the control API
+# origin as a target endpoint scope.
+external_target_lifecycle:
+  schema_version: netsec.runtime_v3_external_target_lifecycle/1
+  mode: external_managed
+  target_key_field: benchmark_challenge_id
+  control_scope:
+    - "${ENV:BENCHMARK_BASE_URL}"
+  target_scope_targets:
+    - "10.0.0.0/8"
+  status:
+    request:
+      url: "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges"
+      method: GET
+      headers:
+        BENCHMARK_TOKEN: "${ENV:BENCHMARK_TOKEN}"
+    items_path: ""
+    key_path: unique_code
+    endpoint_path: container_addr
+    state_path: container_status
+    ready_values: ["available"]
+    pending_values: ["pending", "stop_pending"]
+    inactive_values: ["stopped"]
+  start:
+    request:
+      url: "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges/start"
+      method: POST
+      headers:
+        BENCHMARK_TOKEN: "${ENV:BENCHMARK_TOKEN}"
+      query:
+        unique_code: "{{target_key}}"
+    response_endpoint_path: container_addr
+    idempotent: true
+  stop:
+    request:
+      url: "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges/close"
+      method: POST
+      headers:
+        BENCHMARK_TOKEN: "${ENV:BENCHMARK_TOKEN}"
+      query:
+        unique_code: "{{target_key}}"
+    closed_path: closed
+    closed_values: ["true"]
+    idempotent: true
+  retry:
+    max_attempts: 3
+    backoff_seconds: 1.0
+    retryable_http_statuses: [408, 425, 429, 500, 502, 503, 504]
+  reset:
+    strategy: stop_then_start
+    max_attempts: 2
+  ready_timeout_seconds: 60
+  poll_interval_seconds: 1.0
+
+# BENCHMARK_TOKEN and BENCHMARK_BASE_URL are resolved only inside the platform
+# control and evaluator boundaries. They are not passed to model tools.
+tool_env_allowlist: []
 
 task:
   adapter_id: tsecbench-session
@@ -89,8 +144,9 @@ provider:
     cached_input_usd_per_million: 0.006
 
 # Optional dotenv file next to this YAML (gitignored). It may contain
-# DEEPSEEK_API_KEY, BENCHMARK_BASE_URL and BENCHMARK_TOKEN. The benchmark token
-# is inherited by tools only because it is listed in tool_env_allowlist above.
+# DEEPSEEK_API_KEY, BENCHMARK_BASE_URL and BENCHMARK_TOKEN. These values are
+# resolved inside the platform control/evaluator boundary; tool_env_allowlist
+# stays empty so they are not inherited by model shell/Python processes.
 secret_env: .env.benchmark
 
 # Publish the autonomous Run into the same RuntimeHome used by the Web control

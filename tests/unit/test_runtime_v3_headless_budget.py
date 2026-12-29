@@ -149,6 +149,52 @@ def test_headless_cost_budget_stops_truthfully_before_next_model_call(
     assert payload["execution_budget"]["run"]["usage"]["estimated_cost_usd"] == 0.02
 
 
+def test_headless_max_step_exhaustion_resumes_at_exact_next_step(
+    tmp_path: Path,
+) -> None:
+    path = _write_challenge(
+        tmp_path,
+        limits={"max_steps": 1, "wall_time_seconds": 30},
+    )
+    first_model = MeteredModel()
+    first = HeadlessRunner().run(
+        load_challenge(path),
+        provider_builder=_builder(first_model),
+    )
+    assert first.status == RunStatus.PARTIAL
+    assert first.reason == TerminationReason.BUDGET_EXHAUSTED
+    assert first_model.calls == 1
+
+    store = RuntimeV3SQLiteStore(Path(first.database_path))
+    try:
+        checkpoint = store.load_checkpoint(first.run_id)
+    finally:
+        store.close()
+    assert checkpoint is not None
+    assert checkpoint.state["next_step"] == 1
+
+    second_model = MeteredModel(finish=True)
+    resumed = HeadlessRunner().run(
+        load_challenge(path),
+        provider_builder=_builder(second_model),
+        resume=True,
+        max_steps_override=2,
+    )
+    assert resumed.status == RunStatus.SUCCEEDED
+    assert second_model.calls == 1
+
+    store = RuntimeV3SQLiteStore(Path(resumed.database_path))
+    try:
+        decisions = [
+            event
+            for event in store.events(resumed.run_id)
+            if event.event_type is RunEventType.MODEL_DECISION
+        ]
+    finally:
+        store.close()
+    assert [event.payload["step"] for event in decisions] == [0, 1]
+
+
 def test_headless_run_total_token_budget_applies_across_run_usage(
     tmp_path: Path,
 ) -> None:

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from netsec_runtime_v3_contracts import (
     ContinuityMode,
@@ -65,6 +66,117 @@ class ExecutionSelection(_Frozen):
         )
 
 
+class ExternalTargetHttpRequest(_Frozen):
+    """One operator-declared control-plane request for an external target."""
+
+    url: str = Field(min_length=1, max_length=4000)
+    method: Literal["GET", "POST", "PUT"] = "GET"
+    headers: dict[str, str] = Field(default_factory=dict)
+    query: dict[str, str] = Field(default_factory=dict)
+    body: dict[str, Any] = Field(default_factory=dict)
+    accepted_http_statuses: tuple[int, ...] = (200,)
+    timeout_seconds: float = Field(default=30.0, ge=0.1, le=3600.0)
+
+
+class ExternalTargetStatusSpec(_Frozen):
+    request: ExternalTargetHttpRequest
+    items_path: str = Field(default="", max_length=500)
+    key_path: str = Field(default="unique_code", min_length=1, max_length=500)
+    endpoint_path: str = Field(default="container_addr", min_length=1, max_length=500)
+    state_path: str = Field(default="container_status", min_length=1, max_length=500)
+    ready_values: tuple[str, ...] = ("available",)
+    pending_values: tuple[str, ...] = ("pending", "stop_pending")
+    inactive_values: tuple[str, ...] = ("stopped", "closed")
+
+
+class ExternalTargetStartSpec(_Frozen):
+    request: ExternalTargetHttpRequest
+    response_endpoint_path: str = Field(
+        default="container_addr", min_length=1, max_length=500
+    )
+    idempotent: bool = False
+
+
+class ExternalTargetStopSpec(_Frozen):
+    request: ExternalTargetHttpRequest
+    closed_path: str = Field(default="closed", min_length=1, max_length=500)
+    closed_values: tuple[str, ...] = ("true",)
+    idempotent: bool = False
+
+
+class ExternalTargetRetrySpec(_Frozen):
+    max_attempts: int = Field(default=3, ge=1, le=8)
+    backoff_seconds: float = Field(default=0.5, ge=0.0, le=30.0)
+    retryable_http_statuses: tuple[int, ...] = (
+        408,
+        425,
+        429,
+        500,
+        502,
+        503,
+        504,
+    )
+
+
+class ExternalTargetResetSpec(_Frozen):
+    strategy: Literal["stop_then_start"] = "stop_then_start"
+    max_attempts: int = Field(default=2, ge=1, le=4)
+
+
+class ExternalTargetLifecycleSpec(_Frozen):
+    """Declarative lifecycle for targets managed by an external platform."""
+
+    schema_version: Literal[
+        "netsec.runtime_v3_external_target_lifecycle/1"
+    ] = "netsec.runtime_v3_external_target_lifecycle/1"
+    mode: Literal["external_managed"] = "external_managed"
+    target_key_field: str = Field(
+        default="benchmark_challenge_id", min_length=1, max_length=120
+    )
+    control_scope: tuple[str, ...] = Field(min_length=1)
+    target_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
+    status: ExternalTargetStatusSpec
+    start: ExternalTargetStartSpec
+    stop: ExternalTargetStopSpec
+    retry: ExternalTargetRetrySpec = Field(default_factory=ExternalTargetRetrySpec)
+    reset: ExternalTargetResetSpec | None = None
+    ready_timeout_seconds: float = Field(default=60.0, ge=1.0, le=3600.0)
+    poll_interval_seconds: float = Field(default=1.0, ge=0.0, le=60.0)
+    max_endpoints: int = Field(default=16, ge=1, le=64)
+    max_list_items: int = Field(default=512, ge=1, le=4096)
+
+    @model_validator(mode="after")
+    def validate_external_lifecycle(self) -> ExternalTargetLifecycleSpec:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,119}", self.target_key_field):
+            raise ValueError("external target_key_field is not a safe metadata key")
+        if any(not str(item).strip() for item in self.control_scope):
+            raise ValueError("external target control_scope entries must be non-empty")
+        for label, request in (
+            ("status", self.status.request),
+            ("start", self.start.request),
+            ("stop", self.stop.request),
+        ):
+            if any(character in request.url for character in "\r\n"):
+                raise ValueError(f"external target {label} url must be single-line")
+            for key, value in request.headers.items():
+                if not str(key).strip() or any(
+                    character in str(value) for character in "\r\n"
+                ):
+                    raise ValueError(
+                        f"external target {label} headers must be single-line"
+                    )
+            if any(not 100 <= int(code) <= 599 for code in request.accepted_http_statuses):
+                raise ValueError(
+                    f"external target {label} accepted_http_statuses are invalid"
+                )
+        if any(
+            not 100 <= int(code) <= 599
+            for code in self.retry.retryable_http_statuses
+        ):
+            raise ValueError("external target retryable_http_statuses are invalid")
+        return self
+
+
 class HeadlessChallenge(_Frozen):
     schema_version: Literal["netsec.runtime_v3_headless/1"] = (
         "netsec.runtime_v3_headless/1"
@@ -80,6 +192,7 @@ class HeadlessChallenge(_Frozen):
     publication: PublicationConfig = Field(default_factory=PublicationConfig)
     secret_env: str = ""
     mcp_tools: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    external_target_lifecycle: ExternalTargetLifecycleSpec | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +228,13 @@ class HeadlessPersistenceError(RuntimeError):
 
 __all__ = [
     "ExecutionSelection",
+    "ExternalTargetHttpRequest",
+    "ExternalTargetLifecycleSpec",
+    "ExternalTargetResetSpec",
+    "ExternalTargetRetrySpec",
+    "ExternalTargetStartSpec",
+    "ExternalTargetStatusSpec",
+    "ExternalTargetStopSpec",
     "HeadlessChallenge",
     "HeadlessInfrastructureError",
     "HeadlessPersistenceError",

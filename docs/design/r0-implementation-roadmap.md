@@ -97,7 +97,7 @@ V3.1.3 的设计、失败模式、非目标和离线验收见
 | V3.1.3 当前切片 | 状态 | 退出范围 |
 | --- | --- | --- |
 | 可验证进展驱动的共享预算续算 | VERIFIED（离线） | 事件游标、官方结果强信号、归一化成本、Beta 后验、有限 `verified_progress` 续算、恢复状态和模型不可越权；fast gate 通过 |
-| 外部动态靶场生命周期与恢复 | IN PROGRESS | 声明式 start/stop/status/reset、代次、地址 lease、503/超时对账和破坏后恢复尚未接入真实 Adapter 执行路径 |
+| 外部动态靶场生命周期与恢复 | VERIFIED（离线） | 声明式 status/start/stop、幂等/对账边界、单调代次、清理证明与可选 reset；平台拥有外部状态，root-only `target.lifecycle.reset` 先证明清理再启动下一代，拒绝退役端点；已接入 Headless Runner 与 benchmark suite 生成 challenge，真实托管 live 仍留给 3.1.5 |
 
 V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 [基础能力、挑战建模与并行编排设计](v3.1.2-foundation-and-challenge-orchestration-design.md)。

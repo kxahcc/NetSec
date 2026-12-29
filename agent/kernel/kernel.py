@@ -870,6 +870,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
         answer: str = "",
         latest_evaluator: EvaluatorFeedback | None = None,
         event_type: RunEventType = RunEventType.RUN_FINISHED,
+        checkpoint_next_step: int | None = None,
     ) -> KernelResult:
         if (
             status == RunStatus.SUCCEEDED
@@ -943,10 +944,15 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             source_revision=close_snapshot.source_revision,
             source_sha256=close_snapshot.source_sha256,
         )
+        next_checkpoint_step = (
+            step + 1
+            if checkpoint_next_step is None
+            else max(0, int(checkpoint_next_step))
+        )
         checkpoint = self._checkpoint(
             run_id=run_id,
             observations=observations,
-            next_step=step + 1,
+            next_step=next_checkpoint_step,
             latest_evaluator=latest_evaluator,
             terminal_candidates=(reason.value,),
         )
@@ -1013,7 +1019,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             self.checkpoint.save(
                 run_id,
                 {
-                    "step": step + 1,
+                    "step": next_checkpoint_step,
                     "terminal": {"status": status.value, "reason": reason.value},
                     **checkpoint_context_fields(checkpoint),
                     "mutation_state": checkpoint.mutation_state,
@@ -3495,4 +3501,5 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             step=self.max_steps,
             observations=observations,
             latest_evaluator=latest_evaluator,
+            checkpoint_next_step=self.max_steps,
         )

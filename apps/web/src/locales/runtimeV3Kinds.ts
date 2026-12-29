@@ -75,6 +75,7 @@ export const RUNTIME_V3_KINDS_ZH: Record<string, string> = {
   "runtimeV3.observationKind.delegation_error": "委派错误",
   "runtimeV3.observationKind.delegation_result": "委派结果",
   "runtimeV3.observationKind.recovery_required": "需要恢复",
+  "runtimeV3.observationKind.target_reset": "托管靶场已重置",
   "runtimeV3.observationKind.operator_control": "操作员控制",
   "runtimeV3.observationKind.approval": "审批记录",
   "runtimeV3.observationKind.mutation_cleanup_verified": "变更清理已验证",
@@ -205,6 +206,7 @@ export const RUNTIME_V3_KINDS_ZH: Record<string, string> = {
 
   "runtimeV3.assetType.unknown": "未登记资产类型",
   "runtimeV3.capability.unknown": "未登记能力",
+  "runtimeV3.capability.target.lifecycle.reset": "重置托管靶场",
   "runtimeV3.capability.capability.search": "能力检索",
   "runtimeV3.capability.artifact.read": "读取产物",
   "runtimeV3.capability.mutation.verify_cleanup": "变更清理验证",
@@ -590,6 +592,7 @@ export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
   "runtimeV3.observationKind.delegation_error": "Delegation error",
   "runtimeV3.observationKind.delegation_result": "Delegation result",
   "runtimeV3.observationKind.recovery_required": "Recovery required",
+  "runtimeV3.observationKind.target_reset": "Managed target reset",
   "runtimeV3.observationKind.operator_control": "Operator control",
   "runtimeV3.observationKind.approval": "Approval record",
   "runtimeV3.observationKind.mutation_cleanup_verified": "Mutation cleanup verified",
@@ -720,6 +723,7 @@ export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
 
   "runtimeV3.assetType.unknown": "Unregistered asset type",
   "runtimeV3.capability.unknown": "Unregistered capability",
+  "runtimeV3.capability.target.lifecycle.reset": "Reset managed target",
   "runtimeV3.capability.capability.search": "Capability search",
   "runtimeV3.capability.artifact.read": "Read artifact",
   "runtimeV3.capability.mutation.verify_cleanup": "Mutation cleanup verification",

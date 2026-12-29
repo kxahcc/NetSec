@@ -213,6 +213,59 @@ uses the same environment-resolved headers as the catalog, cannot expand target
 scope, and records failure without changing the task's truthful runtime or
 official outcome.
 
+## External managed target lifecycle
+
+A challenge may declare `external_target_lifecycle` when an external platform
+owns the remote challenge instance. The declaration is generic provider
+composition, not a benchmark branch: `control_scope` authorizes only platform
+status/start/stop requests; `target_scope_targets` authorizes only the target
+network exposed to the model; evaluator and submission scope remain separate.
+Control URLs, headers, resolved credentials and body templates are resolved
+inside the platform boundary and never enter generated manifests, Run state,
+Observations, `target-state.json` or model tool environments.
+
+The contract declares status/list mapping and value sets, `start` and `stop`
+requests, separate `idempotent` booleans for start/stop, bounded retry/readiness
+settings and an optional `reset` policy. A request that times out or returns a
+retryable HTTP status is reconciled before any retry. Idempotent operations may
+then be retried within the declared bound; a non-idempotent operation is retried
+only after authoritative status confirms the prior target inactive. An accepted
+start is not ready until status confirms the matching key, ready state and
+in-scope endpoints. An accepted stop is verified only after status confirms
+inactive state; a stop response alone is insufficient proof. Invalid status,
+missing credentials, scope mismatch and ambiguous state fail closed.
+
+The platform writes non-secret lifecycle state to
+`state/<run_id>.external-target.json` and the current generation/state/ready
+endpoints to the task workspace `target-state.json`. It records
+`target.provisioned` before the model starts and `target.disposed` on terminal or
+reset cleanup. A failed disposal downgrades a successful Run to
+`partial/cleanup_unverified`. Generation advances only after verified disposal;
+resume may reuse only the same ready generation and exact endpoint set, and
+fails closed when an external platform unexpectedly reports ready after a
+stopped state, reports changed endpoints, or lacks a verified disposal event.
+
+When a reset policy is declared, the root Agent receives the platform-owned
+`target.lifecycle.reset` capability with an empty argument schema. Child
+delegated Agents do not receive it. The platform must verify current-generation
+disposal, start and verify the next generation, clear old endpoints and append
+paired `target.disposed`/`target.provisioned` events before returning a
+`target_reset` Observation containing the verified generation and endpoints.
+While the lifecycle is not ready, only local read-only capabilities that do not
+touch the target remain callable. Runtime-visible network arguments that directly
+reference an endpoint retired by an earlier generation are rejected. Delegated
+Observations produced while the lifecycle is ready carry
+`target_generation` in their payload so later evidence can be grouped without
+silently rebinding old provenance.
+
+This lifecycle layer does not guess that a target is damaged from ordinary
+failed exploit attempts; the model may request reset from observed evidence and
+the platform owns the actual transition and proof. It also does not claim to
+parse arbitrary obfuscated shell semantics. Real endpoint invalidation remains
+grounded in the platform stop, the external resource lifecycle and authorized
+target scope. Missing reset declarations remain unsupported rather than falling
+back to model-authored lifecycle calls.
+
 ## Shared pool and bounded continuation
 
 A campaign may explicitly declare `budget_policy` to use one aggregate pool

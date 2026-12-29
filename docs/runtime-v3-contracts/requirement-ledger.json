@@ -3810,7 +3810,41 @@
         "services/cli/netsec_runtime_v3_cli/competition_progress.py"
       ],
       "blocking": true,
-      "notes": "Verified-progress budget mode derives gain only from durable Run events after a cursor, deduplicates official results, bounds weak/noisy signals, tracks productive-slice Beta posterior and normalized resource cost, persists secret-free baselines atomically, and orders eligible continuations before the model director. Impact-scoped fast gate passed 98 tests; target recovery remains a separate in-progress V3.1.3 slice and no live benchmark was run.",
+      "notes": "Verified-progress budget mode derives gain only from durable Run events after a cursor, deduplicates official results, bounds weak/noisy signals, tracks productive-slice Beta posterior and normalized resource cost, persists secret-free baselines atomically, and orders eligible continuations before the model director. External target recovery is tracked separately as V3.1.3-EXTERNAL-TARGET-LIFECYCLE; no live benchmark was run for this slice.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.1.3-EXTERNAL-TARGET-LIFECYCLE",
+      "phase": "3.1.3",
+      "owner": "headless-target-lifecycle",
+      "status": "verified",
+      "design_section": "docs/design/v3.1.3-verified-progress-and-target-recovery-design.md §4/§7.2; docs/runtime-v3-contracts/02-action-observation-errors.md Operational resilience; docs/runtime-v3-contracts/18-phase-7-headless-cli.md Challenge contract; docs/runtime-v3-contracts/26-competition-harness.md External managed target lifecycle",
+      "tests": [
+        "tests/unit/test_runtime_v3_external_target_lifecycle.py",
+        "tests/unit/test_runtime_v3_headless_target_resume.py",
+        "tests/unit/test_runtime_v3_headless_budget.py",
+        "tests/unit/test_runtime_v3_headless.py",
+        "tests/unit/test_runtime_v3_ephemeral_target_lifecycle.py",
+        "tests/unit/test_runtime_v3_headless_benchmark_examples.py",
+        "tests/unit/test_runtime_v3_official_evaluator_receipts.py"
+      ],
+      "evidence": [
+        "services/cli/netsec_runtime_v3_cli/external_target_lifecycle.py",
+        "services/cli/netsec_runtime_v3_cli/headless_target_lifecycle.py",
+        "services/cli/netsec_runtime_v3_cli/headless_config.py",
+        "services/cli/netsec_runtime_v3_cli/headless.py",
+        "services/cli/netsec_runtime_v3_cli/headless_resume.py",
+        "agent/kernel/kernel.py",
+        "examples/headless/tsecbench/challenge.template.yaml",
+        "examples/headless/tsecbench/suite.template.yaml",
+        "apps/web/src/locales/runtimeV3Kinds.ts",
+        "apps/web/src/i18n.tsx",
+        "docs/design/v3.1.3-verified-progress-and-target-recovery-design.md",
+        "docs/decisions/0002-verified-progress-and-target-recovery.md",
+        "docs/runtime-v3-contracts/26-competition-harness.md"
+      ],
+      "blocking": true,
+      "notes": "Platform-owned declarative external target lifecycle now reconciles status/start/stop, retries only under declared idempotency or confirmed inactive state, verifies ready endpoints against target scope, records monotonic generations and cleanup proof, and fails closed on missing credentials, invalid responses, unexpected ready state or endpoint drift. The root-only target.lifecycle.reset capability requires verified disposal before provisioning the next generation, clears old endpoints, rejects runtime-visible retired endpoint arguments and tags delegated target observations with generation. Headless Runner and benchmark-suite generated challenges execute this generic lifecycle; TSecBench templates keep control credentials out of model tools and opt into verified_progress. This is offline verification with mock platform transport; no live TSecBench run or same-model A/B was started.",
       "verification_scope": "kernel"
     }
   ]

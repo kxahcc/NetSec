@@ -49,7 +49,9 @@ V3.1.2 已有公平波次、共享预算、有限续算和模型 Director，但�
 - `services/cli/netsec_runtime_v3_cli/competition_budget.py`
 - `services/cli/netsec_runtime_v3_cli/competition_campaign.py`
 - `services/cli/netsec_runtime_v3_cli/competition_scheduler.py`
-- 外部 lifecycle supervisor 与 CLI/Adapter composition
+- `services/cli/netsec_runtime_v3_cli/external_target_lifecycle.py`
+- `services/cli/netsec_runtime_v3_cli/headless_target_lifecycle.py`
+- Headless Runner 与 root-only `target.lifecycle.reset` capability composition
 
 ## 后续变更及替代关系
 

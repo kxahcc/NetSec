@@ -459,6 +459,12 @@ def test_tsecbench_template_uses_platform_evaluator_with_specialist_routes(
     assert base_task["evaluator"]["scope_targets"] == ["${ENV:BENCHMARK_BASE_URL}"]
     assert any(route.role == "web_security_analyst" for route in loaded.spec.role_routing.routes)
     assert loaded.task_template.spec.extraction.mode == "official_evaluator"
+    assert loaded.base_challenge_payload["scope_targets"] == ["10.0.0.0/8"]
+    assert loaded.base_challenge_payload["tool_env_allowlist"] == []
+    base_lifecycle = loaded.base_challenge_payload["external_target_lifecycle"]
+    assert base_lifecycle["start"]["idempotent"] is True
+    assert base_lifecycle["stop"]["idempotent"] is True
+    assert loaded.base_challenge_payload["task"]["metadata"] == {}
 
     item = BenchmarkCatalogItem(
         challenge_id="g-06",
@@ -484,6 +490,13 @@ def test_tsecbench_template_uses_platform_evaluator_with_specialist_routes(
     assert generated.config.task.outcome_contract is not None
     assert generated.config.task.outcome_contract.kind is OutcomeKind.BENCHMARK
     assert generated.config.task.evaluator is not None
+    assert generated.config.external_target_lifecycle is not None
+    assert generated.config.external_target_lifecycle.target_key_field == (
+        "benchmark_challenge_id"
+    )
+    assert generated.config.external_target_lifecycle.start.idempotent is True
+    assert generated.config.external_target_lifecycle.stop.idempotent is True
+    assert generated.config.tool_env_allowlist == ()
 
 
 def test_competition_verdict_only_accepts_complete_official_progress() -> None:

@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -45,7 +46,6 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     RunStatus,
     RunEventType,
     TaskSpec,
-    TargetLifecycleMode,
 )
 
 from .headless_providers import (  # noqa: E402
@@ -60,6 +60,7 @@ from .headless_providers import (  # noqa: E402
     build_provider_bundle,
 )
 from .headless_target_lifecycle import (  # noqa: E402
+    ExternalTargetResetToolAdapter,
     prepare_headless_target,
 )
 from .headless_controls import (  # noqa: E402
@@ -76,7 +77,6 @@ from .headless_resume import (  # noqa: E402
     PreparedHeadlessResume,
     complete_headless_resume,
     prepare_headless_resume,
-    target_generation,
 )
 from .headless_config import (  # noqa: E402
     ExecutionSelection,
@@ -251,6 +251,7 @@ class HeadlessRunner:
         max_steps_override: int | None = None,
         limit_overrides: Mapping[str, Any] | None = None,
         ephemeral_target_manager: Any | None = None,
+        external_target_manager: Any | None = None,
     ) -> HeadlessResult:
         config = apply_limit_overrides(
             challenge.config, limit_overrides, limit_model=LimitConfig.model_validate
@@ -379,6 +380,13 @@ class HeadlessRunner:
                     prepared_resume is not None
                     and prepared_resume.allow_target_reprovision
                 ),
+                external_lifecycle=config.external_target_lifecycle,
+                external_manager=external_target_manager,
+                external_state_path=(
+                    base / "state" / f"{config.run_id}.external-target.json"
+                ),
+                secrets=challenge.secret_values,
+                target_scope_targets=config.scope_targets,
             )
         except Exception as exc:  # noqa: BLE001 - infrastructure boundary
             store.close()
@@ -439,6 +447,29 @@ class HeadlessRunner:
             target_context.cleanup_unused(config.run_id, task)
             store.close()
             raise
+        if (
+            target_context.external_manager is not None
+            and target_context.external_target_key
+            and target_context.external_state_path is not None
+            and target_context.external_workspace is not None
+        ):
+            bundle = replace(
+                bundle,
+                tools=ExternalTargetResetToolAdapter(
+                    bundle.tools,
+                    manager=target_context.external_manager,
+                    target_key=target_context.external_target_key,
+                    state_path=target_context.external_state_path,
+                    workspace=target_context.external_workspace,
+                    target_scope_targets=(
+                        target_context.external_target_scope_targets
+                    ),
+                    event_store=store,
+                    run_id=config.run_id,
+                    root_agent_instance_id=task.agent_instance_id,
+                    base_capabilities=bundle.capabilities,
+                ),
+            )
         runtime_memory = bundle.memory or memory_port
         evaluator = (
             bundle.evaluator
@@ -474,22 +505,23 @@ class HeadlessRunner:
                 resume=resume,
             )
 
-            materialization = target_context.materialization
-            if materialization is not None and materialization.provisioned:
+            if target_context.provisioned and target_context.provisioned_handle is not None:
                 if not resume:
                     store.create_run(config.run_id, task)
-                if materialization.handle is not None and (
-                    not resume or rebound_target
+                if (
+                    not resume
+                    or rebound_target
+                    or target_context.external_provisioned
                 ):
-                    generation = target_generation(task)
+                    generation = target_context.provisioned_generation
                     store.append_event(
                         config.run_id,
                         RunEventType.TARGET_PROVISIONED,
                         {
-                            "lifecycle": TargetLifecycleMode.EPHEMERAL.value,
+                            "lifecycle": target_context.lifecycle_name,
                             "owner": "platform",
-                            "handle": materialization.handle,
-                            "summary": "platform provisioned an isolated disposable target",
+                            "handle": target_context.provisioned_handle,
+                            "summary": target_context.provisioned_summary,
                         },
                         actor="platform",
                         idempotency_key=(

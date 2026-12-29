@@ -15,7 +15,10 @@ from netsec_runtime_v3_contracts import (
 )
 
 from .headless_budget import reconcile_resume_budget, resume_event_payload
-from .headless_target_lifecycle import verified_ephemeral_target_disposal
+from .headless_target_lifecycle import (
+    verified_ephemeral_target_disposal,
+    verified_external_target_disposal,
+)
 
 
 @dataclass(frozen=True)
@@ -103,7 +106,8 @@ def prepare_headless_resume(
         allow_target_reprovision=verified_ephemeral_target_disposal(
             persisted_task,
             resume_events,
-        ),
+        )
+        or verified_external_target_disposal(resume_events),
     )
 
 

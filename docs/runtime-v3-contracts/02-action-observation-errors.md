@@ -111,6 +111,20 @@ stops with an explicit blocker instead of mutating an unverifiable environment.
 These rules are generic to every dynamic target provider and contain no
 benchmark-name or product-specific branching.
 
+When a declarative external-target lifecycle is configured, the platform owns
+its start, stop, status reconciliation, generation and cleanup proof. Only the
+root Agent may receive the optional `target.lifecycle.reset` capability, and
+only when the lifecycle contract declares a reset policy. The capability accepts
+no URL, credential, scope or lifecycle arguments. The platform must prove the
+current generation inactive before starting and verifying the next generation,
+must retain an unverified failure rather than binding a new address, and returns
+a `target_reset` Observation with only the verified generation/current endpoint
+projection. Calls that mention a retired endpoint in a runtime-visible network
+argument are rejected while recovery is pending; delegated target Observations
+while ready are annotated with the platform generation. Missing reset
+declarations, invalid control responses and reconciliation mismatches fail
+closed instead of falling back to model-authored lifecycle calls.
+
 Schema validation errors name the rejected field and, for numeric bounds, the
 declared minimum or maximum. Directory-vs-file misuse is an
 `invalid_argument` error with an actionable next capability, not a

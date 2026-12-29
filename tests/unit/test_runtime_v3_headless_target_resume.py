@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "services" / "execution"))
 
 from netsec_runtime_v3_cli.headless_target_lifecycle import (  # noqa: E402
     verified_ephemeral_target_disposal,
+    verified_external_target_disposal,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     RunEventType,
@@ -84,4 +85,51 @@ def test_headless_resume_requires_latest_verified_disposal_for_same_generation()
                 {"generation": 2, "cleanup_verified": False},
             ),
         ),
+    ) is False
+
+
+def test_headless_resume_requires_latest_external_disposal_generation() -> None:
+    provisioned = _event(
+        RunEventType.TARGET_PROVISIONED,
+        {"handle": {"generation": 2}},
+    )
+    disposed = _event(
+        RunEventType.TARGET_DISPOSED,
+        {
+            "lifecycle": "external_managed",
+            "generation": 2,
+            "cleanup_verified": True,
+            "endpoints_invalidated": True,
+        },
+    )
+
+    assert verified_external_target_disposal((provisioned, disposed)) is True
+    assert verified_external_target_disposal((disposed,)) is False
+    assert verified_external_target_disposal(
+        (
+            provisioned,
+            _event(
+                RunEventType.TARGET_DISPOSED,
+                {
+                    "lifecycle": "external_managed",
+                    "generation": 1,
+                    "cleanup_verified": True,
+                    "endpoints_invalidated": True,
+                },
+            ),
+        )
+    ) is False
+    assert verified_external_target_disposal(
+        (
+            provisioned,
+            _event(
+                RunEventType.TARGET_DISPOSED,
+                {
+                    "lifecycle": "external_managed",
+                    "generation": 2,
+                    "cleanup_verified": False,
+                    "endpoints_invalidated": False,
+                },
+            ),
+        )
     ) is False

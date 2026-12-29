@@ -6,11 +6,14 @@ token、BASE_URL、VPN 和题目 endpoint 由评测平台创建任务后下发�
 ## 当前边界
 
 - Runtime V3 已具备通用 headless CLI、portable 包、OpenAI-compatible Provider、
-  durable `run`/competition session、预算冻结和可选 campaign director；
+  durable `run`/competition session、预算冻结、可验证进展续算、可选 campaign
+  director 和声明式外部靶场生命周期；
 - 仓库**没有** TSecBench 专用 Kernel/Workflow，也不应为单个 benchmark 增加硬编码分支；
-- 完整 TSecBench SP 放入任务目标或附件，由模型自主调用平台 HTTP API 完成列表、启停与
-  对账；flag 必须通过平台 `submit_solution` 进入 Evaluator 回执链，平台再负责官方提交、
-  结构化结果、证据、报告、终态和可追溯性；
+- 平台按 `external_target_lifecycle` 对账、启动、停止和清理外部靶场，并把当前代次与端点写入
+  `target-state.json`；模型不获得 benchmark 控制凭据，不直接调用 `/start` 或 `/close`。
+  根 Agent 只能在合同声明 reset 时请求 `target.lifecycle.reset`，由平台验证清理后启动下一代；
+- 完整 TSecBench SP 仍作为题目语义附件；flag 必须通过平台 `submit_solution` 进入 Evaluator
+  回执链，平台再负责官方提交、结构化结果、证据、报告、终态和可追溯性；
 - 目前没有真实 TSecBench token 与 VPN 凭据时，只能验证本地 manifest 与模拟服务；
   真实评测运行必须使用平台下发的凭据并单独记录 `live` 结果。
 
@@ -66,11 +69,14 @@ export BENCHMARK_TOKEN='<tsecbench-task-token>'
 
 关键字段：
 
-- `scope_targets`：必须填入本次平台 API 的精确 origin 以及 VPN 内实际靶场网段/CIDR。
-  不要用公网通配范围替代授权；`scope_targets` 中同时包含 API 控制端和动态靶场网络时，
-  headless Provider 会把它们都装入 `PolicyEngine`；
-- `tool_env_allowlist`：只列出需要被本地 shell/Python 工具读取的任务级非 Provider 变量，
-  例如 `BENCHMARK_TOKEN` 与 `BENCHMARK_BASE_URL`。Provider 的 API Key 不在此列；
+- `scope_targets`：只填 VPN 内实际靶场网段/CIDR，不把 TSecBench API 控制端混入攻击
+  target scope。不要用公网通配范围替代授权；
+- `external_target_lifecycle`：声明控制端 `control_scope`、靶场网络
+  `target_scope_targets`，以及 status/start/stop 的 URL、方法、请求模板、响应字段映射和
+  幂等标记。控制端和 Evaluator origin 由各自 scope 管理；`${ENV:BENCHMARK_BASE_URL}` 与
+  `${ENV:BENCHMARK_TOKEN}` 只在平台调用时解析；
+- `tool_env_allowlist`：模板保持空列表。benchmark 控制 token、BASE_URL 和 Evaluator 信息
+  由平台解析，不交给模型 shell/Python 进程；`secret_env` 指向的未跟踪文件供平台读取；
 - `provider.environment`：保留 `supports_shell`、`supports_binary_execution` 与
   `supports_persistent_workspace`，使模型可用工具完成 HTTP/Python/shell 行动；
 - `task.task_type`：基础模板保留兼容的 `general`；路由可保留 Web、密码学、逆向等专业
@@ -82,8 +88,8 @@ export BENCHMARK_TOKEN='<tsecbench-task-token>'
 - `extraction.mode: official_evaluator`：只有平台 Evaluator 返回 accepted 且完成度满足
   `correct_flag_count == total_flag_count` 才进入本地成功终态；最终榜单分数仍以结束后的
   平台目录回读为准；
-- `sp.md`：作为附件交给模型。`task.yaml` 中的短提示要求模型先读附件，再把环境变量中的
-  token 用于平台 API，且不得打印或写入报告。
+- `sp.md`：作为题目语义和领域资料附件交给模型；其中若要求模型自行 start/close 或读取控制
+  token，以当前平台生命周期与 Evaluator 边界为准，模型不得绕过平台。
 
 ## 运行挑战级 Benchmark Suite（推荐）
 
@@ -107,8 +113,8 @@ netsec competition \
 
 - `max_parallel: 3` 对应单次评测最多同时启动 3 道题的平台限制；
 - 单题 24 分钟墙钟上限刻意小于 25 分钟调度片，使未结束的题先按单题超时收敛并触发
-  `close_targets`，避免暂停会话仍占用平台活跃靶场名额；3.1.3 再以验证进展驱动的预算续算和
-  可恢复性策略替代这一保守基线；
+  终态清理，避免暂停会话仍占用平台活跃靶场名额；平台生命周期在每个 Run 终态执行
+  stop/readback，`close_targets` 仅作为 Campaign 级兼容对账钩子；
 - TSecBench 的 `unique_code` 往往是不透明的 `g-06` 一类编号；模板先以
   `role_routing.planner.mode: model` 读取截断后的题目描述，从已声明路由 ID 中选择专业
   Role。模型不能改 scope、权限、预算、模型或目标；非法、遗漏或超时项回退到声明式规则和
@@ -116,9 +122,11 @@ netsec competition \
 - `role_routing.routes` 的 `description` 同时供模型路由和操作员审计，`pattern` 是模型
   不可用时的确定性关键词兜底；所有路由配置和生成后的决策（`role-plan.json`）都不含凭据；
 - 每个生成的 Challenge 只允许操作自己的 `unique_code`，并继承原模板的
-  `scope_targets`、`tool_env_allowlist`、Provider 和 `publication`；
-- Campaign 使用 `adaptive_shared` 共享预算与可选模型 Director；Director 只能调整题目
-  顺序和时间片，不能扩大 Scope、预算、模型或权限；
+  `scope_targets`、`external_target_lifecycle`、空 `tool_env_allowlist`、Provider 和
+  `publication`；每个题拥有独立代次状态与 `target-state.json`；
+- Campaign 模板使用 V3.1.3 `verified_progress` 共享预算与可选模型 Director：首轮保留公平
+  分配，仅按 durable 事件中的官方结果、有效证据和受限试错信号给予有限续算。Director 只能
+  调整题目顺序和时间片，不能扩大 Scope、预算、模型或权限；
 - 模型角色路由先于 Session 启动执行且有独立上限，其实际 Token/费用会从整套
   `campaign.limits` 中扣除；剩余预算不足时在启动前失败。模型调用不可用或输出无效时使用
   确定性路由，不中断可用任务；
@@ -153,10 +161,12 @@ docker run --rm --network host \
 ```
 
 `competition` 会把 `sp.md` 和其他附件复制到隔离 workspace，使用独立 SQLite、artifact 与
-Run。模型通过平台 API 自行读取题目列表、启动/关闭靶场、重试和对账；每发现一个 flag，
-必须调用 `submit_solution`，由平台向 TSecBench 提交并读取官方计数。直接 shell/Python
-调用 `/submit` 的终端输出不是官方回执，不会生成确认 Finding。Runtime 不会在 Kernel 中
-预置 TSecBench 专用步骤。
+Run。平台读取 `external_target_lifecycle`，在 Run 前启动并验证 `target-state.json`，终态
+停止并回读清理；模型只使用当前 ready 端点，在目标状态损坏时调用
+`target.lifecycle.reset`。每发现一个 flag，必须调用 `submit_solution`，由平台向 TSecBench
+提交并读取官方计数。直接 shell/Python 调用 `/start`、`/close` 或 `/submit` 不是平台生命周期
+或官方回执，不会生成确认 Finding；模板也不再向工具进程提供相应控制凭据。Runtime 不会在
+Kernel 中预置 TSecBench 专用步骤。
 
 如果长会话因费用或未缓存 Token 预算进入 `partial/budget_exhausted`，应继续同一个
 `session_id`，而不是删除 session 重开：
@@ -179,7 +189,8 @@ Run 与证据，因此在控制面运行的同机浏览器里可以直接看到�
 
 多题评测优先使用 `suite.template.yaml` 的共享预算策略，让既有 Campaign 调度器在题目之间
 分配时间片与续算额度。模板中的 `limits` 是整套评测总额，`default_task_limits` 是单题初始
-上限；`budget_policy.mode: adaptive_shared` 会在总上限内按公平波次和有界进展续算。
+上限；默认 `budget_policy.mode: verified_progress` 会先保留公平首轮，再按可验证事件进展、
+单位成本和有界后验优先级续算同一 Run。`adaptive_shared` 仍可显式选用作为兼容基线。
 
 ```yaml
 limits:
@@ -198,20 +209,24 @@ limits:
 
 只有在平台已经给出多个彼此独立、无法从统一题目目录发现的 Session 时，才使用
 [campaign.template.yaml](../../examples/headless/tsecbench/campaign.template.yaml)：
-把每个 Session 放入独立目录，声明 `budget_policy.mode: adaptive_shared`，并按需启用
+把每个 Session 放入独立目录，声明 `budget_policy.mode: verified_progress`，并按需启用
 `scheduler.mode: model`。director 只看到任务级进展摘要与剩余预算，不接收题目原文、
 token 或隐藏答案；它不能扩大 Scope、模型、权限或预算。
 
 ## 动态靶场与异常恢复
 
-按照平台 SP 与通用运行边界执行：
+平台通过当前模板中的 `external_target_lifecycle` 管理外部靶场，模型只消费结果：
 
-1. `start`/`close` 是幂等的；遇 `503 resource_unavailable` 或超时时只做有界重试；
-2. `start` 返回的 IP/port 只在该题的 `start` 与 `close` 之间有效；关闭后不得继续复用旧端点；
-3. 超时、响应缺失或状态不确定时，先通过 `GET /openapi/v1/challenges` 对账，再决定重试或关闭；
-4. 模型若破坏了隔离靶场，应使用平台提供的重置路径，并在继续前验证新端点和状态；
-5. `competition --task ... --sessions-dir ... --resume` 可恢复同一隔离 Session 的持久状态；
-   恢复前仍先对账平台状态与预算。
+1. 模板为 start/stop 声明幂等；平台遇到超时、503 或其他可重试状态时先通过对账，再在有界
+   次数内处理。非幂等合同只有在 status 明确 inactive 后才允许再次请求；
+2. `target-state.json` 只包含当前 generation、state 和 ready endpoints；旧 generation 的端点
+   在停止/重置后清空，平台拒绝可见网络参数中的已退役端点；
+3. Run 启动前平台写入并验证当前代次；Run 终态、取消或重置时平台 stop 并回读 inactive。
+   清理无法验证时 Run 降级为 `partial/cleanup_unverified`；
+4. 目标损坏时根 Agent 调用 `target.lifecycle.reset`，平台先证明旧代次已清理，再启动新代次；
+   子 Agent 无此能力，模型也不能提供自定义控制 URL 或凭据；
+5. `competition --task ... --sessions-dir ... --resume` 只有在该 Run 具有已验证清理时才启动
+   下一代；平台意外 ready、端点漂移或缺少清理证明时 fail closed。
 
 ## 取回结果与外部对账
 
@@ -246,7 +261,8 @@ Finding，但不会把整题写成 `evaluator_accepted`；目录回读与本地�
 
 - 不把 `BENCHMARK_TOKEN`、`DEEPSEEK_API_KEY`、VPN 配置、`.env.*` 或平台私有地址写入 Git、
   报告、截图或 prompt 正文；
-- 不把 `tool_env_allowlist` 扩成通配；只列本次任务确实需要的任务级变量；
+- `tool_env_allowlist` 保持最小化；TSecBench 模板为空，不把控制 token、BASE_URL 或
+  Evaluator 凭据注入模型工具环境；
 - 运行结束后停止 VPN/评测连接，撤销临时 token，删除运行目录与临时容器；
 - 真正执行 live TSecBench 前，至少先跑通 [最小 headless benchmark](../tutorials/run-first-headless-benchmark.md) 和
   平台控制端/靶场连接预检；外部 live 结果单独记录，不能写成离线门禁。

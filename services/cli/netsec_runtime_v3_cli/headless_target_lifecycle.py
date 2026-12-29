@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from netsec_runtime_v3_contracts import (
+    CapabilityDescriptor,
+    CapabilityProviderKind,
+    EffectClass,
     ExecutionEnvironmentSpec,
+    Observation,
     RunEventType,
     RunStatus,
     TargetLifecycleMode,
@@ -19,6 +24,44 @@ from netsec_execution_service import (
     TargetMaterialization,
     load_runtime_v3_environment_by_id,
     resolve_execution_environment,
+)
+
+from .external_target_lifecycle import (
+    ExternalHttpTargetManager,
+    ExternalTargetLifecycleError,
+    ExternalTargetMaterialization,
+)
+from .headless_config import ExternalTargetLifecycleSpec
+
+
+TARGET_LIFECYCLE_RESET_CAPABILITY_ID = "target.lifecycle.reset"
+TARGET_LIFECYCLE_RESET_CAPABILITY = CapabilityDescriptor(
+    capability_id=TARGET_LIFECYCLE_RESET_CAPABILITY_ID,
+    domains=("platform", "target_lifecycle", "recovery"),
+    description=(
+        "Reset the current platform-managed external target generation. The "
+        "platform first verifies disposal of the current generation, then starts "
+        "and verifies a new generation whose endpoints replace all old endpoints."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {},
+        "additionalProperties": False,
+    },
+    output_kinds=("target_reset",),
+    effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+    requires_scope=False,
+    scope_type="none",
+    supports_cleanup=True,
+    provider_chain=(CapabilityProviderKind.PLATFORM_API,),
+    risk="medium",
+    timeout_seconds=3600,
+    cost_class="free",
+    metadata={
+        "platform_owned": True,
+        "requires_cleanup": False,
+        "replaces_target_generation": True,
+    },
 )
 
 
@@ -58,17 +101,119 @@ def verified_ephemeral_target_disposal(
     except (TypeError, ValueError):
         return False
     return disposed_generation >= stored_generation
+
+
+def verified_external_target_disposal(events: tuple[Any, ...]) -> bool:
+    """Allow a new external generation only after verified platform disposal."""
+
+    provisioned_generation = 0
+    for event in reversed(events):
+        if event.event_type is not RunEventType.TARGET_PROVISIONED:
+            continue
+        handle = event.payload.get("handle")
+        if isinstance(handle, Mapping):
+            try:
+                provisioned_generation = max(
+                    1, int(handle.get("generation") or 1)
+                )
+            except (TypeError, ValueError):
+                return False
+        break
+    if provisioned_generation < 1:
+        return False
+    latest = None
+    for event in reversed(events):
+        if event.event_type in {
+            RunEventType.TARGET_PROVISIONED,
+            RunEventType.TARGET_DISPOSED,
+        }:
+            latest = event
+            break
+    if latest is None or latest.event_type is not RunEventType.TARGET_DISPOSED:
+        return False
+    proof: Mapping[str, Any] = latest.payload
+    nested = proof.get("target_lifecycle")
+    if isinstance(nested, Mapping):
+        proof = nested
+    try:
+        disposed_generation = int(proof.get("generation") or 0)
+    except (TypeError, ValueError):
+        return False
+    return bool(
+        proof.get("lifecycle") == "external_managed"
+        and proof.get("cleanup_verified") is True
+        and proof.get("endpoints_invalidated") is True
+        and disposed_generation >= provisioned_generation
+    )
 @dataclass(frozen=True)
 class HeadlessTargetContext:
     manager: DockerEphemeralTargetManager
     provider_config: dict[str, Any]
     materialization: TargetMaterialization | None = None
     ephemeral: bool = False
+    external_manager: ExternalHttpTargetManager | None = None
+    external_materialization: ExternalTargetMaterialization | None = None
+    external_target_key: str = ""
+    external_state_path: Path | None = None
+    external_workspace: Path | None = None
+    external_target_scope_targets: tuple[str, ...] = ()
+
+    @property
+    def provisioned(self) -> bool:
+        return bool(
+            (self.materialization is not None and self.materialization.provisioned)
+            or (
+                self.external_materialization is not None
+                and self.external_materialization.provisioned
+            )
+        )
+
+    @property
+    def provisioned_handle(self) -> dict[str, Any] | None:
+        if self.materialization is not None and self.materialization.provisioned:
+            return self.materialization.handle
+        if (
+            self.external_materialization is not None
+            and self.external_materialization.provisioned
+        ):
+            return dict(self.external_materialization.handle)
+        return None
+
+    @property
+    def provisioned_generation(self) -> int:
+        handle = self.provisioned_handle
+        if not isinstance(handle, Mapping):
+            return 1
+        try:
+            return max(1, int(handle.get("generation") or 1))
+        except (TypeError, ValueError):
+            return 1
+
+    @property
+    def lifecycle_name(self) -> str:
+        if self.external_materialization is not None:
+            return "external_managed"
+        return TargetLifecycleMode.EPHEMERAL.value
+
+    @property
+    def provisioned_summary(self) -> str:
+        if self.external_materialization is not None:
+            return "platform started and verified an external target generation"
+        return "platform provisioned an isolated disposable target"
+
+    @property
+    def external_provisioned(self) -> bool:
+        return bool(
+            self.external_materialization is not None
+            and self.external_materialization.provisioned
+        )
 
     def apply(self, task: TaskSpec) -> TaskSpec:
-        if self.materialization is None:
-            return task
-        return self.materialization.task
+        if self.materialization is not None:
+            return self.materialization.task
+        if self.external_materialization is not None:
+            return self.external_materialization.task
+        return task
 
     def cleanup_unused(self, run_id: str, task: TaskSpec) -> None:
         if (
@@ -77,10 +222,40 @@ class HeadlessTargetContext:
             and self.materialization.provisioned
         ):
             self.manager.dispose(run_id=run_id, task=task)
+        if (
+            self.external_manager is not None
+            and self.external_target_key
+            and self.external_state_path is not None
+            and self.external_workspace is not None
+        ):
+            try:
+                self.external_manager.dispose(
+                    run_id=run_id,
+                    target_key=self.external_target_key,
+                    state_path=self.external_state_path,
+                    workspace=self.external_workspace,
+                )
+            except Exception:  # noqa: BLE001 - preserve the primary failure path
+                pass
 
     def dispose_unfinished(self, run_id: str, task: TaskSpec) -> None:
         if self.ephemeral:
             self.manager.dispose(run_id=run_id, task=task)
+        if (
+            self.external_manager is not None
+            and self.external_target_key
+            and self.external_state_path is not None
+            and self.external_workspace is not None
+        ):
+            try:
+                self.external_manager.dispose(
+                    run_id=run_id,
+                    target_key=self.external_target_key,
+                    state_path=self.external_state_path,
+                    workspace=self.external_workspace,
+                )
+            except Exception:  # noqa: BLE001 - preserve the primary failure path
+                pass
 
     def terminal_cleanup(
         self,
@@ -88,13 +263,333 @@ class HeadlessTargetContext:
         run_id: str,
         status: RunStatus,
     ) -> Mapping[str, Any] | None:
-        if (
-            not self.ephemeral
-            or task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL
-            or status is RunStatus.PAUSED
-        ):
+        if status is RunStatus.PAUSED:
             return None
-        return self.manager.dispose(run_id=run_id, task=task)
+        if self.ephemeral and task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+            return self.manager.dispose(run_id=run_id, task=task)
+        if (
+            self.external_manager is not None
+            and self.external_target_key
+            and self.external_state_path is not None
+            and self.external_workspace is not None
+        ):
+            return self.external_manager.dispose(
+                run_id=run_id,
+                target_key=self.external_target_key,
+                state_path=self.external_state_path,
+                workspace=self.external_workspace,
+            )
+        return None
+
+
+class ExternalTargetResetToolAdapter:
+    """Expose a platform-owned target reset without granting lifecycle control."""
+
+    def __init__(
+        self,
+        tools: Any,
+        *,
+        manager: ExternalHttpTargetManager,
+        target_key: str,
+        state_path: Path,
+        workspace: Path,
+        target_scope_targets: Sequence[str],
+        event_store: Any,
+        run_id: str,
+        root_agent_instance_id: str,
+        base_capabilities: Sequence[CapabilityDescriptor] = (),
+    ) -> None:
+        self._tools = tools
+        self._manager = manager
+        self._target_key = target_key
+        self._state_path = state_path
+        self._workspace = workspace
+        self._target_scope_targets = tuple(target_scope_targets)
+        self._event_store = event_store
+        self._run_id = run_id
+        self._root_agent_instance_id = root_agent_instance_id
+        self._base_capabilities = tuple(base_capabilities)
+        self._state = "unknown"
+        self._generation = 1
+        self._endpoints: tuple[str, ...] = ()
+        self._retired_endpoints: frozenset[str] = frozenset()
+        self._refresh_binding()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._tools, name)
+
+    def capabilities_for_task(
+        self,
+        task: TaskSpec,
+    ) -> tuple[CapabilityDescriptor, ...]:
+        source = getattr(self._tools, "capabilities_for_task", None)
+        capabilities = (
+            tuple(source(task))
+            if callable(source)
+            else self._base_capabilities
+        )
+        if (
+            not self._root_agent_instance_id
+            or task.agent_instance_id != self._root_agent_instance_id
+            or not self._manager.supports_reset
+        ):
+            return capabilities
+        if any(
+            item.capability_id == TARGET_LIFECYCLE_RESET_CAPABILITY_ID
+            for item in capabilities
+        ):
+            return capabilities
+        return (*capabilities, TARGET_LIFECYCLE_RESET_CAPABILITY)
+
+    def _refresh_binding(self) -> None:
+        try:
+            state = json.loads(self._state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            self._state = "unknown"
+            self._endpoints = ()
+            return
+        if not isinstance(state, Mapping):
+            self._state = "unknown"
+            self._endpoints = ()
+            return
+        self._state = str(state.get("state") or "unknown")
+        try:
+            self._generation = max(1, int(state.get("generation") or 1))
+        except (TypeError, ValueError):
+            self._generation = 1
+        raw_endpoints = state.get("endpoints")
+        self._endpoints = (
+            tuple(str(item) for item in raw_endpoints if str(item).strip())
+            if self._state == "ready" and isinstance(raw_endpoints, list)
+            else ()
+        )
+        seen_endpoints: set[str] = set()
+        try:
+            events = self._event_store.events(self._run_id)
+        except Exception:  # noqa: BLE001 - missing history cannot remove current binding
+            events = ()
+        for event in events:
+            if event.event_type is not RunEventType.TARGET_PROVISIONED:
+                continue
+            handle = event.payload.get("handle")
+            if not isinstance(handle, Mapping):
+                continue
+            raw = handle.get("endpoints")
+            if isinstance(raw, (list, tuple)):
+                seen_endpoints.update(
+                    str(item)
+                    for item in raw
+                    if str(item).strip()
+                )
+        self._retired_endpoints = frozenset(
+            seen_endpoints - set(self._endpoints)
+        )
+
+    def _capability_for(
+        self,
+        capability_id: str,
+        task: TaskSpec,
+    ) -> CapabilityDescriptor | None:
+        return next(
+            (
+                item
+                for item in self.capabilities_for_task(task)
+                if item.capability_id == capability_id
+            ),
+            None,
+        )
+
+    def _assert_target_action_allowed(
+        self,
+        action: Any,
+        task: TaskSpec,
+    ) -> None:
+        capability = self._capability_for(action.tool_id, task)
+        if self._state != "ready":
+            local_read_only = bool(
+                capability is not None
+                and capability.effect_class is EffectClass.READ_ONLY
+                and capability.scope_type in {"none", "workspace"}
+            )
+            if not local_read_only:
+                raise ExternalTargetLifecycleError(
+                    "external target is not verified ready (state="
+                    f"{self._state}); request target.lifecycle.reset before "
+                    "continuing target actions"
+                )
+            return
+        if capability is None or not self._retired_endpoints:
+            return
+        network_arguments = {
+            "address",
+            "addr",
+            "argv",
+            "cmd",
+            "code",
+            "command",
+            "endpoint",
+            "executable",
+            "host",
+            "hostname",
+            "script",
+            "target",
+            "uri",
+            "url",
+        }
+
+        def contains_retired(value: Any, *, active: bool = False) -> bool:
+            if isinstance(value, Mapping):
+                return any(
+                    contains_retired(
+                        item,
+                        active=active
+                        or str(key).strip().casefold() in network_arguments,
+                    )
+                    for key, item in value.items()
+                )
+            if isinstance(value, (list, tuple)):
+                return any(
+                    contains_retired(item, active=active) for item in value
+                )
+            if not active or value is None:
+                return False
+            text = str(value).casefold()
+            return any(endpoint.casefold() in text for endpoint in self._retired_endpoints)
+
+        if contains_retired(action.arguments):
+            raise ExternalTargetLifecycleError(
+                "tool arguments reference an endpoint retired by a previous "
+                "external target generation"
+            )
+
+    def _tag_observation(self, observation: Any) -> Any:
+        if self._state != "ready" or not hasattr(observation, "model_copy"):
+            return observation
+        payload = dict(getattr(observation, "payload", {}) or {})
+        payload["target_generation"] = self._generation
+        return observation.model_copy(update={"payload": payload})
+
+    def execute(
+        self,
+        run_id: str,
+        step: int,
+        action: Any,
+        task: TaskSpec,
+    ) -> Observation:
+        if action.tool_id != TARGET_LIFECYCLE_RESET_CAPABILITY_ID:
+            self._assert_target_action_allowed(action, task)
+            observation = self._tools.execute(run_id, step, action, task)
+            return self._tag_observation(observation)
+        if (
+            self._root_agent_instance_id
+            and task.agent_instance_id != self._root_agent_instance_id
+        ):
+            raise ExternalTargetLifecycleError(
+                "only the root agent instance may reset the platform target"
+            )
+        if action.arguments:
+            raise ExternalTargetLifecycleError(
+                "target.lifecycle.reset does not accept arguments"
+            )
+        if not self._manager.supports_reset:
+            raise ExternalTargetLifecycleError(
+                "external target lifecycle does not declare a reset contract"
+            )
+        previous_endpoints = set(self._endpoints)
+        self._retired_endpoints = frozenset(
+            set(self._retired_endpoints) | previous_endpoints
+        )
+        self._state = "resetting"
+        self._endpoints = ()
+        disposal = self._manager.dispose(
+            run_id=self._run_id,
+            target_key=self._target_key,
+            state_path=self._state_path,
+            workspace=self._workspace,
+        )
+        previous_generation = int(disposal.get("generation") or 1)
+        self._event_store.append_event(
+            self._run_id,
+            RunEventType.TARGET_DISPOSED,
+            disposal,
+            actor="platform",
+            idempotency_key=(
+                f"target-disposed:{self._run_id}:{previous_generation}"
+            ),
+        )
+        if disposal.get("cleanup_verified") is not True:
+            self._state = "unknown"
+            raise ExternalTargetLifecycleError(
+                "external target reset blocked: disposal is unverified"
+            )
+        self._state = "stopped"
+        try:
+            materialization = self._manager.materialize(
+                task=task,
+                run_id=self._run_id,
+                workspace=self._workspace,
+                state_path=self._state_path,
+                target_scope_targets=self._target_scope_targets,
+                allow_reprovision=True,
+            )
+        except Exception:
+            self._state = "unknown"
+            self._refresh_binding()
+            self._state = "unknown"
+            self._endpoints = ()
+            raise
+        generation = materialization.generation
+        self._state = "ready"
+        self._generation = generation
+        self._endpoints = tuple(materialization.endpoints)
+        self._retired_endpoints = frozenset(
+            (set(self._retired_endpoints) | previous_endpoints)
+            - set(self._endpoints)
+        )
+        handle = dict(materialization.handle)
+        self._event_store.append_event(
+            self._run_id,
+            RunEventType.TARGET_PROVISIONED,
+            {
+                "lifecycle": "external_managed",
+                "owner": "platform",
+                "handle": handle,
+                "summary": (
+                    "platform reset external target to verified generation "
+                    f"{generation}"
+                ),
+            },
+            actor="platform",
+            idempotency_key=(
+                f"target-provisioned:{self._run_id}:{generation}"
+            ),
+        )
+        endpoints = list(materialization.endpoints)
+        return Observation(
+            observation_id=(
+                f"obs-{run_id}-{step}-external-target-reset"
+            ),
+            run_id=run_id,
+            step=step,
+            kind="target_reset",
+            status="ok",
+            source_capability=TARGET_LIFECYCLE_RESET_CAPABILITY_ID,
+            trust_level="platform",
+            summary=(
+                f"Target generation {previous_generation} was disposed and "
+                f"generation {generation} is verified ready. Old endpoints are "
+                "invalid; read target-state.json before continuing."
+            ),
+            target=endpoints[0] if endpoints else "",
+            payload={
+                "lifecycle": "external_managed",
+                "previous_generation": previous_generation,
+                "generation": generation,
+                "endpoints": endpoints,
+                "cleanup_verified": True,
+                "target_state": "target-state.json",
+            },
+        )
 
 
 def prepare_headless_target(
@@ -105,9 +600,48 @@ def prepare_headless_target(
     workspace: Path,
     manager: DockerEphemeralTargetManager | None = None,
     allow_reprovision: bool = False,
+    external_lifecycle: ExternalTargetLifecycleSpec | None = None,
+    external_manager: ExternalHttpTargetManager | None = None,
+    external_state_path: Path | None = None,
+    secrets: Mapping[str, str] | None = None,
+    target_scope_targets: Sequence[str] = (),
 ) -> HeadlessTargetContext:
     target_manager = manager or DockerEphemeralTargetManager()
     provider_config = dict(provider)
+    if external_lifecycle is not None:
+        if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+            raise ValueError(
+                "external_target_lifecycle cannot combine with an ephemeral TaskSpec"
+            )
+        lifecycle_manager = external_manager or ExternalHttpTargetManager(
+            external_lifecycle,
+            secrets=secrets,
+        )
+        state_path = (
+            external_state_path
+            or workspace.parent / "state" / f"{run_id}.external-target.json"
+        )
+        materialized = lifecycle_manager.materialize(
+            task=task,
+            run_id=run_id,
+            workspace=workspace,
+            state_path=state_path,
+            target_scope_targets=target_scope_targets,
+            allow_reprovision=allow_reprovision,
+        )
+        target_key = str(
+            task.metadata.get(external_lifecycle.target_key_field) or ""
+        ).strip()
+        return HeadlessTargetContext(
+            manager=target_manager,
+            provider_config=provider_config,
+            external_manager=lifecycle_manager,
+            external_materialization=materialized,
+            external_target_key=target_key,
+            external_state_path=state_path,
+            external_workspace=workspace,
+            external_target_scope_targets=tuple(target_scope_targets),
+        )
     if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
         return HeadlessTargetContext(
             manager=target_manager,

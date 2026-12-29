@@ -63,6 +63,10 @@ A challenge file declares:
 - optional `tool_env_allowlist` naming task-level environment variables that
   local process executables may inherit; provider API-key variables are excluded
   from this path;
+- optional declarative `external_target_lifecycle` for a platform-managed
+  external target: separate control/target scopes, status/start/stop request
+  mappings, start/stop idempotency declarations, bounded retry/readiness and an
+  optional reset policy;
 - optional MCP/tool injection;
 - run ID and filesystem locations;
 - step and wall-clock limits.
@@ -71,6 +75,14 @@ Secrets are injected into the provider bundle and never copied into TaskSpec,
 prompt context, structured results or reports. Local process runners inherit
 only explicitly allowlisted task environment names; other credential-like names
 remain filtered by the process-environment boundary.
+
+External target control and evaluator credentials are resolved only inside
+their platform request boundaries. They are not added to the model tool
+environment by that lifecycle. The platform writes only the current generation,
+state and authorized ready endpoints to the task workspace
+`target-state.json`; a configured reset policy may expose the root-only
+argument-free `target.lifecycle.reset` capability whose execution and cleanup
+proof remain platform-owned.
 
 `status` is read-only and projects the same SQLite event store. `pause` and
 `cancel` write bounded run-scoped control requests consumed by the Kernel at
