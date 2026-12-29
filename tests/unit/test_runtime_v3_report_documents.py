@@ -114,6 +114,7 @@ def test_load_model_deliverables_loads_bilingual_reports_safely(tmp_path: Path) 
     report_dir.mkdir(parents=True)
     (report_dir / "permutation-dh.zh-CN.md").write_text(
         "# CTF 解题报告：Permutation-based Diffie-Hellman\n\n"
+        "## 思路\n\n"
         f"使用 {EVIDENCE_ID} 得到 {ACCEPTED_FLAG}。\n\n"
         "公式 $p = 23$，以及：\n\n$$g^a \\bmod p$$\n\n"
         "| 参数 | 值 |\n| --- | --- |\n| p | 23 |\n",
@@ -121,6 +122,7 @@ def test_load_model_deliverables_loads_bilingual_reports_safely(tmp_path: Path) 
     )
     (report_dir / "permutation-dh.en-US.md").write_text(
         "# CTF Writeup: Permutation-based Diffie-Hellman\n\n"
+        "## Approach\n\n"
         f"Recovered {ACCEPTED_FLAG} with evidence {EVIDENCE_ID}.\n\n"
         "Use $p = 23$ and:\n\n$$g^a \\bmod p$$\n\n"
         "```python\nprint(pow(5, 6, 23))\n```\n",
@@ -149,6 +151,24 @@ def test_load_model_deliverables_loads_bilingual_reports_safely(tmp_path: Path) 
     assert "$$g^a \\bmod p$$" in reports["en-US"].markdown
     assert "```python\nprint(pow(5, 6, 23))\n```" in reports["en-US"].markdown
     assert ignored_flag not in reports["en-US"].markdown
+    assert "### 思路" in reports["zh-CN"].markdown
+    assert "### Approach" in reports["en-US"].markdown
+    ctf_detail = _run_detail(
+        task_type="ctf",
+        objective="Recover the challenge flag.",
+        delivery=_accepted_delivery(),
+    )
+    composed = {
+        document.language: document
+        for document in build_report_documents(
+            ctf_detail,
+            model_deliverables=reports,
+        )
+    }
+    assert "### Approach" in composed["en-US"].markdown
+    assert "#### Approach" not in composed["en-US"].markdown
+    assert "### 思路" in composed["zh-CN"].markdown
+    assert "#### 思路" not in composed["zh-CN"].markdown
     _assert_no_internal_surface(reports["zh-CN"].markdown)
     _assert_no_internal_surface(reports["en-US"].markdown)
 

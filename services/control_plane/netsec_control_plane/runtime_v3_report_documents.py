@@ -89,6 +89,7 @@ class ModelAuthoredReport:
     filename: str
     title: str
     markdown: str
+    sanitized: bool = False
 
 
 def report_profile_for_task_type(
@@ -588,6 +589,7 @@ def load_model_deliverables(
             filename=path.name,
             title=title,
             markdown=body,
+            sanitized=True,
         )
         if len(reports) == len(REPORT_LANGUAGES):
             break
@@ -1120,17 +1122,21 @@ def _run_report_document(
     deliverable_title = ""
     deliverable_body = ""
     if deliverable is not None:
-        deliverable_title = _sanitize_prose_text(
-            deliverable.title,
-            language=language,
-            accepted_result=accepted_result,
-        ).strip()[:180]
-        _, deliverable_body = sanitize_model_deliverable(
-            deliverable.markdown,
-            language=language,
-            profile=profile,
-            accepted_result=accepted_result,
-        )
+        if deliverable.sanitized:
+            deliverable_title = deliverable.title.strip()[:180]
+            deliverable_body = deliverable.markdown
+        else:
+            deliverable_title = _sanitize_prose_text(
+                deliverable.title,
+                language=language,
+                accepted_result=accepted_result,
+            ).strip()[:180]
+            _, deliverable_body = sanitize_model_deliverable(
+                deliverable.markdown,
+                language=language,
+                profile=profile,
+                accepted_result=accepted_result,
+            )
         deliverable_body = deliverable_body.strip()
     chains = tuple(model.proof_chains)
     finding_count = len(chains) or len(model.findings)
