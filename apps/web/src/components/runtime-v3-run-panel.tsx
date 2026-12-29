@@ -611,7 +611,6 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               <div className="runtime-v3-record-head">
                 <div>
                   <Text strong>{runtimeV3MediaTypeLabel(L, item.media_type)}</Text>
-                  <Text type="secondary" className="runtime-v3-record-id">{runtimeV3MediaTypeLabel(L, item.media_type)}</Text>
                 </div>
                 <Button
                   size="small"

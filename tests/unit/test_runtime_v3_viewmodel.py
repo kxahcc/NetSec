@@ -904,7 +904,7 @@ def test_viewmodel_presents_human_evidence_and_sanitizes_internal_refs(
     view = RuntimeV3ViewModelProjector().project("run-ui-presentation", store)
     assert view.observations[0].summary == "Shell 命令执行成功（退出码 0） · 输出已收起到关联产物"
     assert view.evidence[0].summary == "Shell 命令执行成功（退出码 0） · 输出已收起到关联产物"
-    assert view.artifacts[0].summary == "任务产物（3.2 KB）"
+    assert view.artifacts[0].summary == "任务产物 · 可下载查看原始内容"
     assert view.findings[0].summary == (
         "结果来自 相关产物，明文为 （敏感内容已隐去），并已通过验证。 "
         "（敏感内容已隐去）"

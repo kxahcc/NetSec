@@ -71,11 +71,14 @@ Controls:
 - evidence, observation, action and proof-chain cards render bounded readable
   excerpts; Python byte reprs, long encoded blobs and raw command output stay in
   a secondary technical panel or downloadable artifact;
-- the ViewModel projects code-like shell summaries and raw shell output as a
-  localized execution outcome plus an artifact pointer instead of rendering
-  source lines in cards; Python bytes wrappers, platform entity IDs, UUIDs,
-  long hex digests, absolute workspace paths and redaction sentinels never
-  become primary card, drawer or report text;
+- the ViewModel never renders raw stdout/stderr summaries for execution-output
+  kinds (`shell_result`, `external_cli_result`, `python_result`, `quickjs_result`
+  and process results) in primary cards or drawers; it projects a localized
+  outcome (`succeeded/failed`, exit code when known) plus either an artifact
+  pointer or an explicit raw-output-omitted note. Artifact cards state that raw
+  content is available through controlled download. Python bytes wrappers,
+  platform entity IDs, UUIDs, long hex digests, absolute workspace paths and
+  redaction sentinels never become primary card, drawer or report text;
 - artifact downloads use a semantic lowercase kebab-case slug plus a short
   content digest and media-type extension when known; the route preserves the
   legacy opaque fallback only for custom readers that do not supply a filename;

@@ -59,12 +59,17 @@ _PYTHON_BYTES_LITERAL = re.compile(
     r"(?<![\w])[bB](['\"])(.{0,240}?)\1",
     flags=re.DOTALL,
 )
-_CODE_SEGMENT = re.compile(
-    r"^(?:\d+\s+)?(?:from\s+[\w.]+\s+import\b|import\s+[\w.]+|"
-    r"def\s+\w+\s*\(|class\s+\w+\b|@[\w.]+(?:\(.*\))?|#!|"
-    r"return\b|assert\b|for\s+\w+\s+in\b|while\b|if\s+__name__|"
-    r"print\s*\(|with\s+.*\bas\b|try:|except\b|self\.)"
-)
+_RAW_OUTPUT_KINDS = {
+    "shell_result",
+    "shell_error",
+    "external_cli_result",
+    "python_result",
+    "python_error",
+    "quickjs_result",
+    "quickjs_error",
+    "process",
+    "process_result",
+}
 
 
 def _task_language(task: Any) -> str:
@@ -125,24 +130,6 @@ def _presentation(value: object, *, limit: int = 320, language: str = "en-US") -
     )
 
 
-def _looks_like_code_summary(text: str) -> bool:
-    segments = [
-        segment.strip(" .·")
-        for segment in re.split(r"\s*·\s*|\n+", text)
-        if segment.strip(" .·")
-    ]
-    if not segments:
-        return False
-    code_hits = sum(bool(_CODE_SEGMENT.match(segment)) for segment in segments)
-    if code_hits == 0:
-        return False
-    has_more_marker = any(
-        re.fullmatch(r"\+\d+\s+lines?", segment, flags=re.IGNORECASE)
-        for segment in segments
-    )
-    return code_hits >= max(1, len(segments) // 2) or has_more_marker
-
-
 def _format_bytes(size: int) -> str:
     value = max(0, int(size))
     if value < 1024:
@@ -163,30 +150,53 @@ def _presentation_summary(
     zh = language == "zh-CN"
     cleaned = _sanitize_user_text(value, language=language)
     normalized_kind = kind.casefold()
-    if normalized_kind in {"shell_result", "shell"} and _looks_like_code_summary(cleaned):
+    if normalized_kind in _RAW_OUTPUT_KINDS:
         payload = observation.payload if observation is not None and isinstance(observation.payload, Mapping) else {}
         exit_code = payload.get("exit_code")
         has_artifact = bool(observation is not None and observation.artifact_refs)
+        observation_status = (
+            str(getattr(observation, "status", "") or "").casefold()
+            if observation is not None
+            else ""
+        )
+        succeeded = exit_code == 0 if isinstance(exit_code, int) else observation_status == "ok"
+        subject = (
+            "Shell 命令"
+            if zh and normalized_kind.startswith("shell")
+            else "Shell command"
+            if normalized_kind.startswith("shell")
+            else "Python"
+            if zh and normalized_kind.startswith("python")
+            else "Python execution"
+            if normalized_kind.startswith("python")
+            else "脚本"
+            if zh and normalized_kind.startswith("quickjs")
+            else "Script execution"
+            if normalized_kind.startswith("quickjs")
+            else "命令"
+            if zh
+            else "Command execution"
+        )
         if isinstance(exit_code, int):
             head = (
-                f"Shell 命令执行成功（退出码 {exit_code}）"
-                if zh and exit_code == 0
-                else f"Shell 命令执行失败（退出码 {exit_code}）"
+                f"{subject}执行{'成功' if succeeded else '失败'}（退出码 {exit_code}）"
                 if zh
-                else f"Shell command succeeded (exit {exit_code})"
-                if exit_code == 0
-                else f"Shell command failed (exit {exit_code})"
+                else f"{subject} {'succeeded' if succeeded else 'failed'} (exit {exit_code})"
             )
         else:
-            head = "Shell 命令输出" if zh else "Shell command output"
+            head = (
+                f"{subject}执行{'成功' if succeeded else '失败'}"
+                if zh
+                else f"{subject} {'succeeded' if succeeded else 'failed'}"
+            )
         tail = (
             "输出已收起到关联产物"
             if zh and has_artifact
             else "output stored in the linked artifact"
             if has_artifact
-            else "代码或长输出已省略"
+            else "原始输出已省略"
             if zh
-            else "code or long output omitted"
+            else "raw output omitted"
         )
         return readable_excerpt(f"{head} · {tail}", limit=limit)
     if normalized_kind == "artifact_slice":
@@ -1011,19 +1021,11 @@ class RuntimeV3ViewModelProjector:
         run_id: str,
         language: str = "en-US",
     ) -> ArtifactView:
-        cleaned_summary = _sanitize_user_text(
-            artifact.summary,
-            language=language,
+        summary = (
+            "任务产物 · 可下载查看原始内容"
+            if language == "zh-CN"
+            else "Task artifact · download to inspect raw content"
         )
-        if _looks_like_code_summary(cleaned_summary):
-            size = _format_bytes(artifact.size)
-            summary = (
-                f"任务产物（{size}）"
-                if language == "zh-CN"
-                else f"Task artifact ({size})"
-            )
-        else:
-            summary = readable_excerpt(cleaned_summary, limit=260)
         return ArtifactView(
             artifact_id=artifact.artifact_id,
             media_type=artifact.media_type,

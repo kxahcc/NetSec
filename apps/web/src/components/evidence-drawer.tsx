@@ -60,6 +60,7 @@ export function EvidenceDrawer({
                     ? runtimeV3ObservationKindLabel(L, evidence.kind)
                     : L("v43.reports.evidence.title")}
                 </strong>
+                <span>{L("v43.reports.evidence.summary")}</span>
                 <ReadableExcerpt
                   text={evidence.summary}
                   limit={320}
@@ -78,10 +79,12 @@ export function EvidenceDrawer({
             <strong>{L("v43.reports.evidence.observationSection")}</strong>
             {observation ? (
               <div className="v43-evidence-grid">
-                <div>
-                  <span>{L("v43.reports.evidence.kind")}</span>
-                  <strong>{observation.kind ? runtimeV3ObservationKindLabel(L, observation.kind) : L("v43.reports.delivery.notAvailable")}</strong>
-                </div>
+                {observation.kind && observation.kind !== evidence.kind ? (
+                  <div>
+                    <span>{L("v43.reports.evidence.kind")}</span>
+                    <strong>{runtimeV3ObservationKindLabel(L, observation.kind)}</strong>
+                  </div>
+                ) : null}
                 <div>
                   <span>{L("v43.reports.evidence.status")}</span>
                   <strong>{observation.status ? runtimeV3ObservationStatusLabel(L, observation.status) : L("v43.reports.delivery.notAvailable")}</strong>
