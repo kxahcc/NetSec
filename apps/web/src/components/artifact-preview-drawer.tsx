@@ -153,7 +153,13 @@ export function ArtifactPreviewDrawer({
   }, [preview.objectUrl]);
 
   if (!artifact) return null;
-  const mediaLabel = runtimeV3MediaTypeLabel(L, artifact.media_type || "application/octet-stream");
+  const mediaLabel = preview.mode === "markdown"
+    ? L("v43.reports.artifact.previewMarkdown")
+    : preview.mode === "json"
+      ? L("v43.reports.artifact.previewJson")
+      : preview.mode === "text"
+        ? L("v43.reports.artifact.previewText")
+        : runtimeV3MediaTypeLabel(L, artifact.media_type || "application/octet-stream");
   const hasText = Boolean(preview.text);
   return (
     <Drawer

@@ -92,7 +92,10 @@ Controls:
   rendered through the shared Markdown + KaTeX reader rather than the plain-text
   excerpt flattener. Newlines and Markdown structure must be preserved, and
   legacy long single-paragraph summaries may be split into readable paragraphs
-  without changing their content;
+  without changing their content. ASCII exponent/subscript tokens in legacy
+  unformatted summaries may be promoted to KaTeX outside code blocks and
+  existing math spans so multiplication signs are not consumed as Markdown
+  emphasis;
 - artifact cards expose an in-product preview before download. Markdown
   artifacts render through the Markdown + KaTeX reader; JSON is formatted;
   UTF-8 text/code renders in a bounded scrollable code surface; images and PDFs
