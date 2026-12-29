@@ -1932,6 +1932,7 @@ class ArtifactView(V3Model):
     sha256: str = ""
     summary: str = ""
     download_uri: str = ""
+    download_filename: str = Field(default="", exclude=True)
 
 
 class ApprovalView(V3Model):

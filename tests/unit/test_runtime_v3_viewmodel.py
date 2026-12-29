@@ -949,3 +949,83 @@ def test_viewmodel_exposes_effective_run_approval_policy(tmp_path: Path) -> None
     store.create_run("run-auto-approval", task)
     view = RuntimeV3ViewModelProjector().project("run-auto-approval", store)
     assert view.summary.effective_approval_policy == "auto"
+
+
+def test_viewmodel_preserves_markdown_and_math_in_finding_summary(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "ui-markdown.sqlite3")
+    task = TaskSpec(
+        task_id="task-markdown-summary",
+        objective="Explain the verified derivation.",
+        response_language="zh-CN",
+        task_type="ctf",
+    )
+    store.create_run("run-markdown-summary", task)
+    observation = Observation(
+        observation_id="obs-markdown-summary",
+        run_id="run-markdown-summary",
+        step=0,
+        kind="crypto_result",
+        status="ok",
+        summary="Verified group relation.",
+        target="workspace://",
+        evidence_refs=(
+            EvidenceRef(
+                evidence_id="evidence-markdown-summary",
+                observation_id="obs-markdown-summary",
+                target="workspace://",
+                kind="crypto_result",
+                summary="Verified group relation.",
+            ),
+        ),
+    )
+    store.append_event(
+        "run-markdown-summary",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": observation.model_dump(mode="json")},
+        idempotency_key="obs-markdown-summary",
+    )
+    ledger = EvidenceLedger()
+    ledger.record_observation(observation)
+    summary = (
+        "## 结论\n\n"
+        "已验证 $g^a = A$ 且 $g^{ab} = C$。\n\n"
+        "- 复现步骤一\n"
+        "- 复现步骤二\n\n"
+        + ("补充分析。" * 500)
+    )
+    claim = ledger.submit_claim(
+        run_id="run-markdown-summary",
+        step=1,
+        summary=summary,
+        evidence_refs=("evidence-markdown-summary",),
+    )
+    decision = JudgeDecision(
+        status="accepted",
+        reason="证据支持该结论。",
+        evidence_refs=claim.evidence_refs,
+        judge_id="judge-markdown-summary",
+    )
+    verdict = ledger.ingest_judge_decision(claim, decision)
+    store.append_event(
+        "run-markdown-summary",
+        RunEventType.CLAIM_SUBMITTED,
+        {"claim": claim.model_dump(mode="json")},
+        idempotency_key="claim-markdown-summary",
+    )
+    store.append_event(
+        "run-markdown-summary",
+        RunEventType.VERDICT_RECORDED,
+        {
+            "claim": claim.model_dump(mode="json"),
+            "decision": decision.model_dump(mode="json"),
+            "verdict": verdict.model_dump(mode="json"),
+        },
+        idempotency_key="verdict-markdown-summary",
+    )
+
+    view = RuntimeV3ViewModelProjector().project("run-markdown-summary", store)
+    assert view.findings[0].summary == summary
+    assert "$g^a = A$" in view.findings[0].summary
+    assert "## 结论\n\n" in view.findings[0].summary

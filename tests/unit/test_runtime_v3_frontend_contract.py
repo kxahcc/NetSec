@@ -1950,3 +1950,34 @@ def test_primary_runtime_surfaces_render_user_labels_not_internal_record_ids() -
     assert "item.sha256" not in proof_reader
     assert "MissingNodeRow" not in proof_reader
     assert "runtimeV3UserTarget" in proof_reader
+
+
+def test_analysis_summaries_render_markdown_and_artifacts_preview_before_download() -> None:
+    proof_reader = _read("components/proof-chain-viewer.tsx")
+    verified_finding = _read("components/verified-finding-card.tsx")
+    run_panel = _read("components/runtime-v3-run-panel.tsx")
+    evidence_drawer = _read("components/evidence-drawer.tsx")
+    preview_drawer = _read("components/artifact-preview-drawer.tsx")
+    markdown_view = _read("components/markdown-view.tsx")
+
+    assert "MarkdownExcerpt" in proof_reader
+    assert "ReadableExcerpt text={selected.finding_summary}" not in proof_reader
+    assert "MarkdownExcerpt" in verified_finding
+    assert "MarkdownExcerpt" in run_panel
+    assert "function MarkdownExcerpt" in markdown_view
+    assert "normalizeExcerptMarkdown" in markdown_view
+
+    assert "ArtifactPreviewDrawer" in evidence_drawer
+    assert "ArtifactPreviewDrawer" in run_panel
+    assert "fetchRuntimeV3Artifact" in preview_drawer
+    assert "MarkdownView" in preview_drawer
+    for required in (
+        "text/markdown",
+        "application/json",
+        "application/pdf",
+        "image/",
+        "previewOversize",
+        "previewBinary",
+    ):
+        assert required in preview_drawer, required
+    assert "dangerouslySetInnerHTML" not in preview_drawer

@@ -9,6 +9,7 @@ import { Button, Drawer, Empty, Space, Tag, Typography } from "antd";
 import { useState } from "react";
 
 import { useI18n } from "../i18n";
+import { MarkdownExcerpt } from "./markdown-view";
 import { PagedItems } from "./paged-items";
 import { ReadableExcerpt } from "./readable-excerpt";
 import { runtimeV3ObservationKindLabel, runtimeV3UserTarget } from "./runtime-v3-format";
@@ -85,10 +86,10 @@ export function VerifiedFindingCard({
             <VerifiedResultPanel result={finding.verifiedResult} compact />
           ) : null}
           {finding.summary && (repeatedTitle || finding.summary !== rawTitle) ? (
-            <ReadableExcerpt
-              text={finding.summary}
-              limit={260}
+            <MarkdownExcerpt
+              markdown={finding.summary}
               className="verified-finding-summary"
+              scrollable
             />
           ) : (
             <Text type="secondary">{L("runtimeV3.finding.noSummary")}</Text>
@@ -125,10 +126,10 @@ export function VerifiedFindingCard({
               <VerifiedResultPanel result={finding.verifiedResult} />
             ) : null}
             {finding.summary && (repeatedTitle || finding.summary !== rawTitle) ? (
-              <ReadableExcerpt
-                text={finding.summary}
-                limit={1200}
+              <MarkdownExcerpt
+                markdown={finding.summary}
                 className="verified-finding-full-copy"
+                scrollable
               />
             ) : null}
           </section>

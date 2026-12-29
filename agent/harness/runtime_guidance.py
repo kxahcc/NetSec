@@ -46,7 +46,10 @@ def append_operational_guidance(
         "put platform entity IDs, hashes, workspace paths, evaluator configuration, "
         "internal status enums, unbounded stdout, byte reprs or encoded blobs into "
         "reports, claims or evidence summaries; cite the artifact and write a short "
-        "factual summary. Report a result as verified only after official acceptance."
+        "factual summary. Use Markdown in findings, claims and verdicts when it makes "
+        "the reasoning easier to read, and wrap mathematical formulas in `$...$` so "
+        "the product renders them as equations. Report a result as verified only after "
+        "official acceptance."
     )
 
     has_network_scope = bool(str(task.target or "").strip()) or bool(

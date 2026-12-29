@@ -308,12 +308,20 @@ export async function requestForm<T>(path: string, body: FormData, options: Requ
  * artefact keeps the server's identity (project, revision, lifecycle,
  * findings level) instead of a browser-invented name.
  */
-export async function downloadFile(
+interface DownloadedFilePayload {
+  blob: Blob;
+  filename: string;
+  mediaType: string;
+  rows: number | null;
+}
+
+async function fetchFilePayload(
   path: string,
   fallbackName: string,
-): Promise<{ filename: string; rows: number | null }> {
+  signal?: AbortSignal,
+): Promise<DownloadedFilePayload> {
   const headers = new Headers();
-  const response = await fetch(apiUrl(path), { headers, credentials: "include" });
+  const response = await fetch(apiUrl(path), { headers, credentials: "include", signal });
   if (response.status === 401) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
@@ -324,17 +332,47 @@ export async function downloadFile(
   const match = /filename="?([^";]+)"?/i.exec(disposition);
   const renderedRows = response.headers.get("X-NetSec-Findings-Rows");
   const rowCount = renderedRows === null ? null : Number(renderedRows);
-  const url = URL.createObjectURL(blob);
+  return {
+    blob,
+    filename: (match?.[1] || fallbackName).trim(),
+    mediaType: response.headers.get("Content-Type") || blob.type || "",
+    rows: Number.isFinite(rowCount) ? rowCount : null,
+  };
+}
+
+export async function downloadFile(
+  path: string,
+  fallbackName: string,
+): Promise<{ filename: string; rows: number | null }> {
+  const downloaded = await fetchFilePayload(path, fallbackName);
+  const url = URL.createObjectURL(downloaded.blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = (match?.[1] || fallbackName).trim();
+  anchor.download = downloaded.filename;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
   return {
-    filename: (match?.[1] || fallbackName).trim(),
-    rows: Number.isFinite(rowCount) ? rowCount : null,
+    filename: downloaded.filename,
+    rows: downloaded.rows,
+  };
+}
+
+export async function fetchRuntimeV3Artifact(
+  runId: string,
+  artifactId: string,
+  signal?: AbortSignal,
+): Promise<{ blob: Blob; filename: string; mediaType: string }> {
+  const downloaded = await fetchFilePayload(
+    `/runtime-v3/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactId)}`,
+    `${artifactId}.bin`,
+    signal,
+  );
+  return {
+    blob: downloaded.blob,
+    filename: downloaded.filename,
+    mediaType: downloaded.mediaType,
   };
 }
 

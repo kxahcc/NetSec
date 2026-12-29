@@ -27,6 +27,13 @@ def _redact(value: object) -> str:
     return redact_evidence_text(text, max(4096, len(text) * 2))
 
 
+def _normalize_claim_summary(value: object) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [re.sub(r"[ \t]{2,}", " ", line).strip() for line in text.split("\n")]
+    normalized = re.sub(r"\n{3,}", "\n\n", "\n".join(lines).strip())
+    return _redact(normalized)
+
+
 def _digest(value: str, prefix: str) -> str:
     return f"{prefix}-{hashlib.sha256(value.encode('utf-8')).hexdigest()[:24]}"
 
@@ -302,7 +309,7 @@ class EvidenceLedger:
         summary: str,
         evidence_refs: tuple[str, ...],
     ) -> Claim:
-        normalized_summary = _redact(re.sub(r"\s+", " ", summary).strip())
+        normalized_summary = _normalize_claim_summary(summary)
         with self._lock:
             missing = [item for item in evidence_refs if item not in self._evidence]
             if missing:

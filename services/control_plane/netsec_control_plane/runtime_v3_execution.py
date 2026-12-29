@@ -2269,7 +2269,11 @@ class RuntimeV3RunManager:
         if hashlib.sha256(content).hexdigest() != digest:
             raise ValueError("artifact content failed integrity verification")
         media_type = artifact.media_type or "application/octet-stream"
-        return content, media_type, artifact_download_filename(artifact)
+        return (
+            content,
+            media_type,
+            artifact.download_filename or artifact_download_filename(artifact),
+        )
 
     def artifact_content(self, run_id: str, artifact_id: str) -> tuple[bytes, str]:
         content, media_type, _filename = self.artifact_download(run_id, artifact_id)

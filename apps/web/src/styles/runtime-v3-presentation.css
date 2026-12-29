@@ -202,15 +202,10 @@
 }
 
 .verified-finding-summary {
-  display: -webkit-box;
   margin: 0;
-  overflow: hidden;
   color: #526478;
   font-size: 0.79rem;
   line-height: 1.55;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
 }
 
 .verified-finding-side {
@@ -284,8 +279,162 @@
   color: #33475c;
   font-size: 0.83rem;
   line-height: 1.68;
+}
+
+.readable-markdown {
+  min-width: 0;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+}
+
+.readable-markdown > div {
+  min-width: 0;
+}
+
+.readable-markdown p {
+  margin: 0 0 0.65em;
+}
+
+.readable-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.readable-markdown ul,
+.readable-markdown ol {
+  margin: 0.35em 0 0.65em;
+  padding-left: 1.35em;
+}
+
+.readable-markdown code {
+  overflow-wrap: anywhere;
+  font-size: 0.92em;
+}
+
+.readable-markdown pre {
+  max-width: 100%;
+  margin: 0.55em 0;
+  padding: 0.65rem 0.75rem;
+  overflow: auto;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.readable-markdown pre code {
+  white-space: pre;
+}
+
+.readable-markdown .katex-display {
+  margin: 0.55em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.readable-markdown-scroll {
+  max-height: 12rem;
+  padding-right: 0.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.verified-finding-summary.readable-markdown-scroll {
+  max-height: 7.5rem;
+}
+
+.verified-finding-full-copy.readable-markdown-scroll {
+  max-height: 24rem;
+}
+
+.proof-chain-markdown.readable-markdown-scroll {
+  max-height: 9rem;
+}
+
+.proof-chain-detail-markdown.readable-markdown-scroll {
+  max-height: 18rem;
+}
+
+.v43-proof-markdown.readable-markdown-scroll {
+  max-height: 12rem;
+}
+
+.runtime-v3-analysis-markdown.readable-markdown-scroll {
+  max-height: 13rem;
+}
+
+.v43-artifact-actions,
+.r3-evaluator-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.v43-artifact-preview {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.v43-artifact-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.v43-artifact-preview-meta .ant-typography {
+  margin: 0;
+}
+
+.v43-artifact-preview-markdown {
+  min-width: 0;
+  max-height: 68vh;
+  padding: 0.9rem 1rem;
+  overflow-y: auto;
+  border: 1px solid rgba(214, 224, 230, 0.86);
+  border-radius: 12px;
+  background: #fff;
+  color: #24384d;
+  font-size: 0.84rem;
+  line-height: 1.65;
+}
+
+.v43-artifact-preview-code {
+  max-height: min(68vh, 760px);
+  margin: 0;
+  padding: 1rem;
+  overflow: auto;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 12px;
+  background: #0f172a;
+  color: #e5edf7;
+  font-size: 0.78rem;
+  line-height: 1.55;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.v43-artifact-preview-image {
+  display: block;
+  max-width: 100%;
+  max-height: min(68vh, 760px);
+  margin: 0 auto;
+  border-radius: 10px;
+  background: #f5f7fa;
+  object-fit: contain;
+}
+
+.v43-artifact-preview-pdf {
+  width: 100%;
+  height: min(72vh, 780px);
+  border: 1px solid rgba(214, 224, 230, 0.86);
+  border-radius: 12px;
+  background: #f5f7fa;
 }
 
 .verified-finding-facts {

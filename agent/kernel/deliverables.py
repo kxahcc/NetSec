@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
+
+from netsec_runtime_v3_contracts import EvaluatorFeedback, Observation, TaskSpec
 
 
 PROFESSIONAL_TASK_TYPES = frozenset({
@@ -29,6 +32,7 @@ PROFESSIONAL_TASK_TYPES = frozenset({
 })
 MAX_REPORT_BYTES = 96 * 1024
 MAX_REPORT_FILES = 256
+WorkspaceDirectory = str | Path | None
 
 
 def should_require_user_reports(task_type: str) -> bool:
@@ -42,7 +46,7 @@ def task_requires_user_reports(task_type: str, *, source_kind: str = "") -> bool
     )
 
 
-def missing_report_languages(workspace_directory: str | Path | None) -> tuple[str, ...]:
+def missing_report_languages(workspace_directory: WorkspaceDirectory) -> tuple[str, ...]:
     languages = ("zh-CN", "en-US")
     if not workspace_directory:
         return languages
@@ -96,12 +100,73 @@ def report_delivery_feedback(missing_languages: Iterable[str]) -> str:
     )
 
 
+class ReportDeliveryMixin:
+    """Thin kernel mixin that enforces bilingual user reports before completion."""
+
+    workspace_directory: Path | None
+    _deliverable_sync: Callable[[], Any] | None
+
+    def _init_report_delivery(
+        self,
+        workspace_directory: WorkspaceDirectory,
+        deliverable_sync: Callable[[], Any] | None,
+    ) -> None:
+        self.workspace_directory = (
+            Path(workspace_directory).expanduser().resolve()
+            if workspace_directory is not None
+            else None
+        )
+        self._deliverable_sync = deliverable_sync
+
+    def _block_report_delivery(
+        self,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> bool:
+        if not bool(task.metadata.get("require_user_reports")):
+            return False
+        missing = missing_report_languages(self.workspace_directory)
+        if missing and self._deliverable_sync is not None:
+            try:
+                self._deliverable_sync()
+            except Exception:
+                pass
+            missing = missing_report_languages(self.workspace_directory)
+        if not missing:
+            return False
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-report-delivery",
+            run_id=run_id,
+            step=step,
+            kind="completion_blocked",
+            status="blocked",
+            source_capability="report_delivery",
+            trust_level="platform",
+            summary=report_delivery_feedback(missing),
+        )
+        observations.append(observation)
+        self._record_observation(  # type: ignore[attr-defined]
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+        return True
+
+
 __all__ = [
     "MAX_REPORT_BYTES",
     "MAX_REPORT_FILES",
     "PROFESSIONAL_TASK_TYPES",
+    "ReportDeliveryMixin",
     "missing_report_languages",
     "report_delivery_feedback",
     "should_require_user_reports",
     "task_requires_user_reports",
+    "WorkspaceDirectory",
 ]

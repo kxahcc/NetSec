@@ -1,5 +1,6 @@
 """Public contracts for the Runtime V3 Agent kernel."""
 
+from .artifact_names import artifact_download_filename
 from .paths import discover_project_root
 from .models import (
     ActionErrorCode,
@@ -319,4 +320,5 @@ __all__ = [
     "ExternalCliSignalProjection",
     "ExternalCliToolDocument",
     "ExternalCliToolSpec",
+    "artifact_download_filename",
 ]

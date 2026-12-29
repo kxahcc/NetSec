@@ -30,6 +30,7 @@ from netsec_runtime_v3_contracts import (
     TerminationReason,
     VerdictView,
     WorkspaceSyncView,
+    artifact_download_filename,
 )
 
 from agent.verification.evidence_redaction import redact_evidence_text
@@ -697,11 +698,10 @@ class RuntimeV3ViewModelProjector:
             FindingView(
                 finding_id=item.finding_id,
                 title=_sanitize_user_text(item.title, language=language)[:180],
-                summary=_presentation(
+                summary=_sanitize_user_text(
                     item.summary,
-                    limit=1600,
                     language=language,
-                ),
+                )[:4000],
                 evidence_ids=item.evidence_refs,
                 verdict_ids=item.verdict_ids,
                 aliases=item.aliases,
@@ -1039,6 +1039,7 @@ class RuntimeV3ViewModelProjector:
             size=artifact.size,
             sha256=artifact.sha256,
             summary=summary,
+            download_filename=artifact_download_filename(artifact),
             download_uri=(
                 f"/runtime-v3/runs/{run_id}/artifacts/{artifact.artifact_id}"
             ),

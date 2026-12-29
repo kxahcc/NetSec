@@ -1,8 +1,11 @@
-import { DownloadOutlined } from "@ant-design/icons";
+import { DownloadOutlined, EyeOutlined } from "@ant-design/icons";
 import { Button, Drawer, Empty, Tag, Typography } from "antd";
+import { useState } from "react";
 
 import { useI18n } from "../i18n";
 import type { RunReportDetailView } from "../types/product-v3";
+import type { RuntimeV3Artifact } from "../types/runtime-v3";
+import { ArtifactPreviewDrawer } from "./artifact-preview-drawer";
 import { ReadableExcerpt } from "./readable-excerpt";
 import {
   formatRuntimeV3Bytes,
@@ -30,6 +33,7 @@ export function EvidenceDrawer({
   downloadingArtifactId?: string;
 }) {
   const { L } = useI18n();
+  const [previewArtifact, setPreviewArtifact] = useState<RuntimeV3Artifact | null>(null);
   const evidence = detail?.evidence.find((item) => item.evidence_id === evidenceId) || null;
   const observation = evidence
     ? detail?.observations.find((item) => item.observation_id === evidence.observation_id) || null
@@ -38,7 +42,8 @@ export function EvidenceDrawer({
     ? detail?.artifacts.find((item) => item.artifact_id === evidence.artifact_id) || null
     : null;
   return (
-    <Drawer
+    <>
+      <Drawer
       open={open}
       title={L("v43.reports.evidence.title")}
       size={560}
@@ -118,18 +123,37 @@ export function EvidenceDrawer({
                     <strong>{formatRuntimeV3Bytes(artifact.size)}</strong>
                   </div>
                 </div>
-                <Button
-                  icon={<DownloadOutlined />}
-                  loading={downloadingArtifactId === artifact.artifact_id}
-                  onClick={() => onDownloadArtifact(artifact.artifact_id)}
-                >
-                  {L("v43.reports.evidence.download")}
-                </Button>
+                <div className="v43-artifact-actions">
+                  <Button
+                    icon={<EyeOutlined />}
+                    onClick={() => setPreviewArtifact(artifact)}
+                  >
+                    {L("v43.reports.artifact.preview")}
+                  </Button>
+                  <Button
+                    icon={<DownloadOutlined />}
+                    loading={downloadingArtifactId === artifact.artifact_id}
+                    onClick={() => onDownloadArtifact(artifact.artifact_id)}
+                  >
+                    {L("v43.reports.evidence.download")}
+                  </Button>
+                </div>
               </div>
             ) : <Text type="secondary">{L("v43.reports.evidence.noArtifact")}</Text>}
           </section>
         </div>
       )}
-    </Drawer>
+      </Drawer>
+      <ArtifactPreviewDrawer
+        open={Boolean(previewArtifact)}
+        runId={detail?.run_id || ""}
+        artifact={previewArtifact}
+        onClose={() => setPreviewArtifact(null)}
+        onDownload={onDownloadArtifact}
+        downloading={Boolean(
+          previewArtifact && downloadingArtifactId === previewArtifact.artifact_id,
+        )}
+      />
+    </>
   );
 }

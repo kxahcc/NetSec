@@ -320,11 +320,7 @@ class RuntimeV3ProductService(
         )
 
     def run_report_detail(
-        self,
-        project_id: str,
-        run_id: str,
-        *,
-        language: str | None = None,
+        self, project_id: str, run_id: str, *, language: str | None = None
     ) -> RunReportDetailView:
         self.ensure_project(project_id)
         return build_run_report_detail(

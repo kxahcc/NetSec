@@ -73,7 +73,8 @@ Scope、审批、证据和清理规则约束。
 
 - `status` / `terminal_reason`；
 - canonical Finding 与 Verdict；
-- Evidence 与 Artifact 哈希/来源；
+- 分析摘要与判定理由以 Markdown/公式渲染显示；Evidence 与 Artifact 哈希/来源保留在技术导出中；
+- Artifact 先打开产品内预览（Markdown/JSON/文本/图片/PDF），确认内容后再下载原始文件；
 - Mutation 的 baseline、rollback 和同路径 readback；
 - 无活跃 lease、未决审批或未清理任务；
 - 最终报告块、来源 Run、证据 ID 与导出。

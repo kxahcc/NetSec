@@ -56,6 +56,11 @@ report schema.
   Judge-confirmed finding chain without conflating Judge acceptance with evaluator acceptance;
   technical IDs, internal sequences and hashes remain only in typed projection/JSON export and are
   not rendered in the primary UI;
+- Finding, Claim and Verdict analysis text is rendered as Markdown with KaTeX support in proof
+  chains and finding drawers; it must not be flattened into a plain-text excerpt. Agent guidance
+  requires concise Markdown and `$...$` equations for these analysis fields;
+- artifact download surfaces provide a rendered preview before download (Markdown/KaTeX, JSON,
+  text/code, image, PDF), with explicit binary/oversize fallbacks and no raw HTML injection;
 - `verdict.recorded` is replayed from its stored verdict payload; canonical
   finding identity is never recomputed during resume;
 - missing observation/claim/verdict payloads fail replay closed rather than

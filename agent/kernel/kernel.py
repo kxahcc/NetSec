@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
@@ -95,10 +94,7 @@ from agent.kernel.execution_budget import (
     record_budget_model_usage,
 )
 from agent.kernel.delegation_launch import build_delegation_launch
-from agent.kernel.deliverables import (
-    missing_report_languages,
-    report_delivery_feedback,
-)
+from agent.kernel.deliverables import ReportDeliveryMixin, WorkspaceDirectory
 from agent.kernel.lifecycle_state import effective_mutation_state, mutation_state
 from agent.kernel.terminal_lifecycle import (
     TerminalCleanup,
@@ -118,9 +114,8 @@ from agent.kernel.kernel_support import (
 )
 
 
-class AgentKernel:
+class AgentKernel(ReportDeliveryMixin):
     """Action-observation kernel with evaluator authority and durable event history."""
-
     def __init__(
         self,
         *,
@@ -148,7 +143,7 @@ class AgentKernel:
         lease: RunLease | None = None,
         execution_budget: ExecutionBudgetLedger | None = None,
         terminal_cleanup: TerminalCleanup | None = None,
-        workspace_directory: str | Path | None = None,
+        workspace_directory: WorkspaceDirectory = None,
         deliverable_sync: Callable[[], Any] | None = None,
     ) -> None:
         self.model = model
@@ -165,12 +160,7 @@ class AgentKernel:
         self.lease = lease
         self.execution_budget = execution_budget
         self.terminal_cleanup = terminal_cleanup
-        self.workspace_directory = (
-            Path(workspace_directory).expanduser().resolve()
-            if workspace_directory is not None
-            else None
-        )
-        self._deliverable_sync = deliverable_sync
+        self._init_report_delivery(workspace_directory, deliverable_sync)
         self.max_steps = max(1, int(max_steps))
         self.build_identity = build_identity
         self.model_identity = model_identity
@@ -191,47 +181,6 @@ class AgentKernel:
         self._context_compactions: dict[str, RunContextCompaction] = {}
         self._last_prompt_tokens: dict[str, int] = {}
         self._last_context_samples: dict[str, dict[str, Any]] = {}
-
-    def _report_delivery_feedback(self, task: TaskSpec) -> str | None:
-        if not bool(task.metadata.get("require_user_reports")):
-            return None
-        missing = missing_report_languages(self.workspace_directory)
-        if missing and self._deliverable_sync is not None:
-            try:
-                self._deliverable_sync()
-            except Exception:
-                pass
-            missing = missing_report_languages(self.workspace_directory)
-        return report_delivery_feedback(missing) if missing else None
-
-    def _record_report_delivery_block(
-        self,
-        *,
-        run_id: str,
-        step: int,
-        feedback: str,
-        observations: list[Observation],
-        latest_evaluator: EvaluatorFeedback | None,
-    ) -> None:
-        observation = Observation(
-            observation_id=f"obs-{run_id}-{step}-report-delivery",
-            run_id=run_id,
-            step=step,
-            kind="completion_blocked",
-            status="blocked",
-            source_capability="report_delivery",
-            trust_level="platform",
-            summary=feedback,
-        )
-        observations.append(observation)
-        self._record_observation(
-            run_id,
-            step,
-            observation,
-            next_step=step + 1,
-            observations=observations,
-            latest_evaluator=latest_evaluator,
-        )
 
     def _capabilities_for_task(
         self, task: TaskSpec
@@ -1502,15 +1451,7 @@ class AgentKernel:
                 latest_evaluator=latest_evaluator,
             )
             return None
-        report_feedback = self._report_delivery_feedback(task)
-        if report_feedback:
-            self._record_report_delivery_block(
-                run_id=run_id,
-                step=step,
-                feedback=report_feedback,
-                observations=observations,
-                latest_evaluator=latest_evaluator,
-            )
+        if self._block_report_delivery(task, run_id, step, observations, latest_evaluator):
             return None
         if finish_decision.status is not None:
             assert finish_decision.reason is not None
@@ -1660,15 +1601,7 @@ class AgentKernel:
                 latest_evaluator=latest_evaluator,
             )
             return latest_evaluator, None
-        report_feedback = self._report_delivery_feedback(task)
-        if report_feedback:
-            self._record_report_delivery_block(
-                run_id=run_id,
-                step=step,
-                feedback=report_feedback,
-                observations=observations,
-                latest_evaluator=latest_evaluator,
-            )
+        if self._block_report_delivery(task, run_id, step, observations, latest_evaluator):
             return latest_evaluator, None
         if self.evaluator is None:
             latest_evaluator = EvaluatorFeedback(

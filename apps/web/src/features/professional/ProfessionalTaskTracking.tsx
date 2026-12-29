@@ -107,6 +107,7 @@ export function ProfessionalTaskTracking({
                 feedback={runView?.evaluator_feedback || []}
                 configured={Boolean(sessionView.session.delivery_contract?.evaluator_required)}
                 runId={activeRunId}
+                artifacts={runView?.artifacts || []}
               />
             </section>
             <section className="r3-subpanel">

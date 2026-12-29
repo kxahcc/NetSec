@@ -2,6 +2,7 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   DownloadOutlined,
+  EyeOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
@@ -22,9 +23,11 @@ import { useI18n } from "../i18n";
 import { productApi } from "../product/product-api";
 import { productQueryKeys } from "../product/product-query-keys";
 import { formatTimestamp } from "../product/time-format";
-import type { RuntimeV3RunViewModel } from "../types";
+import type { RuntimeV3Artifact, RuntimeV3RunViewModel } from "../types";
 import { actorLabel } from "./agent-conversation-labels";
+import { ArtifactPreviewDrawer } from "./artifact-preview-drawer";
 import { EvidenceDrawer } from "./evidence-drawer";
+import { MarkdownExcerpt } from "./markdown-view";
 import { RuntimeV3RunControls } from "./runtime-v3-run-controls";
 import { RunCapabilityResultsPanel } from "./capability-results-workspace";
 import { ProductRunProvenance } from "./product-run-provenance";
@@ -88,6 +91,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("findings");
   const [evidenceId, setEvidenceId] = useState("");
+  const [previewArtifact, setPreviewArtifact] = useState<RuntimeV3Artifact | null>(null);
   const [reportLanguage, setReportLanguage] = useState<"zh-CN" | "en-US">(locale);
   const query = useQuery({
     queryKey: ["runtime-v3-run-view", runId, locale],
@@ -482,7 +486,11 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                       title={L("runtimeV3.run.claimLabel")}
                       meta={formatTimestamp(item.created_at)}
                     />
-                    <ReadableExcerpt text={item.summary} limit={360} />
+                    <MarkdownExcerpt
+                      markdown={item.summary}
+                      className="runtime-v3-analysis-markdown"
+                      scrollable
+                    />
                     <Text type="secondary">{item.evidence_ids.length ? `${item.evidence_ids.length} ${L("runtimeV3.run.metricEvidence")}` : L("runtimeV3.run.notAvailable")}</Text>
                   </div>
                 )}
@@ -506,7 +514,11 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                       meta={formatTimestamp(item.created_at)}
                       tone={item.status === "accepted" ? "success" : item.status === "rejected" ? "error" : "warning"}
                     />
-                    <ReadableExcerpt text={item.reason || L("runtimeV3.run.noReason")} limit={320} />
+                    <MarkdownExcerpt
+                      markdown={item.reason || L("runtimeV3.run.noReason")}
+                      className="runtime-v3-analysis-markdown"
+                      scrollable
+                    />
                   </div>
                 )}
               />
@@ -612,14 +624,23 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 <div>
                   <Text strong>{runtimeV3MediaTypeLabel(L, item.media_type)}</Text>
                 </div>
-                <Button
-                  size="small"
-                  icon={<DownloadOutlined />}
-                  loading={artifactDownload.isPending}
-                  onClick={() => artifactDownload.mutate(item.artifact_id)}
-                >
-                  {L("runtimeV3.run.artifactDownload")}
-                </Button>
+                <div className="runtime-v3-record-actions">
+                  <Button
+                    size="small"
+                    icon={<EyeOutlined />}
+                    onClick={() => setPreviewArtifact(item)}
+                  >
+                    {L("v43.reports.artifact.preview")}
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<DownloadOutlined />}
+                    loading={artifactDownload.isPending && artifactDownload.variables === item.artifact_id}
+                    onClick={() => artifactDownload.mutate(item.artifact_id)}
+                  >
+                    {L("runtimeV3.run.artifactDownload")}
+                  </Button>
+                </div>
               </div>
               {item.summary ? <ReadableExcerpt text={item.summary} limit={280} /> : null}
               <Text type="secondary">{L("runtimeV3.run.artifactSize", { size: formatRuntimeV3Bytes(item.size) })}</Text>
@@ -747,6 +768,14 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             : ""
         }
         onDownloadArtifact={(artifactId) => artifactDownload.mutate(artifactId)}
+      />
+      <ArtifactPreviewDrawer
+        open={Boolean(previewArtifact)}
+        runId={runId}
+        artifact={previewArtifact}
+        onClose={() => setPreviewArtifact(null)}
+        onDownload={(artifactId) => artifactDownload.mutate(artifactId)}
+        downloading={artifactDownload.isPending && artifactDownload.variables === previewArtifact?.artifact_id}
       />
     </section>
   );

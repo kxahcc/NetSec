@@ -39,6 +39,25 @@ function normalizeMarkdown(markdown: string, hideLeadingHeading: boolean): strin
   return output.join("\n");
 }
 
+function normalizeExcerptMarkdown(value: string): string {
+  const markdown = String(value || "").replace(/\r\n?/g, "\n").trim();
+  if (!markdown) return "";
+  const hasBlockSyntax = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|```|~~~|\||>)/.test(markdown)
+    || /`[^`\n]+`|\$[^$\n]+\$|\[[^\]]+\]\([^)]+\)/.test(markdown);
+  if (hasBlockSyntax) return markdown;
+  if (markdown.includes("\n")) {
+    return markdown
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  if (markdown.length > 240) {
+    return markdown.replace(/([.!?。！？])\s+(?=[A-Z\u4e00-\u9fff])/g, "$1\n\n");
+  }
+  return markdown;
+}
+
 export function MarkdownView({
   markdown,
   className = "",
@@ -68,6 +87,30 @@ export function MarkdownView({
       >
         {normalizeMarkdown(markdown, hideLeadingHeading)}
       </ReactMarkdown>
+    </div>
+  );
+}
+
+export function MarkdownExcerpt({
+  markdown,
+  className = "",
+  scrollable = false,
+}: {
+  markdown: unknown;
+  className?: string;
+  scrollable?: boolean;
+}) {
+  const content = normalizeExcerptMarkdown(String(markdown ?? ""));
+  if (!content) return null;
+  return (
+    <div
+      className={[
+        "readable-markdown",
+        scrollable ? "readable-markdown-scroll" : "",
+        className,
+      ].filter(Boolean).join(" ")}
+    >
+      <MarkdownView markdown={content} hideLeadingHeading />
     </div>
   );
 }

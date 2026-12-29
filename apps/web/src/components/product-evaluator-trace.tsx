@@ -1,9 +1,11 @@
-import { DownloadOutlined } from "@ant-design/icons";
+import { DownloadOutlined, EyeOutlined } from "@ant-design/icons";
 import { Button, Empty, Tag, Typography } from "antd";
+import { useState } from "react";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { RuntimeV3EvaluatorFeedback } from "../types/runtime-v3";
+import type { RuntimeV3Artifact, RuntimeV3EvaluatorFeedback } from "../types/runtime-v3";
+import { ArtifactPreviewDrawer } from "./artifact-preview-drawer";
 import { runtimeV3EvaluatorStatusLabel, runtimeV3EvaluatorTone } from "./runtime-v3-format";
 
 const { Text } = Typography;
@@ -20,12 +22,15 @@ export function ProductEvaluatorTrace({
   feedback,
   configured = true,
   runId = "",
+  artifacts = [],
 }: {
   feedback: RuntimeV3EvaluatorFeedback[];
   configured?: boolean;
   runId?: string;
+  artifacts?: RuntimeV3Artifact[];
 }) {
   const { L } = useI18n();
+  const [previewArtifact, setPreviewArtifact] = useState<RuntimeV3Artifact | null>(null);
   if (!feedback.length) {
     return (
       <Empty
@@ -46,19 +51,41 @@ export function ProductEvaluatorTrace({
             ) : null}
             {item.message ? <Text>{item.message}</Text> : null}
             {item.artifact_id ? (
-              <Button
-                type="link"
-                size="small"
-                icon={<DownloadOutlined />}
-                disabled={!runId}
-                onClick={() => void api.downloadRuntimeV3Artifact(runId, item.artifact_id)}
-              >
-                {L("r3.professional.evaluatorArtifact")}
-              </Button>
+              <div className="r3-evaluator-actions">
+                {artifacts.find((artifact) => artifact.artifact_id === item.artifact_id) ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<EyeOutlined />}
+                    disabled={!runId}
+                    onClick={() => setPreviewArtifact(
+                      artifacts.find((artifact) => artifact.artifact_id === item.artifact_id) || null,
+                    )}
+                  >
+                    {L("v43.reports.artifact.preview")}
+                  </Button>
+                ) : null}
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<DownloadOutlined />}
+                  disabled={!runId}
+                  onClick={() => void api.downloadRuntimeV3Artifact(runId, item.artifact_id)}
+                >
+                  {L("r3.professional.evaluatorArtifact")}
+                </Button>
+              </div>
             ) : null}
           </div>
         </div>
       ))}
+      <ArtifactPreviewDrawer
+        open={Boolean(previewArtifact)}
+        runId={runId}
+        artifact={previewArtifact}
+        onClose={() => setPreviewArtifact(null)}
+        onDownload={(artifactId) => void api.downloadRuntimeV3Artifact(runId, artifactId)}
+      />
     </div>
   );
 }

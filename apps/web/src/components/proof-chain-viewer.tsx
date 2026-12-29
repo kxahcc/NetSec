@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { useI18n } from "../i18n";
 import type { ProofChainView } from "../types/product-v3";
+import { MarkdownExcerpt } from "./markdown-view";
 import { PagedItems } from "./paged-items";
 import { ReadableExcerpt } from "./readable-excerpt";
 import {
@@ -57,7 +58,11 @@ export function ProofChainViewer({
             <div>
               <h4>{titleOf(chain)}</h4>
               {chain.finding_summary && chain.finding_summary !== titleOf(chain) ? (
-                <ReadableExcerpt text={chain.finding_summary} limit={280} />
+                <MarkdownExcerpt
+                  markdown={chain.finding_summary}
+                  className="proof-chain-markdown"
+                  scrollable
+                />
               ) : null}
             </div>
             <div className="proof-chain-summary-meta">
@@ -84,7 +89,11 @@ export function ProofChainViewer({
             <section>
               <h3>{titleOf(selected)}</h3>
               {selected.finding_summary && selected.finding_summary !== titleOf(selected) ? (
-                <ReadableExcerpt text={selected.finding_summary} limit={900} />
+                <MarkdownExcerpt
+                  markdown={selected.finding_summary}
+                  className="proof-chain-detail-markdown"
+                  scrollable
+                />
               ) : null}
               <div className="v43-tag-row">
                 <Tag color={selected.complete ? "green" : "red"}>
@@ -110,7 +119,11 @@ export function ProofChainViewer({
                   pagerClassName="product-list-pager"
                   renderItem={(claim) => (
                     <div className="v43-proof-item">
-                      <ReadableExcerpt text={claim.summary} limit={320} />
+                      <MarkdownExcerpt
+                        markdown={claim.summary}
+                        className="v43-proof-markdown"
+                        scrollable
+                      />
                       {claim.evidence_ids.length ? (
                         <Text type="secondary">{claim.evidence_ids.length} {L("v43.reports.proof.nodeEvidence")}</Text>
                       ) : null}
@@ -184,7 +197,11 @@ export function ProofChainViewer({
                           {runtimeV3VerdictStatusLabel(L, verdict.status)}
                         </Tag>
                       </div>
-                      <ReadableExcerpt text={verdict.reason || L("runtimeV3.run.noReason")} limit={320} />
+                      <MarkdownExcerpt
+                        markdown={verdict.reason || L("runtimeV3.run.noReason")}
+                        className="v43-proof-markdown"
+                        scrollable
+                      />
                     </div>
                   )}
                 />

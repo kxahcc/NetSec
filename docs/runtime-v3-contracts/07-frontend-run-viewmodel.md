@@ -88,6 +88,17 @@ Controls:
   content is available through controlled download. Python bytes wrappers,
   platform entity IDs, UUIDs, long hex digests, absolute workspace paths and
   redaction sentinels never become primary card, drawer or report text;
+- model-authored Finding summaries, Claim summaries and Verdict reasons are
+  rendered through the shared Markdown + KaTeX reader rather than the plain-text
+  excerpt flattener. Newlines and Markdown structure must be preserved, and
+  legacy long single-paragraph summaries may be split into readable paragraphs
+  without changing their content;
+- artifact cards expose an in-product preview before download. Markdown
+  artifacts render through the Markdown + KaTeX reader; JSON is formatted;
+  UTF-8 text/code renders in a bounded scrollable code surface; images and PDFs
+  render inline within explicit size ceilings; binary or oversized artifacts
+  state why preview is unavailable and keep the raw download action. Preview
+  must never inject raw HTML;
 - artifact downloads use a semantic lowercase kebab-case slug plus a short
   content digest and media-type extension when known; the route preserves the
   legacy opaque fallback only for custom readers that do not supply a filename;
