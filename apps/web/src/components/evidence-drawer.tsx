@@ -66,13 +66,8 @@ export function EvidenceDrawer({
                   className="v43-evidence-readable-summary"
                 />
               </div>
-              {evidence.kind ? <Tag color="blue">{runtimeV3ObservationKindLabel(L, evidence.kind)}</Tag> : null}
             </div>
             <div className="v43-evidence-grid">
-              <div>
-                <span>{L("v43.reports.evidence.kind")}</span>
-                <strong>{evidence.kind ? runtimeV3ObservationKindLabel(L, evidence.kind) : L("v43.reports.delivery.notAvailable")}</strong>
-              </div>
               <div className="v43-evidence-wide">
                 <span>{L("runtimeV3.run.target")}</span>
                 <Text>{runtimeV3UserTarget(L, evidence.target)}</Text>
@@ -80,7 +75,7 @@ export function EvidenceDrawer({
             </div>
           </section>
           <section className="v43-evidence-card">
-            <strong>{L("v43.reports.proof.nodeEvidence")}</strong>
+            <strong>{L("v43.reports.evidence.observationSection")}</strong>
             {observation ? (
               <div className="v43-evidence-grid">
                 <div>
@@ -88,13 +83,15 @@ export function EvidenceDrawer({
                   <strong>{observation.kind ? runtimeV3ObservationKindLabel(L, observation.kind) : L("v43.reports.delivery.notAvailable")}</strong>
                 </div>
                 <div>
-                  <span>{L("v43.reports.run.status")}</span>
+                  <span>{L("v43.reports.evidence.status")}</span>
                   <strong>{observation.status ? runtimeV3ObservationStatusLabel(L, observation.status) : L("v43.reports.delivery.notAvailable")}</strong>
                 </div>
-                <div className="v43-evidence-wide">
-                  <span>{L("v43.reports.proof.nodeObservation")}</span>
-                  <ReadableExcerpt text={observation.summary} limit={360} />
-                </div>
+                {observation.summary && observation.summary !== evidence.summary ? (
+                  <div className="v43-evidence-wide">
+                    <span>{L("v43.reports.evidence.observationSummary")}</span>
+                    <ReadableExcerpt text={observation.summary} limit={360} />
+                  </div>
+                ) : null}
               </div>
             ) : <Text type="secondary">{L("v43.reports.evidence.noObservation")}</Text>}
           </section>
@@ -104,7 +101,7 @@ export function EvidenceDrawer({
               <div className="v43-artifact-card">
                 <div className="v43-card-top">
                   <div>
-                    {artifact.summary ? (
+                    {artifact.summary && artifact.summary !== evidence.summary ? (
                       <ReadableExcerpt text={artifact.summary} limit={200} />
                     ) : (
                       <Text strong>{L("v43.reports.proof.nodeArtifact")}</Text>

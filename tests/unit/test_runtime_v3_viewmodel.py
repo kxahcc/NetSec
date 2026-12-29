@@ -811,3 +811,130 @@ def test_viewmodel_projects_effective_budget_ceilings_and_tool_usage(
     assert summary.max_tool_calls == 10
     assert summary.max_total_tokens == 1_000
     assert summary.tool_call_count == 1
+
+
+def test_viewmodel_presents_human_evidence_and_sanitizes_internal_refs(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "ui-presentation.sqlite3")
+    task = TaskSpec(
+        task_id="task-ui-presentation",
+        objective="分析源码并提交答案。",
+        response_language="zh-CN",
+        task_type="ctf",
+    )
+    store.create_run("run-ui-presentation", task)
+    artifact = ArtifactRef(
+        artifact_id="artifact-76ab334cfed897aadd2f1866",
+        uri="artifact://ui/shell-output.txt",
+        media_type="text/plain",
+        size=3273,
+        sha256="a" * 64,
+        summary="from Crypto.Cipher import AES · from Crypto.Util.Padding import pad · +73 lines",
+    )
+    code_summary = (
+        "from Crypto.Cipher import AES · from Crypto.Util.Padding import pad · "
+        "from Crypto.Util.number import long_to_bytes · +73 lines"
+    )
+    evidence_id = "evidence-abcdef0123456789abcdef01"
+    shell_observation = Observation(
+        observation_id="obs-shell-human",
+        run_id="run-ui-presentation",
+        step=0,
+        kind="shell_result",
+        status="ok",
+        source_capability="shell.exec",
+        trust_level="capability",
+        summary=code_summary,
+        target="workspace:///home/kali/netsec/runtime/runtime-v3-workspaces/task-ui",
+        payload={"exit_code": 0, "duration_ms": 16},
+        artifact_refs=(artifact,),
+        evidence_refs=(
+            EvidenceRef(
+                evidence_id=evidence_id,
+                observation_id="obs-shell-human",
+                target="workspace://",
+                kind="shell_result",
+                summary=code_summary,
+                artifact=artifact,
+            ),
+        ),
+    )
+    store.append_event(
+        "run-ui-presentation",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": shell_observation.model_dump(mode="json")},
+        idempotency_key="obs-shell-human",
+    )
+    ledger = EvidenceLedger()
+    ledger.record_observation(shell_observation)
+    claim = ledger.submit_claim(
+        run_id="run-ui-presentation",
+        step=1,
+        summary=(
+            "结果来自 artifact-76ab334cfed897aadd2f1866，明文为 "
+            "b'[REDACTED]'，并已通过验证。 [REDACTED]"
+        ),
+        evidence_refs=(evidence_id,),
+    )
+    decision = JudgeDecision(
+        status="accepted",
+        reason=f"证据来自 {evidence_id}，可以确认。",
+        evidence_refs=claim.evidence_refs,
+        judge_id="judge-ui",
+    )
+    verdict = ledger.ingest_judge_decision(claim, decision)
+    store.append_event(
+        "run-ui-presentation",
+        RunEventType.CLAIM_SUBMITTED,
+        {"claim": claim.model_dump(mode="json")},
+        idempotency_key="claim-human",
+    )
+    store.append_event(
+        "run-ui-presentation",
+        RunEventType.VERDICT_RECORDED,
+        {
+            "claim": claim.model_dump(mode="json"),
+            "decision": decision.model_dump(mode="json"),
+            "verdict": verdict.model_dump(mode="json"),
+        },
+        idempotency_key="verdict-human",
+    )
+
+    view = RuntimeV3ViewModelProjector().project("run-ui-presentation", store)
+    assert view.observations[0].summary == "Shell 命令执行成功（退出码 0） · 输出已收起到关联产物"
+    assert view.evidence[0].summary == "Shell 命令执行成功（退出码 0） · 输出已收起到关联产物"
+    assert view.artifacts[0].summary == "任务产物（3.2 KB）"
+    assert view.findings[0].summary == (
+        "结果来自 相关产物，明文为 （敏感内容已隐去），并已通过验证。 "
+        "（敏感内容已隐去）"
+    )
+    assert "artifact-" not in view.findings[0].summary
+    assert "[REDACTED]" not in view.findings[0].summary
+    assert evidence_id not in view.findings[0].summary
+    assert view.claims[0].summary == (
+        "结果来自 相关产物，明文为 （敏感内容已隐去），并已通过验证。 "
+        "（敏感内容已隐去）"
+    )
+    assert "b'" not in view.claims[0].summary
+    assert view.verdicts[0].reason == "证据来自 相关记录，可以确认。"
+
+
+def test_viewmodel_exposes_effective_run_approval_policy(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "ui-approval.sqlite3")
+    task = TaskSpec(
+        task_id="task-auto-approval",
+        objective="Complete an isolated competition challenge autonomously.",
+        response_language="en-US",
+        task_type="ctf",
+        metadata={
+            "environment": {
+                "environment_id": "runtime-v3-isolated-container",
+                "kind": "container",
+                "limits": {"approval_policy": "auto"},
+            },
+        },
+    )
+    store.create_run("run-auto-approval", task)
+    view = RuntimeV3ViewModelProjector().project("run-auto-approval", store)
+    assert view.summary.effective_approval_policy == "auto"

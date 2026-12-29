@@ -71,6 +71,11 @@ Controls:
 - evidence, observation, action and proof-chain cards render bounded readable
   excerpts; Python byte reprs, long encoded blobs and raw command output stay in
   a secondary technical panel or downloadable artifact;
+- the ViewModel projects code-like shell summaries and raw shell output as a
+  localized execution outcome plus an artifact pointer instead of rendering
+  source lines in cards; Python bytes wrappers, platform entity IDs, UUIDs,
+  long hex digests, absolute workspace paths and redaction sentinels never
+  become primary card, drawer or report text;
 - artifact downloads use a semantic lowercase kebab-case slug plus a short
   content digest and media-type extension when known; the route preserves the
   legacy opaque fallback only for custom readers that do not supply a filename;
@@ -203,6 +208,17 @@ RunSummary also projects the frozen `preset_id`, `target_context`,
 `continuity_mode`, root/sub-agent instance identifiers and
 `effective_profile_hash` so later product views can explain which Agent binding
 produced a Run without exposing model-private planning text.
+
+`RunSummary.effective_approval_policy` projects the frozen execution
+environment's approval policy (`auto` or `manual`). It is distinct from the
+project `risk_mode`: the project risk policy describes the authorization posture
+for target work, while the environment approval policy determines whether a
+specific Run waits for per-action operator approval. A competition or isolated
+environment may therefore keep a project-level `manual_review` policy while the
+Run itself executes autonomously under `auto` pre-authorization. Primary UI
+labels must state this boundary explicitly (`项目风险策略` for the project value
+and `运行审批` for the effective Run policy); the UI must not present the
+project policy as the current Run's approval state.
 
 System Settings contains only real service configuration. Per-engagement
 `risk_mode` authorization is removed from Settings and remains in the

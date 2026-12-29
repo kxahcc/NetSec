@@ -22,6 +22,7 @@ export interface RuntimeV3RunSummary {
   environment_profile?: string;
   environment_id?: string;
   environment_kind?: string;
+  effective_approval_policy?: string;
   model_route_id?: string;
   reasoning_effort?: string;
   model_selection_source?: string;

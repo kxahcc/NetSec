@@ -19,8 +19,11 @@ report schema.
 
 - successful target-bound observations normalize into evidence records;
 - artifact-backed observations retain artifact hash/URI provenance;
-- human-facing observation/evidence summaries are concise, normalized excerpts rather than raw byte
-  reprs, large encoded blocks or unbounded command output; raw content remains in the artifact;
+- human-facing observation/evidence summaries are projected into normalized user text rather than
+  raw byte reprs, code lines, large encoded blocks or unbounded command output; code-like shell
+  summaries become a localized execution outcome with an artifact pointer where output is stored;
+  platform entity IDs, UUIDs, long hashes, absolute workspace paths and redaction sentinels are
+  removed from primary UI text while raw content remains in the artifact and technical export;
 - the platform creates claim IDs and canonical finding IDs;
 - Judge receives the claim, immutable judge identity metadata and each cited
   evidence record plus the same bounded/redacted observed payload the agent saw

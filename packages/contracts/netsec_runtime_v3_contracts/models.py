@@ -1815,6 +1815,7 @@ class RunSummary(V3Model):
     environment_profile: str = ""
     environment_id: str = ""
     environment_kind: str = ""
+    effective_approval_policy: str = ""
     model_route_id: str = ""
     reasoning_effort: str = ""
     model_selection_source: str = ""

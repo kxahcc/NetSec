@@ -379,7 +379,7 @@ export function ProjectManagementPage({
                   <div className="r3-scope-block">
                     <Space wrap>
                       <Tag color="blue">{L("r3.context.version", { version: selected.config_snapshot.version })}</Tag>
-                      <Tag><SafetyCertificateOutlined /> {L(`r3.risk.${selected.config_snapshot.scope_snapshot.risk_mode}`)}</Tag>
+                      <Tag><SafetyCertificateOutlined /> {L("r3.projects.riskMode")} · {L(`r3.risk.${selected.config_snapshot.scope_snapshot.risk_mode}`)}</Tag>
                       <Tag>{L("r3.projects.defaultRunContext")}: {runtimeV3TargetContextLabel(L, selected.config_snapshot.scope_snapshot.default_target_context)} · {runtimeV3ContinuityModeLabel(L, selected.config_snapshot.scope_snapshot.default_continuity_mode)}</Tag>
                       <Tag>{L("r3.projects.defaultModelTag")}: {defaultModel ? `${defaultModel.provider} · ${defaultModel.model}` : L("r3.projects.inheritDefault")}</Tag>
                       <Tag>{L("r3.projects.defaultEnvironmentTag")}: {defaultEnvironment || L("r3.projects.inheritDefault")}</Tag>

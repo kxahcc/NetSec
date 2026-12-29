@@ -44,7 +44,7 @@ export function AgentAuthorizationCard({
         <div className="r3-auth-confirm-scope">
           <Space wrap>
             <Text strong>{currentProject.title}</Text>
-            <Tag>{L(`r3.risk.${currentProject.config_snapshot.scope_snapshot.risk_mode}`)}</Tag>
+            <Tag>{L("r3.projects.riskMode")} · {L(`r3.risk.${currentProject.config_snapshot.scope_snapshot.risk_mode}`)}</Tag>
           </Space>
           <div className="r3-tag-list">
             {currentProject.config_snapshot.scope_snapshot.allowed_roots.map((root) => (

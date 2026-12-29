@@ -117,6 +117,7 @@ export function ReportBlockReader({
             <div>
               <span>{L("v43.reports.scope.riskMode")}</span>
               <strong>{riskLabel(block.risk_mode)}</strong>
+              <Text type="secondary">{L("v43.reports.scope.riskModeHint")}</Text>
             </div>
             <div>
               <span>{L("v43.reports.scope.roe")}</span>

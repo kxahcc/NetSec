@@ -1225,6 +1225,11 @@ Mutation 必须记录 baseline、action、readback、compensating action、post-
 - expiry；
 - actor。
 
+项目 `risk_mode` 与执行环境的 `approval_policy` 是两个独立层次：前者描述项目对目标工作的
+授权风险姿态，后者决定具体 Run 是否等待逐动作人工批准。隔离竞赛或受控执行环境可保留项目
+`manual_review` 策略，同时由环境冻结 `approval_policy=auto` 完成预授权自主执行；界面和报告
+必须分别显示“项目风险策略”和本次运行的有效审批策略，不得把项目策略当成当前 Run 的审批状态。
+
 凭据只在 provider 执行时注入。模型 prompt、event payload、report 和 UI 默认不得看到真实
 secret；evidence 中保留 redacted summary、artifact hash 和受控引用。
 

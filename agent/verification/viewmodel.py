@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
@@ -39,13 +40,165 @@ from agent.runtime.task_context_projection import project_material_context_entri
 from agent.runtime.text_safety import readable_excerpt
 
 
+_INTERNAL_ENTITY = re.compile(
+    r"(?i)\b(evidence|observation|obs|artifact|claim|verdict|finding|approval|report|"
+    r"run|task|session|workspace|operation|projcfg|mat|ws|v3)-"
+    r"(?:(?=[A-Za-z0-9_.:-]*\d)[A-Za-z0-9][A-Za-z0-9_.:-]{5,}|"
+    r"[A-Za-z0-9][A-Za-z0-9_.:-]{19,})\b"
+)
+_UNDERSCORE_ENTITY = re.compile(
+    r"(?i)\b(?:ws|mat|projcfg|scope|proj|operation)_[A-Za-z0-9]{8,}\b"
+)
+_UUID = re.compile(
+    r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b"
+)
+_LONG_HEX = re.compile(
+    r"(?<![A-Za-z0-9])[0-9a-fA-F]{40,64}(?![A-Za-z0-9])"
+)
+_PYTHON_BYTES_LITERAL = re.compile(
+    r"(?<![\w])[bB](['\"])(.{0,240}?)\1",
+    flags=re.DOTALL,
+)
+_CODE_SEGMENT = re.compile(
+    r"^(?:\d+\s+)?(?:from\s+[\w.]+\s+import\b|import\s+[\w.]+|"
+    r"def\s+\w+\s*\(|class\s+\w+\b|@[\w.]+(?:\(.*\))?|#!|"
+    r"return\b|assert\b|for\s+\w+\s+in\b|while\b|if\s+__name__|"
+    r"print\s*\(|with\s+.*\bas\b|try:|except\b|self\.)"
+)
+
+
+def _task_language(task: Any) -> str:
+    response_language = str(getattr(task, "response_language", "auto") or "auto")
+    if response_language in {"zh-CN", "en-US"}:
+        return response_language
+    objective = str(getattr(task, "objective", "") or "")
+    return "zh-CN" if any("\u4e00" <= ch <= "\u9fff" for ch in objective) else "en-US"
+
+
 def _redact(value: object) -> str:
     text = str(value or "")
     return redact_evidence_text(text, max(4096, len(text) * 2))
 
 
-def _presentation(value: object, *, limit: int = 320) -> str:
-    return readable_excerpt(_redact(value), limit=limit)
+def _entity_replacement(kind: str, *, language: str) -> str:
+    zh = language == "zh-CN"
+    key = kind.casefold()
+    if key == "artifact":
+        return "相关产物" if zh else "the related artifact"
+    if key == "report":
+        return "报告" if zh else "the report"
+    if key == "approval":
+        return "审批记录" if zh else "the approval record"
+    if key in {"claim", "verdict", "finding"}:
+        return "相关分析" if zh else "the related analysis"
+    if key in {"evidence", "observation", "obs"}:
+        return "相关记录" if zh else "the related record"
+    return "本次任务" if zh else "this task"
+
+
+def _sanitize_user_text(value: object, *, language: str) -> str:
+    zh = language == "zh-CN"
+    text = _redact(value)
+    text = text.replace(
+        "[REDACTED]",
+        "（敏感内容已隐去）" if zh else "(sensitive content removed)",
+    )
+    text = _PYTHON_BYTES_LITERAL.sub(lambda match: match.group(2), text)
+    text = _INTERNAL_ENTITY.sub(
+        lambda match: _entity_replacement(match.group(1), language=language),
+        text,
+    )
+    text = _UNDERSCORE_ENTITY.sub(
+        "相关记录" if zh else "the related record",
+        text,
+    )
+    text = _UUID.sub("（内部标识已略）" if zh else "(internal identifier omitted)", text)
+    text = _LONG_HEX.sub("（摘要已略）" if zh else "(digest omitted)", text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    return text.strip()
+
+
+def _presentation(value: object, *, limit: int = 320, language: str = "en-US") -> str:
+    return readable_excerpt(
+        _sanitize_user_text(value, language=language),
+        limit=limit,
+    )
+
+
+def _looks_like_code_summary(text: str) -> bool:
+    segments = [
+        segment.strip(" .·")
+        for segment in re.split(r"\s*·\s*|\n+", text)
+        if segment.strip(" .·")
+    ]
+    if not segments:
+        return False
+    code_hits = sum(bool(_CODE_SEGMENT.match(segment)) for segment in segments)
+    if code_hits == 0:
+        return False
+    has_more_marker = any(
+        re.fullmatch(r"\+\d+\s+lines?", segment, flags=re.IGNORECASE)
+        for segment in segments
+    )
+    return code_hits >= max(1, len(segments) // 2) or has_more_marker
+
+
+def _format_bytes(size: int) -> str:
+    value = max(0, int(size))
+    if value < 1024:
+        return f"{value} B"
+    if value < 1024 * 1024:
+        return f"{value / 1024:.1f} KB"
+    return f"{value / (1024 * 1024):.1f} MB"
+
+
+def _presentation_summary(
+    value: object,
+    *,
+    kind: str = "",
+    observation: Observation | None = None,
+    language: str = "en-US",
+    limit: int = 320,
+) -> str:
+    zh = language == "zh-CN"
+    cleaned = _sanitize_user_text(value, language=language)
+    normalized_kind = kind.casefold()
+    if normalized_kind in {"shell_result", "shell"} and _looks_like_code_summary(cleaned):
+        payload = observation.payload if observation is not None and isinstance(observation.payload, Mapping) else {}
+        exit_code = payload.get("exit_code")
+        has_artifact = bool(observation is not None and observation.artifact_refs)
+        if isinstance(exit_code, int):
+            head = (
+                f"Shell 命令执行成功（退出码 {exit_code}）"
+                if zh and exit_code == 0
+                else f"Shell 命令执行失败（退出码 {exit_code}）"
+                if zh
+                else f"Shell command succeeded (exit {exit_code})"
+                if exit_code == 0
+                else f"Shell command failed (exit {exit_code})"
+            )
+        else:
+            head = "Shell 命令输出" if zh else "Shell command output"
+        tail = (
+            "输出已收起到关联产物"
+            if zh and has_artifact
+            else "output stored in the linked artifact"
+            if has_artifact
+            else "代码或长输出已省略"
+            if zh
+            else "code or long output omitted"
+        )
+        return readable_excerpt(f"{head} · {tail}", limit=limit)
+    if normalized_kind == "artifact_slice":
+        match = re.search(r"of\s+(\d+)\s+bytes", cleaned, flags=re.IGNORECASE)
+        if match:
+            size = _format_bytes(int(match.group(1)))
+            return (
+                f"产物片段（{size}）"
+                if zh
+                else f"Artifact slice ({size})"
+            )
+    return readable_excerpt(cleaned, limit=limit)
 
 
 def _presentation_target(value: object) -> str:
@@ -57,6 +210,8 @@ def _action_summary(
     kind: str,
     summary: object,
     action: Mapping[str, object] | None = None,
+    *,
+    language: str = "en-US",
 ) -> str:
     raw = str(summary or "")
     if raw.casefold() == f"accepted {kind} action".casefold():
@@ -67,16 +222,20 @@ def _action_summary(
                 or action.get("finish_reason")
                 or ""
             )
-            return _presentation(identifier, limit=180)
+            return _presentation(identifier, limit=180, language=language)
         return ""
-    return _presentation(raw, limit=260)
+    return _presentation(raw, limit=260, language=language)
 
 
-def _timeline_summary(event: Any) -> str:
+def _timeline_summary(event: Any, *, language: str = "en-US") -> str:
     raw = str(event.payload.get("summary") or "")
     if event.event_type == RunEventType.ACTION_ACCEPTED:
-        return _action_summary(str(event.payload.get("kind") or ""), raw)
-    return _presentation(raw, limit=260)
+        return _action_summary(
+            str(event.payload.get("kind") or ""),
+            raw,
+            language=language,
+        )
+    return _presentation(raw, limit=260, language=language)
 
 
 def _positive_budget_value(value: object, *, integer: bool) -> int | float | None:
@@ -125,7 +284,9 @@ class RuntimeV3ViewModelProjector:
             task = event_store.task(run_id)
             run_row = event_store.run_row(run_id)
         harness_metrics = project_harness_metrics(events, task)
+        language = _task_language(task)
         observations: list[ObservationView] = []
+        observations_by_id: dict[str, Observation] = {}
         actions: list[ActionView] = []
         evidence: dict[str, EvidenceView] = {}
         artifacts: dict[str, ArtifactView] = {}
@@ -195,6 +356,7 @@ class RuntimeV3ViewModelProjector:
                             str(event.payload.get("kind") or ""),
                             event.payload.get("summary"),
                             action_by_id.get(action_id),
+                            language=language,
                         ),
                         occurred_at=event.occurred_at,
                     )
@@ -237,6 +399,7 @@ class RuntimeV3ViewModelProjector:
                 raw = event.payload.get("observation")
                 if isinstance(raw, Mapping):
                     observation = Observation.model_validate(raw)
+                    observations_by_id[observation.observation_id] = observation
                     accepted_signature = accepted_tool_signature_by_step.pop(
                         observation.step,
                         "",
@@ -254,7 +417,13 @@ class RuntimeV3ViewModelProjector:
                             sequence=event.sequence,
                             kind=observation.kind,
                             status=observation.status,
-                            summary=_presentation(observation.summary, limit=320),
+                            summary=_presentation_summary(
+                                observation.summary,
+                                kind=observation.kind,
+                                observation=observation,
+                                language=language,
+                                limit=320,
+                            ),
                             target=_presentation_target(observation.target),
                             trust_level=observation.trust_level,
                             occurred_at=observation.observed_at,
@@ -263,12 +432,20 @@ class RuntimeV3ViewModelProjector:
                     for artifact in observation.artifact_refs:
                         artifacts.setdefault(
                             artifact.artifact_id,
-                            self._artifact_view(artifact, run_id=run_id),
+                            self._artifact_view(
+                                artifact,
+                                run_id=run_id,
+                                language=language,
+                            ),
                         )
                     for item in observation.evidence_refs:
                         evidence.setdefault(
                             item.evidence_id,
-                            self._evidence_view(item),
+                            self._evidence_view(
+                                item,
+                                observation=observation,
+                                language=language,
+                            ),
                         )
             elif event.event_type == RunEventType.ARTIFACT_CREATED:
                 raw = event.payload.get("artifact")
@@ -276,13 +453,26 @@ class RuntimeV3ViewModelProjector:
                     artifact = ArtifactRef.model_validate(raw)
                     artifacts.setdefault(
                         artifact.artifact_id,
-                        self._artifact_view(artifact, run_id=run_id),
+                        self._artifact_view(
+                            artifact,
+                            run_id=run_id,
+                            language=language,
+                        ),
                     )
             elif event.event_type == RunEventType.EVIDENCE_BOUND:
                 raw = event.payload.get("evidence")
                 if isinstance(raw, Mapping):
                     item = EvidenceRef.model_validate(raw)
-                    evidence.setdefault(item.evidence_id, self._evidence_view(item))
+                    evidence.setdefault(
+                        item.evidence_id,
+                        self._evidence_view(
+                            item,
+                            observation=observations_by_id.get(
+                                item.observation_id
+                            ),
+                            language=language,
+                        ),
+                    )
             elif event.event_type == RunEventType.EVALUATOR_FEEDBACK:
                 raw = event.payload.get("feedback")
                 if isinstance(raw, Mapping):
@@ -293,6 +483,7 @@ class RuntimeV3ViewModelProjector:
                         artifact_view = self._artifact_view(
                             latest_evaluator.raw_artifact,
                             run_id=run_id,
+                            language=language,
                         )
                         artifacts.setdefault(artifact_view.artifact_id, artifact_view)
                         feedback_artifact_id = artifact_view.artifact_id
@@ -300,7 +491,10 @@ class RuntimeV3ViewModelProjector:
                     evaluator_feedback.append(
                         EvaluatorFeedbackView(
                             status=latest_evaluator.status,
-                            message=_redact(latest_evaluator.message),
+                            message=_sanitize_user_text(
+                                latest_evaluator.message,
+                                language=language,
+                            ),
                             submission_id=latest_evaluator.submission_id,
                             score=latest_evaluator.score,
                             sequence=event.sequence,
@@ -452,14 +646,10 @@ class RuntimeV3ViewModelProjector:
 
         ledger.restore_from_events(events)
         evidence = {
-            item.evidence_id: EvidenceView(
-                evidence_id=item.evidence_id,
-                observation_id=item.observation_id,
-                kind=item.kind,
-                summary=_presentation(item.summary, limit=320),
-                target=_presentation_target(item.target),
-                artifact_id=item.artifact.artifact_id if item.artifact else "",
-                observed_at=item.observed_at,
+            item.evidence_id: self._evidence_view(
+                item,
+                observation=observations_by_id.get(item.observation_id),
+                language=language,
             )
             for item in ledger.evidence_records()
         }
@@ -467,7 +657,7 @@ class RuntimeV3ViewModelProjector:
             ClaimView(
                 claim_id=item.claim_id,
                 step=item.step,
-                summary=_redact(item.summary),
+                summary=_sanitize_user_text(item.summary, language=language),
                 evidence_ids=item.evidence_refs,
                 created_at=item.created_at,
             )
@@ -479,7 +669,7 @@ class RuntimeV3ViewModelProjector:
                 claim_id=item.claim_id,
                 canonical_finding_id=item.canonical_finding_id,
                 status=item.status,
-                reason=_redact(item.reason),
+                reason=_sanitize_user_text(item.reason, language=language),
                 evidence_ids=item.evidence_refs,
                 verifier_id=item.verifier_id,
                 created_at=item.created_at,
@@ -489,8 +679,12 @@ class RuntimeV3ViewModelProjector:
         findings = tuple(
             FindingView(
                 finding_id=item.finding_id,
-                title=_redact(item.title),
-                summary=_redact(item.summary),
+                title=_sanitize_user_text(item.title, language=language)[:180],
+                summary=_presentation(
+                    item.summary,
+                    limit=1600,
+                    language=language,
+                ),
                 evidence_ids=item.evidence_refs,
                 verdict_ids=item.verdict_ids,
                 aliases=item.aliases,
@@ -611,7 +805,7 @@ class RuntimeV3ViewModelProjector:
                 event_type=event.event_type,
                 occurred_at=event.occurred_at,
                 actor=event.actor,
-                summary=_timeline_summary(event),
+                summary=_timeline_summary(event, language=language),
                 observation_id=event.observation_id,
                 action_id=event.action_id,
                 evidence_id=event.evidence_id,
@@ -623,6 +817,15 @@ class RuntimeV3ViewModelProjector:
         environment_meta = (
             environment_meta if isinstance(environment_meta, Mapping) else {}
         )
+        environment_limits = environment_meta.get("limits")
+        environment_limits = (
+            environment_limits if isinstance(environment_limits, Mapping) else {}
+        )
+        effective_approval_policy = str(
+            environment_limits.get("approval_policy") or ""
+        ).strip().casefold()
+        if effective_approval_policy not in {"auto", "manual"}:
+            effective_approval_policy = ""
         bindings_meta = task.metadata.get("model_bindings")
         planner_binding = (
             bindings_meta.get("planner")
@@ -699,6 +902,7 @@ class RuntimeV3ViewModelProjector:
                     or ""
                 ),
                 environment_kind=str(environment_meta.get("kind") or ""),
+                effective_approval_policy=effective_approval_policy,
                 model_route_id=str(planner_binding.get("route_id") or ""),
                 reasoning_effort=str(
                     planner_binding.get("reasoning_effort") or ""
@@ -801,25 +1005,58 @@ class RuntimeV3ViewModelProjector:
         )
 
     @staticmethod
-    def _artifact_view(artifact: ArtifactRef, *, run_id: str) -> ArtifactView:
+    def _artifact_view(
+        artifact: ArtifactRef,
+        *,
+        run_id: str,
+        language: str = "en-US",
+    ) -> ArtifactView:
+        cleaned_summary = _sanitize_user_text(
+            artifact.summary,
+            language=language,
+        )
+        if _looks_like_code_summary(cleaned_summary):
+            size = _format_bytes(artifact.size)
+            summary = (
+                f"任务产物（{size}）"
+                if language == "zh-CN"
+                else f"Task artifact ({size})"
+            )
+        else:
+            summary = readable_excerpt(cleaned_summary, limit=260)
         return ArtifactView(
             artifact_id=artifact.artifact_id,
             media_type=artifact.media_type,
             size=artifact.size,
             sha256=artifact.sha256,
-            summary=_presentation(artifact.summary, limit=260),
+            summary=summary,
             download_uri=(
                 f"/runtime-v3/runs/{run_id}/artifacts/{artifact.artifact_id}"
             ),
         )
 
     @staticmethod
-    def _evidence_view(evidence: EvidenceRef) -> EvidenceView:
+    def _evidence_view(
+        evidence: Any,
+        *,
+        observation: Observation | None = None,
+        language: str = "en-US",
+    ) -> EvidenceView:
+        kind = str(
+            getattr(evidence, "kind", "")
+            or (observation.kind if observation is not None else "")
+        )
         return EvidenceView(
             evidence_id=evidence.evidence_id,
             observation_id=evidence.observation_id,
-            kind=evidence.kind,
-            summary=_presentation(evidence.summary, limit=320),
+            kind=kind,
+            summary=_presentation_summary(
+                evidence.summary,
+                kind=kind,
+                observation=observation,
+                language=language,
+                limit=320,
+            ),
             target=_presentation_target(evidence.target),
             artifact_id=evidence.artifact.artifact_id if evidence.artifact else "",
             observed_at=evidence.observed_at,

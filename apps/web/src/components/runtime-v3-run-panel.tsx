@@ -657,6 +657,21 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       ),
     },
   ];
+  const tabsByKey = new Map(tabs.map((tab) => [tab.key, tab]));
+  const orderedTabs = [
+    "findings",
+    "report",
+    "results",
+    "evidence",
+    "timeline",
+    "execution",
+    "approvals",
+    "evaluator",
+    "artifacts",
+  ].flatMap((key) => {
+    const tab = tabsByKey.get(key);
+    return tab ? [tab] : [];
+  });
 
   return (
     <section className="panel runtime-v3-run-panel">
@@ -673,6 +688,11 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             <Text type="secondary">{runtimeV3TaskTypeLabel(L, summary.task_type)}</Text>
             {summary.target_lifecycle === "ephemeral" ? (
               <Tag color="processing">{L("runtimeV3.run.ephemeralTarget")}</Tag>
+            ) : null}
+            {summary.effective_approval_policy === "auto" ? (
+              <Tag color="green">{L("runtimeV3.run.approvalAuto")}</Tag>
+            ) : summary.effective_approval_policy === "manual" ? (
+              <Tag color="gold">{L("runtimeV3.run.approvalManual")}</Tag>
             ) : null}
           </div>
         </div>
@@ -715,7 +735,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         className="runtime-v3-run-tabs"
         activeKey={activeTab}
         onChange={setActiveTab}
-        items={tabs}
+        items={orderedTabs}
       />
       <EvidenceDrawer
         open={Boolean(evidenceId)}
