@@ -171,9 +171,21 @@ def readable_excerpt(
     nonempty = [line for line in lines if line]
     if not nonempty:
         return ""
-    if _LISTING_TOTAL.fullmatch(nonempty[0]):
+    listing_lines = nonempty
+    collapsed_listing = (
+        len(nonempty) == 1
+        and " · " in nonempty[0]
+        and _LISTING_TOTAL.fullmatch(nonempty[0].split(" · ", 1)[0].strip())
+    )
+    if collapsed_listing:
+        listing_lines = [
+            part.strip()
+            for part in nonempty[0].split(" · ")
+            if part.strip()
+        ]
+    if listing_lines and _LISTING_TOTAL.fullmatch(listing_lines[0]):
         entries: list[str] = []
-        for line in nonempty[1:]:
+        for line in listing_lines[1:]:
             if not _LISTING_PERMISSIONS.match(line):
                 continue
             parts = line.split(maxsplit=8)

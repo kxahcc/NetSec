@@ -96,4 +96,12 @@ def test_readable_excerpt_removes_byte_reprs_and_large_encoded_blocks() -> None:
         "-rw-r--r-- 1 root root 12 Dec 28 23:40 foo.txt\n"
     )
     assert readable_excerpt(listing, limit=320) == "directory listing: ., .., foo.txt"
+    collapsed_listing = (
+        "total 1024 · drwxrwxr-x 6 1000 1000 4096 Dec 28 23:40 . · "
+        "drwxr-xr-x 1 root root 4096 Dec 28 23:40 .. · "
+        "-rw-r--r-- 1 root root 12 Dec 28 23:40 bar.txt · +60 lines"
+    )
+    assert readable_excerpt(collapsed_listing, limit=320) == (
+        "directory listing: ., .., bar.txt"
+    )
     assert readable_excerpt("HTTP 200", limit=320) == "HTTP 200"
