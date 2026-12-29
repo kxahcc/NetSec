@@ -464,7 +464,16 @@ def test_tsecbench_template_uses_platform_evaluator_with_specialist_routes(
     base_lifecycle = loaded.base_challenge_payload["external_target_lifecycle"]
     assert base_lifecycle["start"]["idempotent"] is True
     assert base_lifecycle["stop"]["idempotent"] is True
-    assert loaded.base_challenge_payload["task"]["metadata"] == {}
+    assert loaded.base_challenge_payload["task"]["metadata"][
+        "context_selection_policy"
+    ] == {
+        "mode": "proof_graph",
+        "max_evidence": 24,
+        "max_observations": 12,
+        "recent_tail": 6,
+        "max_facts": 8,
+        "max_checks": 5,
+    }
 
     item = BenchmarkCatalogItem(
         challenge_id="g-06",

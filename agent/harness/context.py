@@ -23,6 +23,7 @@ from netsec_runtime_v3_contracts import (
 from agent.kernel.capability_policy import capabilities_after_preflight
 from agent.kernel.live_context import model_visible_live_context
 from agent.harness.prompt_composer import PromptComposer
+from agent.harness.proof_graph import build_proof_context
 from agent.harness.evaluator_feedback_projection import (
     project_model_visible_evaluator_feedback,
 )
@@ -512,6 +513,15 @@ class RuntimeV3ContextBuilder:
             and profile.context_policy.evidence_pointer_limit is not None
             else self.evidence_pointer_limit
         )
+        proof_context = build_proof_context(
+            task=task,
+            observations=observations,
+            evidence_limit=evidence_limit,
+            observation_limit=recent_limit,
+            latest_evaluator_feedback=latest_evaluator_feedback,
+            pending_mutation_ids=pending_mutation_ids,
+            redact=_redact,
+        )
         memory_limit = (
             profile.memory_policy.max_records
             if profile is not None
@@ -543,7 +553,7 @@ class RuntimeV3ContextBuilder:
                 ),
             )
             prompt_bundle_hash = prompt_bundle.bundle_hash
-        recent = tuple(observations[-recent_limit:])
+        recent = proof_context.recent_observations
         reflections = tuple(
             _redact(item.summary[: min(self.summary_chars, 200)])
             for item in observations
@@ -644,29 +654,20 @@ class RuntimeV3ContextBuilder:
                 in visible_observation_ids
             )
         )
-        evidence_pointers: list[dict[str, str]] = []
-        seen_evidence_ids: set[str] = set()
-        for observation in reversed(tuple(observations)):
-            for evidence in reversed(observation.evidence_refs):
-                if evidence.evidence_id in seen_evidence_ids:
-                    continue
-                seen_evidence_ids.add(evidence.evidence_id)
-                artifact = evidence.artifact
-                evidence_pointers.append(
-                    {
-                        "kind": evidence.kind,
-                        "target": _redact(evidence.target[:160]),
-                        "summary": _redact(evidence.summary[:160]),
-                        "artifact_available": artifact is not None,
-                        "artifact_ref": (
-                            artifact.artifact_id if artifact is not None else ""
-                        ),
-                    }
-                )
-                if len(evidence_pointers) >= evidence_limit:
-                    break
-            if len(evidence_pointers) >= evidence_limit:
-                break
+        evidence_pointers = [
+            {
+                "kind": evidence.kind,
+                "target": _redact(evidence.target[:160]),
+                "summary": _redact(evidence.summary[:160]),
+                "artifact_available": evidence.artifact is not None,
+                "artifact_ref": (
+                    evidence.artifact.artifact_id
+                    if evidence.artifact is not None
+                    else ""
+                ),
+            }
+            for evidence in proof_context.evidence_refs
+        ]
         latest_error = next(
             (
                 _redact(item.summary[: self.summary_chars])
@@ -691,6 +692,7 @@ class RuntimeV3ContextBuilder:
             task=task,
             recent=recent,
         )
+        capability_guidance = (*capability_guidance, *proof_context.guidance)
         if profile is not None:
             capability_guidance = (
                 *capability_guidance,
@@ -899,6 +901,16 @@ class RuntimeV3ContextBuilder:
                 coverage_blueprint_refs=blueprint_refs,
                 coverage_rubric=coverage_rubric,
                 coverage_gaps=coverage_gaps,
+                open_requirements=proof_context.open_requirements,
+                verified_facts=proof_context.verified_facts,
+                next_evidence_checks=proof_context.next_evidence_checks,
+                proof_selection_mode=proof_context.selection_mode,
+                proof_node_count=proof_context.node_count,
+                proof_edge_count=proof_context.edge_count,
+                proof_requirement_open_count=proof_context.open_requirement_count,
+                proof_requirement_satisfied_count=(
+                    proof_context.satisfied_requirement_count
+                ),
             ),
             guidance=capability_guidance,
         )

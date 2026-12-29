@@ -110,4 +110,11 @@ def build_context_metric_sample(
         memory_project_count=layer_counts["project"],
         memory_global_knowledge_count=layer_counts["global_knowledge"],
         memory_scope_violation_count=violations,
+        context_selection_mode=context.workboard.proof_selection_mode,
+        proof_node_count=context.workboard.proof_node_count,
+        proof_edge_count=context.workboard.proof_edge_count,
+        proof_requirement_open_count=context.workboard.proof_requirement_open_count,
+        proof_requirement_satisfied_count=(
+            context.workboard.proof_requirement_satisfied_count
+        ),
     )

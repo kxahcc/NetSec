@@ -191,6 +191,11 @@ class HarnessContextSample(V3Model):
     memory_project_count: int = Field(default=0, ge=0)
     memory_global_knowledge_count: int = Field(default=0, ge=0)
     memory_scope_violation_count: int = Field(default=0, ge=0)
+    context_selection_mode: Literal["legacy", "proof_graph"] = "legacy"
+    proof_node_count: int = Field(default=0, ge=0)
+    proof_edge_count: int = Field(default=0, ge=0)
+    proof_requirement_open_count: int = Field(default=0, ge=0)
+    proof_requirement_satisfied_count: int = Field(default=0, ge=0)
 
 
 class HarnessMetricsReport(V3Model):

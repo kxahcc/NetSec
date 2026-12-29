@@ -127,6 +127,9 @@ netsec competition \
 - Campaign 模板使用 V3.1.3 `verified_progress` 共享预算与可选模型 Director：首轮保留公平
   分配，仅按 durable 事件中的官方结果、有效证据和受限试错信号给予有限续算。Director 只能
   调整题目顺序和时间片，不能扩大 Scope、预算、模型或权限；
+- 生成的单题 Challenge 显式启用 V3.1.4 `proof_graph` 工作记忆：模型看到自然语言的开放条件、
+  已验证事实与下一步证据检查，早期官方/判定证据不会被后续噪声挤出有界窗口；内部 ID、hash、
+  原始 transcript 与稳定前缀不被改写。未启用该策略的任务继续使用 legacy 选择；
 - 模型角色路由先于 Session 启动执行且有独立上限，其实际 Token/费用会从整套
   `campaign.limits` 中扣除；剩余预算不足时在启动前失败。模型调用不可用或输出无效时使用
   确定性路由，不中断可用任务；

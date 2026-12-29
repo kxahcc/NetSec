@@ -60,6 +60,20 @@ changes.
 Compaction preserves objective, unresolved evidence gaps, mutation/cleanup state,
 evaluator states and terminal candidates.
 
+An opt-in `TaskSpec.metadata.context_selection_policy` with
+`mode: proof_graph` derives a read-only graph from durable Observation,
+Evidence, Artifact, accepted Verdict/Finding and official Evaluator facts.
+Obligations cover official completion, required evidence kinds, coverage gaps,
+pending cleanup and the generic evidence requirement. The model-visible
+workboard exposes only natural-language `open_requirements`, `verified_facts`
+and `next_evidence_checks`; internal graph/evidence/observation/finding IDs and
+hashes remain excluded. Selection always preserves a bounded recent tail and
+ranks the remaining observations/evidence by verified source, obligation
+relevance, graph degree, trust, generation and recency. It never rewrites the
+append-only `history`, stable prefix or canonical evidence. Legacy selection is
+the default; missing/invalid policy fields fall back to legacy with generic
+operator guidance rather than exposing the policy value.
+
 H4.1 fixes the ContextBuilder compaction contract:
 
 - the frozen `model_bindings["planner"]` supplies the effective role `max_context_tokens`;
@@ -134,7 +148,8 @@ new prefix identity.
 H6.1 samples context only as bounded counters and hashes (`HarnessContextSample`):
 stable prefix identity, history/observation/evidence pointer counts, active and
 resident tool counts, tool-surface hash, control-action count, compaction
-generation and per-layer memory recall counts. The sample is stored on
+generation, context-selection mode, proof node/edge/open/satisfied requirement
+counts and per-layer memory recall counts. The sample is stored on
 `model.decision` for metrics and never enters `ModelVisibleContext`. Memory
 scope violations are computed from raw recall scope keys before projection and
 surfaced as a typed gate; the sample omits the keys themselves.

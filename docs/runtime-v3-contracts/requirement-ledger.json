@@ -3846,6 +3846,37 @@
       "blocking": true,
       "notes": "Platform-owned declarative external target lifecycle now reconciles status/start/stop, retries only under declared idempotency or confirmed inactive state, verifies ready endpoints against target scope, records monotonic generations and cleanup proof, and fails closed on missing credentials, invalid responses, unexpected ready state or endpoint drift. The root-only target.lifecycle.reset capability requires verified disposal before provisioning the next generation, clears old endpoints, rejects runtime-visible retired endpoint arguments and tags delegated target observations with generation. Headless Runner and benchmark-suite generated challenges execute this generic lifecycle; TSecBench templates keep control credentials out of model tools and opt into verified_progress. This is offline verification with mock platform transport; no live TSecBench run or same-model A/B was started.",
       "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.1.4-PROOF-GRAPH-CONTEXT",
+      "phase": "3.1.4",
+      "owner": "runtime-context-harness",
+      "status": "verified",
+      "design_section": "docs/design/v3.1.4-proof-graph-context-and-obligation-search-design.md §3–10; docs/runtime-v3-contracts/06-context-memory-and-trust.md Proof-graph working memory; docs/runtime-v3-contracts/18-phase-7-headless-cli.md Challenge contract",
+      "tests": [
+        "tests/unit/test_runtime_v3_proof_graph.py",
+        "tests/unit/test_runtime_v3_context.py",
+        "tests/unit/test_runtime_v3_context_compaction.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_contracts.py",
+        "tests/unit/test_runtime_v3_harness_metrics_h61.py",
+        "tests/unit/test_runtime_v3_official_evaluator_receipts.py"
+      ],
+      "evidence": [
+        "agent/harness/proof_graph.py",
+        "agent/harness/context.py",
+        "agent/harness/harness_context.py",
+        "agent/providers/model_runtime.py",
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "packages/contracts/netsec_runtime_v3_contracts/harness_metrics_contracts.py",
+        "examples/headless/tsecbench/challenge.template.yaml",
+        "docs/design/v3.1.4-proof-graph-context-and-obligation-search-design.md",
+        "docs/decisions/0003-proof-graph-working-memory.md",
+        "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
+      ],
+      "blocking": true,
+      "notes": "Opt-in context_selection_policy.mode=proof_graph derives a deterministic read-only graph from durable observations, evidence, artifacts, accepted verdicts/findings and official evaluator facts. It derives official-completion, required-evidence, coverage-gap, pending-cleanup and generic evidence requirements; selects bounded recent observations/evidence by verification strength, obligation relevance, graph degree, trust, generation and recency; and exposes only natural-language open requirements, verified facts and next evidence checks to the model. Legacy remains the default and preserves the previous newest-first selection; invalid policies fall back with generic guidance. Append-only history, stable prefix and canonical evidence are not rewritten. HarnessContextSample records only mode and graph/obligation counts. This slice verifies 3.1.4-A only; 3.1.4-B AND/OR obligation search and branch recovery remain planned, and no live benchmark A/B was run.",
+      "verification_scope": "kernel"
     }
   ]
 }

@@ -67,6 +67,9 @@ A challenge file declares:
   external target: separate control/target scopes, status/start/stop request
   mappings, start/stop idempotency declarations, bounded retry/readiness and an
   optional reset policy;
+- optional `TaskSpec.metadata.context_selection_policy` with
+  `mode: proof_graph` for bounded graph-derived working memory; legacy remains
+  the default and invalid policy fields fail back to legacy;
 - optional MCP/tool injection;
 - run ID and filesystem locations;
 - step and wall-clock limits.

@@ -58,6 +58,7 @@
 | [v3.1-productization-design.md](v3.1-productization-design.md) | V3.1 文档、构建、仓库治理与发布边界 |
 | [v3.1.2-foundation-and-challenge-orchestration-design.md](v3.1.2-foundation-and-challenge-orchestration-design.md) | 基础能力修复、挑战级建模、角色路由与并行编排边界 |
 | [v3.1.3-verified-progress-and-target-recovery-design.md](v3.1.3-verified-progress-and-target-recovery-design.md) | 可验证进展预算调度、远程靶场生命周期与恢复边界 |
+| [v3.1.4-proof-graph-context-and-obligation-search-design.md](v3.1.4-proof-graph-context-and-obligation-search-design.md) | 证明图工作记忆、义务投影与后续证明义务搜索边界 |
 | [v4.0-r4-product-capability-experience-design.md](v4.0-r4-product-capability-experience-design.md) | 产品能力、评估体验、结果与可视化总体设计 |
 | [v4.1-assessment-plan-and-surface-foundation-design.md](v4.1-assessment-plan-and-surface-foundation-design.md) | 评估计划、WorkItem 与攻击面基础 |
 | [v4.2-run-analytics-and-process-design.md](v4.2-run-analytics-and-process-design.md) | Run 分析、过程指标与缓存/成本投影 |

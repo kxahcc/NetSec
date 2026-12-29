@@ -1801,6 +1801,14 @@ class ContextWorkboard(V3Model):
         default_factory=tuple
     )
     coverage_gaps: tuple[str, ...] = Field(default_factory=tuple)
+    open_requirements: tuple[str, ...] = Field(default_factory=tuple)
+    verified_facts: tuple[str, ...] = Field(default_factory=tuple)
+    next_evidence_checks: tuple[str, ...] = Field(default_factory=tuple)
+    proof_selection_mode: Literal["legacy", "proof_graph"] = "legacy"
+    proof_node_count: int = Field(default=0, ge=0)
+    proof_edge_count: int = Field(default=0, ge=0)
+    proof_requirement_open_count: int = Field(default=0, ge=0)
+    proof_requirement_satisfied_count: int = Field(default=0, ge=0)
 
 
 class ProjectMaterialContextEntry(V3Model):

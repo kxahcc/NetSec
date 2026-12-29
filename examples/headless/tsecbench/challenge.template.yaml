@@ -74,6 +74,14 @@ task:
   task_type: general
   objective: Read the official benchmark brief and operate the TSecBench session autonomously.
   target_mode: none
+  metadata:
+    context_selection_policy:
+      mode: proof_graph
+      max_evidence: 24
+      max_observations: 12
+      recent_tail: 6
+      max_facts: 8
+      max_checks: 5
   capability_packs:
     - exec-whitebox
   outcome_contract:

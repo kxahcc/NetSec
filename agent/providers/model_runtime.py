@@ -806,6 +806,14 @@ class ProviderNativeModelCall:
             "coverage_gaps": list(context.workboard.coverage_gaps),
             "recent_tool_calls": _recent_tool_calls(history_payload),
         }
+        if context.workboard.proof_selection_mode == "proof_graph":
+            current_state["open_requirements"] = list(
+                context.workboard.open_requirements
+            )
+            current_state["verified_facts"] = list(context.workboard.verified_facts)
+            current_state["next_evidence_checks"] = list(
+                context.workboard.next_evidence_checks
+            )
         state_content = "Current state: " + json.dumps(
             current_state, ensure_ascii=False, sort_keys=True
         )
