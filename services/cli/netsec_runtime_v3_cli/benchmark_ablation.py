@@ -15,6 +15,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from agent import __version__ as RUNTIME_VERSION
 from agent.harness.proof_graph import normalize_context_selection_policy
 from agent.runtime import RuntimeV3SQLiteStore
 from netsec_runtime_v3_contracts import RunEventType
@@ -28,6 +29,7 @@ ABLATION_MANIFEST_SCHEMA_VERSION = "netsec.runtime_v3_benchmark_ablation/1"
 ABLATION_PLAN_SCHEMA_VERSION = "netsec.runtime_v3_benchmark_ablation_plan/1"
 ABLATION_SUMMARY_SCHEMA_VERSION = "netsec.runtime_v3_benchmark_ablation_summary/1"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
+_SAFE_REVISION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 _SECRET_FILE_NAMES = frozenset(
     {
         ".env",
@@ -111,6 +113,8 @@ class AblationPlan(_Frozen):
     ] = ABLATION_PLAN_SCHEMA_VERSION
     ablation_id: str
     baseline_variant: str
+    runtime_version: str = ""
+    source_revision: str = ""
     base_suite_path: str
     output_root: str
     plan_path: str
@@ -134,6 +138,8 @@ class AblationSummary(_Frozen):
     ] = ABLATION_SUMMARY_SCHEMA_VERSION
     ablation_id: str
     baseline_variant: str
+    runtime_version: str = ""
+    source_revision: str = ""
     generated_at: datetime
     status: Literal["completed", "partial"]
     plan_path: str
@@ -217,10 +223,26 @@ def _apply_challenge_context_policy(
     return context
 
 
+def _normalized_source_revision(value: str | None) -> str:
+    if value is None:
+        value = (
+            os.getenv("NETSEC_BUILD_COMMIT")
+            or os.getenv("NETSEC_BUILD_REVISION")
+            or ""
+        )
+    revision = value.strip()
+    if revision and not _SAFE_REVISION.fullmatch(revision):
+        raise ValueError("source_revision contains unsafe characters")
+    return revision
+
+
 def prepare_ablation(
     manifest_path: str | Path,
     output_root: str | Path,
+    *,
+    source_revision: str | None = None,
 ) -> AblationPlan:
+    revision = _normalized_source_revision(source_revision)
     manifest_file = Path(manifest_path).expanduser().resolve()
     manifest = AblationManifest.model_validate(_load_yaml(manifest_file))
     suite_source = (manifest_file.parent / manifest.suite).resolve()
@@ -355,6 +377,8 @@ def prepare_ablation(
     plan = AblationPlan(
         ablation_id=manifest.ablation_id,
         baseline_variant=manifest.baseline_variant,
+        runtime_version=RUNTIME_VERSION,
+        source_revision=revision,
         base_suite_path=str(suite_source),
         output_root=str(output),
         plan_path=str(plan_path),
@@ -643,6 +667,8 @@ def summarize_ablation(
     summary = AblationSummary(
         ablation_id=plan.ablation_id,
         baseline_variant=plan.baseline_variant,
+        runtime_version=plan.runtime_version,
+        source_revision=plan.source_revision,
         generated_at=generated_at or datetime.now(timezone.utc),
         status=(
             "completed"

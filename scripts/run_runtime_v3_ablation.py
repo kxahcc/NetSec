@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,6 +32,35 @@ from netsec_runtime_v3_cli.benchmark_ablation import (  # noqa: E402
 )
 
 
+def _source_revision() -> str:
+    configured = (
+        os.getenv("NETSEC_BUILD_COMMIT")
+        or os.getenv("NETSEC_BUILD_REVISION")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        status = subprocess.run(
+            ["git", "-C", str(ROOT), "status", "--porcelain"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    revision = completed.stdout.strip()
+    return f"{revision}-dirty" if status.stdout.strip() else revision
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path)
@@ -40,7 +71,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Run every prepared variant; otherwise only prepare and validate inputs",
     )
     args = parser.parse_args(argv)
-    plan = prepare_ablation(args.manifest, args.output)
+    revision = _source_revision()
+    if args.execute and revision.endswith("-dirty"):
+        parser.error(
+            "--execute requires a clean worktree so live results bind to one revision"
+        )
+    plan = prepare_ablation(
+        args.manifest,
+        args.output,
+        source_revision=revision,
+    )
     summary_path = ""
     status = "prepared"
     if args.execute:
@@ -53,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
                 "schema_version": "netsec.runtime_v3_benchmark_ablation_run/1",
                 "status": status,
                 "ablation_id": plan.ablation_id,
+                "runtime_version": plan.runtime_version,
+                "source_revision": plan.source_revision,
                 "plan_path": plan.plan_path,
                 "summary_path": summary_path,
                 "variant_count": len(plan.variants),

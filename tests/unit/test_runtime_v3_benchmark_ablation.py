@@ -4,6 +4,7 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -18,10 +19,12 @@ sys.path.insert(0, str(ROOT / "services" / "execution"))
 sys.path.insert(0, str(ROOT / "services" / "cli"))
 
 from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
+import netsec_runtime_v3_cli.benchmark_ablation as benchmark_ablation  # noqa: E402
 from netsec_runtime_v3_cli.benchmark_ablation import (  # noqa: E402
     AblationManifest,
     AblationPlan,
     AblationVariantPlan,
+    execute_ablation,
     prepare_ablation,
     summarize_ablation,
 )
@@ -194,15 +197,24 @@ def test_prepare_ablation_applies_only_whitelisted_overrides_and_never_copies_se
         encoding="utf-8",
     )
     output = tmp_path / "variant-output"
-    plan = prepare_ablation(manifest_path, output)
+    plan = prepare_ablation(
+        manifest_path,
+        output,
+        source_revision="deadbeef1234",
+    )
 
     assert [item.variant_id for item in plan.variants] == ["legacy", "full"]
+    assert plan.runtime_version
+    assert plan.source_revision == "deadbeef1234"
     assert all(Path(item.suite_path).is_file() for item in plan.variants)
     assert all(load_benchmark_suite(item.suite_path) for item in plan.variants)
     assert not list(output.rglob(".env*"))
     assert "do-not-copy-secret" not in Path(plan.plan_path).read_text(
         encoding="utf-8"
     )
+    for copied in output.rglob("*"):
+        if copied.is_file():
+            assert b"do-not-copy-secret" not in copied.read_bytes()
 
     legacy_suite = yaml.safe_load(Path(plan.variants[0].suite_path).read_text())
     full_suite = yaml.safe_load(Path(plan.variants[1].suite_path).read_text())
@@ -248,6 +260,14 @@ def test_ablation_manifest_rejects_conflicting_and_unknown_switches(
 
     with pytest.raises(ValueError, match="outside the base suite"):
         prepare_ablation(manifest_path, suite_path.parent / "inside")
+
+    with pytest.raises(ValueError, match="unsafe characters"):
+        prepare_ablation(
+            manifest_path,
+            tmp_path / "unsafe-revision",
+            source_revision="bad revision value",
+        )
+    assert not (tmp_path / "unsafe-revision").exists()
 
 
 def _synthetic_variant(
@@ -400,6 +420,8 @@ def test_summarize_ablation_compares_official_cost_and_proof_graph_metrics(
     plan = AblationPlan(
         ablation_id="synthetic-ablation",
         baseline_variant="legacy",
+        runtime_version="3.1.5-test",
+        source_revision="abc1234",
         base_suite_path=str(tmp_path / "suite.yaml"),
         output_root=str(tmp_path),
         plan_path=str(tmp_path / "ablation-plan.json"),
@@ -423,6 +445,8 @@ def test_summarize_ablation_compares_official_cost_and_proof_graph_metrics(
     )
 
     assert summary.status == "completed"
+    assert summary.runtime_version == "3.1.5-test"
+    assert summary.source_revision == "abc1234"
     by_id = {item.variant_id: item for item in summary.variants}
     legacy = by_id["legacy"]
     full = by_id["full"]
@@ -487,6 +511,168 @@ def test_missing_bundle_is_reported_as_missing_not_zero(tmp_path: Path) -> None:
     assert variant.metrics["context_sample_count"] == 0
     assert variant.coverage["bundle_count"] == 0
     assert variant.coverage["context_samples"] == "missing"
+
+
+def test_execute_ablation_runs_variants_serially_in_isolated_roots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str, str, dict[str, object]]] = []
+    results: dict[str, Path] = {}
+    variants: list[AblationVariantPlan] = []
+    for index, variant_id in enumerate(("legacy", "verified-progress", "full")):
+        sessions, result_path = _synthetic_variant(
+            tmp_path,
+            variant_id=variant_id,
+            score=float((index + 1) * 25),
+            cost=0.2 + index * 0.05,
+            proof_graph=variant_id == "full",
+        )
+        results[variant_id] = result_path
+        variants.append(
+            AblationVariantPlan(
+                variant_id=variant_id,
+                suite_path=str(tmp_path / variant_id / "suite.yaml"),
+                sessions_root=str(sessions),
+            )
+        )
+
+    class FakeBenchmarkSuiteHarness:
+        def __init__(self, sessions_root: str, *, recover_on_start: bool) -> None:
+            self.variant_id = Path(sessions_root).parent.name
+            assert recover_on_start is False
+
+        def run(
+            self,
+            suite_path: str,
+            *,
+            publication_overrides: dict[str, object],
+        ) -> SimpleNamespace:
+            calls.append(
+                (
+                    self.variant_id,
+                    suite_path,
+                    str(Path(self.variant_id) / "suite.yaml"),
+                    publication_overrides,
+                )
+            )
+            return SimpleNamespace(result_path=str(results[self.variant_id]))
+
+    monkeypatch.setattr(
+        benchmark_ablation,
+        "BenchmarkSuiteHarness",
+        FakeBenchmarkSuiteHarness,
+    )
+    plan = AblationPlan(
+        ablation_id="serial-ablation",
+        baseline_variant="legacy",
+        runtime_version="3.1.5-test",
+        source_revision="abc1234",
+        base_suite_path=str(tmp_path / "suite.yaml"),
+        output_root=str(tmp_path / "output"),
+        plan_path=str(tmp_path / "output" / "ablation-plan.json"),
+        variants=tuple(variants),
+    )
+
+    summary = execute_ablation(plan)
+
+    assert [call[0] for call in calls] == [
+        "legacy",
+        "verified-progress",
+        "full",
+    ]
+    assert [Path(call[1]).parent.name for call in calls] == [
+        "legacy",
+        "verified-progress",
+        "full",
+    ]
+    assert all(call[3] == {"enabled": False} for call in calls)
+    assert summary.status == "completed"
+    assert [item.status for item in summary.variants] == [
+        "completed",
+        "completed",
+        "completed",
+    ]
+    assert summary.runtime_version == "3.1.5-test"
+    assert summary.source_revision == "abc1234"
+
+
+def test_execute_ablation_fails_closed_and_preserves_partial_truth(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    legacy_sessions, legacy_result = _synthetic_variant(
+        tmp_path,
+        variant_id="legacy",
+        score=50.0,
+        cost=0.2,
+        proof_graph=False,
+    )
+    variants = (
+        AblationVariantPlan(
+            variant_id="legacy",
+            suite_path=str(tmp_path / "legacy" / "suite.yaml"),
+            sessions_root=str(legacy_sessions),
+        ),
+        AblationVariantPlan(
+            variant_id="verified-progress",
+            suite_path=str(tmp_path / "verified-progress" / "suite.yaml"),
+            sessions_root=str(tmp_path / "verified-progress" / "sessions"),
+        ),
+        AblationVariantPlan(
+            variant_id="full",
+            suite_path=str(tmp_path / "full" / "suite.yaml"),
+            sessions_root=str(tmp_path / "full" / "sessions"),
+        ),
+    )
+
+    class FailingBenchmarkSuiteHarness:
+        def __init__(self, sessions_root: str, *, recover_on_start: bool) -> None:
+            self.variant_id = Path(sessions_root).parent.name
+            assert recover_on_start is False
+
+        def run(
+            self,
+            suite_path: str,
+            *,
+            publication_overrides: dict[str, object],
+        ) -> SimpleNamespace:
+            del suite_path
+            assert publication_overrides == {"enabled": False}
+            calls.append(self.variant_id)
+            if self.variant_id == "verified-progress":
+                raise RuntimeError("provider unavailable")
+            return SimpleNamespace(result_path=str(legacy_result))
+
+    monkeypatch.setattr(
+        benchmark_ablation,
+        "BenchmarkSuiteHarness",
+        FailingBenchmarkSuiteHarness,
+    )
+    plan = AblationPlan(
+        ablation_id="failing-ablation",
+        baseline_variant="legacy",
+        base_suite_path=str(tmp_path / "suite.yaml"),
+        output_root=str(tmp_path / "output"),
+        plan_path=str(tmp_path / "output" / "ablation-plan.json"),
+        variants=variants,
+    )
+
+    summary = execute_ablation(plan)
+
+    assert calls == ["legacy", "verified-progress"]
+    assert summary.status == "partial"
+    by_id = {item.variant_id: item for item in summary.variants}
+    assert by_id["legacy"].status == "completed"
+    assert by_id["verified-progress"].status == "failed"
+    assert by_id["verified-progress"].metrics == {}
+    assert "RuntimeError: provider unavailable" in by_id["verified-progress"].error
+    assert by_id["full"].status == "skipped"
+    assert by_id["full"].metrics == {}
+    assert by_id["full"].coverage == {"status": "not_run"}
+    saved = json.loads(Path(summary.summary_path).read_text(encoding="utf-8"))
+    assert saved["status"] == "partial"
 
 
 def test_tsecbench_ablation_template_is_valid_and_points_to_suite() -> None:

@@ -247,8 +247,12 @@ python scripts/run_runtime_v3_ablation.py \
 工具只允许覆盖预算策略、Director、`proof_graph` 和固定的并发值；不复制 `.env*`、SQLite、
 artifact 或旧 sessions，也不会改模型、Scope、Evaluator 或总预算。每个变体串行运行并写入独立
 sessions root，最终在 `ablation-summary.json` 汇总官方分数、成本、缓存、清理、续算、Director
-与 proof-graph 计数；缺失 bundle/context sample 记为 `null/missing`，不当作 0。单轮结果不是
-统计结论，缺少官方对账时不能宣称胜出。
+与 proof-graph 计数；缺失 bundle/context sample 记为 `null/missing`，不当作 0。计划与摘要会
+冻结 `runtime_version` 与 `source_revision`，并记录输入 SHA-256。若某个变体发生异常，工具
+立即停止后续变体，保留已完成结果、将失败标为 `failed`、后续标为 `skipped`，命令以状态 10
+退出；此时只能作为失败记录排查，不能据此宣称 A/B 胜出。每轮 live 使用新的输出目录，不覆盖
+旧结果。工作区有未提交差异时修订号带 `-dirty`，`--execute` 会拒绝执行；先提交并通过门禁，
+再从干净提交启动 live。单轮结果不是统计结论，缺少官方对账时不能宣称胜出。
 
 ## 动态靶场与异常恢复
 
