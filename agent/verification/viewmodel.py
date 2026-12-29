@@ -56,6 +56,7 @@ _UUID = re.compile(
 _LONG_HEX = re.compile(
     r"(?<![A-Za-z0-9])[0-9a-fA-F]{40,64}(?![A-Za-z0-9])"
 )
+_REDACTED_WRAPPER = re.compile(r"[（(\[]\s*\*{3}\s*[)）\]]")
 _PYTHON_BYTES_LITERAL = re.compile(
     r"(?<![\w])[bB](['\"])(.{0,240}?)\1",
     flags=re.DOTALL,
@@ -95,6 +96,7 @@ def _sanitize_user_text(value: object, *, language: str) -> str:
     text = _UNDERSCORE_ENTITY.sub("***", text)
     text = _UUID.sub("***", text)
     text = _LONG_HEX.sub("***", text)
+    text = _REDACTED_WRAPPER.sub("***", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
     return text.strip()
 

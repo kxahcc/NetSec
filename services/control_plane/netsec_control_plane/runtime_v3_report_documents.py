@@ -54,6 +54,7 @@ _UUID = re.compile(
 _LONG_HEX = re.compile(
     r"(?<![A-Za-z0-9])[0-9a-fA-F]{40,64}(?![A-Za-z0-9])"
 )
+_REDACTED_WRAPPER = re.compile(r"[（(\[]\s*\*{3}\s*[)）\]]")
 _CANDIDATE_FLAG = re.compile(
     r"(?i)\b(?:flag|ctf|picoctf|htb)\{[^}\r\n]{1,256}\}"
 )
@@ -370,6 +371,7 @@ def _sanitize_prose_text(
     cleaned = _UNDERSCORE_ENTITY_REFERENCE.sub("***", cleaned)
     cleaned = _UUID.sub("***", cleaned)
     cleaned = _LONG_HEX.sub("***", cleaned)
+    cleaned = _REDACTED_WRAPPER.sub("***", cleaned)
     cleaned = "\n".join(
         line for line in cleaned.splitlines() if not _META_LINE.match(line)
     )
@@ -432,6 +434,7 @@ def _protect_markdown_literals(
             lambda match: f"{match.group(1)}: ***",
             block,
         )
+        block = _REDACTED_WRAPPER.sub("***", block)
         return protect(block)
 
     text = _FENCED_CODE.sub(code_replacement, text)
