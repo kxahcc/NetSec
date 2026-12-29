@@ -711,9 +711,13 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       <div className="runtime-v3-run-hero">
         <div className="runtime-v3-run-hero-main">
           <p className="eyebrow">{L("runtimeV3.run.eyebrow")}</p>
-          <h3 className="runtime-v3-run-objective" title={summary.objective || undefined}>
-            {summary.objective || L("runtimeV3.run.fallbackTitle")}
-          </h3>
+          <div className="runtime-v3-run-objective" role="heading" aria-level={3}>
+            <MarkdownExcerpt
+              markdown={summary.objective || L("runtimeV3.run.fallbackTitle")}
+              className="runtime-v3-run-objective-markdown"
+              collapsible
+            />
+          </div>
           <div className="runtime-v3-run-identity">
             <Tag color={runtimeV3StatusTone(summary.status)}>
               {runtimeV3StatusLabel(L, summary.status)}

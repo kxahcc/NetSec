@@ -1992,6 +1992,9 @@ def test_analysis_summaries_render_markdown_and_artifacts_preview_before_downloa
     proof_reader = _read("components/proof-chain-viewer.tsx")
     verified_finding = _read("components/verified-finding-card.tsx")
     run_panel = _read("components/runtime-v3-run-panel.tsx")
+    run_card = _read("components/product-run-card.tsx")
+    agent_tree = _read("components/product-agent-tree.tsx")
+    project_tasks = _read("features/project-tasks/ProjectTasksPage.tsx")
     evidence_drawer = _read("components/evidence-drawer.tsx")
     preview_drawer = _read("components/artifact-preview-drawer.tsx")
     markdown_view = _read("components/markdown-view.tsx")
@@ -2000,6 +2003,13 @@ def test_analysis_summaries_render_markdown_and_artifacts_preview_before_downloa
     assert "ReadableExcerpt text={selected.finding_summary}" not in proof_reader
     assert "MarkdownExcerpt" in verified_finding
     assert "MarkdownExcerpt" in run_panel
+    assert "MarkdownExcerpt" in run_card
+    assert "run.objective" in run_card
+    assert "r3-run-card-select" in run_card
+    assert "MarkdownExcerpt" in agent_tree
+    assert "node.objective" in agent_tree
+    assert "MarkdownExcerpt" in project_tasks
+    assert "selectedTask.objective" in project_tasks
     assert "function MarkdownExcerpt" in markdown_view
     assert "normalizeExcerptMarkdown" in markdown_view
 

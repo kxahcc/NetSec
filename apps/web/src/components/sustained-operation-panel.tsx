@@ -16,13 +16,14 @@ import { productApi } from "../product/product-api";
 import { productQueryKeys } from "../product/product-query-keys";
 import { formatTimestamp } from "../product/time-format";
 import type { SustainedOperationView } from "../types/product-v3";
+import { MarkdownExcerpt } from "./markdown-view";
 import {
   runtimeV3StatusLabel,
   runtimeV3TaskTypeLabel,
   runtimeV3TerminalReasonLabel,
 } from "./runtime-v3-format";
 
-const { Paragraph, Text } = Typography;
+const { Text } = Typography;
 
 function durationLabel(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
@@ -161,7 +162,11 @@ export function SustainedOperationPanel({
 
       <div className="r3-operation-objective">
         <Text type="secondary">{L("r3.operation.objective")}</Text>
-        <Paragraph>{operation.objective}</Paragraph>
+        <MarkdownExcerpt
+          markdown={operation.objective}
+          className="r3-operation-objective-markdown"
+          collapsible
+        />
         <Text type="secondary">
           {L("r3.operation.lastActivity")}: {formatTimestamp(operation.last_activity_at)}
         </Text>

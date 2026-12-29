@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api";
 import { ProductAgentTree } from "../../components/product-agent-tree";
+import { MarkdownExcerpt } from "../../components/markdown-view";
 import { ProductProjectContextBar } from "../../components/product-project-context-bar";
 import { ProductRunCard } from "../../components/product-run-card";
 import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
@@ -37,7 +38,7 @@ import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
 import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 
-const { Paragraph, Text } = Typography;
+const { Text } = Typography;
 
 const SOURCE_OPTIONS = ["agent_chat", "professional_task", "headless"];
 const STATUS_OPTIONS = ["planned", "running", "paused", "succeeded", "partial", "failed", "cancelled"];
@@ -276,7 +277,12 @@ export function ProjectTasksPage({
             <>
               <section className="panel r3-task-provenance">
                 <div className="panel-head">
-                  <div><p className="eyebrow">{L("r3.tasks.detailTitle")}</p><h2>{selectedTask.title || selectedTask.objective || L("runtimeV3.run.fallbackTitle")}</h2></div>
+                  <div>
+                    <p className="eyebrow">{L("r3.tasks.detailTitle")}</p>
+                    <div className="r3-task-detail-title" role="heading" aria-level={2}>
+                      <MarkdownExcerpt markdown={selectedTask.title || L("runtimeV3.run.fallbackTitle")} className="r3-task-title-markdown" />
+                    </div>
+                  </div>
                   <Space wrap>
                     <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(selectedTask.status))}>
                       {runtimeV3StatusLabel(L, selectedTask.status)}
@@ -285,7 +291,9 @@ export function ProjectTasksPage({
                     <Button icon={<FolderOpenOutlined />} onClick={openSource}>{L("r3.tasks.openSource")}</Button>
                   </Space>
                 </div>
-                <Paragraph className="r3-task-objective">{selectedTask.objective || L("r3.common.notAvailable")}</Paragraph>
+                <div className="r3-task-objective">
+                  <MarkdownExcerpt markdown={selectedTask.objective || L("r3.common.notAvailable")} className="r3-task-objective-markdown" />
+                </div>
                 <div className="r3-task-chip-row">
                   <Tag color="blue">{runtimeV3TaskTypeLabel(L, selectedTask.task_type)}</Tag>
                   {selectedTask.preset_id ? <Tag>{presetLabel(L, selectedTask.preset_id)}</Tag> : null}

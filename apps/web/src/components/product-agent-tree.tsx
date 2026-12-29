@@ -7,6 +7,7 @@ import { userFacingErrorMessage } from "../product/error-message";
 import { productApi } from "../product/product-api";
 import { productQueryKeys } from "../product/product-query-keys";
 import type { RunAgentTree } from "../types/product-v3";
+import { MarkdownExcerpt } from "./markdown-view";
 import { ReadableExcerpt } from "./readable-excerpt";
 import {
   runtimeV3ReasoningEffortLabel,
@@ -79,7 +80,11 @@ export function ProductAgentTree({ runId }: { runId: string }) {
               <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(node.status))}>{runtimeV3StatusLabel(L, node.status)}</Tag>
               <Tag color="blue">{node.evidence_count} {L("r3.tasks.evidence")}</Tag>
             </div>
-            {node.objective ? <Text>{node.objective}</Text> : null}
+            {node.objective ? (
+              <div className="r3-agent-node-objective">
+                <MarkdownExcerpt markdown={node.objective} className="r3-agent-node-objective-markdown" />
+              </div>
+            ) : null}
             <div className="r3-agent-node-meta">
               {node.task_type ? <span>{runtimeV3TaskTypeLabel(L, node.task_type)}</span> : null}
               {node.max_steps > 0 ? <span>{L("r3.tasks.agent.maxSteps")}: {node.max_steps}</span> : null}

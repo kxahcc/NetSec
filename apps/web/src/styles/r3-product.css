@@ -1009,6 +1009,29 @@
 .r3-run-card {
   display: grid;
   gap: 0.32rem;
+  position: relative;
+}
+
+.r3-run-card-select {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.r3-run-card-select:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.26);
+  outline-offset: 2px;
+}
+
+.r3-run-card a {
+  position: relative;
+  z-index: 3;
 }
 
 .r3-run-card.compact {
@@ -1023,6 +1046,81 @@
 
 .r3-run-card-title {
   line-height: 1.35;
+}
+
+.r3-run-card-objective .readable-markdown {
+  max-width: none;
+  font-size: inherit;
+  line-height: 1.55;
+  letter-spacing: 0;
+}
+
+.r3-run-card-objective .readable-markdown p {
+  margin: 0;
+}
+
+.r3-run-card-objective .readable-markdown code,
+.r3-agent-node-objective .readable-markdown code,
+.r3-task-objective .readable-markdown code,
+.r3-task-detail-title .readable-markdown code,
+.r3-operation-objective .readable-markdown code {
+  font-size: 0.9em;
+}
+
+.r3-task-detail-title {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 720;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+
+.r3-task-detail-title .readable-markdown,
+.r3-task-objective .readable-markdown {
+  max-width: none;
+  font-size: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+}
+
+.r3-task-detail-title .readable-markdown p,
+.r3-task-objective .readable-markdown p {
+  margin: 0;
+}
+
+.r3-agent-node-objective {
+  min-width: 0;
+}
+
+.r3-agent-node-objective .readable-markdown {
+  max-width: none;
+  color: #344054;
+  font-size: 0.82rem;
+  line-height: 1.62;
+  letter-spacing: 0;
+}
+
+.r3-agent-node-objective .readable-markdown p {
+  margin: 0 0 0.4em;
+}
+
+.r3-agent-node-objective .readable-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.r3-task-objective .readable-markdown {
+  color: #475467;
+  font-size: 0.86rem;
+  line-height: 1.68;
+}
+
+.r3-task-objective .readable-markdown p {
+  margin: 0 0 0.55em;
+}
+
+.r3-task-objective .readable-markdown p:last-child {
+  margin-bottom: 0;
 }
 
 @media (max-width: 1280px) {
@@ -1227,6 +1325,18 @@
 
 .r3-operation-objective .ant-typography {
   margin-bottom: 0;
+}
+
+.r3-operation-objective .readable-markdown {
+  max-width: none;
+  color: #475467;
+  font-size: 0.86rem;
+  line-height: 1.68;
+  letter-spacing: 0;
+}
+
+.r3-operation-objective .readable-markdown-collapsed {
+  max-height: 5.2rem;
 }
 
 .r3-operation-section-grid {

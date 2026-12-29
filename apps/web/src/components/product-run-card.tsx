@@ -1,9 +1,10 @@
 import { ClockCircleOutlined, FileTextOutlined } from "@ant-design/icons";
-import { Space, Tag, Typography } from "antd";
+import { Tag, Typography } from "antd";
 
 import { useI18n } from "../i18n";
 import { formatTimestamp } from "../product/time-format";
 import type { ProductRunBrief } from "../types/product-v3";
+import { MarkdownExcerpt } from "./markdown-view";
 import {
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
@@ -43,13 +44,20 @@ export function ProductRunCard({
     : "";
   const role = run.agent_role ? runtimeV3RoleLabel(L, run.agent_role) : "";
   const source = [sourceKind, preset, role].filter(Boolean).join(" · ");
+  const title = run.title || L("runtimeV3.run.fallbackTitle");
   return (
-    <button
-      type="button"
+    <article
       className={`r3-run-card${selected ? " selected" : ""}${compact ? " compact" : ""}`}
-      aria-pressed={selected}
-      onClick={() => onSelect?.(run.run_id)}
     >
+      {onSelect ? (
+        <button
+          type="button"
+          className="r3-run-card-select"
+          aria-label={title}
+          aria-pressed={selected}
+          onClick={() => onSelect(run.run_id)}
+        />
+      ) : null}
       <span className="r3-run-card-top">
         <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(run.status))}>{runtimeV3StatusLabel(L, run.status)}</Tag>
         <Tag>{runtimeV3TaskTypeLabel(L, run.task_type)}</Tag>
@@ -58,14 +66,18 @@ export function ProductRunCard({
         {run.continuity_mode === "sustained" ? <Tag color="purple">{L("r3.professional.continuity.sustained")}</Tag> : null}
         {selected ? <Text strong className="r3-run-card-selected">{L("r3.projects.selected")}</Text> : null}
       </span>
-      <strong className="r3-run-card-title">{run.title || run.objective || L("runtimeV3.run.fallbackTitle")}</strong>
-      {!compact ? <Text type="secondary" className="r3-run-card-objective">{run.objective}</Text> : null}
+      <strong className="r3-run-card-title">{title}</strong>
+      {!compact && run.objective ? (
+        <div className="r3-run-card-objective">
+          <MarkdownExcerpt markdown={run.objective} className="r3-run-card-objective-markdown" />
+        </div>
+      ) : null}
       {source ? <span className="r3-run-card-source">{source}</span> : null}
       <span className="r3-run-card-meta">
         <span><ClockCircleOutlined /> {formatTimestamp(run.updated_at || run.created_at || "")}</span>
         <span><FileTextOutlined /> {runtimeV3ReportStatusLabel(L, run.report_status)}</span>
         <Tag color={runtimeV3ToneColor(runtimeV3ReportStatusTone(run.report_status))}>{run.evidence_count} {L("r3.tasks.evidence")}</Tag>
       </span>
-    </button>
+    </article>
   );
 }
