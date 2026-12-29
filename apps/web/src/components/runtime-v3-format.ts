@@ -179,7 +179,12 @@ export function runtimeV3StructuredFieldLabel(L: Localizer, field: string): stri
   if (!normalized) return L("runtimeV3.field.unknown");
   const key = `runtimeV3.field.${normalized}`;
   const label = L(key);
-  return label === key ? normalized.replace(/[_.-]+/g, " ") : label;
+  if (label !== key) return label;
+  const observationKey = `runtimeV3.observationKind.${normalized}`;
+  const observationLabel = L(observationKey);
+  return observationLabel === observationKey
+    ? normalized.replace(/[_.-]+/g, " ")
+    : observationLabel;
 }
 
 export function runtimeV3CoverageSurfaceLabel(

@@ -292,10 +292,15 @@ export function CapabilityResultPanel({
   const group = resultGroupFor(result);
   const groupMeta = DOMAIN_RESULT_GROUP_META[group];
   const kindLabel = runtimeV3ObservationKindLabel(L, result.result_kind);
-  const capabilityLabel = result.capability_id
-    ? runtimeV3CapabilityLabel(L, result.capability_id)
+  const rawCapabilityId = String(result.capability_id || "").trim();
+  const capabilityLabel = rawCapabilityId
+    ? runtimeV3CapabilityLabel(L, rawCapabilityId)
     : "";
-  const showCapabilityLabel = Boolean(capabilityLabel && capabilityLabel !== kindLabel);
+  const showCapabilityLabel = Boolean(
+    capabilityLabel
+      && capabilityLabel !== rawCapabilityId
+      && capabilityLabel !== kindLabel,
+  );
   const metrics = [
     { key: "objects", label: L("g54c.result.metric.objects"), value: result.assets.length },
     { key: "coverage", label: L("g54c.result.metric.coverage"), value: result.coverage.length },

@@ -1599,6 +1599,7 @@ def test_g54c_normalized_result_presentation_contract() -> None:
         "trust_level",
         "Children.toArray(children)",
         "showCapabilityLabel",
+        "capabilityLabel !== rawCapabilityId",
         "normalizeReadableText(compactSignal.summary, 180)",
     ):
         assert token in panel, token
