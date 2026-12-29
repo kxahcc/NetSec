@@ -2139,6 +2139,26 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   product-store/docs 回归为 `135 passed`；Ruff、`git diff --check` 通过；未执行新的 live run，
   3.1.2 仍未整体收口。
 
+### V3.1.2 官方提交回执与已验证结果补片
+
+- 代码提交 `9e7f6b5d9` 增加声明式官方 Evaluator receipt：支持接受/拒绝/重复、标量字段映射、
+  完成计数和 `complete|partial|none|unknown` 完成度；只有 accepted+complete 才进入
+  `evaluator_accepted`，多 flag 部分确认继续同一 Run；
+- Evaluator 归属改由 `OutcomeContract` 决定，Web/Crypto/RE 等专业 `task_type` 得以保留领域
+  Role，同时使用 `outcome.kind=benchmark`；非官方 outcome 仍拒绝 evaluator；
+- 官方接受/重复确认进入 canonical evidence-bound Finding，并把官方接受值写入
+  `Finding.verified_result`；拒绝候选、原始提交体和凭据不落盘。持久化只在官方接受事件白名单
+  保留该值，提交级 receipt 与 OFFICIAL_RESULT_RECORDED 支持恢复重建；
+- TSecBench challenge/suite 模板改为通过平台 `submit_solution` 提交 flag，映射
+  `correct_flag_count/total_flag_count` 与 409 `duplicate`；直接 shell/Python 调用 `/submit`
+  不产生官方 Finding；`competition_bundle.json`、`benchmark-result.json` 与前端投影补充结构化
+  receipt、disposition、completion 与 `confirmed_results`；
+- 确认发现卡、Proof Chain、Evaluator Trace、领域结果面板和中英文报告按 Finding 显示已确认
+  flag/answer；报告在部分完成时仍保留每个官方确认结果，不把内部 ID/hash 放入人读主视图；
+- 验证：`python tests/gates/runtime_v3_fast_gate.py` 为 `1154 passed, 2 skipped`；guard 为
+  `48 passed`；`npm --prefix apps/web run build` 通过；Ruff 与 `git diff --check` 通过。
+  本补片未启动新的 live TSecBench 运行，3.1.2 仍未整体收口，不能据此宣称竞赛得分提升。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
