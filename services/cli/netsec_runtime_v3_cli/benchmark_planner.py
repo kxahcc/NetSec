@@ -449,9 +449,9 @@ class ModelBenchmarkRolePlanner:
                 rejected.append(label)
                 continue
             assignments[entry_id] = route_id
-            reason = str(raw.get("reason") or "").strip()
-            if reason:
-                reasons[entry_id] = reason[:300]
+            # Model-authored explanations may echo untrusted challenge text.
+            # Persist only deterministic provenance for the accepted decision.
+            reasons[entry_id] = f"model assigned declared route {route_id}"
         missing = len(selected_candidates) - len(assignments)
         if missing > 0:
             warnings.append(
@@ -475,7 +475,7 @@ class ModelBenchmarkRolePlanner:
             assignment_reasons=reasons,
             rejected_assignments=tuple(dict.fromkeys(rejected)),
             warnings=tuple(dict.fromkeys(warnings)),
-            reason=str(decoded.get("reason") or "")[:1000],
+            reason="model returned eligible declared-route assignments",
             usage=self.usage(),
         )
 

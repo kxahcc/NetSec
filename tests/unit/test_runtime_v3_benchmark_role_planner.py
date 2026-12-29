@@ -148,6 +148,15 @@ def test_model_role_planner_accepts_only_valid_declared_assignments() -> None:
 
     assert plan.source == "model"
     assert plan.assignments == {"g-06": "crypto", "g-31": "web"}
+    assert plan.assignment_reasons == {
+        "g-06": "model assigned declared route crypto",
+        "g-31": "model assigned declared route web",
+    }
+    assert plan.reason == "model returned eligible declared-route assignments"
+    persisted = json.dumps(plan.model_dump(mode="json"), sort_keys=True)
+    assert "RSA recovery" not in persisted
+    assert "HTTP template injection" not in persisted
+    assert "matched specialist domains" not in persisted
     assert any("g-99:admin" in item for item in plan.rejected_assignments)
     assert any("g-06:web" in item for item in plan.rejected_assignments)
     assert any("unknown-entry:crypto" in item for item in plan.rejected_assignments)
