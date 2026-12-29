@@ -1173,7 +1173,7 @@ def _run_report_document(
             lines.extend((
                 f"> **{result_label}:** `{verified.answer}`",
                 ">",
-                f"> {labels['accepted']}。",
+                f"> {labels['accepted']}{'。' if zh else '.'}",
             ))
         else:
             lines.append(f"> {labels['no_result']}")
@@ -1212,8 +1212,9 @@ def _run_report_document(
                 accepted_result=accepted_result,
             )
             proof_text = "证据链完整" if zh and chain.complete else "证据链待补" if zh else "complete evidence chain" if chain.complete else "incomplete evidence chain"
+            proof_separator = "，" if zh else ", "
             lines.append(
-                f"- **{heading}** — {proof_text}，{len(chain.evidence)} {'条证据' if zh else 'evidence item(s)'}"
+                f"- **{heading}** — {proof_text}{proof_separator}{len(chain.evidence)} {'条证据' if zh else 'evidence item(s)'}"
             )
         lines.append("")
     lines.extend((f"## {labels['narrative']}", ""))

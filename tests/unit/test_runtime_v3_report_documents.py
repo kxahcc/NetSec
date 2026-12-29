@@ -258,6 +258,8 @@ def test_build_report_documents_profiles_ctf_and_vulnerability_reports() -> None
     assert ACCEPTED_FLAG in ctf_docs["zh-CN"].markdown
     assert ACCEPTED_FLAG in ctf_docs["en-US"].markdown
     assert "submission-secret-1" not in ctf_docs["zh-CN"].markdown
+    assert "。" not in ctf_docs["en-US"].markdown
+    assert "，" not in ctf_docs["en-US"].markdown
     _assert_no_internal_surface(ctf_docs["zh-CN"].markdown)
     _assert_no_internal_surface(ctf_docs["en-US"].markdown)
 
@@ -321,6 +323,8 @@ def test_build_report_documents_profiles_ctf_and_vulnerability_reports() -> None
     assert "风险评估" in zh
     assert "High" in zh
     assert "修复建议" in zh
+    assert "。" not in en
+    assert "，" not in en
     _assert_no_internal_surface(en)
     _assert_no_internal_surface(zh)
 
@@ -471,5 +475,7 @@ def test_build_project_dossier_documents_are_reader_facing_and_bilingual() -> No
     assert "Profile page security review" in docs["en-US"].markdown
     assert "submission-secret-1" not in docs["en-US"].markdown
     assert "projcfg_secret_value_12345678" not in docs["en-US"].markdown
+    assert "。" not in docs["en-US"].markdown
+    assert "，" not in docs["en-US"].markdown
     _assert_no_internal_surface(docs["zh-CN"].markdown)
     _assert_no_internal_surface(docs["en-US"].markdown)
