@@ -288,9 +288,9 @@ def test_roadmap_tracks_current_status_not_appended_execution_history() -> None:
     assert CHRONOLOGY_LINE.search(text) is None
     assert COMMIT_EVIDENCE.search(text) is None
     assert re.search(r"^#{1,6} .*补记", text, re.MULTILINE) is None
-    assert "| V3.1 产品化 | VERIFIED（发布候选） |" in text
+    assert "| V3.1 产品化 | VERIFIED（当前稳定版本） |" in text
     assert "| P3 V3.1.0 发布候选收口 | VERIFIED |" in text
-    assert "| P4 创建 `v3.1.0` 发布标签 | TODO |" in text
+    assert "| P4 创建 `v3.1.0` 发布标签 | VERIFIED |" in text
 
 
 def test_license_notice_and_distribution_metadata_are_aligned() -> None:

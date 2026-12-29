@@ -4,7 +4,7 @@
 
 **A unified autonomous agent runtime and operations console for authorized security testing.**
 
-`V3.1.0` release candidate · stable baseline [`v3.0.0`](CHANGELOG.md) · Python 3.13+ · Node.js 22+
+`V3.1.0` current stable release · compatible baseline [`v3.0.0`](CHANGELOG.md) · Python 3.13+ · Node.js 22+
 
 ![NetSec Agent V3 operations console](docs/assets/v3-agent-chat.png)
 

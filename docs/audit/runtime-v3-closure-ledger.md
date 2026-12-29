@@ -2043,6 +2043,42 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   远端 `/tmp/netsec-*` 验收脚本、token 与迁移 bundle 及本地临时截图/包已清理；项目历史 Run、
   报告、tools manifest、Knowledge 容器与用户既有账号/session 保留。
 
+## V3.1.0 最终界面全页复验与发布固结
+
+状态：**VERIFIED（真实浏览器全页复验、完整发布门禁、holdout、分发冒烟与发布标签闭合）**。
+
+- 最终界面收口提交链：`7c0973b8b`（旧占位清理、报告公式、加载态、知识状态字段与通知分页）、
+  `21b0a66aa` / `4bbdb872a` / `3906ab47f`（能力结果卡片去重、可读预览与共享本地化标签）、
+  `913a2ec91c`（结果详情隐藏内部提交 ID、哈希与脱敏边界字段）。
+- 报告与证据展示统一使用 Markdown + KaTeX；全报告入口与摘录入口共享旧式公式转换，`g^(a*b)` 不再被
+  Markdown 误判为斜体。报告实测 `46` 个 KaTeX 节点、`0` 个误生成的 `em`，中文与 English 报告切换正常。
+- 项目上下文加载时显示“正在同步产品数据 / 正在加载”，不再在项目查询返回前误报“还没有当前项目”。
+  控制面 `/system/status` 补全 `embedding_provider`、`embedding_model`、`retrieval_strategy` 与
+  `vector_retrieval_backend`，设置页显示准确的嵌入模型与关键词/向量检索状态，不再出现 `undefined/-`。
+- 运行与配额通知收件箱改为每页 `8` 条并带分页器；`settings-runtime-policy` 页面高度由 `7864px` 降至
+  `3690px`。能力结果卡片隐藏与结果类型相同的重复标签和未翻译能力 ID，信号标签复用本地化 observation
+  kind 名称；结果详情抽屉过滤 `submission_id`/`pattern_sha256`/`value_sha256` 并移除内部脱敏边界字段。
+- 历史 `[REDACTED]`、`[encoded data omitted]`、`[binary data omitted]` 与旧括号脱敏占位只从用户可见文本
+  省略，不新增 harness 侧展示脱敏规则，也不重新写入占位符；核心持久层既有凭据安全边界保持不变。
+- 干净代码提交 `913a2ec91c25b83ddc3c30ec44b2489f7b6fc157` 上 `release_regression_gate.py`：
+  `dirty=false`、`passed=true`、`failures=[]`；unit `1731 passed, 6 skipped`、guard `48 passed`、
+  Runtime V3 R1 `372 passed`、frontend typecheck/build/bundle budget 全通过。
+- 同提交 `holdout_gate.py`：`dirty=false`、`passed=true`、`156 passed`，高于冻结基线下限 `153`。
+- 真实分发构建：8 个独立 wheel 均为 `3.1.0`；便携包 `586177` bytes、`202` components、
+  `bundle_version=3.1.0`、SHA-256 `502434e8bccdc4ef3161584efe127000292cab70aee3ff6d81da68e7d984a2c0`。
+  仓库外隔离 venv 安装控制面与 CLI wheel 后，`pip check` 无损坏依赖；`netsec --help`、`init`、
+  `doctor` 与 `serve --check` 均通过（doctor `status=ready`，portable home 结构完整）。
+- 真实 Chromium（Microsoft Edge）对远端 Kali `build_revision=913a2ec91c` 的 12 个主路由在
+  `1440×1000` 与 `390×844` 分别复验：全部加载到真实数据态，`documentElement.scrollWidth` 等于视口宽度，
+  横向溢出 `0`、console error `0`；页面文本 `[REDACTED]`、`undefined`、`NaN`、`[object Object]` 与
+  `***` 命中均为 `0`。资产详情抽屉、运行报告、English 报告切换、运行策略分页、控制面连接页与项目加载态
+  均实际打开并复核。
+- 发布标签：既存 `v3.1.0` 曾指向界面最终收口前的预发布快照 `62c8d232b`。获得发布负责人明确确认后，
+  将 annotated tag `v3.1.0` 重新锚定到本发布闭包提交；`main`、`release/v3` 与 `v3.1.0` 指向同一快照，
+  此后不再移动。`v3.0.0` 与 `v3.0.0-rc.1` 保持不变。
+- 验收清理：临时审计 session 已撤销，Playwright 浏览器会话已关闭，本轮生成的浏览器截图、临时 wheel/venv、
+  便携包、门禁 JSON 与远端临时 Git bundle 已清理；正式仓库、持久运行状态、历史材料与 Knowledge 数据保留。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
