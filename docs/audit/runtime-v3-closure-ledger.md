@@ -2221,7 +2221,7 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 
 ## V3.1.4 证明图上下文与证明义务搜索
 
-状态：**3.1.4-A 离线实现 VERIFIED；3.1.4-B 证明义务搜索仍为 PLANNED**。未升版本号、未移动
+状态：**3.1.4-A/B 离线实现均 VERIFIED；真实同模型 benchmark A/B 尚未执行**。未升版本号、未移动
 或创建发布标签。设计见
 [v3.1.4-proof-graph-context-and-obligation-search-design.md](../design/v3.1.4-proof-graph-context-and-obligation-search-design.md)
 与 [ADR-0003](../decisions/0003-proof-graph-working-memory.md)。
@@ -2246,8 +2246,26 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `1808 passed, 6 skipped`、guard `48 passed`、R1 `373 passed`、前端 typecheck/build 与 bundle budget
   全部通过，`failures=[]`；证明图、context、compaction、execution、metrics、external lifecycle 与
   TSecBench 生成回归均通过；
-- 尚未实现：模型提出的 AND-OR 证明义务分解、分支隔离/缓存、回滚或切换策略、搜索式证明规划和
-  可恢复性约束搜索，均保留给 3.1.4-B；未启动 live benchmark 或同模型 A/B，不宣称真实得分提升。
+- 代码提交 `a0ee92383` 实现 3.1.4-B 有界证明义务前沿：模型只能在 `proof_graph` 模式下通过
+  `reflect.proof_plan` 提交单根、最多 32 节点/深度 6/3 个 focus 的 AND/OR 树；重复标签、缺失
+  父节点、环、内部节点 verification signal、非法信号、模型自带 satisfied 状态均被协议/合同
+  拒绝；非 reflect、legacy 或非法参数不进入执行表面；
+- 平台只按 durable 事实评估叶节点：accepted finding、accepted+complete 官方回执、无 pending
+  mutation 的 cleanup，以及 `status=ok` 的指定证据种类；AND/OR 状态由平台计算，满足的 OR
+  分支剪枝，priority/focus 只影响开放前沿排序。最新有效计划从 MODEL_DECISION 中的 Reflect
+  action 参数恢复；后续非法提案不覆盖前一个有效计划，也不终止 Run；
+- `ProofBranchView` 只向模型暴露脱敏 label、relation/status 和通用 next_check；内部 proof/
+  observation/evidence/artifact/finding ID 与 hash 不进入 workboard 或 Current state。
+  `HarnessContextSample` 增加 branch/satisfied/frontier 计数；`proof_search.py` 与
+  `proof_graph.py` 分离，`proof_graph.py` 897 行、`proof_search.py` 223 行、`context.py`
+  999/1000 行，未修改任何结构守卫或阈值；
+- 在干净提交 `a0ee92383c0c13670978f12328135abef4bc364f` 上运行完整发布回归门禁：unit
+  `1821 passed, 6 skipped`、guard `48 passed`、R1 `373 passed`、前端 typecheck/build 与 bundle budget
+  全部通过，`failures=[]`；新增 proof-search 合同/工具/AND-OR/前沿/恢复回归与既有 context、
+  compaction、execution、metrics、base tools 和 agent surface 回归全部通过；
+- 当前边界：实现的是确定性 best-first AND/OR 验证前沿，不宣称 MCTS、学习型搜索策略、分支级
+  工具执行隔离、自动学习或真实榜单提升；未启动 live benchmark 或同模型 A/B，仍需在 V3.1.5 与
+  3.1.2/3.1.3 的开关和基线一起做干净评测验收。
 
 ## 当前仓库约束
 
