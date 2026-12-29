@@ -134,6 +134,9 @@ export function runtimeV3CapabilityLabel(L: Localizer, capabilityId: string): st
   const key = `runtimeV3.capability.${normalized}`;
   const label = L(key);
   if (label !== key) return label;
+  const observationKey = `runtimeV3.observationKind.${normalized}`;
+  const observationLabel = L(observationKey);
+  if (observationLabel !== observationKey) return observationLabel;
   return normalized;
 }
 

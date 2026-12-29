@@ -1014,6 +1014,7 @@ def test_v4_1_machine_identifiers_use_shared_bilingual_formatters() -> None:
     formatter = _read("components/runtime-v3-format.ts")
     assert "export function runtimeV3CapabilityLabel(" in formatter
     assert "export function runtimeV3ProviderLabel(" in formatter
+    assert formatter.count("`runtimeV3.observationKind.${normalized}`") >= 2
     assert "runtimeV3CapabilityLabel(L" in _read("features/assets/AssetsPage.tsx")
     assert "runtimeV3ProviderLabel(L" in _read("features/projects/ProjectOverviewPanel.tsx")
     quick_start = _read("features/projects/AssessmentQuickStartDrawer.tsx")
