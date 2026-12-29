@@ -117,6 +117,49 @@ def _int_value(value: Any, *, default: int, minimum: int, maximum: int) -> int |
     return value
 
 
+def normalize_context_selection_policy(
+    raw: Mapping[str, Any],
+) -> dict[str, Any]:
+    unknown = sorted(set(raw) - _POLICY_KEYS)
+    if unknown:
+        raise ValueError("context selection policy contains unknown fields")
+    mode = str(raw.get("mode") or "").strip().casefold()
+    if mode != "proof_graph":
+        raise ValueError("context selection policy mode must be proof_graph")
+    max_evidence = _int_value(
+        raw.get("max_evidence"),
+        default=24,
+        minimum=0,
+        maximum=48,
+    )
+    max_observations = _int_value(
+        raw.get("max_observations"),
+        default=12,
+        minimum=1,
+        maximum=64,
+    )
+    if max_evidence is None or max_observations is None:
+        raise ValueError("context selection policy limits are invalid")
+    recent_tail = _int_value(
+        raw.get("recent_tail"),
+        default=min(6, max_observations),
+        minimum=0,
+        maximum=max_observations,
+    )
+    max_facts = _int_value(raw.get("max_facts"), default=8, minimum=1, maximum=16)
+    max_checks = _int_value(raw.get("max_checks"), default=5, minimum=1, maximum=12)
+    if recent_tail is None or max_facts is None or max_checks is None:
+        raise ValueError("context selection policy limits are invalid")
+    return {
+        "mode": "proof_graph",
+        "max_evidence": max_evidence,
+        "max_observations": max_observations,
+        "recent_tail": recent_tail,
+        "max_facts": max_facts,
+        "max_checks": max_checks,
+    }
+
+
 def _policy_for(
     task: TaskSpec,
     *,
@@ -149,54 +192,28 @@ def _policy_for(
         return ProofGraphPolicy(), (
             "Unknown context selection mode; using legacy context selection.",
         )
+    try:
+        normalized = normalize_context_selection_policy(raw)
+    except ValueError:
+        return ProofGraphPolicy(), (
+            "Invalid context selection policy limits; using legacy context selection.",
+        )
     evidence_cap = max(0, min(48, int(evidence_limit)))
     observation_cap = max(0, min(64, int(observation_limit)))
-    max_evidence = _int_value(
-        raw.get("max_evidence"),
-        default=min(24, evidence_cap),
-        minimum=0,
-        maximum=48,
-    )
-    max_observations = _int_value(
-        raw.get("max_observations"),
-        default=min(12, observation_cap),
-        minimum=1,
-        maximum=64,
-    )
-    if max_evidence is None or max_observations is None:
-        return ProofGraphPolicy(), (
-            "Invalid context selection policy limits; using legacy context selection.",
-        )
-    recent_tail = _int_value(
-        raw.get("recent_tail"),
-        default=min(6, max_observations),
-        minimum=0,
-        maximum=max_observations,
-    )
-    max_facts = _int_value(
-        raw.get("max_facts"),
-        default=8,
-        minimum=1,
-        maximum=16,
-    )
-    max_checks = _int_value(
-        raw.get("max_checks"),
-        default=5,
-        minimum=1,
-        maximum=12,
-    )
-    if recent_tail is None or max_facts is None or max_checks is None:
-        return ProofGraphPolicy(), (
-            "Invalid context selection policy limits; using legacy context selection.",
-        )
     return (
         ProofGraphPolicy(
             mode="proof_graph",
-            max_evidence=min(max_evidence, evidence_cap),
-            max_observations=min(max_observations, observation_cap),
-            recent_tail=min(recent_tail, max_observations),
-            max_facts=max_facts,
-            max_checks=max_checks,
+            max_evidence=min(int(normalized["max_evidence"]), evidence_cap),
+            max_observations=min(
+                int(normalized["max_observations"]), observation_cap
+            ),
+            recent_tail=min(
+                int(normalized["recent_tail"]),
+                int(normalized["max_observations"]),
+                observation_cap,
+            ),
+            max_facts=int(normalized["max_facts"]),
+            max_checks=int(normalized["max_checks"]),
         ),
         (),
     )
@@ -894,4 +911,5 @@ __all__ = [
     "ProofRequirement",
     "build_proof_context",
     "build_proof_graph",
+    "normalize_context_selection_policy",
 ]

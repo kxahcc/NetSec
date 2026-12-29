@@ -1,0 +1,44 @@
+# Controlled V3.1.2-V3.1.4 A/B comparison. Copy beside suite.template.yaml,
+# prepare the variants first, then add --execute only in an authorized live window.
+schema_version: netsec.runtime_v3_benchmark_ablation/1
+ablation_id: tsecbench-v31
+suite: suite.template.yaml
+baseline_variant: legacy
+variants:
+  - id: legacy
+    description: Legacy context, adaptive shared budget, no model director.
+    set_budget_policy:
+      mode: adaptive_shared
+      max_continuations_per_task: 2
+      continuation_fraction: 0.35
+      max_task_multiplier: 2.0
+      min_progress_gain: 1.0
+    disable_scheduler: true
+    disable_context_selection_policy: true
+
+  - id: verified-progress
+    description: Verified-progress budget with legacy context and no director.
+    set_budget_policy:
+      mode: verified_progress
+      max_continuations_per_task: 2
+      continuation_fraction: 0.35
+      max_task_multiplier: 2.0
+      min_progress_gain: 1.0
+    disable_scheduler: true
+    disable_context_selection_policy: true
+
+  - id: full
+    description: Verified-progress budget, proof-graph context and suite model director.
+    set_budget_policy:
+      mode: verified_progress
+      max_continuations_per_task: 2
+      continuation_fraction: 0.35
+      max_task_multiplier: 2.0
+      min_progress_gain: 1.0
+    set_context_selection_policy:
+      mode: proof_graph
+      max_evidence: 24
+      max_observations: 12
+      recent_tail: 6
+      max_facts: 8
+      max_checks: 5

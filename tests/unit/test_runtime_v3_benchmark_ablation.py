@@ -1,0 +1,509 @@
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "execution"))
+sys.path.insert(0, str(ROOT / "services" / "cli"))
+
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
+from netsec_runtime_v3_cli.benchmark_ablation import (  # noqa: E402
+    AblationManifest,
+    AblationPlan,
+    AblationVariantPlan,
+    prepare_ablation,
+    summarize_ablation,
+)
+from netsec_runtime_v3_cli.benchmark_campaign import load_benchmark_suite  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    RunEventType,
+    TaskSpec,
+)
+
+
+def _write_suite_fixture(root: Path) -> Path:
+    suite_dir = root / "suite"
+    fixture_dir = suite_dir / "fixture"
+    fixture_dir.mkdir(parents=True)
+    (fixture_dir / "sp.md").write_text("# Brief\n", encoding="utf-8")
+    (fixture_dir / ".env.benchmark").write_text(
+        "BENCHMARK_TOKEN=do-not-copy-secret\n",
+        encoding="utf-8",
+    )
+    challenge = {
+        "schema_version": "netsec.runtime_v3_headless/1",
+        "run_id": "ablation-template",
+        "task": {
+            "adapter_id": "ablation-fixture",
+            "task_type": "general",
+            "objective": "Template objective replaced per challenge.",
+            "outcome_contract": {
+                "outcome_id": "ablation-fixture-outcome",
+                "kind": "open_ended",
+                "evaluator_required": False,
+            },
+            "termination": {"mode": "verifier", "partial_allowed": True},
+            "capability_packs": ["exec-whitebox"],
+        },
+        "provider": {
+            "type": "scripted",
+            "actions": [{"kind": "finish", "finish_reason": "done"}],
+            "verification_status": "accepted",
+        },
+        "scope_targets": ["https://benchmark.test", "10.0.0.0/8"],
+        "secret_env": ".env.benchmark",
+        "limits": {"max_steps": 4, "wall_time_seconds": 30},
+    }
+    (fixture_dir / "challenge.yaml").write_text(
+        yaml.safe_dump(challenge, sort_keys=False),
+        encoding="utf-8",
+    )
+    task = {
+        "schema_version": "netsec.runtime_v3_competition_task/1",
+        "challenge_id": "ablation-challenge",
+        "prompt": "Template prompt.",
+        "challenge_file": "challenge.yaml",
+        "attachments": ["sp.md"],
+        "extraction": {"mode": "official_evaluator"},
+        "execution": {"preset_id": "main", "role": "main_agent"},
+    }
+    (fixture_dir / "task.yaml").write_text(
+        yaml.safe_dump(task, sort_keys=False),
+        encoding="utf-8",
+    )
+    (suite_dir / "catalog.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "fixture-1",
+                    "title": "Fixture challenge",
+                    "description": "Controlled A/B fixture.",
+                    "difficulty": "easy",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    suite = {
+        "schema_version": "netsec.runtime_v3_benchmark_suite/1",
+        "suite_id": "ablation-fixture-suite",
+        "catalog": {
+            "path": "catalog.json",
+            "id_path": "id",
+            "title_path": "title",
+            "description_path": "description",
+            "fields": {"difficulty": "difficulty"},
+        },
+        "task_template": "fixture/task.yaml",
+        "session_title_template": "{{challenge_id}}",
+        "prompt_template": "Solve {{challenge_id}}: {{description}}",
+        "role_routing": {
+            "default_preset_id": "main",
+            "default_role": "main_agent",
+            "default_task_type": "general",
+            "routes": [],
+        },
+        "campaign": {
+            "max_parallel": 1,
+            "time_slice_seconds": 60,
+            "limits": {"max_cost_usd": 1.0},
+            "default_task_limits": {
+                "max_steps": 4,
+                "wall_time_seconds": 30,
+                "max_cost_usd": 1.0,
+            },
+            "budget_policy": {
+                "mode": "adaptive_shared",
+                "max_continuations_per_task": 1,
+                "continuation_fraction": 0.25,
+                "max_task_multiplier": 1.5,
+                "min_progress_gain": 1.0,
+            },
+        },
+    }
+    suite_path = suite_dir / "suite.yaml"
+    suite_path.write_text(yaml.safe_dump(suite, sort_keys=False), encoding="utf-8")
+    return suite_path
+
+
+def _manifest(suite_path: Path) -> dict[str, object]:
+    return {
+        "schema_version": "netsec.runtime_v3_benchmark_ablation/1",
+        "ablation_id": "fixture-ablation",
+        "suite": suite_path.name,
+        "baseline_variant": "legacy",
+        "variants": [
+            {
+                "id": "legacy",
+                "set_budget_policy": {
+                    "mode": "adaptive_shared",
+                    "max_continuations_per_task": 1,
+                    "continuation_fraction": 0.25,
+                    "max_task_multiplier": 1.5,
+                    "min_progress_gain": 1.0,
+                },
+                "disable_scheduler": True,
+                "disable_context_selection_policy": True,
+            },
+            {
+                "id": "full",
+                "set_budget_policy": {
+                    "mode": "verified_progress",
+                    "max_continuations_per_task": 1,
+                    "continuation_fraction": 0.25,
+                    "max_task_multiplier": 1.5,
+                    "min_progress_gain": 1.0,
+                },
+                "set_scheduler": {
+                    "mode": "model",
+                    "provider_from_task": "fixture-1",
+                    "max_decisions": 2,
+                    "max_cost_usd": 0.05,
+                },
+                "set_context_selection_policy": {
+                    "mode": "proof_graph",
+                    "max_evidence": 8,
+                    "max_observations": 6,
+                    "recent_tail": 2,
+                    "max_facts": 4,
+                    "max_checks": 3,
+                },
+            },
+        ],
+    }
+
+
+def test_prepare_ablation_applies_only_whitelisted_overrides_and_never_copies_secrets(
+    tmp_path: Path,
+) -> None:
+    suite_path = _write_suite_fixture(tmp_path)
+    manifest_path = suite_path.parent / "ablation.yaml"
+    manifest_path.write_text(
+        yaml.safe_dump(_manifest(suite_path), sort_keys=False),
+        encoding="utf-8",
+    )
+    output = tmp_path / "variant-output"
+    plan = prepare_ablation(manifest_path, output)
+
+    assert [item.variant_id for item in plan.variants] == ["legacy", "full"]
+    assert all(Path(item.suite_path).is_file() for item in plan.variants)
+    assert all(load_benchmark_suite(item.suite_path) for item in plan.variants)
+    assert not list(output.rglob(".env*"))
+    assert "do-not-copy-secret" not in Path(plan.plan_path).read_text(
+        encoding="utf-8"
+    )
+
+    legacy_suite = yaml.safe_load(Path(plan.variants[0].suite_path).read_text())
+    full_suite = yaml.safe_load(Path(plan.variants[1].suite_path).read_text())
+    assert legacy_suite["campaign"]["budget_policy"]["mode"] == "adaptive_shared"
+    assert full_suite["campaign"]["budget_policy"]["mode"] == "verified_progress"
+    assert "scheduler" not in legacy_suite["campaign"]
+    assert full_suite["campaign"]["scheduler"]["mode"] == "model"
+
+    legacy_challenge = yaml.safe_load(
+        (output / "variants" / "legacy" / "fixture" / "challenge.yaml").read_text()
+    )
+    full_challenge = yaml.safe_load(
+        (output / "variants" / "full" / "fixture" / "challenge.yaml").read_text()
+    )
+    assert "context_selection_policy" not in legacy_challenge["task"].get(
+        "metadata", {}
+    )
+    assert full_challenge["task"]["metadata"]["context_selection_policy"][
+        "mode"
+    ] == "proof_graph"
+    assert Path(full_challenge["secret_env"]).is_absolute()
+    assert Path(full_challenge["secret_env"]).is_file()
+
+
+def test_ablation_manifest_rejects_conflicting_and_unknown_switches(
+    tmp_path: Path,
+) -> None:
+    suite_path = _write_suite_fixture(tmp_path)
+    payload = _manifest(suite_path)
+    payload["variants"][0]["disable_budget_policy"] = True
+    with pytest.raises(ValidationError, match="cannot set and disable"):
+        AblationManifest.model_validate(payload)
+
+    payload = _manifest(suite_path)
+    payload["variants"][1]["set_context_selection_policy"] = {
+        "mode": "proof_graph",
+        "unknown": True,
+    }
+    manifest_path = suite_path.parent / "invalid.yaml"
+    manifest_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="unknown fields"):
+        prepare_ablation(manifest_path, tmp_path / "invalid-output")
+
+    with pytest.raises(ValueError, match="outside the base suite"):
+        prepare_ablation(manifest_path, suite_path.parent / "inside")
+
+
+def _synthetic_variant(
+    root: Path,
+    *,
+    variant_id: str,
+    score: float,
+    cost: float,
+    proof_graph: bool,
+) -> tuple[Path, Path]:
+    sessions = root / variant_id / "sessions"
+    run_dir = sessions / "session-1"
+    run_dir.mkdir(parents=True)
+    database = run_dir / "runtime.sqlite3"
+    store = RuntimeV3SQLiteStore(database)
+    try:
+        store.create_run(
+            f"run-{variant_id}",
+            TaskSpec(
+                task_id=f"task-{variant_id}",
+                objective="Ablation fixture",
+                task_type="general",
+                target="http://target.test",
+            ),
+        )
+        for index in range(2):
+            store.append_event(
+                f"run-{variant_id}",
+                RunEventType.MODEL_DECISION,
+                {
+                    "step": index,
+                    "action": {"kind": "reflect", "reflection": "continue"},
+                    "usage": {},
+                    "context_sample": {
+                        "schema_version": "netsec.runtime_v3_harness_context/1",
+                        "agent_instance_id": f"agent-{variant_id}",
+                        "context_selection_mode": (
+                            "proof_graph" if proof_graph else "legacy"
+                        ),
+                        "proof_node_count": 8 if proof_graph else 0,
+                        "proof_edge_count": 5 if proof_graph else 0,
+                        "proof_requirement_open_count": 1 if proof_graph else 0,
+                        "proof_requirement_satisfied_count": 2 if proof_graph else 0,
+                        "proof_branch_count": 3 if proof_graph else 0,
+                        "proof_branch_satisfied_count": 1 if proof_graph else 0,
+                        "proof_frontier_count": 2 if proof_graph else 0,
+                    },
+                },
+                actor="model",
+                idempotency_key=f"decision-{index}",
+            )
+    finally:
+        store.close()
+    bundle_path = run_dir / "competition_bundle.json"
+    bundle_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.runtime_v3_competition_bundle/1",
+                "challenge_id": "fixture-1",
+                "session_id": "session-1",
+                "run_id": f"run-{variant_id}",
+                "status": "succeeded",
+                "run_status": "succeeded",
+                "accepted": True,
+                "database_path": str(database),
+                "trace": {
+                    "model_calls": 2,
+                    "prompt_tokens": 1000,
+                    "cached_prompt_tokens": 800 if proof_graph else 600,
+                    "completion_tokens": 100,
+                    "estimated_cost_usd": cost,
+                    "duplicate_action_count": 0,
+                    "contract_failure_count": 0,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    campaign_path = run_dir / "campaign-result.json"
+    campaign_path.write_text(
+        json.dumps(
+            {
+                "continuations_granted": 2 if proof_graph else 0,
+                "scheduler_model_decisions": 2 if proof_graph else 0,
+                "scheduler_fallback_decisions": 0,
+                "scheduler_usage": {"estimated_cost_usd": 0.01 if proof_graph else 0.0},
+                "budget_policy": {
+                    "mode": "verified_progress" if proof_graph else "adaptive_shared"
+                },
+                "scheduling_policy": (
+                    "model_directed_round_robin"
+                    if proof_graph
+                    else "evidence_progress_round_robin"
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+    result_path = root / variant_id / "benchmark-result.json"
+    result_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.runtime_v3_benchmark_suite_result/1",
+                "suite_id": "fixture",
+                "status": "completed",
+                "exit_code": 0,
+                "challenge_count": 1,
+                "runtime_succeeded_count": 1,
+                "runtime_failed_count": 0,
+                "official_completed_count": 1,
+                "official_completed_max_score_total": 100.0,
+                "official_score_total": score,
+                "reconciliation_status": "ok",
+                "campaign_result_path": str(campaign_path),
+                "results": [
+                    {
+                        "entry_id": "fixture-1",
+                        "challenge_id": "fixture-1",
+                        "session_id": "session-1",
+                        "run_id": f"run-{variant_id}",
+                        "runtime_status": "succeeded",
+                        "runtime_accepted": True,
+                        "cleanup": {"cleanup_verified": True},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return sessions, result_path
+
+
+def test_summarize_ablation_compares_official_cost_and_proof_graph_metrics(
+    tmp_path: Path,
+) -> None:
+    legacy_sessions, legacy_result = _synthetic_variant(
+        tmp_path,
+        variant_id="legacy",
+        score=50.0,
+        cost=0.40,
+        proof_graph=False,
+    )
+    full_sessions, full_result = _synthetic_variant(
+        tmp_path,
+        variant_id="full",
+        score=100.0,
+        cost=0.25,
+        proof_graph=True,
+    )
+    plan = AblationPlan(
+        ablation_id="synthetic-ablation",
+        baseline_variant="legacy",
+        base_suite_path=str(tmp_path / "suite.yaml"),
+        output_root=str(tmp_path),
+        plan_path=str(tmp_path / "ablation-plan.json"),
+        variants=(
+            AblationVariantPlan(
+                variant_id="legacy",
+                suite_path=str(tmp_path / "legacy" / "suite.yaml"),
+                sessions_root=str(legacy_sessions),
+            ),
+            AblationVariantPlan(
+                variant_id="full",
+                suite_path=str(tmp_path / "full" / "suite.yaml"),
+                sessions_root=str(full_sessions),
+            ),
+        ),
+    )
+    summary = summarize_ablation(
+        plan,
+        {"legacy": legacy_result, "full": full_result},
+        generated_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
+    )
+
+    assert summary.status == "completed"
+    by_id = {item.variant_id: item for item in summary.variants}
+    legacy = by_id["legacy"]
+    full = by_id["full"]
+    assert legacy.metrics["official_score_total"] == 50.0
+    assert full.metrics["official_score_total"] == 100.0
+    assert full.metrics["cost_per_official_score"] == 0.0025
+    assert full.metrics["cache_hit_rate"] == 0.8
+    assert full.metrics["continuations_granted"] == 2
+    assert full.metrics["scheduler_model_decisions"] == 2
+    assert full.metrics["context_sample_count"] == 2
+    assert full.metrics["proof_graph_decision_count"] == 2
+    assert full.metrics["avg_proof_node_count"] == 8.0
+    assert full.metrics["avg_proof_branch_count"] == 3.0
+    assert full.metrics["avg_proof_frontier_count"] == 2.0
+    assert full.deltas_vs_baseline["official_score_total"] == 50.0
+    assert full.deltas_vs_baseline["estimated_cost_usd"] == -0.15
+    assert full.deltas_vs_baseline["cache_hit_rate"] == 0.2
+    assert Path(summary.summary_path).is_file()
+
+
+def test_missing_bundle_is_reported_as_missing_not_zero(tmp_path: Path) -> None:
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    result_path = tmp_path / "result.json"
+    result_path.write_text(
+        json.dumps(
+            {
+                "challenge_count": 1,
+                "runtime_succeeded_count": 1,
+                "runtime_failed_count": 0,
+                "official_score_total": None,
+                "campaign_result_path": "",
+                "results": [
+                    {
+                        "session_id": "missing-session",
+                        "run_id": "missing-run",
+                        "runtime_accepted": False,
+                        "cleanup": {},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    plan = AblationPlan(
+        ablation_id="missing-bundle",
+        baseline_variant="legacy",
+        base_suite_path=str(tmp_path / "suite.yaml"),
+        output_root=str(tmp_path),
+        plan_path=str(tmp_path / "plan.json"),
+        variants=(
+            AblationVariantPlan(
+                variant_id="legacy",
+                suite_path=str(tmp_path / "suite.yaml"),
+                sessions_root=str(sessions),
+            ),
+        ),
+    )
+    summary = summarize_ablation(plan, {"legacy": result_path})
+    variant = summary.variants[0]
+    assert variant.metrics["estimated_cost_usd"] is None
+    assert variant.metrics["context_sample_count"] == 0
+    assert variant.coverage["bundle_count"] == 0
+    assert variant.coverage["context_samples"] == "missing"
+
+
+def test_tsecbench_ablation_template_is_valid_and_points_to_suite() -> None:
+    template = (
+        ROOT
+        / "examples"
+        / "headless"
+        / "tsecbench"
+        / "ablation.template.yaml"
+    )
+    manifest = AblationManifest.model_validate(
+        yaml.safe_load(template.read_text(encoding="utf-8"))
+    )
+    assert manifest.baseline_variant == "legacy"
+    assert [item.id for item in manifest.variants] == [
+        "legacy",
+        "verified-progress",
+        "full",
+    ]
+    assert (template.parent / manifest.suite).is_file()

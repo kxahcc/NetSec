@@ -216,6 +216,40 @@ limits:
 `scheduler.mode: model`。director 只看到任务级进展摘要与剩余预算，不接收题目原文、
 token 或隐藏答案；它不能扩大 Scope、模型、权限或预算。
 
+## 受控 A/B 对比
+
+V3.1.5 提供 `ablation.template.yaml` 和通用工具 `scripts/run_runtime_v3_ablation.py`，用于在
+同一 suite、模型、工具环境、题目集合和总预算下比较：
+
+- `legacy`：`adaptive_shared` + legacy 上下文 + 关闭模型 Director；
+- `verified-progress`：`verified_progress` + legacy 上下文 + 关闭 Director；
+- `full`：`verified_progress` + `proof_graph` + 模板声明的模型 Director。
+
+先把模板复制到未跟踪运行目录并设置好同目录的 `suite.template.yaml`、`task.template.yaml`、
+`challenge.template.yaml`、`sp.md` 与平台凭据环境。先只生成并校验清单：
+
+```bash
+python scripts/run_runtime_v3_ablation.py \
+  --manifest .tmp/tsecbench-run/ablation.template.yaml \
+  --output .tmp/tsecbench-ablation/v31-plan
+```
+
+检查 `ablation-plan.json` 与各变体生成的 suite/challenge 后，只在明确授权且模型/平台可用的
+live 窗口追加 `--execute`：
+
+```bash
+python scripts/run_runtime_v3_ablation.py \
+  --manifest .tmp/tsecbench-run/ablation.template.yaml \
+  --output .tmp/tsecbench-ablation/v31-live \
+  --execute
+```
+
+工具只允许覆盖预算策略、Director、`proof_graph` 和固定的并发值；不复制 `.env*`、SQLite、
+artifact 或旧 sessions，也不会改模型、Scope、Evaluator 或总预算。每个变体串行运行并写入独立
+sessions root，最终在 `ablation-summary.json` 汇总官方分数、成本、缓存、清理、续算、Director
+与 proof-graph 计数；缺失 bundle/context sample 记为 `null/missing`，不当作 0。单轮结果不是
+统计结论，缺少官方对账时不能宣称胜出。
+
 ## 动态靶场与异常恢复
 
 平台通过当前模板中的 `external_target_lifecycle` 管理外部靶场，模型只消费结果：

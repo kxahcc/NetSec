@@ -3909,6 +3909,30 @@
       "blocking": true,
       "notes": "In opt-in proof_graph mode, native reflect accepts an optional bounded ProofPlan with at most 32 nodes, one root, depth six, three focus nodes, unique labels, AND/OR operators and restricted verification signals. Non-Reflect tools reject the field, legacy/non-proof-graph catalogs omit it, and invalid tree shapes are protocol-rejected. The platform evaluates only platform-verifiable leaves (accepted finding, official complete, cleanup verified, status-ok evidence kind), evaluates AND/OR status deterministically, prunes satisfied OR alternatives, and ranks a bounded open frontier using priority/focus, verifiability and depth without letting model text set satisfied. The latest valid plan is read from durable Reflect action arguments for replay/resume; invalid later proposals retain the prior valid plan or fall back to base next checks. Model-visible frontier uses sanitized labels and generic hints with no internal IDs/hashes. This implements bounded deterministic best-first obligation search, not MCTS, learned policy, branch-local execution isolation or live score improvement.",
       "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.1.5-CONTROLLED-BENCHMARK-ABLATION",
+      "phase": "3.1.5",
+      "owner": "benchmark-evaluation-governance",
+      "status": "verified",
+      "design_section": "docs/design/v3.1.5-stable-closure-and-benchmark-ablation-design.md §2–8; docs/how-to/run-tsecbench-evaluation.md Controlled A/B",
+      "tests": [
+        "tests/unit/test_runtime_v3_benchmark_ablation.py",
+        "tests/unit/test_runtime_v3_benchmark_suite.py",
+        "tests/unit/test_runtime_v3_headless_benchmark_examples.py",
+        "tests/unit/test_runtime_v3_proof_graph.py",
+        "tests/unit/test_runtime_v3_proof_search.py"
+      ],
+      "evidence": [
+        "services/cli/netsec_runtime_v3_cli/benchmark_ablation.py",
+        "scripts/run_runtime_v3_ablation.py",
+        "examples/headless/tsecbench/ablation.template.yaml",
+        "docs/design/v3.1.5-stable-closure-and-benchmark-ablation-design.md",
+        "docs/how-to/run-tsecbench-evaluation.md"
+      ],
+      "blocking": true,
+      "notes": "Controlled Benchmark A/B preparation accepts only whitelisted budget_policy, scheduler, proof_graph and fixed max_parallel overrides. It copies only explicit suite/task/challenge/attachment/local-catalog inputs; never copies .env*, secrets, SQLite, artifacts, logs or sessions; preserves a secret_env path reference without reading content into output; validates every generated suite with the canonical loader; runs variants sequentially with publication disabled; and summarizes official score/completion, runtime status, cost, cache, duplicate/contract failures, cleanup, campaign continuations/scheduler usage and proof-graph decision metrics. Missing bundles/context samples remain null/missing. Original suite result artifacts remain traceable and no raw answers/flags/transcripts are copied into the summary. Live A/B was not run and remains a separate 3.1.5 operator gate.",
+      "verification_scope": "kernel"
     }
   ]
 }

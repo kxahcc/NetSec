@@ -89,7 +89,7 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、�
 | V3.1.2 基础能力、题目建模与并行编排 | IN PROGRESS | 修复已知产品/运行缺陷；把外部题目目录展开为隔离的挑战级会话，让专业 Role 真正参与并按共享预算并行运行；补齐结构化外部状态、清理与可复现回归，不引入概率调度或证明搜索算法 |
 | V3.1.3 验证进展预算与可恢复性 | IN PROGRESS | 在现有客观进展证据、共享预算和动态靶场边界上实现校准的进展/成本信号、预算续算与切题决策，以及部分可观测、不可逆副作用条件下的恢复/停止后重开策略；以离线故障注入和同模型 A/B 验收 |
 | V3.1.4 证明图上下文与证明义务搜索 | IN PROGRESS | 3.1.4-A 已离线实现确定性证明图工作记忆、自然语言义务和 bounded 选择；3.1.4-B 再设计与验证模型提出的 AND-OR 证明义务搜索、分支隔离、可恢复性与预算约束 |
-| V3.1.5 稳定收口与下一轮评测 | PLANNED | 汇总 3.1.2–3.1.4 的算法开关与基线，完成迁移/兼容/文档/分发/完整门禁，在干净环境重跑受控 benchmark 并冻结下一版比较数据；未验证能力不得作为已形成优势宣称 |
+| V3.1.5 稳定收口与下一轮评测 | IN PROGRESS | 已完成受控 A/B 清单/汇总工具；继续完成分发/隔离安装 smoke，并在明确授权窗口中重跑受控 benchmark、冻结比较数据；live 未跑前不得宣称优势 |
 
 V3.1.3 的设计、失败模式、非目标和离线验收见
 [可验证进展预算与远程靶场恢复设计](v3.1.3-verified-progress-and-target-recovery-design.md)。
@@ -106,6 +106,15 @@ V3.1.4 的设计、失败模式和非目标见
 | --- | --- | --- |
 | 3.1.4-A 证明图工作记忆与义务投影 | VERIFIED（离线） | durable 图投影、官方/证据/覆盖/清理义务、legacy 默认与 `proof_graph` 显式开启、自然语言 workboard、内部 ID 排除、上下文样本计数与确定性 bounded 选择 |
 | 3.1.4-B 证明义务树与验证前沿 | VERIFIED（离线） | 模型通过 `reflect.proof_plan` 提出有界 AND/OR 义务树；平台只用 durable 证据、accepted finding、官方完成或 cleanup 状态判定叶节点，按可验证性、priority/focus、深度输出有界前沿；resume 从 Reflect action 重建；不宣称 MCTS、学习型策略或真实得分收益 |
+
+V3.1.5 的收口、分发与受控 A/B 口径见
+[稳定收口与 Benchmark A/B 设计](v3.1.5-stable-closure-and-benchmark-ablation-design.md)。
+
+| V3.1.5 当前切片 | 状态 | 退出范围 |
+| --- | --- | --- |
+| 受控 Benchmark A/B 清单、执行与汇总工具 | VERIFIED（离线） | 白名单覆盖预算调度、Director、proof_graph 与固定并发；不复制 `.env*`/运行物，不改变模型/Scope/Evaluator/总预算；汇总官方分数、成本、缓存、清理、调度和 proof 计数，缺失值不记 0 |
+| 分发构建与隔离安装 smoke | IN PROGRESS | 八个 wheel、隔离 venv 的 `netsec --help`/临时 `init`/`doctor` 与便携包边界 |
+| 授权 live Benchmark A/B | PLANNED | 同一模型、题目、总预算下运行脱敏基线/消融并冻结真实结果；未执行前不宣称榜单优势 |
 
 V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 [基础能力、挑战建模与并行编排设计](v3.1.2-foundation-and-challenge-orchestration-design.md)。
