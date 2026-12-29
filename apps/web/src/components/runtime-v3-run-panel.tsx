@@ -134,8 +134,8 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   });
   const reportProjectId = query.data?.summary.project_id || "";
   const reportDetailQuery = useQuery({
-    queryKey: productQueryKeys.reportDetail(reportProjectId, runId),
-    queryFn: () => productApi.getRunReportDetail(reportProjectId, runId),
+    queryKey: productQueryKeys.reportDetail(reportProjectId, runId, locale),
+    queryFn: () => productApi.getRunReportDetail(reportProjectId, runId, locale),
     enabled: Boolean(reportProjectId),
     retry: false,
   });

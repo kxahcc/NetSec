@@ -28,6 +28,9 @@ primary UI; the browser must not treat it as the report reading surface.
 normalized evidence summaries. When omitted, projection falls back to the
 task's response language. The Web console passes the current interface locale
 so generated chrome does not mix languages with the original task text.
+`GET /runtime-v3/projects/{project_id}/reports/{run_id}` accepts the same
+optional language parameter so evidence, proof-chain and artifact surfaces in
+the report view use the same system-projected language as the surrounding UI.
 
 The UI must not import obligation/debt/settlement/repair types or infer success
 from model text.

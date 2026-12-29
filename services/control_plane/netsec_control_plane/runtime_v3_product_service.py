@@ -323,6 +323,8 @@ class RuntimeV3ProductService(
         self,
         project_id: str,
         run_id: str,
+        *,
+        language: str | None = None,
     ) -> RunReportDetailView:
         self.ensure_project(project_id)
         return build_run_report_detail(
@@ -331,6 +333,7 @@ class RuntimeV3ProductService(
             runtime_store=self.runtime_store,
             product_store=self.product_store,
             workspace_directory=self.workspace_directory,
+            language=language,
         )
 
     def project_dossier_export(

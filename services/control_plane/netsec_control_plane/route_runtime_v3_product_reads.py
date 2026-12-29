@@ -181,10 +181,11 @@ def register_runtime_v3_product_read_routes(
         project_id: str,
         run_id: str,
         http_request: Request,
+        language: Literal["zh-CN", "en-US"] | None = Query(default=None),
     ) -> RunReportDetailView:
         require_project(http_request, project_id)
         try:
-            return service.run_report_detail(project_id, run_id)
+            return service.run_report_detail(project_id, run_id, language=language)
         except KeyError:
             raise HTTPException(status_code=404, detail="run report not found") from None
 

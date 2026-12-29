@@ -258,6 +258,7 @@ def build_run_report_detail(
     product_store: Any,
     workspace_directory: str | Path | None = None,
     generated_at: datetime | None = None,
+    language: str | None = None,
 ) -> RunReportDetailView:
     """Build a canonical Run report view without re-judging findings."""
 
@@ -268,7 +269,11 @@ def build_run_report_detail(
         raise KeyError(f"run {run_id} does not exist") from exc
     if str(task.metadata.get("project_id") or "") != project_id:
         raise KeyError(f"run {run_id} is not part of project {project_id}")
-    view = RuntimeV3ViewModelProjector().project(run_id, runtime_store)
+    view = RuntimeV3ViewModelProjector().project(
+        run_id,
+        runtime_store,
+        language=language,
+    )
     run_row = runtime_store.run_row(run_id)
     summary = view.summary
     chains = build_proof_chains(run_id, view)

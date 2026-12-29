@@ -123,8 +123,8 @@ export function ReportsPage({
   }, [dossierQuery.isLoading, runs, selectedRunId]);
 
   const reportQuery = useQuery({
-    queryKey: productQueryKeys.reportDetail(currentProjectId, selectedRunId || "none"),
-    queryFn: () => productApi.getRunReportDetail(currentProjectId, selectedRunId),
+    queryKey: productQueryKeys.reportDetail(currentProjectId, selectedRunId || "none", locale),
+    queryFn: () => productApi.getRunReportDetail(currentProjectId, selectedRunId, locale),
     enabled: Boolean(currentProjectId && selectedRunId && viewMode === "runs"),
     refetchInterval: 8000,
     retry: false,

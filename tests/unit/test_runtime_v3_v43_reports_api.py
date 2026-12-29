@@ -209,6 +209,12 @@ def test_v43_report_dossier_export_routes_and_project_isolation(
     assert detail["report_id"] == "report-run-v43-api"
     assert detail["proof_chains"][0]["complete"] is True
     assert [item["language"] for item in detail["documents"]] == ["zh-CN", "en-US"]
+    localized = client.get(
+        f"/runtime-v3/projects/{PROJECT_ID}/reports/run-v43-api",
+        params={"language": "zh-CN"},
+    )
+    assert localized.status_code == 200, localized.text
+    assert localized.json()["artifacts"][0]["summary"] == "任务产物 · 可下载查看原始内容"
 
     exported = client.get(
         f"/runtime-v3/projects/{PROJECT_ID}/reports/run-v43-api/export",

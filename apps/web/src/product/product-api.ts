@@ -334,9 +334,13 @@ export const productApi = {
       `/runtime-v3/projects/${enc(projectId)}/dossier`,
     ),
 
-  getRunReportDetail: (projectId: string, runId: string) =>
+  getRunReportDetail: (
+    projectId: string,
+    runId: string,
+    language?: "zh-CN" | "en-US",
+  ) =>
     requestJson<RunReportDetailView>(
-      `/runtime-v3/projects/${enc(projectId)}/reports/${enc(runId)}`,
+      `/runtime-v3/projects/${enc(projectId)}/reports/${enc(runId)}${queryString({ language })}`,
     ),
 
   exportProjectDossier: (

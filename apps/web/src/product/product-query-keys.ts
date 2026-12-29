@@ -18,8 +18,8 @@ export const productQueryKeys = {
     ["product-v3", "capability-results", projectId, runId || "all", filters] as const,
   analytics: (projectId: string) => ["product-v3", "analytics", projectId] as const,
   dossier: (projectId: string) => ["product-v3", "dossier", projectId] as const,
-  reportDetail: (projectId: string, runId: string) =>
-    ["product-v3", "report-detail", projectId, runId] as const,
+  reportDetail: (projectId: string, runId: string, language?: string) =>
+    ["product-v3", "report-detail", projectId, runId, language || ""] as const,
   overview: (projectId: string) => ["product-v3", "overview", projectId] as const,
   admission: (projectId: string) => ["product-v3", "admission", projectId] as const,
   assessmentTemplates: (projectId: string) =>
