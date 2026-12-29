@@ -2161,6 +2161,9 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 验证：`python tests/gates/runtime_v3_fast_gate.py` 为 `1154 passed, 2 skipped`；guard 为
   `48 passed`；`npm --prefix apps/web run build` 通过；Ruff 与 `git diff --check` 通过。
   本补片未启动新的 live TSecBench 运行，3.1.2 仍未整体收口，不能据此宣称竞赛得分提升。
+- 端到端集成回归提交 `a6e9b6d1f`：从 Suite 展开、专业 Role 独立 Session、两次平台
+  `submit_solution`、partial→complete receipt、competition bundle、canonical Finding 到
+  产品 ViewModel 全链路验证多 flag 官方确认结果可恢复且可展示。
 
 ## 当前仓库约束
 
