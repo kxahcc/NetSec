@@ -2167,7 +2167,7 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 
 ## V3.1.3 可验证进展预算调度首批切片
 
-状态：**离线切片 VERIFIED；V3.1.3 尚未整体收口，外部动态靶场生命周期与恢复仍待实现**。
+状态：**离线实现两片均 VERIFIED；V3.1.3 尚未以真实同模型 benchmark A/B 收口，未升版本号、未移动或创建发布标签**。
 权威设计见 [v3.1.3-verified-progress-and-target-recovery-design.md](../design/v3.1.3-verified-progress-and-target-recovery-design.md)。
 
 - 提交 `fd7ed556f` 增加 `budget_policy.mode: verified_progress`：只从上次游标之后的
@@ -2181,8 +2181,43 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 验证：影响面 fast gate 为 `98 passed`；competition progress/budget/campaign/scheduler/
   harness/suite/docs/architecture 定向回归为 `83 passed`；Ruff、`git diff --check` 通过；
   未启动 live benchmark，不能据此宣称真实得分提升；
-- 尚未完成：外部平台的声明式 start/stop/status/reset、代次、地址 lease、503/超时对账与
-  破坏后恢复还没有接入真实 Adapter 执行路径，继续作为 V3.1.3 下一片实现。
+
+### V3.1.3 外部动态靶场生命周期与恢复补片
+
+状态：**离线切片 VERIFIED；未执行新的 live TSecBench 或同模型 A/B**。设计与合同见
+[v3.1.3-verified-progress-and-target-recovery-design.md](../design/v3.1.3-verified-progress-and-target-recovery-design.md)
+和 [26-competition-harness.md](../runtime-v3-contracts/26-competition-harness.md)。
+
+- 实现提交 `d5bbc582c` 增加通用 `external_target_lifecycle`：平台拥有 status/start/stop
+  对账、显式 start/stop 幂等声明、有界重试、ready 端点校验、单调 generation、清理证明和
+  可选 reset 策略；配置缺失、控制 URL 越界、非法/超限 status、端点漂移、意外 ready 与缺少
+  清理证明的恢复均 fail closed；
+- 非秘密持久状态写入 `state/<run_id>.external-target.json`，工作区只写当前 generation/state/
+  ready 端点到 `target-state.json`；控制 URL、header、resolved token 与 evaluator 凭据不进
+  Run 状态或模型工具环境，TSecBench 模板的 `tool_env_allowlist` 改为空列表且控制 origin
+  不再混入攻击 target scope；
+- Headless Runner 在 Run 前启动/验证外部目标并记录 `target.provisioned`，终态停止/回读并记录
+  `target.disposed`，无法证明清理时降级为 `partial/cleanup_unverified`；只有已验证清理的同一
+  Run 才能恢复时启动下一代；
+- 合同声明 reset 时，root Agent 获得无参数平台能力 `target.lifecycle.reset`。执行由平台先
+  证明旧代次 inactive、启动并验证新代次，再返回 `target_reset` Observation；子 Agent 不获得
+  该能力。平台清空旧端点、拒绝可见网络参数直接引用退役端点，并为后续 Observation 标注
+  `target_generation`；未声明 reset 时能力不暴露且调用被拒绝；
+- 修复 `max_steps` 自然耗尽时 checkpoint 写成 `max_steps + 1` 的通用恢复游标缺陷，使显式
+  扩展步数后同一 Run 能从准确下一步继续；外部目标恢复、已退役端点防护与当前代次证据标签
+  均经 mock 平台测试；
+- TSecBench suite/campaign 模板显式启用 `verified_progress`；suite 生成的单题 challenge
+  保留外部 lifecycle、单一 target scope 与独立状态文件，并已通过 Headless Runner 执行回归。
+  前端补充 `target_reset`、`target.lifecycle.reset` 与目标环境生命周期事件的中英文标签；
+- 模块边界修复提交 `c6a60853a` 把 runner 组合与 reset adapter 装配移入
+  `headless_target_lifecycle.py`，把终态 checkpoint 限界保留在一行内；`kernel.py` 3498 行、
+  `headless.py` 594 行，未修改任何守卫阈值；
+- 在干净提交 `c6a60853a81344d92aa76d5a8a1c3e062de9c439` 上运行完整发布回归门禁：
+  unit `1800 passed, 6 skipped`、guard `48 passed`、R1 `373 passed`、前端 typecheck/build 与
+  bundle budget 全部通过，`failures=[]`。新增外部 lifecycle、Headless/Suite 集成、恢复游标、
+  官方回执与进展预算影响面定向回归均为绿；
+- 未启动 live TSecBench、未运行同模型 A/B，也未宣称单位美元得分提升；V3.1.3 的真实对照
+  继续留给 V3.1.5 在明确授权的新评测窗口执行。
 
 ## 当前仓库约束
 
