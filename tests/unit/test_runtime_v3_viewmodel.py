@@ -872,14 +872,14 @@ def test_viewmodel_presents_human_evidence_and_sanitizes_internal_refs(
         run_id="run-ui-presentation",
         step=1,
         summary=(
-            "结果来自 artifact-76ab334cfed897aadd2f1866，明文为 "
-            "b'[REDACTED]'，并已通过验证。 [REDACTED]"
+            "Decryption of c (artifact-76ab334cfed897aadd2f1866) yields "
+            "plaintext b'[REDACTED]' plus padding. [REDACTED]"
         ),
         evidence_refs=(evidence_id,),
     )
     decision = JudgeDecision(
         status="accepted",
-        reason=f"证据来自 {evidence_id}，可以确认。",
+        reason=f"验证已确认。 [REDACTED] {evidence_id}",
         evidence_refs=claim.evidence_refs,
         judge_id="judge-ui",
     )
@@ -905,17 +905,13 @@ def test_viewmodel_presents_human_evidence_and_sanitizes_internal_refs(
     assert view.observations[0].summary == "Shell 命令执行成功（退出码 0） · 输出已收起到关联产物"
     assert view.evidence[0].summary == "Shell 命令执行成功（退出码 0） · 输出已收起到关联产物"
     assert view.artifacts[0].summary == "任务产物 · 可下载查看原始内容"
-    assert view.findings[0].summary == (
-        "结果来自 ***，明文为 ***，并已通过验证。 ***"
-    )
+    assert view.findings[0].summary == "Decryption of c yields plaintext plus padding."
     assert "artifact-" not in view.findings[0].summary
     assert "[REDACTED]" not in view.findings[0].summary
     assert evidence_id not in view.findings[0].summary
-    assert view.claims[0].summary == (
-        "结果来自 ***，明文为 ***，并已通过验证。 ***"
-    )
+    assert view.claims[0].summary == "Decryption of c yields plaintext plus padding."
     assert "b'" not in view.claims[0].summary
-    assert view.verdicts[0].reason == "证据来自 ***，可以确认。"
+    assert view.verdicts[0].reason == "验证已确认。"
     english = RuntimeV3ViewModelProjector().project(
         "run-ui-presentation",
         store,

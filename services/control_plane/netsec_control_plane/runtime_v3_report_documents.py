@@ -13,7 +13,7 @@ from agent.runtime.text_safety import (
     readable_excerpt,
     safe_url,
 )
-from agent.verification.evidence_redaction import redact_evidence_text
+from agent.verification.evidence_redaction import clean_omitted_text, redact_evidence_text
 
 from .runtime_v3_report_models import (
     CoverageReportBlock,
@@ -54,7 +54,6 @@ _UUID = re.compile(
 _LONG_HEX = re.compile(
     r"(?<![A-Za-z0-9])[0-9a-fA-F]{40,64}(?![A-Za-z0-9])"
 )
-_REDACTED_WRAPPER = re.compile(r"[（(\[]\s*\*{3}\s*[)）\]]")
 _CANDIDATE_FLAG = re.compile(
     r"(?i)\b(?:flag|ctf|picoctf|htb)\{[^}\r\n]{1,256}\}"
 )
@@ -347,10 +346,6 @@ def _sanitize_prose_text(
 ) -> str:
     zh = language == "zh-CN"
     cleaned = normalize_technical_text(text)
-    cleaned = cleaned.replace(
-        "[binary data omitted]",
-        "***",
-    )
     result_token = ""
     if accepted_result:
         result_token = "__NETSEC_ACCEPTED_RESULT_PRESERVED__"
@@ -361,17 +356,16 @@ def _sanitize_prose_text(
         preserve_flags=False,
     )
     cleaned = _CANDIDATE_FLAG.sub(
-        "***",
+        "",
         cleaned,
     )
-    cleaned = cleaned.replace("[REDACTED]", "***")
     workspace_label = "任务工作区" if zh else "task workspace"
     cleaned = _WORKSPACE_PATH.sub(workspace_label, cleaned)
-    cleaned = _ENTITY_REFERENCE.sub("***", cleaned)
-    cleaned = _UNDERSCORE_ENTITY_REFERENCE.sub("***", cleaned)
-    cleaned = _UUID.sub("***", cleaned)
-    cleaned = _LONG_HEX.sub("***", cleaned)
-    cleaned = _REDACTED_WRAPPER.sub("***", cleaned)
+    cleaned = _ENTITY_REFERENCE.sub("", cleaned)
+    cleaned = _UNDERSCORE_ENTITY_REFERENCE.sub("", cleaned)
+    cleaned = _UUID.sub("", cleaned)
+    cleaned = _LONG_HEX.sub("", cleaned)
+    cleaned = clean_omitted_text(cleaned)
     cleaned = "\n".join(
         line for line in cleaned.splitlines() if not _META_LINE.match(line)
     )
@@ -421,20 +415,17 @@ def _protect_markdown_literals(
             preserve_flags=False,
         )
         block = _CANDIDATE_FLAG.sub(
-            "***",
+            "",
             block,
         )
         block = _WORKSPACE_PATH.sub(
             "task-workspace" if not zh else "任务工作区",
             block,
         )
-        block = _ENTITY_REFERENCE.sub("***", block)
-        block = _UNDERSCORE_ENTITY_REFERENCE.sub("***", block)
-        block = _LABELLED_HASH_VALUE.sub(
-            lambda match: f"{match.group(1)}: ***",
-            block,
-        )
-        block = _REDACTED_WRAPPER.sub("***", block)
+        block = _ENTITY_REFERENCE.sub("", block)
+        block = _UNDERSCORE_ENTITY_REFERENCE.sub("", block)
+        block = _LABELLED_HASH_VALUE.sub("", block)
+        block = clean_omitted_text(block)
         return protect(block)
 
     text = _FENCED_CODE.sub(code_replacement, text)
@@ -481,7 +472,7 @@ def sanitize_model_deliverable(
         protected,
         accepted_result=accepted_result,
     )
-    cleaned = cleaned.replace("[REDACTED]", "***")
+    cleaned = clean_omitted_text(cleaned)
     title, body = _extract_title_and_demote(cleaned)
     title = _sanitize_prose_text(
         title,

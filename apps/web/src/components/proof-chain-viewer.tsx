@@ -76,7 +76,7 @@ export function ProofChainViewer({
                 <MarkdownExcerpt
                   markdown={chain.finding_summary}
                   className="proof-chain-summary-markdown"
-                  scrollable
+                  collapsible
                 />
               ) : null}
             </div>
@@ -107,6 +107,7 @@ export function ProofChainViewer({
                 <MarkdownExcerpt
                   markdown={selected.finding_summary}
                   className="proof-chain-detail-markdown"
+                  collapsible
                 />
               ) : null}
               <div className="v43-tag-row">
@@ -139,7 +140,7 @@ export function ProofChainViewer({
                       <MarkdownExcerpt
                         markdown={claim.summary}
                         className="v43-proof-markdown"
-                        scrollable
+                        collapsible
                       />
                       {claim.evidence_ids.length ? (
                         <Text type="secondary">{claim.evidence_ids.length} {L("v43.reports.proof.nodeEvidence")}</Text>
@@ -217,7 +218,7 @@ export function ProofChainViewer({
                       <MarkdownExcerpt
                         markdown={verdict.reason || L("runtimeV3.run.noReason")}
                         className="v43-proof-markdown"
-                        scrollable
+                        collapsible
                       />
                     </div>
                   )}

@@ -60,8 +60,10 @@ report schema.
   chains and finding drawers; it must not be flattened into a plain-text excerpt. Agent guidance
   requires concise Markdown and `$...$` equations for these analysis fields. Duplicate claims that
   repeat the Finding narrative are summarized by count rather than rendered as duplicate cards;
-- user-facing redactions use literal `***` rather than parenthetical explanations; Markdown
-  rendering must preserve those stars as literal text;
+- hidden values in user-facing prose are omitted rather than rendered as placeholder stars,
+  brackets or parenthetical redaction labels; accepted values remain on the separate verified
+  result surface. Long analysis summaries collapse behind an explicit user-controlled expand
+  action and must not introduce nested scroll containers;
 - artifact download surfaces provide a rendered preview before download (Markdown/KaTeX, JSON,
   text/code, image, PDF), with explicit binary/oversize fallbacks and no raw HTML injection;
 - `verdict.recorded` is replayed from its stored verdict payload; canonical

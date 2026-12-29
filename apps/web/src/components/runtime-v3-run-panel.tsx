@@ -489,7 +489,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                     <MarkdownExcerpt
                       markdown={item.summary}
                       className="runtime-v3-analysis-markdown"
-                      scrollable
+                      collapsible
                     />
                     <Text type="secondary">{item.evidence_ids.length ? `${item.evidence_ids.length} ${L("runtimeV3.run.metricEvidence")}` : L("runtimeV3.run.notAvailable")}</Text>
                   </div>
@@ -517,7 +517,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                     <MarkdownExcerpt
                       markdown={item.reason || L("runtimeV3.run.noReason")}
                       className="runtime-v3-analysis-markdown"
-                      scrollable
+                      collapsible
                     />
                   </div>
                 )}

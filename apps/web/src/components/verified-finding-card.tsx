@@ -89,7 +89,7 @@ export function VerifiedFindingCard({
             <MarkdownExcerpt
               markdown={finding.summary}
               className="verified-finding-summary"
-              scrollable
+              collapsible
             />
           ) : (
             <Text type="secondary">{L("runtimeV3.finding.noSummary")}</Text>
@@ -129,6 +129,7 @@ export function VerifiedFindingCard({
               <MarkdownExcerpt
                 markdown={finding.summary}
                 className="verified-finding-full-copy"
+                collapsible
               />
             ) : null}
           </section>

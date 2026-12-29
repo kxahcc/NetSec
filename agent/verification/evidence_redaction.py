@@ -55,6 +55,22 @@ _SECRET_VALUE_PATTERNS = (
 _MODEL_VISIBLE_FLAG_LITERAL = re.compile(
     r"(?i)\b(?:flag|ctf|picoctf|htb)\{[^}\r\n]{1,256}\}"
 )
+_SECRET_ASSIGNMENT_OMISSION = re.compile(
+    rf"(?i)\b[A-Za-z0-9_.-]{{0,64}}{_SECRET_KEY_FRAGMENT}[A-Za-z0-9_.-]{{0,64}}"
+    r"\s*[:=]\s*[\"']?\[REDACTED\][\"']?"
+)
+_SECRET_CLI_OMISSION = re.compile(
+    rf"(?i)--[A-Za-z0-9_-]{{0,64}}{_SECRET_KEY_FRAGMENT}[A-Za-z0-9_-]{{0,64}}"
+    r"(?:\s+|=)[\"']?\[REDACTED\][\"']?"
+)
+_AUTH_SCHEME_OMISSION = re.compile(r"(?i)\b(?:bearer|basic)\s+\[REDACTED\]")
+_EMPTY_REDACTED_WRAPPER = re.compile(r"[（(\[]\s*(?:\*{3})?\s*[)）\]]")
+_LEGACY_REDACTION_LABEL = re.compile(
+    r"[（(]\s*(?:敏感内容已隐去|sensitive(?: content| value) removed|"
+    r"内部标识已略|internal identifier omitted|摘要已略|digest omitted|"
+    r"未验证候选结果已隐去|unverified candidate omitted)\s*[)）]",
+    re.IGNORECASE,
+)
 _SENSITIVE_KEY_PARTS = (
     "apikey",
     "accesskey",
@@ -163,6 +179,26 @@ def redact_evidence_text(
             )
         )
     return "".join(chunks)[: max(0, int(limit))]
+
+
+def clean_omitted_text(value: Any) -> str:
+    """Remove redaction placeholders from prose while preserving readable spacing."""
+
+    text = str(value or "")
+    text = _SECRET_ASSIGNMENT_OMISSION.sub("", text)
+    text = _SECRET_CLI_OMISSION.sub("", text)
+    text = _AUTH_SCHEME_OMISSION.sub("", text)
+    text = _LEGACY_REDACTION_LABEL.sub("", text)
+    text = text.replace("[REDACTED]", "")
+    text = text.replace("[binary data omitted]", "")
+    text = _EMPTY_REDACTED_WRAPPER.sub("", text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"\s+([,.;:!?，。；：！？])", r"\1", text)
+    text = re.sub(r"([,;:，；：])\s*([.!?。！？])", r"\2", text)
+    text = re.sub(r"\n[ \t]+", "\n", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
 
 
 def redact_evidence_value(

@@ -2,7 +2,10 @@ import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { useEffect, useState } from "react";
 import "katex/dist/katex.min.css";
+
+import { useI18n } from "../i18n";
 
 function normalizeMarkdown(markdown: string, hideLeadingHeading: boolean): string {
   const lines = String(markdown || "").replace(/\r\n?/g, "\n").split("\n");
@@ -91,10 +94,6 @@ function normalizeExcerptMarkdown(value: string): string {
   return prepared;
 }
 
-function escapeRedactionAsterisks(markdown: string): string {
-  return markdown.replace(/(?<!\\)\*{3}(?!\*)/g, "&#42;&#42;&#42;");
-}
-
 export function MarkdownView({
   markdown,
   className = "",
@@ -104,10 +103,6 @@ export function MarkdownView({
   className?: string;
   hideLeadingHeading?: boolean;
 }) {
-  const prepared = transformOutsideMarkdownLiterals(
-    normalizeMarkdown(markdown, hideLeadingHeading),
-    escapeRedactionAsterisks,
-  );
   return (
     <div className={className || undefined}>
       <ReactMarkdown
@@ -126,7 +121,7 @@ export function MarkdownView({
           ),
         }}
       >
-        {prepared}
+        {normalizeMarkdown(markdown, hideLeadingHeading)}
       </ReactMarkdown>
     </div>
   );
@@ -135,23 +130,42 @@ export function MarkdownView({
 export function MarkdownExcerpt({
   markdown,
   className = "",
-  scrollable = false,
+  collapsible = false,
 }: {
   markdown: unknown;
   className?: string;
-  scrollable?: boolean;
+  collapsible?: boolean;
 }) {
+  const { L } = useI18n();
   const content = normalizeExcerptMarkdown(String(markdown ?? ""));
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    setExpanded(false);
+  }, [content]);
   if (!content) return null;
+  const canCollapse = collapsible && content.length > 260;
   return (
-    <div
-      className={[
-        "readable-markdown",
-        scrollable ? "readable-markdown-scroll" : "",
-        className,
-      ].filter(Boolean).join(" ")}
-    >
-      <MarkdownView markdown={content} hideLeadingHeading />
+    <div className="readable-markdown-shell">
+      <div
+        className={[
+          "readable-markdown",
+          canCollapse && !expanded ? "readable-markdown-collapsed" : "",
+          className,
+        ].filter(Boolean).join(" ")}
+      >
+        <MarkdownView markdown={content} hideLeadingHeading />
+        {canCollapse && !expanded ? <span className="readable-markdown-fade" aria-hidden /> : null}
+      </div>
+      {canCollapse ? (
+        <button
+          type="button"
+          className="readable-markdown-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? L("ui.collapseAnalysis") : L("ui.expandAnalysis")}
+        </button>
+      ) : null}
     </div>
   );
 }

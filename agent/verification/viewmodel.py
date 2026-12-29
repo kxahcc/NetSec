@@ -33,7 +33,7 @@ from netsec_runtime_v3_contracts import (
     artifact_download_filename,
 )
 
-from agent.verification.evidence_redaction import redact_evidence_text
+from agent.verification.evidence_redaction import clean_omitted_text, redact_evidence_text
 from agent.verification.evidence import EvidenceLedger
 from agent.harness.harness_metrics import project_harness_metrics
 from agent.providers.ports import EventStorePort
@@ -56,7 +56,6 @@ _UUID = re.compile(
 _LONG_HEX = re.compile(
     r"(?<![A-Za-z0-9])[0-9a-fA-F]{40,64}(?![A-Za-z0-9])"
 )
-_REDACTED_WRAPPER = re.compile(r"[（(\[]\s*\*{3}\s*[)）\]]")
 _PYTHON_BYTES_LITERAL = re.compile(
     r"(?<![\w])[bB](['\"])(.{0,240}?)\1",
     flags=re.DOTALL,
@@ -90,15 +89,12 @@ def _redact(value: object) -> str:
 def _sanitize_user_text(value: object, *, language: str) -> str:
     del language
     text = _redact(value)
-    text = text.replace("[REDACTED]", "***")
     text = _PYTHON_BYTES_LITERAL.sub(lambda match: match.group(2), text)
-    text = _INTERNAL_ENTITY.sub("***", text)
-    text = _UNDERSCORE_ENTITY.sub("***", text)
-    text = _UUID.sub("***", text)
-    text = _LONG_HEX.sub("***", text)
-    text = _REDACTED_WRAPPER.sub("***", text)
-    text = re.sub(r"[ \t]{2,}", " ", text)
-    return text.strip()
+    text = _INTERNAL_ENTITY.sub("", text)
+    text = _UNDERSCORE_ENTITY.sub("", text)
+    text = _UUID.sub("", text)
+    text = _LONG_HEX.sub("", text)
+    return clean_omitted_text(text)
 
 
 def _presentation(value: object, *, limit: int = 320, language: str = "en-US") -> str:

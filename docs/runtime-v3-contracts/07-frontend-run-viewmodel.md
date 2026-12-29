@@ -88,10 +88,10 @@ Controls:
   content is available through controlled download. Python bytes wrappers,
   platform entity IDs, UUIDs, long hex digests, absolute workspace paths and
   redaction sentinels never become primary card, drawer or report text. Hidden
-  values use the literal redaction mark `***`; parenthetical explanatory text
-  such as `（敏感内容已隐去）` or `(sensitive content removed)` is forbidden in
-  user-facing prose. The Markdown renderer renders these marks as literal
-  asterisks outside code and math spans instead of treating them as emphasis;
+  fragments are omitted from user-facing prose; placeholder forms such as `***`,
+  `（敏感内容已隐去）` or `(sensitive content removed)` are forbidden in visible
+  copy. Official accepted values remain available through the independent
+  Verified Result surface;
 - model-authored Finding summaries, Claim summaries and Verdict reasons are
   rendered through the shared Markdown + KaTeX reader rather than the plain-text
   excerpt flattener. Newlines and Markdown structure must be preserved, and
@@ -101,6 +101,11 @@ Controls:
   existing math spans so multiplication signs are not consumed as Markdown
   emphasis. A Claim already exposed as the top-level Finding narrative is not
   repeated as a second identical text card; its count remains available as a tag;
+- analysis surfaces use one drawer-level scroll container rather than nested
+  scrollbars. Long Markdown summaries use an explicit expand/collapse control
+  with comfortable body typography (line height around 1.75, constrained line
+  length, rendered inline code and KaTeX) and never flatten Markdown to a
+  single-line plain-text excerpt;
 - artifact cards expose an in-product preview before download. Markdown
   artifacts render through the Markdown + KaTeX reader; JSON is formatted;
   UTF-8 text/code renders in a bounded scrollable code surface; images and PDFs
