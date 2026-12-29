@@ -32,6 +32,8 @@ _LONG_ENCODED_RUN = re.compile(
 _BYTES_LITERAL = re.compile(r"^b(['\"])(.*)\1$", re.DOTALL)
 _ESCAPED_BYTE = re.compile(r"\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|n|r|t|\\|'|\")")
 _HEX_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
+_LISTING_TOTAL = re.compile(r"^total\s+\d+$")
+_LISTING_PERMISSIONS = re.compile(r"^[bcdlps-][rwxStTs-]{9}[+@.]?\s+\d+\s+")
 
 
 def bounded_text(value: Any, limit: int = 512) -> str:
@@ -169,6 +171,22 @@ def readable_excerpt(
     nonempty = [line for line in lines if line]
     if not nonempty:
         return ""
+    if _LISTING_TOTAL.fullmatch(nonempty[0]):
+        entries: list[str] = []
+        for line in nonempty[1:]:
+            if not _LISTING_PERMISSIONS.match(line):
+                continue
+            parts = line.split(maxsplit=8)
+            if len(parts) == 9:
+                name = parts[8].split(" -> ", 1)[0].strip()
+                if name:
+                    entries.append(name)
+        if entries:
+            visible = ", ".join(entries[:4])
+            remaining = len(entries) - min(len(entries), 4)
+            suffix = f" (+{remaining} more)" if remaining > 0 else ""
+            listing = f"directory listing: {visible}{suffix}"
+            return listing[:ceiling]
     if len(nonempty) == 1 and len(nonempty[0]) <= ceiling:
         return nonempty[0]
     selected: list[str] = []
