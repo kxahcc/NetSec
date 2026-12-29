@@ -37,7 +37,9 @@ function normalizeMarkdown(markdown: string, hideLeadingHeading: boolean): strin
       }
     }
     if (trimmed) sawContent = true;
-    output.push(line);
+    output.push(
+      fence ? line : transformOutsideMarkdownLiterals(line, legacyFormulaToMath),
+    );
   }
   return output.join("\n");
 }

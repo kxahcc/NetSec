@@ -34,6 +34,7 @@ export function ProductProjectContextBar({
 }) {
   const { L } = useI18n();
   const selected = projects.find((item) => item.project_id === currentProjectId) || null;
+  const resolvingProject = loading && !selected;
   const roots = selected?.config_snapshot.scope_snapshot.allowed_roots || [];
   const visibleRoots = roots.slice(0, 3);
   const riskMode = selected?.config_snapshot.scope_snapshot.risk_mode || "";
@@ -42,13 +43,23 @@ export function ProductProjectContextBar({
     .filter(Boolean)
     .slice(0, 3);
   return (
-    <section className="panel span-12 r3-project-context-bar" aria-label={L("r3.context.currentProject")}>
+    <section
+      className="panel span-12 r3-project-context-bar"
+      aria-label={L("r3.context.currentProject")}
+      aria-busy={resolvingProject || undefined}
+    >
       <div className="r3-project-context-main">
         <Space size={10} align="start">
           <span className="r3-context-icon" aria-hidden><AppstoreOutlined /></span>
           <div className="r3-project-context-copy">
             <Text type="secondary" className="r3-context-label">{L("r3.context.currentProject")}</Text>
-            <strong>{selected ? selected.title : L("r3.context.noProjectTitle")}</strong>
+            <strong>
+              {selected
+                ? selected.title
+                : resolvingProject
+                  ? L("r3.state.loadingTitle")
+                  : L("r3.context.noProjectTitle")}
+            </strong>
             {selected ? (
               <div className="r3-project-context-meta">
                 <Tag color="blue">{L("r3.context.version", { version: selected.config_snapshot.version })}</Tag>
@@ -67,7 +78,11 @@ export function ProductProjectContextBar({
                 ) : null}
               </div>
             ) : (
-              <Text type="secondary">{L("r3.context.noProjectHint")}</Text>
+              <Text type="secondary">
+                {resolvingProject
+                  ? L("r3.common.loading")
+                  : L("r3.context.noProjectHint")}
+              </Text>
             )}
           </div>
         </Space>

@@ -62,6 +62,30 @@ def test_process_and_source_outputs_are_classified_without_leaking_content() -> 
     assert "source-secret" not in str(source.model_dump(mode="json"))
 
 
+def test_capability_results_omit_legacy_redaction_placeholders_from_visible_text() -> None:
+    observation = _observation(
+        "process_result",
+        {"stdout": "token=legacy-secret", "stderr": "", "exit_code": 0},
+    ).model_copy(
+        update={
+            "summary": (
+                "Shell completed token=[REDACTED] "
+                "[encoded data omitted]（敏感内容已隐去）"
+            )
+        }
+    )
+
+    result = normalize_observation(observation)
+    dumped = str(result.model_dump(mode="json"))
+
+    assert "[REDACTED]" not in dumped
+    assert "[encoded data omitted]" not in dumped
+    assert "敏感内容已隐去" not in dumped
+    assert "legacy-secret" not in dumped
+    assert result.signals
+    assert result.signals[0].summary.startswith("Shell completed")
+
+
 def test_workspace_patch_file_and_git_results_project_typed_coverage() -> None:
     patched = normalize_observation(
         _observation(

@@ -57,6 +57,7 @@ export interface SystemStatus {
     embedding_provider?: string;
     embedding_model?: string;
     vector_retrieval_backend?: string;
+    retrieval_strategy?: "bm25" | "hybrid" | string;
   };
   tools: {
     builtin_total: number;

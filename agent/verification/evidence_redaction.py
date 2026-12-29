@@ -190,6 +190,7 @@ def clean_omitted_text(value: Any) -> str:
     text = _AUTH_SCHEME_OMISSION.sub("", text)
     text = _LEGACY_REDACTION_LABEL.sub("", text)
     text = text.replace("[REDACTED]", "")
+    text = text.replace("[encoded data omitted]", "")
     text = text.replace("[binary data omitted]", "")
     text = _EMPTY_REDACTED_WRAPPER.sub("", text)
     text = re.sub(r"[ \t]{2,}", " ", text)

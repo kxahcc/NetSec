@@ -109,6 +109,21 @@ export function ControlPlaneSettings({
   | "refreshGlobal"
   | "onOpenWorkspace"
 >) {
+  const knowledge = systemStatus?.knowledge;
+  const embeddingProvider = knowledge?.embedding_provider?.trim() || "";
+  const embeddingModel = knowledge?.embedding_model?.trim() || "";
+  const embeddingStatusLabel = !knowledge?.embedding_configured
+    ? L("generated.embeddingDisabled")
+    : embeddingProvider && embeddingModel
+      ? `${embeddingProvider}/${embeddingModel}`
+      : L("generated.embeddingWorksButConfigurationNeedsAdjustment");
+  const retrievalStatusLabel = knowledge?.retrieval_strategy === "hybrid"
+    ? storageBackendLabel(knowledge.vector_retrieval_backend, L)
+    : knowledge?.retrieval_strategy === "bm25"
+      ? L("generated.lexicalRetrieval")
+      : knowledge?.embedding_configured
+        ? storageBackendLabel(knowledge.vector_retrieval_backend, L)
+        : L("generated.lexicalRetrieval");
   return (
     <Panel
       id="settings-connection"
@@ -179,9 +194,7 @@ export function ControlPlaneSettings({
               {storageBackendLabel(systemStatus?.runtime?.database_mode, L)}
             </span>
             <span>
-              {systemStatus?.knowledge?.embedding_configured
-                ? `${systemStatus.knowledge.embedding_provider}/${systemStatus.knowledge.embedding_model || "-"}`
-                : L("generated.embeddingDisabled")}
+              {embeddingStatusLabel}
             </span>
             <span>
               {systemStatus?.tools?.missing_count ?? 0}{" "}
@@ -222,14 +235,7 @@ export function ControlPlaneSettings({
               {
                 label: L("settings.connection.knowledgeRag"),
                 ok: Boolean(systemStatus?.knowledge),
-                detail: `${
-                  systemStatus?.knowledge?.embedding_configured
-                    ? storageBackendLabel(
-                        systemStatus.knowledge.vector_retrieval_backend,
-                        L,
-                      )
-                    : L("generated.lexicalRetrieval")
-                } · ${systemStatus?.knowledge?.source_count ?? knowledgeCatalog.length} ${L("generated.sources.07cc5865")}`,
+                detail: `${retrievalStatusLabel} · ${knowledge?.source_count ?? knowledgeCatalog.length} ${L("generated.sources.07cc5865")}`,
               },
               {
                 label: L("settings.tools.agentCapabilities"),

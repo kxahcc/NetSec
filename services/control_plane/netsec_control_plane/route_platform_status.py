@@ -73,9 +73,17 @@ def register_platform_status_routes(
                 "warnings": [f"capability inventory unavailable: {type(exc).__name__}"],
             }
         metrics = inventory.get("metrics") or {}
+        embedding_configured = (
+            active_settings.knowledge_embedding.provider != "disabled"
+        )
+        semantic_retrieval_enabled = (
+            embedding_configured
+            and active_settings.knowledge_retrieval.strategy == "hybrid"
+        )
         database_status = database_runtime_status(
             active_settings.database_url,
             engine=database_engine,
+            embedding_enabled=semantic_retrieval_enabled,
         )
         return {
             "schema_version": "netsec.system_status/3",
@@ -104,7 +112,11 @@ def register_platform_status_routes(
             },
             "knowledge": {
                 "source_count": len(tuple(knowledge_entries)),
-                "embedding_configured": bool(active_settings.knowledge_embedding.provider != "disabled"),
+                "embedding_configured": embedding_configured,
+                "embedding_provider": active_settings.knowledge_embedding.provider,
+                "embedding_model": active_settings.knowledge_embedding.model,
+                "vector_retrieval_backend": database_status.vector_retrieval_backend,
+                "retrieval_strategy": active_settings.knowledge_retrieval.strategy,
             },
             "tools": {
                 **metrics,

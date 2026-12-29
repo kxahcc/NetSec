@@ -2,15 +2,41 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import Any
 
+from agent.verification.evidence_redaction import clean_omitted_text
 from netsec_runtime_v3_contracts import NormalizedCapabilityResult, Observation
 from netsec_web_intel_service import provenance_target as _provenance_target
 
 from .runtime_v3_capability_result_dispatch import dispatch_capability_result
 from .runtime_v3_product_base import utc_now
 from .runtime_v3_product_utils import stable_id
+
+
+_OMISSION_MARKER = re.compile(
+    r"\[(?:REDACTED|encoded data omitted|binary data omitted)\]|"
+    r"(?:敏感内容已隐去|sensitive(?: content| value) removed|"
+    r"内部标识已略|internal identifier omitted|摘要已略|digest omitted|"
+    r"未验证候选结果已隐去|unverified candidate omitted)",
+    re.IGNORECASE,
+)
+
+
+def _clean_visible_value(value: Any) -> Any:
+    """Omit legacy redaction labels from user-facing capability projections."""
+
+    if isinstance(value, str):
+        return clean_omitted_text(value) if _OMISSION_MARKER.search(value) else value
+    if isinstance(value, Mapping):
+        return {str(key): _clean_visible_value(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return tuple(_clean_visible_value(item) for item in value)
+    if isinstance(value, list):
+        return [_clean_visible_value(item) for item in value]
+    return value
 
 
 def normalize_observation(
@@ -68,7 +94,7 @@ def normalize_observation(
     elif duration_ms < 0:
         duration_ms = 0
     observed_at: datetime = observation.observed_at or utc_now()
-    return NormalizedCapabilityResult(
+    result = NormalizedCapabilityResult(
         result_id=stable_id(
             "cres",
             [
@@ -109,6 +135,9 @@ def normalize_observation(
         ),
         unclassified=not handled,
     )
+    dumped = result.model_dump(mode="python")
+    cleaned = _clean_visible_value(dumped)
+    return result if cleaned == dumped else NormalizedCapabilityResult.model_validate(cleaned)
 
 
 __all__ = ["normalize_observation"]

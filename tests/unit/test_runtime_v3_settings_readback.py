@@ -18,7 +18,10 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityDependencyStatus,
     CapabilityProviderKind,
 )
-from tests.unit.runtime_v3_control_plane_support import runtime_v3_client  # noqa: E402
+from tests.unit.runtime_v3_control_plane_support import (  # noqa: E402
+    runtime_v3_client,
+    runtime_v3_settings,
+)
 
 
 def test_runtime_config_reports_live_sqlite_connection(tmp_path: Path) -> None:
@@ -38,6 +41,48 @@ def test_runtime_config_reports_live_sqlite_connection(tmp_path: Path) -> None:
     assert "worker_pool_role" not in system_status["runtime"]["agent_execution"]
     assert system_status["model"]["litellm_available"] is litellm_available()
     assert isinstance(system_status["model"]["fallback_active"], bool)
+
+
+def test_system_status_reports_complete_knowledge_embedding_and_retrieval_state(
+    tmp_path: Path,
+) -> None:
+    settings = runtime_v3_settings(
+        tmp_path,
+        knowledge_embedding={"provider": "hash", "model": "hash-feature-v1"},
+        knowledge_retrieval={"strategy": "hybrid", "graph_expansion_enabled": True},
+    )
+    client = runtime_v3_client(tmp_path, settings=settings)
+    try:
+        knowledge = client.get("/system/status").json()["knowledge"]
+    finally:
+        client.close()
+
+    assert knowledge["embedding_configured"] is True
+    assert knowledge["embedding_provider"] == "hash"
+    assert knowledge["embedding_model"] == "hash-feature-v1"
+    assert knowledge["retrieval_strategy"] == "hybrid"
+    assert knowledge["vector_retrieval_backend"] == "python_json_cosine"
+    assert all("undefined" not in str(value).lower() for value in knowledge.values())
+
+
+def test_system_status_keeps_lexical_retrieval_explicit_when_embeddings_are_only_configured(
+    tmp_path: Path,
+) -> None:
+    settings = runtime_v3_settings(
+        tmp_path,
+        knowledge_embedding={"provider": "hash", "model": "hash-feature-v1"},
+    )
+    client = runtime_v3_client(tmp_path, settings=settings)
+    try:
+        knowledge = client.get("/system/status").json()["knowledge"]
+    finally:
+        client.close()
+
+    assert knowledge["embedding_configured"] is True
+    assert knowledge["embedding_provider"] == "hash"
+    assert knowledge["embedding_model"] == "hash-feature-v1"
+    assert knowledge["retrieval_strategy"] == "bm25"
+    assert knowledge["vector_retrieval_backend"] == "disabled"
 
 
 def test_runtime_config_reports_the_effective_runtime_policy_admission(

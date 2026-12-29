@@ -1,6 +1,8 @@
-import { Alert, Button, Empty, Space, Tag } from "antd";
+import { Alert, Button, Empty, Pagination, Space, Tag } from "antd";
+import { useEffect } from "react";
 
 import { formatTimestamp } from "../../product/time-format";
+import { usePaging } from "../../product/table-paging";
 import type {
   RuntimeNotificationInbox,
   RuntimePolicyView,
@@ -75,6 +77,18 @@ export function RuntimePolicyNotifications({
 }) {
   const items = inbox?.items || [];
   const unread = inbox?.unread_count || 0;
+  const paging = usePaging(
+    8,
+    (total) => L("r4.policy.notifications.total", { count: total }),
+    { showSizeChanger: false },
+  );
+  useEffect(() => {
+    paging.clampTo(items.length);
+  }, [items.length, paging.clampTo]);
+  const visibleItems = items.slice(
+    (paging.page - 1) * paging.pageSize,
+    paging.page * paging.pageSize,
+  );
   return (
     <section className="runtime-policy-card" id="settings-runtime-notifications">
       <div className="settings-section-head runtime-policy-card-head">
@@ -115,46 +129,58 @@ export function RuntimePolicyNotifications({
           description={L("r4.policy.notifications.empty")}
         />
       ) : (
-        <div className="runtime-policy-notification-list">
-          {items.map((item) => {
-            const status = String(item.metadata.status || "");
-            const reason = String(item.metadata.reason || item.message || "");
-            const unreadItem = item.read_at === null;
-            return (
-              <article
-                className={`runtime-policy-notification ${unreadItem ? "is-unread" : ""}`}
-                key={item.notification_id}
-              >
-                <div className="runtime-policy-notification-main">
-                  <div className="runtime-policy-notification-title">
-                    <Tag color={severityColor(item.severity)}>
-                      {L(`r4.policy.notifications.severity.${item.severity}`)}
-                    </Tag>
-                    <strong>{statusLabel(L, status)}</strong>
-                    {unreadItem ? (
-                      <Tag color="blue">{L("r4.policy.notifications.unreadState")}</Tag>
-                    ) : (
-                      <Tag>{L("r4.policy.notifications.read")}</Tag>
-                    )}
+        <>
+          <div className="runtime-policy-notification-list">
+            {visibleItems.map((item) => {
+              const status = String(item.metadata.status || "");
+              const reason = String(item.metadata.reason || item.message || "");
+              const unreadItem = item.read_at === null;
+              return (
+                <article
+                  className={`runtime-policy-notification ${unreadItem ? "is-unread" : ""}`}
+                  key={item.notification_id}
+                >
+                  <div className="runtime-policy-notification-main">
+                    <div className="runtime-policy-notification-title">
+                      <Tag color={severityColor(item.severity)}>
+                        {L(`r4.policy.notifications.severity.${item.severity}`)}
+                      </Tag>
+                      <strong>{statusLabel(L, status)}</strong>
+                      {unreadItem ? (
+                        <Tag color="blue">{L("r4.policy.notifications.unreadState")}</Tag>
+                      ) : (
+                        <Tag>{L("r4.policy.notifications.read")}</Tag>
+                      )}
+                    </div>
+                    <p>{reasonLabel(L, reason)}</p>
+                    <small>
+                      {formatTimestamp(item.created_at)}
+                    </small>
                   </div>
-                  <p>{reasonLabel(L, reason)}</p>
-                  <small>
-                    {formatTimestamp(item.created_at)}
-                  </small>
-                </div>
-                {unreadItem ? (
-                  <Button
-                    size="small"
-                    loading={busyNotificationId === item.notification_id}
-                    onClick={() => onMarkRead(item.notification_id)}
-                  >
-                    {L("r4.policy.notifications.markRead")}
-                  </Button>
-                ) : null}
-              </article>
-            );
-          })}
-        </div>
+                  {unreadItem ? (
+                    <Button
+                      size="small"
+                      loading={busyNotificationId === item.notification_id}
+                      onClick={() => onMarkRead(item.notification_id)}
+                    >
+                      {L("r4.policy.notifications.markRead")}
+                    </Button>
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+          {items.length > paging.pageSize ? (
+            <div className="product-list-pager">
+              <Pagination
+                {...paging.pagination}
+                size="small"
+                showSizeChanger={false}
+                total={items.length}
+              />
+            </div>
+          ) : null}
+        </>
       )}
     </section>
   );

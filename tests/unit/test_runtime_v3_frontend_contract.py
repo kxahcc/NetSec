@@ -638,6 +638,14 @@ def test_project_tasks_are_project_scoped_backend_paginated_and_not_global_searc
     assert "ProductProjectContextBar" in tasks
 
 
+def test_project_context_bar_shows_syncing_instead_of_false_empty_state() -> None:
+    context_bar = _read("components/product-project-context-bar.tsx")
+    assert "const resolvingProject = loading && !selected;" in context_bar
+    assert "aria-busy={resolvingProject || undefined}" in context_bar
+    assert 'L("r3.state.loadingTitle")' in context_bar
+    assert 'L("r3.common.loading")' in context_bar
+
+
 def test_professional_form_is_catalog_driven_and_has_no_domain_workflows() -> None:
     page = _read("features/professional/ProfessionalModePage.tsx")
     form = _read("features/professional/ProfessionalTaskForm.tsx")
@@ -1105,6 +1113,10 @@ def test_v4_5_runtime_policy_settings_use_real_readback_and_model_budgets() -> N
     assert "view.sources[" in policy
     assert "view.consumers[" in policy
     assert "RuntimePolicyNotifications" in policy
+    assert "usePaging(" in notifications
+    assert "visibleItems.map" in notifications
+    assert "<Pagination" in notifications
+    assert "r4.policy.notifications.total" in notifications
     assert "RuntimePolicyAudit" in policy
     assert "api.runtimeNotifications(" in policy
     assert "api.markRuntimeNotificationRead(" in policy
@@ -1129,6 +1141,18 @@ def test_v4_5_runtime_policy_settings_use_real_readback_and_model_budgets() -> N
     assert '"r4.policy.notifications.empty"' in locales
     assert ".runtime-policy-card" in styles
     assert "@media (max-width: 760px)" in styles
+
+
+def test_settings_connection_never_renders_raw_undefined_for_embedding_status() -> None:
+    sections = _read("features/settings/settings-sections.tsx")
+    status_types = _read("types/system.ts")
+
+    assert "embeddingProvider && embeddingModel" in sections
+    assert 'L("generated.embeddingWorksButConfigurationNeedsAdjustment")' in sections
+    assert 'knowledge?.retrieval_strategy === "hybrid"' in sections
+    assert 'knowledge?.retrieval_strategy === "bm25"' in sections
+    assert "embedding_provider}/${systemStatus.knowledge.embedding_model" not in sections
+    assert "retrieval_strategy?: \"bm25\" | \"hybrid\" | string" in status_types
 
 
 def test_tool_inventory_localizes_all_capabilities_categories_and_repair_hints() -> None:
@@ -1857,6 +1881,7 @@ def test_professional_report_and_verified_result_reading_contract() -> None:
     assert "rehypeKatex" in markdown_view
     assert 'import "katex/dist/katex.min.css"' in markdown_view
     assert "normalizeMarkdown" in markdown_view
+    assert "transformOutsideMarkdownLiterals(line, legacyFormulaToMath)" in markdown_view
     assert 'output.push("$$", displayMath[1], "$$")' in markdown_view
     assert report_reader.count("acceptedResult ? <VerifiedResultPanel") == 1
     assert "normalizeReadableText" in readable
