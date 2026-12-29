@@ -2219,6 +2219,36 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 未启动 live TSecBench、未运行同模型 A/B，也未宣称单位美元得分提升；V3.1.3 的真实对照
   继续留给 V3.1.5 在明确授权的新评测窗口执行。
 
+## V3.1.4 证明图上下文与证明义务搜索
+
+状态：**3.1.4-A 离线实现 VERIFIED；3.1.4-B 证明义务搜索仍为 PLANNED**。未升版本号、未移动
+或创建发布标签。设计见
+[v3.1.4-proof-graph-context-and-obligation-search-design.md](../design/v3.1.4-proof-graph-context-and-obligation-search-design.md)
+与 [ADR-0003](../decisions/0003-proof-graph-working-memory.md)。
+
+- 代码提交 `f475a186c` 增加可选 `context_selection_policy.mode: proof_graph`：从 durable
+  Observation、Evidence、Artifact、accepted Verdict/Finding 与官方 Evaluator 回执派生只读证明图；
+  不建立第二事实库，不改写 append-only history、稳定前缀、canonical evidence 或终态；
+- 平台派生官方完成、必需证据种类、覆盖缺口、pending mutation cleanup 与通用证据义务；官方
+  partial/rejected/pending 不关闭完成义务，只有 accepted+complete 才关闭；pending 证据不冒充满足；
+- `proof_graph` 在保留最近尾部的同时按官方/判定证据、证据种类、图度数、来源可信度、当前 target
+  generation 和 recency 选择有界 observation/evidence 工作集；当前代次优先，旧代次仍保留原
+  target，不静默重绑；
+- 模型 workboard 只增加自然语言 `open_requirements`、`verified_facts`、`next_evidence_checks`；
+  Current state 仅在 proof_graph 模式投影这些字段，内部 observation/evidence/artifact/finding ID、
+  hash 与策略原始值不进入模型视图；禁止控制字段校验保持不变；
+- 缺省 `legacy` 保持原 recent/evidence 顺序与模型状态形状；非法/未知策略字段回退 legacy，并只输出
+  不含原值的通用 guidance；`HarnessContextSample` 只新增选择模式、节点/边、open/satisfied 义务计数；
+- TSecBench challenge 模板显式启用 `proof_graph` 策略；合同、产品 How-to、权威设计索引与需求台账
+  同步更新。`context.py` 996/1000 行，`kernel.py` 3498/3500 行、`headless.py` 594/600 行，未改
+  任何守卫阈值；
+- 在干净提交 `f475a186cb3349e35c710a861292c5fcb0a8ec8f` 上运行完整发布回归门禁：unit
+  `1808 passed, 6 skipped`、guard `48 passed`、R1 `373 passed`、前端 typecheck/build 与 bundle budget
+  全部通过，`failures=[]`；证明图、context、compaction、execution、metrics、external lifecycle 与
+  TSecBench 生成回归均通过；
+- 尚未实现：模型提出的 AND-OR 证明义务分解、分支隔离/缓存、回滚或切换策略、搜索式证明规划和
+  可恢复性约束搜索，均保留给 3.1.4-B；未启动 live benchmark 或同模型 A/B，不宣称真实得分提升。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
