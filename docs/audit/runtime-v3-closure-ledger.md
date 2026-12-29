@@ -2138,6 +2138,9 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 验证：本次影响面 fast gate 为 `93 passed`；受影响 suite/campaign/harness/challenge/
   product-store/docs 回归为 `135 passed`；Ruff、`git diff --check` 通过；未执行新的 live run，
   3.1.2 仍未整体收口。
+- 安全收口提交 `04e15e88e`：内置模型路由器不再把模型自由文本 `reason` 写入
+  `role-plan.json` 或 suite 结果，只保存由 route_id 派生的确定性 provenance；回归断言原始
+  模型解释不会进入持久化计划。
 
 ### V3.1.2 官方提交回执与已验证结果补片
 
