@@ -69,6 +69,7 @@ def test_workspace_layout_and_guidance_share_one_directory_contract(
     for directory in ("inputs/", "work/", "artifacts/", "reports/"):
         assert directory in joined
     assert "kebab-case" in joined
+    assert "task-package" in joined
 
 
 def test_readable_excerpt_removes_byte_reprs_and_large_encoded_blocks() -> None:

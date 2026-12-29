@@ -731,8 +731,9 @@ class ProviderNativeModelCall:
             "depends on the Run lifecycle contract below. "
             + lifecycle_instruction
             + " "
-            + "Workspace convention: treat inputs/ as the platform-owned read-only "
-            "source snapshot, use work/ for disposable scripts and downloads, write "
+            + "Workspace convention: treat inputs/ as read-only project materials and "
+            "task-package files at their declared workspace-root paths as read-only inputs, "
+            "use work/ for disposable scripts and downloads, write "
             "durable referenced outputs under artifacts/<domain>/<capability>/ with "
             "semantic lowercase kebab-case names, and place human-facing Markdown "
             "deliverables under reports/. Never paste unbounded stdout, Python byte "

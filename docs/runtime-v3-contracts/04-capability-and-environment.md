@@ -61,12 +61,15 @@ model-visible schema and dynamic context guidance.
 The platform prepares one standard top-level layout in every Task workspace
 before staging it to a remote runner:
 
-- `inputs/`: platform-frozen task package and project material snapshots;
+- `inputs/`: platform-frozen project material snapshots;
 - `work/`: disposable scripts, downloads and exploratory scratch files;
 - `artifacts/`: durable structured outputs and files referenced by evidence;
 - `reports/`: human-facing Markdown reports and delivery notes.
 
-The same layout is stated in model guidance and capability descriptors.
+Declarative task-package files remain at the workspace-relative paths declared by the installed
+manifest so task entry points keep working; they, like `inputs/`, are read-only input and are not
+moved just to make the tree look uniform. The same layout and ownership rule is stated in model
+guidance and capability descriptors.
 Capability-generated outputs use
 `artifacts/<domain>/<capability>/<semantic-name>-<digest>.<ext>` with ASCII
 lowercase kebab-case components. They do not use random UUID filenames or

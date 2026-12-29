@@ -434,15 +434,17 @@ Capability 至少区分：
 每个 Task 的 workspace 由平台建立并使用固定顶层目录，模型不得发明另一套组织方式：
 
 ```text
-inputs/     平台冻结的项目材料、任务包与只读来源快照
+inputs/     平台冻结的项目材料与只读来源快照
 work/       临时脚本、下载、调试草稿和可丢弃中间文件
 artifacts/  需要跨步骤引用、下载或进入证据链的结构化产物
 reports/    面向人的 Markdown 报告、说明与交付文档
 ```
 
-平台在材料落地后创建上述目录，再同步到远端 workspace。`inputs/` 的业务含义是只读输入；
-模型不得把它当作输出目录。临时探索放 `work/`，需要保留或引用的结果放 `artifacts/`，
-最终可读交付放 `reports/`。模型和 Harness guidance 必须使用同一套目录说明。
+平台在材料落地后创建上述目录，再同步到远端 workspace。Declarative task package 的文件仍按
+manifest 声明的 workspace 根相对路径落地，以兼容任务自身声明的入口；它们和 `inputs/` 一样
+都是只读输入，不得为了目录整齐而搬迁并破坏相对路径。`inputs/` 专门承载平台冻结的项目材料
+与来源快照，模型不得把它当作输出目录。临时探索放 `work/`，需要保留或引用的结果放
+`artifacts/`，最终可读交付放 `reports/`。模型和 Harness guidance 必须使用同一套目录说明。
 
 capability 自动写出的文件使用稳定、可读、按领域归类的相对路径：
 

@@ -29,8 +29,9 @@ def append_operational_guidance(
             values.append(message)
 
     add(
-        "Use the platform workspace layout: inputs/ is the read-only source snapshot "
-        "for task packages and project materials; work/ is for disposable scripts, "
+        "Use the platform workspace layout: inputs/ holds platform-frozen project "
+        "materials, while task-package files remain at their declared workspace-root "
+        "relative paths; both are read-only inputs. work/ is for disposable scripts, "
         "downloads and scratch files; artifacts/ is for durable referenced outputs "
         "with lowercase kebab-case paths under artifacts/<domain>/<capability>/; "
         "reports/ is for human-readable Markdown deliverables. Do not copy unbounded "

@@ -293,6 +293,21 @@ def test_professional_bilingual_reports_expose_verified_result_and_hide_raw_dump
         },
         idempotency_key="ev-raw-report",
     )
+    for index in range(5):
+        runtime_store.append_event(
+            "run-verified-flag",
+            RunEventType.EVIDENCE_BOUND,
+            {
+                "evidence": EvidenceRef(
+                    evidence_id=f"ev-extra-{index}",
+                    observation_id="obs-raw-report",
+                    kind="shell_result",
+                    summary=f"normalized evidence item {index}",
+                    target="workspace://",
+                ).model_dump(mode="json")
+            },
+            idempotency_key=f"ev-extra-{index}",
+        )
     runtime_store.append_event(
         "run-verified-flag",
         RunEventType.EVALUATOR_FEEDBACK,
@@ -346,11 +361,16 @@ def test_professional_bilingual_reports_expose_verified_result_and_hide_raw_dump
     assert "## Executive Summary" in english.markdown
     assert "## Verified Result" in english.markdown
     assert "## Findings and proof chains" in english.markdown
+    assert "### 发现 1" in chinese.markdown
+    assert "### Finding 1" in english.markdown
     assert "HTB{verified_flag_contract}" in english.markdown
     assert "legacy markdown should remain secondary" not in chinese.markdown
     assert "legacy markdown should remain secondary" not in english.markdown
     assert "b'" not in chinese.markdown
     assert "A" * 200 not in chinese.markdown
+    remaining_evidence = len(detail.evidence) - 6
+    assert f"另有 **{remaining_evidence}** 条规范化证据" in chinese.markdown
+    assert f"remaining **{remaining_evidence}** normalized evidence" in english.markdown
 
     exported = render_report_export(detail, format="markdown", language="zh-CN")
     assert exported.content == chinese.markdown
