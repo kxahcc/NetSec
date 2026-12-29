@@ -112,7 +112,7 @@ V3.1.5 的收口、分发与受控 A/B 口径见
 
 | V3.1.5 当前切片 | 状态 | 退出范围 |
 | --- | --- | --- |
-| 受控 Benchmark A/B 清单、执行与汇总工具 | VERIFIED（离线） | 白名单覆盖预算调度、Director、proof_graph 与固定并发；不复制 `.env*`/运行物，不改变模型/Scope/Evaluator/总预算；汇总官方分数、成本、缓存、清理、调度和 proof 计数，缺失值不记 0 |
+| 受控 Benchmark A/B 清单、执行与汇总工具 | VERIFIED（离线） | 白名单覆盖预算调度、Director、proof_graph 与固定并发；不复制 `.env*`/运行物，不改变模型/Scope/Evaluator/总预算；计划和摘要冻结版本/修订号/输入哈希，拒绝 dirty live；首异常即停并保留部分真相；汇总官方分数、成本、缓存、清理、调度和 proof 计数，缺失值不记 0 |
 | 分发构建与隔离安装 smoke | VERIFIED（离线） | 八个 wheel 构建成功；全新 venv 安装全部 wheel 后 `netsec --help`、临时 home `init`、`doctor` 均通过且无必需未就绪项；便携包不含秘密/运行态/测试 |
 | 授权 live Benchmark A/B | PLANNED | 同一模型、题目、总预算下运行脱敏基线/消融并冻结真实结果；未执行前不宣称榜单优势 |
 

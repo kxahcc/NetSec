@@ -2296,6 +2296,15 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 本轮没有连接真实 TSecBench 或其他外部 benchmark，也没有同模型 A/B 结果。V3.1.2–3.1.4
   的真实得分、成本、错误放弃率、恢复率与算法增量仍为待测项；只有明确授权并固定同一模型、
   题目和总预算运行后，才可进入 live 比较结论。
+- 后续提交 `e362567e93bbd141a6c339eaff4d686c8f56c180` 为受控 A/B 计划和摘要冻结
+  `runtime_version`、`source_revision` 与输入 SHA-256；仓库工具把未提交工作区标为
+  `<commit>-dirty`，并在 `--execute` 前拒绝 dirty 来源。执行路径回归用 mock harness 证明
+  变体严格按清单串行、各自使用独立 sessions root、publication 始终关闭；首个运行异常时保留
+  已完成结果，将异常变体记为 `failed`、后续记为 `skipped`、整体记为 `partial`，不把缺失值记
+  为 0，也不继续消耗共同预算。准备测试同时扫描全部复制文件，确认秘密值没有进入变体输出；
+- 同一干净提交 `e362567e93bbd141a6c339eaff4d686c8f56c180` 的完整发布回归门禁：unit
+  `1828 passed, 6 skipped`、guard `48 passed`、R1 `373 passed`、前端 typecheck/build 与
+  bundle budget 全部通过，`failures=[]`。live A/B 仍未执行，不宣称榜单或单位美元得分提升。
 
 ## 当前仓库约束
 
