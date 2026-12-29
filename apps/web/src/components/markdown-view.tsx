@@ -39,23 +39,56 @@ function normalizeMarkdown(markdown: string, hideLeadingHeading: boolean): strin
   return output.join("\n");
 }
 
+function legacyFormulaToMath(text: string): string {
+  return text
+    .replace(
+      /(?<![A-Za-z0-9_\\])([A-Za-z][A-Za-z0-9]*)\^\(([^()\n$]{1,40})\)/g,
+      (_match, base: string, exponent: string) => `$${base}^{${exponent}}$`,
+    )
+    .replace(
+      /(?<![A-Za-z0-9_\\$])([A-Za-z][A-Za-z0-9]*)\^([A-Za-z0-9]+)/g,
+      (_match, base: string, exponent: string) => `$${base}^{${exponent}}$`,
+    )
+    .replace(
+      /(?<![A-Za-z0-9_\\$])([A-Za-z])_([A-Za-z0-9]+)(?![A-Za-z0-9_])/g,
+      (_match, base: string, subscript: string) => `$${base}_{${subscript}}$`,
+    );
+}
+
+function transformOutsideMarkdownLiterals(
+  text: string,
+  transform: (segment: string) => string,
+): string {
+  const literal = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$)/g;
+  let output = "";
+  let cursor = 0;
+  for (const match of text.matchAll(literal)) {
+    const index = match.index ?? 0;
+    output += transform(text.slice(cursor, index));
+    output += match[0];
+    cursor = index + match[0].length;
+  }
+  return output + transform(text.slice(cursor));
+}
+
 function normalizeExcerptMarkdown(value: string): string {
   const markdown = String(value || "").replace(/\r\n?/g, "\n").trim();
   if (!markdown) return "";
-  const hasBlockSyntax = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|```|~~~|\||>)/.test(markdown)
+  const hasStructuredMarkdown = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|```|~~~|\||>)/.test(markdown)
     || /`[^`\n]+`|\$[^$\n]+\$|\[[^\]]+\]\([^)]+\)/.test(markdown);
-  if (hasBlockSyntax) return markdown;
-  if (markdown.includes("\n")) {
-    return markdown
+  const prepared = transformOutsideMarkdownLiterals(markdown, legacyFormulaToMath);
+  if (hasStructuredMarkdown) return prepared;
+  if (prepared.includes("\n")) {
+    return prepared
       .split(/\n+/)
       .map((line) => line.trim())
       .filter(Boolean)
       .join("\n\n");
   }
-  if (markdown.length > 240) {
-    return markdown.replace(/([.!?。！？])\s+(?=[A-Z\u4e00-\u9fff])/g, "$1\n\n");
+  if (prepared.length > 240) {
+    return prepared.replace(/([.!?。！？])\s+(?=[A-Z\u4e00-\u9fff])/g, "$1\n\n");
   }
-  return markdown;
+  return prepared;
 }
 
 export function MarkdownView({
