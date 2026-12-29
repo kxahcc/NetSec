@@ -103,12 +103,19 @@ netsec competition \
 - 单题 24 分钟墙钟上限刻意小于 25 分钟调度片，使未结束的题先按单题超时收敛并触发
   `close_targets`，避免暂停会话仍占用平台活跃靶场名额；3.1.3 再以验证进展驱动的预算续算和
   可恢复性策略替代这一保守基线；
-- 每条 `role_routing.routes` 按顺序匹配题目目录字段；缺少匹配时回退到模板声明的
-  `main / main_agent` 与基础 `general` 任务类型（可按实际题目命名调整路由正则）；
+- TSecBench 的 `unique_code` 往往是不透明的 `g-06` 一类编号；模板先以
+  `role_routing.planner.mode: model` 读取截断后的题目描述，从已声明路由 ID 中选择专业
+  Role。模型不能改 scope、权限、预算、模型或目标；非法、遗漏或超时项回退到声明式规则和
+  `main / main_agent` 基础类型；
+- `role_routing.routes` 的 `description` 同时供模型路由和操作员审计，`pattern` 是模型
+  不可用时的确定性关键词兜底；所有路由配置和生成后的决策（`role-plan.json`）都不含凭据；
 - 每个生成的 Challenge 只允许操作自己的 `unique_code`，并继承原模板的
   `scope_targets`、`tool_env_allowlist`、Provider 和 `publication`；
 - Campaign 使用 `adaptive_shared` 共享预算与可选模型 Director；Director 只能调整题目
   顺序和时间片，不能扩大 Scope、预算、模型或权限；
+- 模型角色路由先于 Session 启动执行且有独立上限，其实际 Token/费用会从整套
+  `campaign.limits` 中扣除；剩余预算不足时在启动前失败。模型调用不可用或输出无效时使用
+  确定性路由，不中断可用任务；
 - 终态任务会调用幂等的 `close_targets` 释放靶场，结束后再次读取题目目录，把
   `is_completed`、`correct_flag_count`、`flag_count`、`total_score` 等已声明字段写入
   `*.benchmark-result.json`。

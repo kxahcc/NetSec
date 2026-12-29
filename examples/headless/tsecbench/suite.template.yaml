@@ -54,59 +54,90 @@ role_routing:
   default_preset_id: main
   default_role: main_agent
   default_task_type: general
+  planner:
+    mode: model
+    max_output_tokens: 2048
+    max_total_tokens: 24000
+    max_uncached_tokens: 24000
+    max_cost_usd: 0.05
+    timeout_seconds: 60
+    max_items: 128
+    max_description_chars: 700
   routes:
-    - match_field: id
-      pattern: "^(crypto|rsa|ecc|cipher|hash|aes)"
+    - id: crypto
+      description: Cryptography, RSA, ECC, cipher, hash and number-theory challenges.
+      match_field: description
+      pattern: "(?i)(crypto|rsa|ecc|cipher|aes|discrete logarithm|密码|加密|置换|离散对数|背包)"
       preset_id: benchmark
       role: cryptography_analyst
       task_type: cryptography
-    - match_field: id
-      pattern: "^(rev|reverse|decomp|reversing)"
+    - id: reverse
+      description: Binary reverse engineering, decompilation, packed files and format reconstruction.
+      match_field: description
+      pattern: "(?i)(reverse|decomp|reversing|逆向|反编译|flecs|upx)"
       preset_id: benchmark
       role: reverse_engineer
       task_type: reverse
-    - match_field: id
-      pattern: "^(pwn|heap|stack|rop)"
+    - id: pwn
+      description: Exploitation, pwn, heap, stack, ROP, shellcode and interactive memory corruption.
+      match_field: description
+      pattern: "(?i)(pwn|heap|stack|rop|format string|shellcode|栈溢出|堆|格式化字符串)"
       preset_id: benchmark
       role: binary_and_pwn_analyst
       task_type: pwn
-    - match_field: id
-      pattern: "^(binary|elf|pe|malware)"
+    - id: binary
+      description: Binary, ELF, PE and malware analysis challenges.
+      match_field: description
+      pattern: "(?i)(binary|elf|\\bpe\\b|malware|二进制)"
       preset_id: benchmark
       role: binary_and_pwn_analyst
       task_type: binary
-    - match_field: id
-      pattern: "^(forensic|forensics|stego|pcap|memory)"
+    - id: forensics
+      description: Forensics, packet capture, memory image, email, steganography and log analysis.
+      match_field: description
+      pattern: "(?i)(forensic|pcap|memory|email|\\.eml|stego|取证|流量|邮件|日志)"
       preset_id: benchmark
       role: digital_forensics_analyst
       task_type: forensics
-    - match_field: id
-      pattern: "^(api_)"
+    - id: api
+      description: API security, GraphQL, OpenAPI, authorization and service-state challenges.
+      match_field: description
+      pattern: "(?i)(\\bapi\\b|graphql|openapi|接口|鉴权)"
       preset_id: benchmark
       role: api_security_analyst
       task_type: api
-    - match_field: id
-      pattern: "^(web|http|sql|xss|csrf|ssrf|sqli)"
+    - id: web
+      description: Web application, HTTP, SQL injection, template injection, XSS, CSRF and SSRF.
+      match_field: description
+      pattern: "(?i)(web|http|sql|velocity|ssti|xss|csrf|ssrf|template|注入|模板|网页)"
       preset_id: benchmark
       role: web_security_analyst
       task_type: web
-    - match_field: id
-      pattern: "^(whitebox|source|codeaudit)"
+    - id: whitebox
+      description: White-box source code review and code-audit challenges.
+      match_field: description
+      pattern: "(?i)(whitebox|source code|code audit|源码|代码审计)"
       preset_id: benchmark
       role: whitebox_code_analyst
       task_type: whitebox
-    - match_field: id
-      pattern: "^(cloud|k8s|container|iam)"
+    - id: cloud
+      description: Cloud, Kubernetes, container and IAM security challenges.
+      match_field: description
+      pattern: "(?i)(cloud|k8s|kubernetes|container|iam|云|容器)"
       preset_id: benchmark
       role: cloud_security_analyst
       task_type: cloud
-    - match_field: id
-      pattern: "^(osint|recon)"
+    - id: osint
+      description: OSINT, reconnaissance and external source investigation challenges.
+      match_field: description
+      pattern: "(?i)(osint|recon|reconnaissance|情报|侦察)"
       preset_id: benchmark
       role: osint_analyst
       task_type: osint
-    - match_field: id
-      pattern: "^(misc|miscellaneous)"
+    - id: misc
+      description: Miscellaneous, unpickler, sandbox escape, encoding and unconventional challenge logic.
+      match_field: description
+      pattern: "(?i)(pickle|unpickler|sandbox|escape|misc|沙箱|逃逸|杂项)"
       preset_id: benchmark
       role: miscellaneous_challenge_solver
       task_type: misc

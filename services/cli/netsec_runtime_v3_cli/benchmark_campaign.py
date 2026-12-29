@@ -27,6 +27,15 @@ from .benchmark_catalog import (
     fetch_benchmark_catalog,
     request_with_retries,
 )
+from .benchmark_planner import (
+    BENCHMARK_ROLE_PLAN_SCHEMA_VERSION,
+    BenchmarkRolePlan,
+    BenchmarkRolePlanner,
+    BenchmarkRolePlannerSpec,
+    BenchmarkRoutingCandidate,
+    BenchmarkRoutingOption,
+    build_model_benchmark_role_planner,
+)
 from .challenge_session import ChallengeSessionManager
 from .competition import (
     CompetitionExecutionSpec,
@@ -45,6 +54,7 @@ from .competition_campaign import (
     load_competition_campaign,
 )
 from .competition_scheduler import CampaignSchedulerSpec
+from .headless import load_challenge
 from .headless_config import HeadlessChallenge
 
 
@@ -62,6 +72,8 @@ class _Frozen(BaseModel):
 
 
 class BenchmarkRoleRoute(_Frozen):
+    id: str = Field(default="", max_length=64)
+    description: str = Field(default="", max_length=500)
     match_field: str = Field(default="id", min_length=1, max_length=80)
     pattern: str = Field(min_length=1, max_length=500)
     preset_id: str = Field(min_length=1, max_length=160)
@@ -86,6 +98,23 @@ class BenchmarkRoleRouting(_Frozen):
     default_task_type: str = Field(default="", max_length=80)
     default_capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     routes: tuple[BenchmarkRoleRoute, ...] = Field(default_factory=tuple)
+    planner: BenchmarkRolePlannerSpec | None = None
+
+    @model_validator(mode="after")
+    def normalize_routes(self) -> BenchmarkRoleRouting:
+        used: set[str] = set()
+        normalized: list[BenchmarkRoleRoute] = []
+        for index, route in enumerate(self.routes):
+            route_id = route.id or f"route-{index + 1}"
+            if not _SAFE_ID.fullmatch(route_id):
+                raise ValueError(f"unsafe benchmark role route id: {route_id!r}")
+            if route_id in used:
+                raise ValueError(f"duplicate benchmark role route id: {route_id}")
+            used.add(route_id)
+            normalized.append(
+                route if route.id else route.model_copy(update={"id": route_id})
+            )
+        return self.model_copy(update={"routes": tuple(normalized)})
 
 
 class BenchmarkCampaignSettings(_Frozen):
@@ -155,6 +184,16 @@ class BenchmarkSuiteSpec(_Frozen):
             )
         if not self.session_title_template.strip():
             raise ValueError("benchmark session_title_template must be non-empty")
+        if self.role_routing.planner is not None:
+            if not self.role_routing.routes:
+                raise ValueError("model role planner requires declared routes")
+            if any(
+                not route.description.strip()
+                for route in self.role_routing.routes
+            ):
+                raise ValueError(
+                    "model role planner requires a description for every route"
+                )
         return self
 
 
@@ -165,6 +204,9 @@ class BenchmarkChallengeOutcome(_Frozen):
     preset_id: str = ""
     role: str = ""
     task_type: str = ""
+    route_id: str = "default"
+    route_source: Literal["model", "rule", "default"] = "default"
+    route_reason: str = ""
     capability_packs: tuple[str, ...] = ()
     session_id: str = ""
     run_id: str = ""
@@ -197,6 +239,13 @@ class BenchmarkSuiteResult(_Frozen):
     official_score_total: float | None = None
     reconciliation_status: Literal["ok", "failed", "skipped"] = "skipped"
     reconciliation_error: str = ""
+    role_plan_path: str = ""
+    role_planning_policy: Literal["deterministic", "model_assisted"] = (
+        "deterministic"
+    )
+    role_planner_model_assignments: int = 0
+    role_planner_fallbacks: int = 0
+    role_planner_usage: dict[str, Any] = Field(default_factory=dict)
     catalog_snapshot_path: str = ""
     inputs_root: str = ""
     campaign_result_path: str = ""
@@ -211,6 +260,7 @@ class LoadedBenchmarkSuite:
     task_template_path: Path
     task_template: LoadedCompetitionTask
     base_challenge_payload: dict[str, Any]
+    secret_values: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -219,6 +269,9 @@ class BenchmarkRouteDecision:
     role: str
     task_type: str
     capability_packs: tuple[str, ...]
+    route_id: str = "default"
+    source: Literal["model", "rule", "default"] = "default"
+    reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -240,6 +293,10 @@ class BenchmarkSuitePlan:
     catalog_snapshot_path: Path
     campaign_path: Path
     campaign: LoadedCompetitionCampaign
+    role_plan: BenchmarkRolePlan
+    role_plan_path: Path
+    role_planner_model_assignments: int = 0
+    role_planner_fallbacks: int = 0
 
 
 def _safe_relative_file(base: Path, value: str, *, label: str) -> Path:
@@ -344,21 +401,15 @@ def load_benchmark_suite(path: str | Path) -> LoadedBenchmarkSuite:
         label="benchmark task_template",
     )
     task_template = load_competition_task(task_template_path)
-    base_challenge_payload = (
-        yaml.safe_load(
-            task_template.challenge_path.read_text(encoding="utf-8")
-        )
-        or {}
-    )
-    if not isinstance(base_challenge_payload, Mapping):
-        raise ValueError("benchmark challenge template must be a YAML object")
-    HeadlessChallenge.model_validate(copy.deepcopy(dict(base_challenge_payload)))
+    loaded_challenge = load_challenge(task_template.challenge_path)
+    base_challenge_payload = loaded_challenge.config.model_dump(mode="json")
     loaded = LoadedBenchmarkSuite(
         spec=spec,
         manifest_path=manifest_path,
         task_template_path=task_template_path,
         task_template=task_template,
         base_challenge_payload=copy.deepcopy(dict(base_challenge_payload)),
+        secret_values=dict(loaded_challenge.secret_values),
     )
     _validate_routes(loaded)
     return loaded
@@ -441,28 +492,33 @@ def _safe_entry_id(challenge_id: str, used: set[str]) -> str:
     return candidate
 
 
-def _decision_for_item(
+def _decision_for_route(
     suite: LoadedBenchmarkSuite,
     item: BenchmarkCatalogItem,
+    route: BenchmarkRoleRoute | None,
+    *,
+    source: Literal["model", "rule", "default"],
+    reason: str = "",
 ) -> BenchmarkRouteDecision:
     routing = suite.spec.role_routing
     base_task = suite.base_challenge_payload.get("task", {})
-    preset_id = (
-        routing.default_preset_id
-        or suite.task_template.spec.execution.preset_id
-    )
-    role = routing.default_role or suite.task_template.spec.execution.role
-    task_type = routing.default_task_type or str(
-        base_task.get("task_type") or "general"
-    )
-    capability_packs = routing.default_capability_packs
-    for route in routing.routes:
-        if re.search(route.pattern, _match_value(item, route.match_field)):
-            preset_id = route.preset_id
-            role = route.role
-            task_type = route.task_type
-            capability_packs = route.capability_packs
-            break
+    if route is not None:
+        preset_id = route.preset_id
+        role = route.role
+        task_type = route.task_type
+        capability_packs = route.capability_packs
+        route_id = route.id
+    else:
+        preset_id = (
+            routing.default_preset_id
+            or suite.task_template.spec.execution.preset_id
+        )
+        role = routing.default_role or suite.task_template.spec.execution.role
+        task_type = routing.default_task_type or str(
+            base_task.get("task_type") or "general"
+        )
+        capability_packs = routing.default_capability_packs
+        route_id = "default"
     registry = default_runtime_v3_harness_registry()
     adapter_id = str(
         suite.base_challenge_payload.get("task", {}).get("adapter_id") or ""
@@ -493,7 +549,105 @@ def _decision_for_item(
         capability_packs=tuple(
             dict.fromkeys((*base_packs, *capability_packs, *domain_packs))
         ),
+        route_id=route_id,
+        source=source,
+        reason=reason[:500],
     )
+
+
+def _deterministic_decision(
+    suite: LoadedBenchmarkSuite,
+    item: BenchmarkCatalogItem,
+) -> BenchmarkRouteDecision:
+    for route in suite.spec.role_routing.routes:
+        if re.search(route.pattern, _match_value(item, route.match_field)):
+            return _decision_for_route(
+                suite,
+                item,
+                route,
+                source="rule",
+                reason=f"matched {route.match_field} pattern",
+            )
+    return _decision_for_route(
+        suite,
+        item,
+        None,
+        source="default",
+        reason="no declared route matched; base template applied",
+    )
+
+
+def _routing_options(suite: LoadedBenchmarkSuite) -> tuple[BenchmarkRoutingOption, ...]:
+    registry = default_runtime_v3_harness_registry()
+    adapter_id = str(
+        suite.base_challenge_payload.get("task", {}).get("adapter_id") or ""
+    )
+    options: list[BenchmarkRoutingOption] = []
+    for route in suite.spec.role_routing.routes:
+        surface = _route_surface(
+            registry,
+            preset_id=route.preset_id,
+            role=route.role,
+            task_type=route.task_type,
+            adapter_id=adapter_id,
+        )
+        domains = (
+            tuple(surface.profile.domains)
+            if surface is not None
+            else ("general", "orchestration")
+        )
+        options.append(
+            BenchmarkRoutingOption(
+                route_id=route.id,
+                description=route.description,
+                preset_id=route.preset_id,
+                role=route.role,
+                task_type=route.task_type,
+                domains=domains,
+            )
+        )
+    return tuple(options)
+
+
+def _debit_aggregate_limits(
+    limits: CompetitionCampaignLimits,
+    usage: Mapping[str, Any],
+) -> CompetitionCampaignLimits:
+    updates: dict[str, int | float] = {}
+    model_calls = int(usage.get("model_calls") or 0)
+    for field, usage_key, is_float in (
+        ("max_cost_usd", "estimated_cost_usd", True),
+        ("max_total_tokens", "total_tokens", False),
+        ("max_uncached_tokens", "uncached_tokens", False),
+    ):
+        cap = getattr(limits, field)
+        if cap is None:
+            continue
+        raw_spend = usage.get(usage_key)
+        if raw_spend is None:
+            if model_calls > 0:
+                raise ValueError(
+                    f"role planner {usage_key} telemetry is unavailable under "
+                    "a capped campaign budget"
+                )
+            spend = 0.0
+        else:
+            if isinstance(raw_spend, bool):
+                raise ValueError(f"role planner {usage_key} must be numeric")
+            try:
+                spend = float(raw_spend)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"role planner {usage_key} must be numeric") from exc
+            if not math.isfinite(spend) or spend < 0:
+                raise ValueError(f"role planner {usage_key} must be finite and non-negative")
+        if spend > float(cap) + (1e-9 if is_float else 0):
+            raise ValueError(
+                f"role planner exceeded aggregate budget for {field}: "
+                f"{spend:g} > {float(cap):g}"
+            )
+        remaining = float(cap) - spend
+        updates[field] = round(remaining, 6) if is_float else int(remaining)
+    return limits.model_copy(update=updates)
 
 
 def _write_generated_task(
@@ -593,12 +747,94 @@ def _write_snapshot(path: Path, items: Sequence[BenchmarkCatalogItem]) -> None:
     _atomic_write(path, snapshot.model_dump_json(indent=2) + "\n")
 
 
+def _role_plan_document(
+    *,
+    suite_id: str,
+    policy: Literal["deterministic", "model_assisted"],
+    source: Literal["deterministic", "model", "fallback"],
+    decisions: Mapping[str, BenchmarkRouteDecision],
+    rejected: Sequence[str],
+    warnings: Sequence[str],
+    reason: str,
+    usage: Mapping[str, Any],
+) -> dict[str, Any]:
+    return {
+        "schema_version": BENCHMARK_ROLE_PLAN_SCHEMA_VERSION,
+        "suite_id": suite_id,
+        "policy": policy,
+        "source": source,
+        "assignments": {
+            entry_id: {
+                "route_id": decision.route_id,
+                "source": decision.source,
+                "preset_id": decision.preset_id,
+                "role": decision.role,
+                "task_type": decision.task_type,
+                "capability_packs": list(decision.capability_packs),
+                "reason": decision.reason[:300],
+            }
+            for entry_id, decision in decisions.items()
+        },
+        "rejected_assignments": list(dict.fromkeys(str(item) for item in rejected)),
+        "warnings": list(dict.fromkeys(str(item)[:500] for item in warnings)),
+        "reason": reason[:1000],
+        "usage": dict(usage),
+    }
+
+
+def _restore_route_decision(
+    suite: LoadedBenchmarkSuite,
+    record: Any,
+    fallback: BenchmarkRouteDecision,
+) -> BenchmarkRouteDecision:
+    if not isinstance(record, Mapping):
+        return fallback
+    source = str(record.get("source") or "")
+    if source not in {"model", "rule", "default"}:
+        return fallback
+    preset_id = str(record.get("preset_id") or "").strip()
+    role = str(record.get("role") or "").strip()
+    task_type = str(record.get("task_type") or "").strip()
+    route_id = str(record.get("route_id") or "default").strip() or "default"
+    if not preset_id or not role or not task_type:
+        return fallback
+    adapter_id = str(
+        suite.base_challenge_payload.get("task", {}).get("adapter_id") or ""
+    )
+    try:
+        _route_surface(
+            default_runtime_v3_harness_registry(),
+            preset_id=preset_id,
+            role=role,
+            task_type=task_type,
+            adapter_id=adapter_id,
+        )
+    except Exception:  # noqa: BLE001 - corrupted saved routing cannot widen authority
+        return fallback
+    raw_packs = record.get("capability_packs")
+    packs = (
+        tuple(str(item) for item in raw_packs)
+        if isinstance(raw_packs, list) and raw_packs
+        else fallback.capability_packs
+    )
+    return BenchmarkRouteDecision(
+        preset_id=preset_id,
+        role=role,
+        task_type=task_type,
+        capability_packs=packs,
+        route_id=route_id,
+        source=source,  # type: ignore[arg-type]
+        reason=str(record.get("reason") or "")[:500],
+    )
+
+
 def _plan_benchmark_suite(
     suite: LoadedBenchmarkSuite,
     sessions_root: Path,
     *,
     resume: bool,
     transport: Any | None = None,
+    role_planner: BenchmarkRolePlanner | None = None,
 ) -> BenchmarkSuitePlan:
     inputs_root = sessions_root / ".benchmark-inputs" / suite.spec.suite_id
     snapshot_path = inputs_root / "catalog-snapshot.json"
@@ -614,10 +850,187 @@ def _plan_benchmark_suite(
     if len(items) > 256:
         raise ValueError("benchmark suite may contain at most 256 challenges")
     used_entry_ids: set[str] = set()
-    planned: list[BenchmarkPlannedChallenge] = []
+    entry_items: list[tuple[BenchmarkCatalogItem, str]] = []
     for item in items:
-        entry_id = _safe_entry_id(item.challenge_id, used_entry_ids)
-        decision = _decision_for_item(suite, item)
+        entry_items.append(
+            (item, _safe_entry_id(item.challenge_id, used_entry_ids))
+        )
+    deterministic = {
+        entry_id: _deterministic_decision(suite, item)
+        for item, entry_id in entry_items
+    }
+    role_plan_path = inputs_root / "role-plan.json"
+    routing = suite.spec.role_routing
+    decisions = dict(deterministic)
+    policy: Literal["deterministic", "model_assisted"] = (
+        "model_assisted" if routing.planner is not None else "deterministic"
+    )
+    source: Literal["deterministic", "model", "fallback"] = "deterministic"
+    model_assignments = 0
+    fallbacks = 0
+    rejected: list[str] = []
+    warnings: list[str] = []
+    reason = ""
+    usage: dict[str, Any] = {}
+    campaign_limits = suite.spec.campaign.limits
+    resumed_role_plan = False
+    if resume and role_plan_path.is_file():
+        try:
+            saved_doc = json.loads(role_plan_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            saved_doc = None
+        if (
+            isinstance(saved_doc, Mapping)
+            and saved_doc.get("suite_id") == suite.spec.suite_id
+        ):
+            resumed_role_plan = True
+            policy = (
+                "model_assisted"
+                if saved_doc.get("policy") == "model_assisted"
+                else "deterministic"
+            )
+            saved_assignments = saved_doc.get("assignments")
+            decisions = {}
+            for item, entry_id in entry_items:
+                record = (
+                    saved_assignments.get(entry_id)
+                    if isinstance(saved_assignments, Mapping)
+                    else None
+                )
+                restored = _restore_route_decision(
+                    suite,
+                    record,
+                    deterministic[entry_id],
+                )
+                decisions[entry_id] = restored
+                if restored.source == "model":
+                    model_assignments += 1
+                elif policy == "model_assisted":
+                    fallbacks += 1
+            saved_source = str(saved_doc.get("source") or "")
+            source = (
+                saved_source
+                if saved_source in {"deterministic", "model", "fallback"}
+                else ("deterministic" if policy == "deterministic" else "fallback")
+            )
+            raw_usage = saved_doc.get("usage")
+            usage = dict(raw_usage) if isinstance(raw_usage, Mapping) else {}
+            raw_rejected = saved_doc.get("rejected_assignments")
+            rejected = (
+                [str(item) for item in raw_rejected]
+                if isinstance(raw_rejected, list)
+                else []
+            )
+            raw_warnings = saved_doc.get("warnings")
+            warnings = (
+                [str(item) for item in raw_warnings]
+                if isinstance(raw_warnings, list)
+                else []
+            )
+            reason = str(saved_doc.get("reason") or "")
+            if policy == "model_assisted":
+                campaign_limits = _debit_aggregate_limits(
+                    suite.spec.campaign.limits,
+                    usage,
+                )
+    if not resumed_role_plan and routing.planner is not None:
+        planner = role_planner or build_model_benchmark_role_planner(
+            spec=routing.planner,
+            config=suite.base_challenge_payload.get("provider") or {},
+            secrets=suite.secret_values,
+            suite_id=suite.spec.suite_id,
+            aggregate_limits=suite.spec.campaign.limits.model_dump(mode="json"),
+        )
+        options = _routing_options(suite)
+        candidates = tuple(
+            BenchmarkRoutingCandidate(
+                entry_id=entry_id,
+                challenge_id=item.challenge_id,
+                title=item.title,
+                description=item.description,
+                fields=dict(item.fields),
+            )
+            for item, entry_id in entry_items
+        )
+        raw_plan = planner.plan(
+            suite_id=suite.spec.suite_id,
+            candidates=candidates,
+            options=options,
+        )
+        route_by_id = {route.id: route for route in routing.routes}
+        suite_matches = not raw_plan.suite_id or (
+            raw_plan.suite_id == suite.spec.suite_id
+        )
+        decisions = {}
+        model_assignments = 0
+        fallbacks = 0
+        local_rejected: list[str] = []
+        known_entries = {entry_id for _, entry_id in entry_items}
+        for item, entry_id in entry_items:
+            raw_route_id = (
+                raw_plan.assignments.get(entry_id) if suite_matches else None
+            )
+            route = route_by_id.get(raw_route_id) if raw_route_id else None
+            if route is not None:
+                decisions[entry_id] = _decision_for_route(
+                    suite,
+                    item,
+                    route,
+                    source="model",
+                    reason=raw_plan.assignment_reasons.get(
+                        entry_id,
+                        raw_plan.reason,
+                    ),
+                )
+                model_assignments += 1
+            else:
+                decisions[entry_id] = deterministic[entry_id]
+                fallbacks += 1
+                if raw_route_id:
+                    local_rejected.append(f"{entry_id}:{raw_route_id}")
+        for entry_id, route_id in raw_plan.assignments.items():
+            if entry_id not in known_entries:
+                local_rejected.append(f"{entry_id}:{route_id}")
+        rejected = [*raw_plan.rejected_assignments, *local_rejected]
+        warnings = list(raw_plan.warnings)
+        if not suite_matches:
+            warnings.append(
+                "role planner suite id did not match; model assignments ignored"
+            )
+        if local_rejected:
+            warnings.append(
+                "role planner returned unknown route or challenge identifiers"
+            )
+        reason = raw_plan.reason
+        usage = dict(raw_plan.usage)
+        source = "model" if model_assignments else "fallback"
+        campaign_limits = _debit_aggregate_limits(
+            suite.spec.campaign.limits,
+            usage,
+        )
+    role_plan_document = _role_plan_document(
+        suite_id=suite.spec.suite_id,
+        policy=policy,
+        source=source,
+        decisions=decisions,
+        rejected=rejected,
+        warnings=warnings,
+        reason=reason,
+        usage=usage,
+    )
+    _atomic_write(
+        role_plan_path,
+        json.dumps(
+            role_plan_document,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+    )
+    planned: list[BenchmarkPlannedChallenge] = []
+    for item, entry_id in entry_items:
+        decision = decisions[entry_id]
         entry_dir = inputs_root / entry_id
         values = _template_values(
             item=item,
@@ -634,8 +1047,8 @@ def _plan_benchmark_suite(
             values,
             label="benchmark session title",
         ).strip()[:200] or item.title or item.challenge_id
-        for relative, source in suite.task_template.attachment_paths:
-            _copy_file(source, entry_dir / relative)
+        for relative, attachment_source in suite.task_template.attachment_paths:
+            _copy_file(attachment_source, entry_dir / relative)
         task_path, challenge_path = _write_generated_task(
             suite=suite,
             item=item,
@@ -660,6 +1073,7 @@ def _plan_benchmark_suite(
         "schema_version": COMPETITION_CAMPAIGN_SCHEMA_VERSION,
         "campaign_id": suite.spec.suite_id,
         **suite.spec.campaign.model_dump(mode="json", exclude_none=False),
+        "limits": campaign_limits.model_dump(mode="json", exclude_none=False),
         "tasks": [
             {
                 "id": challenge.entry_id,
@@ -671,6 +1085,25 @@ def _plan_benchmark_suite(
     campaign_path = inputs_root / "campaign.yaml"
     _atomic_write(campaign_path, yaml.safe_dump(campaign_payload, sort_keys=True))
     campaign = load_competition_campaign(campaign_path)
+    final_role_plan = BenchmarkRolePlan(
+        suite_id=suite.spec.suite_id,
+        policy=policy,
+        source=source,
+        assignments={
+            entry_id: decision.route_id
+            for entry_id, decision in decisions.items()
+            if policy == "deterministic" or decision.source == "model"
+        },
+        assignment_reasons={
+            entry_id: decision.reason
+            for entry_id, decision in decisions.items()
+            if decision.reason
+        },
+        rejected_assignments=tuple(dict.fromkeys(rejected)),
+        warnings=tuple(dict.fromkeys(warnings)),
+        reason=reason,
+        usage=dict(usage),
+    )
     return BenchmarkSuitePlan(
         suite=suite,
         challenges=tuple(planned),
@@ -678,6 +1111,10 @@ def _plan_benchmark_suite(
         catalog_snapshot_path=snapshot_path,
         campaign_path=campaign_path,
         campaign=campaign,
+        role_plan=final_role_plan,
+        role_plan_path=role_plan_path,
+        role_planner_model_assignments=model_assignments,
+        role_planner_fallbacks=fallbacks,
     )
 
 
@@ -714,12 +1151,14 @@ class BenchmarkSuiteHarness:
         *,
         transport: Any | None = None,
         provider_builder: Any | None = None,
+        role_planner: BenchmarkRolePlanner | None = None,
         recover_on_start: bool = True,
     ) -> None:
         self.sessions_root = Path(sessions_root).expanduser().resolve()
         self.sessions_root.mkdir(parents=True, exist_ok=True)
         self.transport = transport
         self.provider_builder = provider_builder
+        self.role_planner = role_planner
         self.recover_on_start = recover_on_start
 
     def prepare(
@@ -733,6 +1172,7 @@ class BenchmarkSuiteHarness:
             self.sessions_root,
             resume=resume,
             transport=self.transport,
+            role_planner=self.role_planner,
         )
 
     def _close_target(
@@ -902,6 +1342,9 @@ class BenchmarkSuiteHarness:
                     role=challenge.decision.role,
                     task_type=challenge.decision.task_type,
                     capability_packs=challenge.decision.capability_packs,
+                    route_id=challenge.decision.route_id,
+                    route_source=challenge.decision.source,
+                    route_reason=challenge.decision.reason,
                     session_id=task_result.session_id if task_result else "",
                     run_id=str(runtime_payload.get("run_id") or ""),
                     runtime_status=task_result.status if task_result else "missing",
@@ -972,6 +1415,11 @@ class BenchmarkSuiteHarness:
             official_score_total=score_total,
             reconciliation_status=reconciliation_status,
             reconciliation_error=reconciliation_error,
+            role_plan_path=str(plan.role_plan_path),
+            role_planning_policy=plan.role_plan.policy,
+            role_planner_model_assignments=plan.role_planner_model_assignments,
+            role_planner_fallbacks=plan.role_planner_fallbacks,
+            role_planner_usage=dict(plan.role_plan.usage),
             catalog_snapshot_path=str(plan.catalog_snapshot_path),
             inputs_root=str(plan.inputs_root),
             campaign_result_path=campaign_result.result_path,

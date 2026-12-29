@@ -7,9 +7,11 @@ TSecBench integration or a claim that a live TSecBench credential is present.
 `suite.template.yaml` is the recommended challenge-level entry point. It reads
 the TSecBench challenge catalog, expands every `unique_code` into an isolated
 competition Run, routes it to a matching specialist Role through declarative
-first-match rules, bounds parallel work to the issued platform concurrency, and
-reconciles official completion fields plus idempotent target close after each
-Run.
+first-match rules and an optional bounded model planner, bounds parallel work to
+the issued platform concurrency, and reconciles official completion fields plus
+idempotent target close after each Run. The planner can select only declared
+route IDs, falls back per challenge on invalid or unavailable output, and its
+actual usage is debited from the suite aggregate budget.
 
 1. Copy the official TSecBench SP to `sp.md` beside `task.template.yaml`.
 2. Replace the `scope_targets` placeholders in `challenge.template.yaml` with

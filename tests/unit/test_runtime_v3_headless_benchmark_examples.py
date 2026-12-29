@@ -143,6 +143,16 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
     assert suite.spec.campaign.time_slice_seconds == 1500
     assert suite.spec.campaign.budget_policy is not None
     assert suite.spec.campaign.budget_policy.mode == "adaptive_shared"
+    assert suite.spec.role_routing.planner is not None
+    assert suite.spec.role_routing.planner.mode == "model"
+    assert {route.id for route in suite.spec.role_routing.routes} >= {
+        "crypto",
+        "reverse",
+        "web",
+        "forensics",
+        "misc",
+    }
+    assert all(route.description for route in suite.spec.role_routing.routes)
     assert suite.spec.close_targets is not None
     assert suite.spec.close_targets.query == {
         "unique_code": "{{challenge_id}}"

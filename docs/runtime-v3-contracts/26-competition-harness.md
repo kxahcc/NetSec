@@ -136,6 +136,9 @@ not a second Kernel or workflow engine. Its manifest declares:
 - a base competition task template and prompt template;
 - first-match routing rules over catalog identity/title/description or mapped
   scalar fields, selecting `preset_id`, `role` and domain `task_type`;
+- an optional bounded model planner that may select only operator-declared route
+  IDs from bounded catalog descriptions; invalid or unavailable decisions fall
+  back per item to deterministic rules and the model can never widen authority;
 - the normal campaign policy (parallelism, fair-wave timing, aggregate limits,
   optional adaptive shared budget and optional model director);
 - optional post-run catalog reconciliation and an idempotent HTTP close action.
@@ -155,6 +158,14 @@ starts:
    the session root so resume uses the same challenge plan;
 5. runs the composed campaign through `CompetitionCampaignHarness` with
    `max_parallel` bounded by the operator policy.
+
+When model routing is enabled, it runs once after catalog decoding and before
+input generation. It sees only declared routes and bounded catalog projections,
+and its actual token/cost usage is debited from the suite aggregate ceilings
+before the campaign manifest is composed. Unknown, duplicate or omitted
+assignments fall back per challenge; planner failure never cancels otherwise
+valid deterministic routing. A secret-free `role-plan.json` records each
+assignment source and bounded planning usage.
 
 Every catalog item therefore becomes its own isolated WorkSession/Run and can
 run under a specialist Role without another challenge's context, target state

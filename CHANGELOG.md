@@ -14,6 +14,9 @@
 - Headless `competition` 增加 `--benchmark suite.yaml`：从本地或 HTTP 题目目录展开每题独立的
   Competition Session，按声明式首匹配规则把题目路由到专业 Role 与领域能力包，复用既有并行调度、
   `adaptive_shared` 预算池和可选模型 director；支持外部完成状态对账与终态靶场幂等关闭。
+- Benchmark Suite 可选模型辅助角色路由：对 `g-06` 等不透明题号读取有界题目描述后，仅从操作员
+  声明的路由 ID 中选择专业 Role；未知/重复/缺失选择逐项回退确定性规则，规划实际 Token/费用
+  从整套预算扣除并记录在 `role-plan.json`，不能改变权限或预算。
 - TSecBench 模板增加挑战级 Suite 入口，提供专业 Role 路由、3 路并发上限、共享预算与模型
   director 示例；运行结果分别记录本地执行状态与平台官方完成/得分字段。
 

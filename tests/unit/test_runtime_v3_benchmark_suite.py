@@ -27,6 +27,9 @@ from netsec_runtime_v3_cli.benchmark_catalog import (  # noqa: E402
     BenchmarkCatalogSpec,
     fetch_benchmark_catalog,
 )
+from netsec_runtime_v3_cli.benchmark_planner import (  # noqa: E402
+    BenchmarkRolePlan,
+)
 from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
 from netsec_runtime_v3_cli.headless import ProviderBundle  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
@@ -64,6 +67,44 @@ class NoTools:
     def execute(self, run_id, step, action, task):
         del run_id, step, action, task
         raise AssertionError("tool execution is not configured")
+
+
+class StaticRolePlanner:
+    def __init__(self, assignments: dict[str, str], *, cost_usd: float = 0.25) -> None:
+        self.assignments = dict(assignments)
+        self.cost_usd = cost_usd
+        self.calls: list[dict[str, object]] = []
+
+    def plan(self, *, suite_id, candidates, options):
+        self.calls.append(
+            {
+                "suite_id": suite_id,
+                "candidates": [item.entry_id for item in candidates],
+                "options": [item.route_id for item in options],
+            }
+        )
+        return BenchmarkRolePlan(
+            suite_id=suite_id,
+            policy="model_assisted",
+            source="model",
+            assignments=dict(self.assignments),
+            assignment_reasons={
+                entry_id: "fixture model decision"
+                for entry_id in self.assignments
+            },
+            usage={
+                "policy": "model_assisted_role_routing",
+                "model_calls": 1,
+                "total_tokens": 100,
+                "uncached_tokens": 100,
+                "estimated_cost_usd": self.cost_usd,
+            },
+        )
+
+
+class ForbiddenRolePlanner:
+    def plan(self, **_kwargs):
+        raise AssertionError("resumed suite must reuse the saved role plan")
 
 
 def _write_template_package(root: Path) -> Path:
@@ -609,6 +650,142 @@ def test_benchmark_suite_resume_reuses_snapshot_and_terminal_sessions(
     assert [item["challenge_id"] for item in snapshot["items"]] == [
         "crypto_rsa_01"
     ]
+
+
+def test_model_route_plan_overrides_opaque_defaults_and_debits_budget(
+    tmp_path: Path,
+) -> None:
+    _write_template_package(tmp_path)
+    (tmp_path / "challenges.json").write_text(
+        json.dumps(
+            [
+                _catalog_item("g-06", description="RSA key recovery task"),
+                _catalog_item("g-99", description="Unclassified challenge"),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    payload = _suite_payload(catalog=_catalog_spec("challenges.json"), max_parallel=2)
+    payload["close_targets"] = None
+    payload["reconcile_after_run"] = False
+    payload["role_routing"] = {
+        "default_preset_id": "main",
+        "default_role": "main_agent",
+        "default_task_type": "general",
+        "planner": {
+            "mode": "model",
+            "max_output_tokens": 512,
+            "max_total_tokens": 10_000,
+            "max_uncached_tokens": 10_000,
+            "max_cost_usd": 0.10,
+        },
+        "routes": [
+            {
+                "id": "crypto",
+                "description": "Cryptography and RSA challenges",
+                "match_field": "id",
+                "pattern": "^never-match-crypto$",
+                "preset_id": "benchmark",
+                "role": "cryptography_analyst",
+                "task_type": "cryptography",
+            },
+            {
+                "id": "web",
+                "description": "Web application and HTTP challenges",
+                "match_field": "id",
+                "pattern": "^never-match-web$",
+                "preset_id": "benchmark",
+                "role": "web_security_analyst",
+                "task_type": "web",
+            },
+        ],
+    }
+    payload["campaign"]["limits"]["max_cost_usd"] = 4.0
+    suite_path = tmp_path / "suite.yaml"
+    suite_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    captured: list[dict[str, object]] = []
+    planner = StaticRolePlanner(
+        {"g-06": "crypto", "g-99": "ghost-route"},
+    )
+    harness = BenchmarkSuiteHarness(
+        tmp_path / "sessions",
+        provider_builder=_provider_builder(captured),
+        role_planner=planner,
+        recover_on_start=False,
+    )
+
+    result = harness.run(suite_path)
+
+    captured_by_id = {item["challenge_id"]: item for item in captured}
+    assert captured_by_id["g-06"]["role"] == "cryptography_analyst"
+    assert captured_by_id["g-99"]["role"] == "main_agent"
+    by_id = {item.challenge_id: item for item in result.results}
+    assert by_id["g-06"].route_source == "model"
+    assert by_id["g-06"].route_id == "crypto"
+    assert by_id["g-99"].route_source == "default"
+    assert result.role_planner_model_assignments == 1
+    assert result.role_planner_fallbacks == 1
+    assert result.role_planner_usage["estimated_cost_usd"] == 0.25
+    campaign = json.loads(Path(result.campaign_result_path).read_text(encoding="utf-8"))
+    assert campaign["limits"]["max_cost_usd"] == 3.75
+    role_plan_path = Path(result.role_plan_path)
+    assert role_plan_path.is_file()
+    saved_plan = json.loads(role_plan_path.read_text(encoding="utf-8"))
+    assert saved_plan["assignments"]["g-06"]["route_id"] == "crypto"
+    assert "ghost-route" in json.dumps(saved_plan["rejected_assignments"])
+    assert "RSA key recovery task" not in role_plan_path.read_text(encoding="utf-8")
+    assert len(planner.calls) == 1
+
+    resumed = BenchmarkSuiteHarness(
+        tmp_path / "sessions",
+        provider_builder=_provider_builder([]),
+        role_planner=ForbiddenRolePlanner(),
+        recover_on_start=True,
+    ).run(suite_path, resume=True)
+    resumed_by_id = {item.challenge_id: item for item in resumed.results}
+    assert resumed_by_id["g-06"].route_source == "model"
+    assert resumed_by_id["g-99"].route_source == "default"
+    assert resumed.role_planner_model_assignments == 1
+    assert resumed.role_planner_fallbacks == 1
+
+
+def test_role_planner_usage_cannot_exceed_aggregate_budget(tmp_path: Path) -> None:
+    _write_template_package(tmp_path)
+    (tmp_path / "challenges.json").write_text(
+        json.dumps([_catalog_item("g-06")]),
+        encoding="utf-8",
+    )
+    payload = _suite_payload(catalog=_catalog_spec("challenges.json"), max_parallel=1)
+    payload["close_targets"] = None
+    payload["role_routing"] = {
+        "default_preset_id": "main",
+        "default_role": "main_agent",
+        "default_task_type": "general",
+        "planner": {"mode": "model", "max_cost_usd": 0.50},
+        "routes": [
+            {
+                "id": "crypto",
+                "description": "Cryptography",
+                "match_field": "id",
+                "pattern": "^never$",
+                "preset_id": "benchmark",
+                "role": "cryptography_analyst",
+                "task_type": "cryptography",
+            }
+        ],
+    }
+    payload["campaign"]["limits"]["max_cost_usd"] = 4.0
+    suite_path = tmp_path / "suite.yaml"
+    suite_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    harness = BenchmarkSuiteHarness(
+        tmp_path / "sessions",
+        provider_builder=_provider_builder([]),
+        role_planner=StaticRolePlanner({"g-06": "crypto"}, cost_usd=5.0),
+        recover_on_start=False,
+    )
+
+    with pytest.raises(ValueError, match="planner exceeded aggregate budget"):
+        harness.prepare(suite_path)
 
 
 def test_cli_runs_catalog_benchmark_suite_with_isolated_roles(

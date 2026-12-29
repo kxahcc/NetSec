@@ -110,7 +110,9 @@ Session；调度按 `time_slice_seconds` 轮转，切片到期是协作式暂停
 
 `--benchmark` 读取 `netsec.runtime_v3_benchmark_suite/1` 清单：从本地或 HTTP 的 JSON 题目目录展开
 每题一个独立的 competition task/session，按第一条匹配的 `role_routing` 规则绑定 Preset、Role、
-task-type 和领域能力包，再交给同一 campaign 调度器并行执行。目录 HTTP URL 与请求头支持
+task-type 和领域能力包；可选的 `role_routing.planner.mode: model` 只允许模型从已声明路由 ID
+中选择并执行单次有界分类，失败逐项回退确定性规则，实际规划用量从整套预算扣除。随后交给同一
+campaign 调度器并行执行。目录 HTTP URL 与请求头支持
 `${ENV:NAME}` 占位符并在调用时解析；凭据不会写入快照、生成清单或结果。`close_targets` 只在
 任务永久终结后调用幂等关闭接口；`reconcile_after_run` 只回读显式映射的官方完成/得分字段。
 命令输出 `netsec.runtime_v3_benchmark_suite_result/1`；`--benchmark` 不接受单任务预算覆盖、

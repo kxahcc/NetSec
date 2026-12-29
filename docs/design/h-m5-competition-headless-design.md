@@ -234,6 +234,10 @@ campaign harness without changing the Kernel or the competition task contract:
   `task_type`; routed profiles are validated against the versioned registry
   before any session starts, and the generated challenge receives the union of
   template, route and domain-surface capability packs;
+- an optional bounded model planner may choose only operator-declared route IDs
+  for opaque challenge identifiers; it sees bounded catalog projections, cannot
+  alter authority, falls back per item on invalid output, and debits actual
+  usage from suite aggregate limits before campaign composition;
 - the normal campaign policy remains the only owner of parallelism, fair-wave
   scheduling, aggregate limits, adaptive shared budget and optional model
   direction;

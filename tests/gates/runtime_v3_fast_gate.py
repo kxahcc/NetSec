@@ -380,6 +380,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_headless.py",
             "tests/unit/test_runtime_v3_cli_packaging.py",
             "tests/unit/test_runtime_v3_benchmark_suite.py",
+            "tests/unit/test_runtime_v3_benchmark_role_planner.py",
             "tests/unit/test_runtime_v3_competition_campaign.py",
             "tests/unit/test_runtime_v3_headless_benchmark_examples.py",
         ),
