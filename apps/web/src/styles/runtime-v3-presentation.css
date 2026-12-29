@@ -317,12 +317,14 @@
 }
 
 .readable-markdown code {
-  padding: 0.08em 0.34em;
+  padding: 0.08em 0.38em;
+  border: 1px solid rgba(163, 184, 204, 0.32);
   border-radius: 6px;
-  background: rgba(148, 163, 184, 0.14);
+  background: rgba(232, 240, 247, 0.82);
+  color: #263e55;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   overflow-wrap: anywhere;
-  font-size: 0.86em;
+  font-size: 0.84em;
 }
 
 .readable-markdown pre {
@@ -339,7 +341,9 @@
 
 .readable-markdown pre code {
   padding: 0;
+  border: 0;
   background: transparent;
+  color: inherit;
   white-space: pre;
 }
 

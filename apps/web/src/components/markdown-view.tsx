@@ -74,13 +74,24 @@ function transformOutsideMarkdownLiterals(
   return output + transform(text.slice(cursor));
 }
 
+function wrapLegacyTechnicalTokens(segment: string): string {
+  const withCalls = segment.replace(
+    /(?<![A-Za-z0-9_`])([A-Za-z_][A-Za-z0-9_.]*\((?:[^()\n]|\([^()\n]*\)){0,120}\)(?:\[[0-9:]+\])?)/g,
+    (_match, call: string) => `\`${call}\``,
+  );
+  return transformOutsideMarkdownLiterals(withCalls, (plain) => plain
+    .replace(/(?<![A-Za-z0-9_`])([a-f0-9]{16,64})(?![A-Za-z0-9_`])/gi, (_match, hex: string) => `\`${hex}\``)
+    .replace(/(?<![A-Za-z0-9_`])(\d{12,})(?![A-Za-z0-9_`])/g, (_match, digits: string) => `\`${digits}\``));
+}
+
 function normalizeExcerptMarkdown(value: string): string {
   const markdown = String(value || "").replace(/\r\n?/g, "\n").trim();
   if (!markdown) return "";
   const hasStructuredMarkdown = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|```|~~~|\||>)/.test(markdown)
     || /`[^`\n]+`|\$[^$\n]+\$|\[[^\]]+\]\([^)]+\)/.test(markdown);
-  const prepared = transformOutsideMarkdownLiterals(markdown, legacyFormulaToMath);
+  let prepared = transformOutsideMarkdownLiterals(markdown, legacyFormulaToMath);
   if (hasStructuredMarkdown) return prepared;
+  prepared = transformOutsideMarkdownLiterals(prepared, wrapLegacyTechnicalTokens);
   if (prepared.includes("\n")) {
     return prepared
       .split(/\n+/)
