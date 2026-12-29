@@ -16,7 +16,11 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "cli"))
 
-from agent.runtime import EvidenceLedger  # noqa: E402
+from agent.runtime import (  # noqa: E402
+    EvidenceLedger,
+    RuntimeV3SQLiteStore,
+    RuntimeV3ViewModelProjector,
+)
 from netsec_runtime_v3_cli.benchmark_campaign import (  # noqa: E402
     BenchmarkRoleRoute,
     BenchmarkSuiteHarness,
@@ -31,11 +35,13 @@ from netsec_runtime_v3_cli.benchmark_planner import (  # noqa: E402
     BenchmarkRolePlan,
 )
 from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
+from netsec_runtime_v3_cli.competition_bundle import load_competition_bundle  # noqa: E402
 from netsec_runtime_v3_cli.headless import ProviderBundle  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     EvaluatorFeedback,
+    EvaluatorReceipt,
     VerificationResult,
 )
 
@@ -60,6 +66,44 @@ class AcceptedEvaluator:
             message="accepted benchmark answer",
             submission_id="benchmark-submission",
             score=100.0,
+        )
+
+
+class SubmitSequenceModel:
+    def __init__(self, actions: list[AgentAction]) -> None:
+        self.actions = list(actions)
+
+    def decide(self, context, capabilities):
+        del context, capabilities
+        return self.actions.pop(0)
+
+
+class MultiFlagEvaluator:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def submit(self, task, action, observations):
+        del task, observations
+        self.calls.append(action.solution)
+        completed = len(self.calls)
+        return EvaluatorFeedback(
+            status="accepted",
+            message=f"official evaluator accepted {completed}/2",
+            submission_id=f"submission-{completed}",
+            score=float(completed * 50),
+            receipt=EvaluatorReceipt(
+                evaluator_id="suite-official",
+                disposition="accepted",
+                completion="complete" if completed == 2 else "partial",
+                accepted_answer=action.solution,
+                completed_count=completed,
+                total_count=2,
+                fields={
+                    "awarded": 50,
+                    "correct_flag_count": completed,
+                    "total_flag_count": 2,
+                },
+            ),
         )
 
 
@@ -315,6 +359,31 @@ def _provider_builder(
     return build
 
 
+def _multi_flag_provider_builder():
+    def build(provider, *, task, secrets, mcp_tools):
+        del provider, task, secrets, mcp_tools
+        return ProviderBundle(
+            model=SubmitSequenceModel(
+                [
+                    AgentAction(
+                        kind=ActionKind.SUBMIT_SOLUTION,
+                        solution="flag{multi_one}",
+                    ),
+                    AgentAction(
+                        kind=ActionKind.SUBMIT_SOLUTION,
+                        solution="flag{multi_two}",
+                    ),
+                ]
+            ),
+            tools=NoTools(),
+            verifier=AcceptedVerifier(),
+            evaluator=MultiFlagEvaluator(),
+            evidence_ledger=EvidenceLedger(),
+        )
+
+    return build
+
+
 def test_benchmark_suite_routes_challenges_to_specialists_in_parallel(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -383,6 +452,99 @@ def test_benchmark_suite_routes_challenges_to_specialists_in_parallel(
     assert {str(row[0]) for row in rows} == {
         "crypto_rsa_01",
         "challenge_hard_02",
+    }
+
+
+def test_benchmark_suite_preserves_multi_flag_receipts_through_product_projection(
+    tmp_path: Path,
+) -> None:
+    task_template = _write_template_package(tmp_path)
+    challenge_path = task_template.parent / "challenge.yaml"
+    challenge = yaml.safe_load(challenge_path.read_text(encoding="utf-8"))
+    challenge["task"]["outcome_contract"] = {
+        "outcome_id": "suite-multi-flag",
+        "kind": "benchmark",
+        "evaluator_required": True,
+        "partial_allowed": True,
+    }
+    challenge["task"]["evaluator"] = {
+        "evaluator_id": "suite-official",
+        "submission": {"url": "https://benchmark.test/submit"},
+        "response": {"accepted_values": ["accepted"]},
+        "scope_targets": ["https://benchmark.test"],
+    }
+    challenge["task"]["termination"] = {
+        "mode": "evaluator",
+        "partial_allowed": True,
+    }
+    challenge_path.write_text(yaml.safe_dump(challenge), encoding="utf-8")
+
+    (tmp_path / "challenges.json").write_text(
+        json.dumps(
+            [
+                _catalog_item(
+                    "suite_flag_01",
+                    description="Hard binary reverse engineering challenge.",
+                    difficulty="hard",
+                    flag_count=2,
+                )
+            ]
+        ),
+        encoding="utf-8",
+    )
+    payload = _suite_payload(
+        catalog=_catalog_spec("challenges.json"),
+        max_parallel=1,
+    )
+    payload["close_targets"] = None
+    payload["reconcile_after_run"] = False
+    suite_path = tmp_path / "suite.yaml"
+    suite_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    harness = BenchmarkSuiteHarness(
+        tmp_path / "sessions",
+        provider_builder=_multi_flag_provider_builder(),
+        recover_on_start=False,
+    )
+    result = harness.run(suite_path)
+
+    assert result.status == "completed"
+    assert result.runtime_succeeded_count == 1
+    outcome = result.results[0]
+    assert outcome.role == "reverse_engineer"
+    assert outcome.runtime_accepted is True
+    assert outcome.evaluator_disposition == "accepted"
+    assert outcome.evaluator_completion == "complete"
+    assert set(outcome.confirmed_results) == {
+        "flag{multi_one}",
+        "flag{multi_two}",
+    }
+    assert outcome.answer == "flag{multi_two}"
+
+    bundle_path = (
+        harness.sessions_root / outcome.session_id / "competition_bundle.json"
+    )
+    bundle = load_competition_bundle(bundle_path)
+    assert bundle.official_verdict is not None
+    assert bundle.official_verdict.accepted is True
+    assert bundle.official_verdict.completion == "complete"
+    assert set(bundle.official_verdict.confirmed_results) == {
+        "flag{multi_one}",
+        "flag{multi_two}",
+    }
+    assert [item.receipt.completion for item in bundle.evaluator_attempts if item.receipt] == [
+        "partial",
+        "complete",
+    ]
+
+    store = RuntimeV3SQLiteStore(Path(bundle.database_path))
+    try:
+        view = RuntimeV3ViewModelProjector().project(bundle.run_id, store)
+    finally:
+        store.close()
+    assert {item.verified_result for item in view.findings} == {
+        "flag{multi_one}",
+        "flag{multi_two}",
     }
 
 
