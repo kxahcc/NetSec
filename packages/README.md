@@ -1,8 +1,8 @@
 # Runtime V3 Distribution Units
 
 Runtime V3 is developed in one repository but built as independently versioned
-distribution units at the product version in root `VERSION` (3.1.0 on the V3.1
-release-candidate line). The root `pyproject.toml` remains the development and
+distribution units at the product version in root `VERSION` (3.1.1 on the current
+V3.1 release line). The root `pyproject.toml` remains the development and
 all-in-one compatibility package; release builds use the subprojects here so
 that the minimal Runtime core does not acquire control-plane, capability-pack,
 browser, knowledge or CLI dependencies.
@@ -53,9 +53,9 @@ behavioural extras from that directory:
 ```bash
 python scripts/build_runtime_v3_distributions.py --output .tmp/wheels
 python -m pip install --find-links .tmp/wheels \
-  'netsec-control-plane[browser,model-litellm]==3.1.0'
+  'netsec-control-plane[browser,model-litellm]==3.1.1'
 python -m pip install --find-links .tmp/wheels \
-  'netsec-runtime-v3-capabilities[parsers,solvers,external]==3.1.0'
+  'netsec-runtime-v3-capabilities[parsers,solvers,external]==3.1.1'
 ```
 
 The build script uses only standard setuptools build metadata and `pip wheel`;

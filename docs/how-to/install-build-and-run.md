@@ -79,14 +79,14 @@ python scripts/build_runtime_v3_distributions.py --output .tmp/wheels
 
 ```bash
 python -m pip install --find-links .tmp/wheels \
-  "netsec-control-plane[browser,model-litellm]==3.1.0"
+  "netsec-control-plane[browser,model-litellm]==3.1.1"
 ```
 
 完全离线分发时，必须先把全部第三方依赖 wheel 也放入同一 wheelhouse，再使用 `--no-index`：
 
 ```bash
 python -m pip install --no-index --find-links .tmp/wheels \
-  'netsec-control-plane[browser,model-litellm]==3.1.0'
+  'netsec-control-plane[browser,model-litellm]==3.1.1'
 ```
 
 ## 构建便携核心包

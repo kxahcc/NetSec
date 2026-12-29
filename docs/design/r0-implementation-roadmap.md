@@ -29,7 +29,8 @@ Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 | G5.4B | VERIFIED（mock/contract + 操作员确认可选外部边界） | 外部平台/云/OSINT/MCP 为高级可选扩展；离线合同通过，真实外部 live 不冒充已验证 | g54b readiness audit、W4 release audit |
 | G5.5B | VERIFIED | 发布冻结、manifest/SBOM、升级回滚与最终 Kali 回读完成 | release design、W4 release audit、closure ledger |
 | V3.0.0 | VERIFIED（不可变基线） | 稳定运行时、产品面、部署与门禁已冻结 | `v3.0.0` 标签、v3.0.0 baseline audit |
-| V3.1 产品化 | VERIFIED（当前稳定版本） | Diátaxis 文档、版本/构建元数据、贡献、安全与发布入口 | 产品文档、构建/分发、仓库治理、产品 UI 与发布门禁已收口；`v3.1.0` 为稳定发布标签 |
+| V3.1 产品化 | VERIFIED（v3.1.0 基线） | Diátaxis 文档、版本/构建元数据、贡献、安全与发布入口 | 产品文档、构建/分发、仓库治理、产品 UI 与发布门禁已收口；`v3.1.0` 为不可变基线 |
+| V3.1.1 | VERIFIED（当前稳定版本） | Portable headless benchmark 基线、TSecBench 接入模板、用户报告保留与通用 Scope/环境边界 | `v3.1.1` 发布标签与 [headless benchmark audit](../audit/v3.1-headless-benchmark-baseline-audit.md) |
 
 R4.0–R4.2 的提前页面接入与旧设置语义已退场；R4 主线保持 V4.1–V4.7 原编号。
 R5 的本地扩展 live 证据不能替代真实外部 live；本次 G5.4B 仅在操作员明确接受真实外部

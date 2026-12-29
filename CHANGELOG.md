@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-29
+
 ### Added
 
 - 增加最小 headless benchmark 示例、本地精确 flag Evaluator、scripted 闭环与双 Session campaign smoke。

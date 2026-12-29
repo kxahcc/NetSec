@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netsec-runtime-v3-core"
-version = "3.1.0"
+version = "3.1.1"
 description = "NetSec Runtime V3 core contracts, Kernel, Harness and environment-neutral ports"
 license = { text = "Apache-2.0" }
 classifiers = ["License :: OSI Approved :: Apache Software License"]
