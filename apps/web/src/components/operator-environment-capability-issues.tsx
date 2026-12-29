@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useI18n } from "../i18n";
 import type { OperatorEnvironmentCapabilityIssue } from "../types/operator-tools";
+import { runtimeV3CapabilityLabel } from "./runtime-v3-format";
 
 const { Text } = Typography;
 
@@ -114,7 +115,7 @@ export function OperatorEnvironmentCapabilityIssues({
               <Tag color={statusColor(issue.status)}>
                 {L(`operatorTools.env.readiness.checkStatus.${issue.status}`)}
               </Tag>
-              <code>{issue.capability_id}</code>
+              <strong>{runtimeV3CapabilityLabel(L, issue.capability_id)}</strong>
               {issue.provider ? (
                 <span className="operator-capability-issue-provider">{issue.provider}</span>
               ) : null}

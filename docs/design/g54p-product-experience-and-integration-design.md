@@ -81,7 +81,7 @@ Primary workspace
 | `ProductMessagePanel` | 空、待办、阻塞、错误、只读、不可用状态 | icon、原因、下一步、单一主操作；禁止裸异常 |
 | `ProductCoverageMatrix` | 覆盖面状态与数量 | observed / negative / unknown / blocked / unavailable |
 | `ProductRelationPanel` | 图与表等价面、筛选、选中 provenance | 无关系不画推断边；截断说明 |
-| `ProductResultPanel` | 结构化结果与 provenance | 摘要 + 结构化字段 + 技术详情折叠 + 截断标记 |
+| `ProductResultPanel` | 结构化结果与可读 provenance | 摘要 + 结构化字段 + 授权状态/交付状态 + 截断标记；不展示平台 ID/hash/原始 JSON |
 | `RuntimeV3RunPanel` | Run 身份、状态、步骤、决策、Observation/Evidence/Artifact、报告 | 运行中 / 等待 / 取消 / 恢复 / 终态 / 失败 |
 | `ContextInspector` | 上下文、cache、memory、工具、compaction、缺失说明 | 未采集与真实 0 明确区分 |
 | `AgentTree` | root/child 委派、预算、状态、证据指针 | 无节点 / 部分完成 / 阻塞 |
@@ -212,13 +212,15 @@ Primary workspace
 - 桌面 1440×1000 与窄屏 390×844 均验收；文档级横向溢出必须为 0；
 - 所有新增文案同时提供 zh-CN/en-US，英文词典不得含中文；状态/按钮/输入须有 aria-label；
 - 颜色不是唯一信息通道；焦点可见；表格/图/节点可键盘操作；
-- 长文本、ID、hash、JSON 必须截断/折叠/复制友好，不撑破布局。
+- 长文本必须截断/分页；平台 ID、hash 与原始 JSON 不进入主界面，只保留在 typed API/技术 JSON
+  导出中，避免撑破布局或淹没用户信息。
 - 界面语言通过 `response_language` 冻结进 RunContract，模型生成的观察、声明、摘要和报告叙述
   跟随该语言；命令、代码、工具/能力 ID、hash、协议字段、URL 与目标/工具原文不翻译；
 - 系统 UI 文案与用户/项目/外部语料/证据原文分开处理。来源数据保持原语言，不把数据原文误判为
   UI 词典缺失，也不在浏览器端机器翻译证据或历史报告；
-- 报告页以 canonical `ReportView.markdown` 的最终报告正文为主阅读区，哈希、来源版本和投影信息
-  放入技术详情；结构化 `ReportBlock` 继续作为证据与分析视图。
+- 报告页以面向用户的双语专业报告为主阅读区，阅读器内切换中文/English，并按 GFM + KaTeX
+  渲染 Markdown、表格、代码块与公式；`ReportView.markdown` 只保留在技术 JSON 导出中。
+  结构化 `ReportBlock` 作为证据与分析视图，但同样不向主界面暴露平台 ID、hash 与原始转储。
 
 ## 9. 实施子阶段
 

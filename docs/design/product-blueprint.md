@@ -631,12 +631,12 @@ truthful empty/unavailable state is defined.
 | Attack-surface coverage matrix | Distinguish unobserved from unreachable, observed, verified and excluded | Authorized scope x normalized observation/asset states with run/evidence provenance | Assets & Attack Surface |
 | Asset table + optional topology graph | Navigate host/service/endpoint/resource relationships | Canonical asset identity, relations, first/last seen, source Runs and evidence | Assets & Attack Surface |
 | Finding proof chain | Audit claim -> evidence -> artifact -> verdict | ClaimView, EvidenceView, ArtifactView, VerdictView, FindingView and mutation/cleanup proof where applicable | Reports & Evidence / Project Tasks |
-| Professional delivery trace | See exactly what was submitted and what official authority replied | Adapter/submission attempt, opaque submission id, payload hash/redacted summary, evaluator status/score/feedback and event sequence | Professional Mode / Project Tasks |
+| Professional delivery trace | See the delivery mode, official validation state, score, evaluator reply and accepted answer | Typed delivery outcome plus readable status/score/feedback/accepted answer; IDs, hashes and attempt sequence stay in JSON technical export | Professional Mode / Project Tasks |
 | Agent conversation Run cards | Keep natural conversation without losing execution visibility | WorkSession link, RunSummary, source, latest state, evidence/report links | Agent Chat |
-| Agent/delegation tree | Show which Preset/Role instances worked, why they were delegated, what they returned and how evidence connects | AgentInstance ids/parentage, Preset/Role/EffectiveProfile hash, objective, status, structured result, evidence/artifact refs | Agent Chat / Professional Mode / Project Tasks |
+| Agent/delegation tree | Show which Role/Preset worked, why it was delegated, what it returned and how evidence connects | AgentInstance parentage plus Role/Preset, objective, status, structured result and evidence counts; internal IDs are just keys | Agent Chat / Professional Mode / Project Tasks |
 | Run efficiency and anomaly cards | Diagnose slow/expensive/cache-poor/repeatedly failing Runs | RunSummary metrics + capability-call/timeline metrics and explicit anomaly reasons | Run Analytics |
 | Project resource enablement matrix | Understand which global resources the project allows | Global resource catalog + ProjectResourcePolicy + run selection provenance | Project Management / global resource pages |
-| Report completeness/provenance panel | Show whether report is final, pending or failed and which events/evidence it covers | ReportView status/hashes/source events/evidence lineage | Reports & Evidence |
+| Report and evidence reader | Read the user-facing bilingual professional report, official validation result, accepted flag and evidence summaries | Domain-profiled ReportDocumentView plus typed evidence/proof projection; internal IDs/hashes stay in JSON technical export | Reports & Evidence |
 
 No decorative chart is required when a table or labelled card communicates the
 same fact more truthfully. A graph is optional over the same canonical data and

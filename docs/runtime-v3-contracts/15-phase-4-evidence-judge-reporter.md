@@ -29,13 +29,26 @@ report schema.
 - rejected/inconclusive Judge decisions never create a finding;
 - aliases and accepted verdict IDs survive display deduplication;
 - report output is generated from canonical evidence/findings with provenance;
-- product reporting projects professional `zh-CN` and `en-US` Markdown documents from typed blocks
-  while retaining the immutable `ReportView.markdown` as an audit snapshot;
+- before finishing a substantive task, the Agent writes user-facing `reports/<slug>.zh-CN.md` and
+  `reports/<slug>.en-US.md` deliverables with equivalent content; the domain profile follows the
+  task (CTF write-up, vulnerability assessment with analysis/PoC/risk/remediation, reverse/forensic
+  analysis, recon/OSINT, or general analysis);
+- user-facing reports contain no platform entity IDs, report/evidence hashes, workspace absolute
+  paths, raw stdout/bytes, runner terms or internal enum values; these remain available only in the
+  typed JSON/technical export and audit projections;
+- product reporting validates and sanitizes workspace deliverables, preserves Markdown, fenced
+  code, tables and KaTeX math, then combines them with canonical verified-result, validation and
+  limitation facts; missing risk ratings or remediation are stated as not recorded, never invented;
+- the immutable `ReportView.markdown` remains an audit snapshot only and is not rendered as the
+  user-facing report in Web/CLI product views;
 - only an official accepted evaluator terminal record may project a verified answer/flag; the
-  projection includes its source sequence and SHA-256, while rejected/partial/pending answers stay
-  hidden;
-- confirmed-finding and run-detail views expose that verified result next to the Judge-confirmed
-  finding chain without conflating Judge acceptance with evaluator acceptance;
+  typed projection and technical JSON export retain source sequence and SHA-256 for audit, while
+  user-facing report surfaces show the accepted value and validation state; rejected/partial/
+  pending answers stay hidden;
+- confirmed-finding and run-detail views expose that verified result prominently next to the
+  Judge-confirmed finding chain without conflating Judge acceptance with evaluator acceptance;
+  technical IDs, internal sequences and hashes remain only in typed projection/JSON export and are
+  not rendered in the primary UI;
 - `verdict.recorded` is replayed from its stored verdict payload; canonical
   finding identity is never recomputed during resume;
 - missing observation/claim/verdict payloads fail replay closed rather than
@@ -52,5 +65,6 @@ report schema.
 
 Phase 4 is `passed` only when automatic normalization, accepted/rejected Judge
 paths, finding alias preservation, canonical report provenance, evaluator
-separation, bilingual professional report projection, accepted-result visibility,
-raw-output containment and the clean-commit release regression pass.
+separation, domain-profiled bilingual user deliverables, internal-identifier
+containment, Markdown/math rendering, accepted-result visibility, raw-output
+containment and the clean-commit release regression pass.

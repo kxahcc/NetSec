@@ -155,10 +155,10 @@ export const RUNTIME_V3_KINDS_ZH: Record<string, string> = {
   "runtimeV3.verdictStatus.pending": "待判定",
   "runtimeV3.verdictStatus.unknown": "未知判定状态（{status}）",
 
-  "runtimeV3.preset.unknown": "未登记预设（{preset}）",
+  "runtimeV3.preset.unknown": "自定义预设",
   "runtimeV3.option.unknown": "未登记选项（{value}）",
   "runtimeV3.reportStatus.unknown": "未知报告状态",
-  "runtimeV3.taskType.unknown": "未登记任务类型（{taskType}）",
+  "runtimeV3.taskType.unknown": "自定义任务类型",
 
   "runtimeV3.observationStatus.unknown": "未知状态（{status}）",
   "runtimeV3.observationStatus.ok": "成功",
@@ -185,14 +185,14 @@ export const RUNTIME_V3_KINDS_ZH: Record<string, string> = {
   "runtimeV3.mediaType.jpeg": "JPEG 图像",
   "runtimeV3.mediaType.archive": "压缩包",
 
-  "runtimeV3.terminal.unknown": "未知结束原因（{value}）",
+  "runtimeV3.terminal.unknown": "其他结束原因",
 
   "runtimeV3.environmentProfile.kali-full": "Kali 本地虚拟机",
   "runtimeV3.environmentProfile.container-portable": "便携容器",
   "runtimeV3.environmentProfile.competition-sandbox": "比赛平台沙箱",
   "runtimeV3.environmentProfile.competition-isolated": "隔离竞赛容器",
   "runtimeV3.environmentProfile.mcp-only": "远程 MCP",
-  "runtimeV3.environmentProfile.unknown": "未登记环境（{profile}）",
+  "runtimeV3.environmentProfile.unknown": "自定义环境配置",
 
   "runtimeV3.reasoningEffort.none": "不推理",
   "runtimeV3.reasoningEffort.minimal": "极简思考",
@@ -201,7 +201,7 @@ export const RUNTIME_V3_KINDS_ZH: Record<string, string> = {
   "runtimeV3.reasoningEffort.high": "高",
   "runtimeV3.reasoningEffort.xhigh": "很高",
   "runtimeV3.reasoningEffort.max": "最高",
-  "runtimeV3.reasoningEffort.unknown": "自定义强度（{value}）",
+  "runtimeV3.reasoningEffort.unknown": "自定义强度",
 
   "runtimeV3.assetType.unknown": "未登记资产类型",
   "runtimeV3.capability.unknown": "未登记能力",
@@ -670,10 +670,10 @@ export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
   "runtimeV3.verdictStatus.pending": "Pending",
   "runtimeV3.verdictStatus.unknown": "Unknown verdict status ({status})",
 
-  "runtimeV3.preset.unknown": "Unregistered preset ({preset})",
+  "runtimeV3.preset.unknown": "Custom preset",
   "runtimeV3.option.unknown": "Unregistered option ({value})",
   "runtimeV3.reportStatus.unknown": "Unknown report status",
-  "runtimeV3.taskType.unknown": "Unregistered task type ({taskType})",
+  "runtimeV3.taskType.unknown": "Custom task type",
 
   "runtimeV3.observationStatus.unknown": "Unknown status ({status})",
   "runtimeV3.observationStatus.ok": "Succeeded",
@@ -700,14 +700,14 @@ export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
   "runtimeV3.mediaType.jpeg": "JPEG image",
   "runtimeV3.mediaType.archive": "Archive",
 
-  "runtimeV3.terminal.unknown": "Unknown terminal reason ({value})",
+  "runtimeV3.terminal.unknown": "Other terminal reason",
 
   "runtimeV3.environmentProfile.kali-full": "Kali local VM",
   "runtimeV3.environmentProfile.container-portable": "Portable container",
   "runtimeV3.environmentProfile.competition-sandbox": "Competition platform sandbox",
   "runtimeV3.environmentProfile.competition-isolated": "Isolated competition container",
   "runtimeV3.environmentProfile.mcp-only": "Remote MCP",
-  "runtimeV3.environmentProfile.unknown": "Unregistered environment ({profile})",
+  "runtimeV3.environmentProfile.unknown": "Custom environment profile",
 
   "runtimeV3.reasoningEffort.none": "No reasoning",
   "runtimeV3.reasoningEffort.minimal": "Minimal",
@@ -716,7 +716,7 @@ export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
   "runtimeV3.reasoningEffort.high": "High",
   "runtimeV3.reasoningEffort.xhigh": "Very high",
   "runtimeV3.reasoningEffort.max": "Maximum",
-  "runtimeV3.reasoningEffort.unknown": "Custom effort ({value})",
+  "runtimeV3.reasoningEffort.unknown": "Custom effort",
 
   "runtimeV3.assetType.unknown": "Unregistered asset type",
   "runtimeV3.capability.unknown": "Unregistered capability",

@@ -40,10 +40,11 @@ export function ProductEvaluatorTrace({
         <div className="r3-evaluator-row" key={`${item.sequence}-${item.submission_id}`}>
           <Tag color={tagColor(runtimeV3EvaluatorTone(item.status))}>{runtimeV3EvaluatorStatusLabel(L, item.status)}</Tag>
           <div className="r3-evaluator-copy">
-            <Text strong>{item.submission_id || L("r3.professional.evaluatorTitle")}</Text>
-            {item.score !== null && item.score !== undefined ? <Text type="secondary"> · score {item.score}</Text> : null}
+            <Text strong>{L("r3.professional.evaluatorTitle")}</Text>
+            {item.score !== null && item.score !== undefined ? (
+              <Text type="secondary"> · {L("runtimeV3.run.evaluatorScore", { score: item.score })}</Text>
+            ) : null}
             {item.message ? <Text>{item.message}</Text> : null}
-            <Text type="secondary" className="r3-meta">#{item.sequence}</Text>
             {item.artifact_id ? (
               <Button
                 type="link"
@@ -52,7 +53,7 @@ export function ProductEvaluatorTrace({
                 disabled={!runId}
                 onClick={() => void api.downloadRuntimeV3Artifact(runId, item.artifact_id)}
               >
-                {L("r3.professional.evaluatorArtifact")}: {item.artifact_id}
+                {L("r3.professional.evaluatorArtifact")}
               </Button>
             ) : null}
           </div>

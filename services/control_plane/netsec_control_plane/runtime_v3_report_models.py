@@ -32,6 +32,14 @@ RUN_REPORT_DETAIL_SCHEMA_VERSION = "netsec.runtime_v3_run_report_detail/1"
 PROOF_CHAIN_SCHEMA_VERSION = "netsec.runtime_v3_proof_chain/1"
 REPORT_EXPORT_SCHEMA_VERSION = "netsec.runtime_v3_report_export/1"
 REPORT_DOCUMENT_SCHEMA_VERSION = "netsec.runtime_v3_report_document/1"
+ReportProfile = Literal[
+    "ctf_writeup",
+    "vulnerability_assessment",
+    "technical_analysis",
+    "recon_osint",
+    "general_analysis",
+    "project_dossier",
+]
 
 
 class ProofClaimNode(ProductModel):
@@ -199,6 +207,7 @@ class ReportDocumentView(ProductModel):
         "netsec.runtime_v3_report_document/1"
     ] = REPORT_DOCUMENT_SCHEMA_VERSION
     language: Literal["zh-CN", "en-US"]
+    profile: ReportProfile = "general_analysis"
     title: str
     filename: str
     archive_path: str
@@ -309,6 +318,7 @@ __all__ = [
     "RUN_REPORT_DETAIL_SCHEMA_VERSION",
     "ReportBlock",
     "ReportDocumentView",
+    "ReportProfile",
     "REPORT_DOCUMENT_SCHEMA_VERSION",
     "ReportExportView",
     "ReportLimitationItem",

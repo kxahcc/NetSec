@@ -3,7 +3,6 @@ import {
   Alert,
   App as AntApp,
   Button,
-  Collapse,
   Empty,
   Pagination,
   Segmented,
@@ -15,8 +14,6 @@ import {
 } from "antd";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 
 import { api } from "../../api";
 import { EvidenceDrawer } from "../../components/evidence-drawer";
@@ -39,7 +36,6 @@ import { formatCount } from "../../product/number-format";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
 import { usePaging } from "../../product/table-paging";
-import { formatTimestamp } from "../../product/time-format";
 import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
 import type {
@@ -295,6 +291,7 @@ export function ReportsPage({
         <DossierWorkspace
           dossier={dossier}
           reportLanguage={reportLanguage}
+          onLanguageChange={setReportLanguage}
           exportBusy={exportBusy}
           onExport={(format) => void exportCurrent("dossier", format)}
           onOpenRun={(runId) => {
@@ -310,6 +307,7 @@ export function ReportsPage({
           onSelectRun={setSelectedRunId}
           report={report}
           reportLanguage={reportLanguage}
+          onLanguageChange={setReportLanguage}
           reportLoading={reportQuery.isLoading}
           reportError={reportQuery.isError ? userFacingErrorMessage(reportQuery.error, L) : ""}
           retry={() => void reportQuery.refetch()}
@@ -340,12 +338,14 @@ export function ReportsPage({
 function DossierWorkspace({
   dossier,
   reportLanguage,
+  onLanguageChange,
   exportBusy,
   onExport,
   onOpenRun,
 }: {
   dossier: ProjectDossierView;
   reportLanguage: ReportLanguage;
+  onLanguageChange: (language: ReportLanguage) => void;
   exportBusy: string;
   onExport: (format: ExportFormat) => void;
   onOpenRun: (runId: string) => void;
@@ -367,20 +367,6 @@ function DossierWorkspace({
       </section>
     );
   }
-  const technicalItems = [{
-    key: "dossier-technical",
-    label: L("v43.reports.runs.technicalDetails"),
-    children: (
-      <div className="v43-technical-grid">
-        <div><span>{L("v43.reports.dossierId")}</span><Text code>{dossier.dossier_id}</Text></div>
-        <div><span>{L("v43.reports.configVersion")}</span><Text code>{String(dossier.config_version)}</Text></div>
-        <div><span>{L("v43.reports.projectionHash")}</span><Text code>{dossier.projection_sha256}</Text></div>
-        <div><span>{L("v43.reports.generatedAt")}</span><Text>{formatTimestamp(dossier.generated_at) || L("runtimeV3.run.notAvailable")}</Text></div>
-        <div><span>{L("v43.reports.metricMissing")}</span><Text code>{dossier.missing_report_run_ids.join(", ") || L("v43.reports.reason.none")}</Text></div>
-        <div><span>{L("v43.reports.metricPending")}</span><Text code>{dossier.pending_delivery_run_ids.join(", ") || L("v43.reports.reason.none")}</Text></div>
-      </div>
-    ),
-  }];
   return (
     <div className="span-12 v43-dossier-workspace">
       <section className="panel v43-report-summary-card">
@@ -427,6 +413,8 @@ function DossierWorkspace({
                   <ProfessionalReportReader
                     documents={dossier.documents || []}
                     language={reportLanguage}
+                    onLanguageChange={onLanguageChange}
+                    onDownload={() => onExport(MARKDOWN_FORMAT)}
                   />
                 </div>
               </section>
@@ -443,9 +431,6 @@ function DossierWorkspace({
           },
         ]}
       />
-      <section className="panel v43-report-technical-panel">
-        <Collapse ghost items={technicalItems} />
-      </section>
     </div>
   );
 }
@@ -457,6 +442,7 @@ function RunReportWorkspace({
   onSelectRun,
   report,
   reportLanguage,
+  onLanguageChange,
   reportLoading,
   reportError,
   retry,
@@ -472,6 +458,7 @@ function RunReportWorkspace({
   onSelectRun: (runId: string) => void;
   report: RunReportDetailView | null;
   reportLanguage: ReportLanguage;
+  onLanguageChange: (language: ReportLanguage) => void;
   reportLoading: boolean;
   reportError: string;
   retry: () => void;
@@ -540,42 +527,8 @@ function RunReportWorkspace({
   }
   const objective = summaryBlock && summaryBlock.block_kind === "run_summary"
     ? summaryBlock.objective
-    : selectedRun?.objective || selectedRunId;
+    : selectedRun?.objective || L("runtimeV3.run.fallbackTitle");
   const acceptedResult = verifiedResultFromDeliveryOutcome(report?.delivery_outcome);
-  const technicalItems = report ? [{
-    key: "run-technical",
-    label: L("v43.reports.runs.technicalDetails"),
-    children: (
-      <div className="v43-report-technical-content">
-        <div className="v43-technical-grid">
-          <div><span>{L("v43.reports.runs.sourceRevision")}</span><Text code>{String(report.source_revision)}</Text></div>
-          <div><span>{L("v43.reports.runs.sourceSha")}</span><Text code>{report.source_sha256 || L("runtimeV3.run.notAvailable")}</Text></div>
-          <div><span>{L("v43.reports.runs.contentSha")}</span><Text code>{report.content_sha256 || L("runtimeV3.run.notAvailable")}</Text></div>
-          <div><span>{L("v43.reports.runs.projectionSha")}</span><Text code>{report.projection_sha256}</Text></div>
-          <div><span>{L("v43.reports.runs.generatedAt")}</span><Text>{formatTimestamp(report.generated_at) || L("runtimeV3.run.notAvailable")}</Text></div>
-          <div><span>{L("v43.reports.export.filename")}</span><Text code>{report.report_id}</Text></div>
-        </div>
-        {report.canonical_markdown ? (
-          <Collapse
-            ghost
-            size="small"
-            items={[{
-              key: "canonical-audit-markdown",
-              label: L("v43.reports.runs.canonicalAudit"),
-              children: (
-                <div className="report-markdown v43-source-audit-markdown">
-                  <Text type="secondary">{L("v43.reports.runs.canonicalAuditHint")}</Text>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {report.canonical_markdown}
-                  </ReactMarkdown>
-                </div>
-              ),
-            }]}
-          />
-        ) : null}
-      </div>
-    ),
-  }] : [];
   return (
     <div className="span-12 v43-run-report-layout">
       <aside className="panel v43-run-report-list">
@@ -596,11 +549,10 @@ function RunReportWorkspace({
                   {runtimeV3ReportStatusLabel(L, run.report_status)}
                 </Tag>
               </div>
-              <strong>{run.title || run.objective || run.run_id}</strong>
+              <strong>{run.title || run.objective || L("runtimeV3.run.fallbackTitle")}</strong>
               <Text type="secondary">
                 {runtimeV3TaskTypeLabel(L, run.task_type)} · {L("runtimeV3.runs.evidenceCount", { count: run.evidence_count })}
               </Text>
-              <Text code>{run.run_id}</Text>
             </button>
           ))}
         </div>
@@ -639,7 +591,6 @@ function RunReportWorkspace({
                     <Tag color={reportStatusTone(report.status)}>
                       {runtimeV3ReportStatusLabel(L, report.status)}
                     </Tag>
-                    <Text code>{report.run_id}</Text>
                   </Space>
                 </div>
                 <Space wrap>
@@ -670,6 +621,8 @@ function RunReportWorkspace({
                         <ProfessionalReportReader
                           documents={report.documents || []}
                           language={reportLanguage}
+                          onLanguageChange={onLanguageChange}
+                          onDownload={() => onExport(MARKDOWN_FORMAT)}
                         />
                       </div>
                     </section>
@@ -690,11 +643,6 @@ function RunReportWorkspace({
                 },
               ]}
             />
-            {technicalItems.length ? (
-              <section className="panel v43-report-technical-panel">
-                <Collapse ghost items={technicalItems} />
-              </section>
-            ) : null}
           </>
         ) : (
           <div className="panel v43-report-empty"><Empty description={L("v43.reports.runs.selectHint")} /></div>

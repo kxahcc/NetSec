@@ -269,7 +269,10 @@ export function CapabilityResultsWorkspace({
             optionFilterProp="label"
             value={runFilter || undefined}
             placeholder={L("g54c.result.filterRun")}
-            options={runOptions.map((value) => ({ value, label: runLabels?.get(value) || value }))}
+            options={runOptions.map((value) => ({
+              value,
+              label: runLabels?.get(value) || L("runtimeV3.run.fallbackTitle"),
+            }))}
             onChange={(value) => {
               setRunFilter(value || "");
               paging.reset();
@@ -322,7 +325,7 @@ export function CapabilityResultsWorkspace({
           <Space direction="vertical" size="middle" className="g54c-result-drawer">
             {onOpenRun ? (
               <Button size="small" onClick={() => onOpenRun(selected.run_id)}>
-                {L("g54c.result.meta.run")}: {selected.run_id}
+                {L("v43.reports.findings.openRun")}
               </Button>
             ) : null}
             <ProductResultPanel density="full" result={selected} />

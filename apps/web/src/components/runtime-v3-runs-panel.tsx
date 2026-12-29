@@ -145,7 +145,7 @@ export function RuntimeV3RunsPanel({
                         ) : null}
                       </span>
                       <strong className="runtime-v3-run-card-title">
-                        {run.objective || run.run_id}
+                        {run.objective || L("runtimeV3.run.fallbackTitle")}
                       </strong>
                       <span className="runtime-v3-run-card-metrics">
                         <span>{L("runtimeV3.runs.turns", { count: run.turn_count })}</span>
@@ -153,7 +153,6 @@ export function RuntimeV3RunsPanel({
                         <span>{L("runtimeV3.runs.observationsCount", { count: run.observation_count })}</span>
                       </span>
                       <span className="runtime-v3-run-card-footer">
-                        <code>{run.run_id}</code>
                         <Tag color={runtimeV3ReportStatusTone(run.report_status)}>
                           {runtimeV3ReportStatusLabel(L, run.report_status)}
                         </Tag>

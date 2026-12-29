@@ -140,10 +140,6 @@ export function RuntimePolicyNotifications({
                   <p>{reasonLabel(L, reason)}</p>
                   <small>
                     {formatTimestamp(item.created_at)}
-                    {" · "}
-                    {item.project_id || "-"}
-                    {" · "}
-                    <code>{item.run_id}</code>
                   </small>
                 </div>
                 {unreadItem ? (

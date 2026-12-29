@@ -141,6 +141,19 @@ def _replace_inline_byte_literals(text: str) -> str:
     return "".join(output)
 
 
+def normalize_technical_text(value: Any) -> str:
+    """Normalize raw technical text while preserving Markdown line structure."""
+
+    raw = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    raw = _ANSI_ESCAPE.sub("", raw)
+    raw = _replace_inline_byte_literals(raw)
+    return "".join(
+        character
+        for character in raw
+        if character in {"\n", "\t"} or ord(character) >= 32
+    )
+
+
 def readable_excerpt(
     value: Any,
     limit: int = 320,
@@ -279,4 +292,9 @@ def safe_url(
     return raw[:512]
 
 
-__all__ = ["bounded_text", "readable_excerpt", "safe_url"]
+__all__ = [
+    "bounded_text",
+    "normalize_technical_text",
+    "readable_excerpt",
+    "safe_url",
+]

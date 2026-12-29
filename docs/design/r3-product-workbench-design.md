@@ -155,7 +155,8 @@ Agent Chat 不实现“从自由文本猜目标/自动创建项目”的解析�
 ### 5.3 专业追踪与 EvaluatorTrace
 
 - Run 详情复用 `RuntimeV3RunPanel` 的结构化标签页；
-- EvaluatorTrace 单独卡展示每次 feedback 的 sequence、status、submission_id、score、message 与 artifact 指针；
+- EvaluatorTrace 单独卡按用户可见语义展示每次 feedback 的 status、score、message 与 artifact 下载入口；
+  sequence、submission_id 与 artifact 指针只保留在 typed API/技术 JSON 导出，不作为主文案；
 - `pending/rejected/unknown/unreachable` 原样显示，不能显示为成功；无 evaluator 显示“未配置外部判定”，
   不显示空表；
 - sustained 会话显示 Operation 区：operation_id、当前/最近 run、状态、等待/阻塞原因；
@@ -202,13 +203,20 @@ Agent Chat 不实现“从自由文本猜目标/自动创建项目”的解析�
 - terminal/partial/failed：保持原始终态与 terminal reason，不伪装成功；
 - 来源会话被删除/缺失：显示“来源不可用”，不猜测归属；
 - 长列表分页/筛选以后端 API 为权威，不把筛选结果误当全量。
-- 运行详情、报告页和项目卷宗都提供专业报告阅读区：默认展示由 typed blocks 生成的当前语言
-  Markdown 文档，可在 `zh-CN` / `en-US` 间切换并按所选语言导出；history canonical report 只在
-  “来源审计记录”折叠区中查看；
-- 确认发现卡片与抽屉在存在官方 accepted 交付结果时，突出显示已验证 flag/answer、来源终态
-  sequence、提交 ID 与 SHA-256；Judge accepted 仍在证明链中单独表达，不展示为已验证提交；
-- 证据、执行观察、动作和证明链卡片只显示有界可读摘要，原始技术内容通过证据抽屉的二级折叠区
-  或 artifact 下载查看。桌面和 390×844 窄屏均不得出现原始长文本刷屏或页面横向溢出。
+- 运行详情、报告页和项目卷宗都提供用户交付报告阅读区：直接显示当前语言的专业报告，阅读器顶部
+  必须有可见的 `中文 / English` 切换；前端以 GFM + KaTeX 渲染 Markdown、表格、代码块、链接
+  与数学公式，并按当前语言导出。历史 canonical Markdown 不出现在 UI 页面；
+- 报告按任务域呈现：CTF 为 WP（题目理解、思路、推导/利用、验证、结果与限制）；漏洞/渗透为
+  执行摘要、范围、方法、逐项分析/PoC、风险/影响、受影响目标、修复建议与限制；逆向/取证/密码
+  为技术分析；Recon/OSINT 为范围、来源、暴露面与关系。报告正文不出现平台 ID、hash、内部路径、
+  raw stdout/bytes 或内部状态枚举；
+- 确认发现卡片与抽屉在存在官方 accepted 交付结果时，优先展示已验证 flag/answer；分析摘要与
+  证据使用可读文本，内部 sequence、提交 ID、hash、claim/verdict/evidence ID 只保留在 typed
+  projection 与技术 JSON 导出，不进入主界面。Judge accepted 仍在证明链中单独表达，不展示为
+  已验证提交；
+- 证据、执行观察、动作和证明链卡片只显示有界可读摘要与用户标签；原始技术内容通过受控
+  artifact 下载或技术 JSON 导出查看，证据抽屉不展示内部 ID、hash 或原始记录转储。桌面和
+  390×844 窄屏均不得出现原始长文本刷屏或页面横向溢出。
 
 ## 8. R3 视觉、可访问性与浏览器验收（U3.6）
 

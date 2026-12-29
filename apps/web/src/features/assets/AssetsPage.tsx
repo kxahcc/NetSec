@@ -56,30 +56,6 @@ const ASSET_TYPE_TONES: Record<string, string> = {
   hash: "default",
 };
 
-function compactProvenanceId(value: string): string {
-  const raw = String(value || "");
-  if (raw.length <= 42) return raw;
-  return `${raw.slice(0, 18)}…${raw.slice(-12)}`;
-}
-
-function ProvenanceIdList({ values }: { values: string[] }) {
-  const { L } = useI18n();
-  if (!values.length) {
-    return <Text type="secondary">{L("r3.common.notAvailable")}</Text>;
-  }
-  const visible = values.slice(0, 6);
-  return (
-    <Space wrap size={[4, 4]} className="r4-provenance-id-list">
-      {visible.map((value) => (
-        <Tag className="r4-provenance-id-tag" key={value} title={value}>
-          {compactProvenanceId(value)}
-        </Tag>
-      ))}
-      {values.length > visible.length ? <Tag>+{values.length - visible.length}</Tag> : null}
-    </Space>
-  );
-}
-
 export function AssetsPage({
   currentProjectId = "",
   onSelectProject,
@@ -195,7 +171,7 @@ export function AssetsPage({
   );
   const runLabels = useMemo(
     () => new Map(
-      (readModel?.runs || []).map((run) => [run.run_id, run.title || run.objective || run.run_id]),
+      (readModel?.runs || []).map((run) => [run.run_id, run.title || run.objective || ""]),
     ),
     [readModel?.runs],
   );
@@ -431,7 +407,10 @@ export function AssetsPage({
                         placeholder={L("r4.assets.filterRun")}
                         showSearch
                         optionFilterProp="label"
-                        options={assetRuns.map((value) => ({ value, label: runLabels.get(value) || value }))}
+                        options={assetRuns.map((value) => ({
+                          value,
+                          label: runLabels.get(value) || L("runtimeV3.run.fallbackTitle"),
+                        }))}
                         onChange={(value) => { setRunId(value || ""); assetPaging.reset(); }}
                       />
                       <Select
@@ -647,7 +626,6 @@ export function AssetsPage({
                           );
                         },
                       },
-                      { title: L("r4.assets.provenanceRunIds"), dataIndex: "run_id", width: 190 },
                       {
                         title: L("r4.assets.columnEvidence"),
                         dataIndex: "evidence_ids",
@@ -723,28 +701,23 @@ export function AssetsPage({
                   label: L("r4.assets.provenanceRunIds"),
                   children: selectedAsset.run_ids.length ? (
                     <Space wrap>
-                      {selectedAsset.run_ids.map((runId) => (
-                        <Button
-                          aria-label={runId}
-                          className="r4-provenance-run-link"
-                          key={runId}
-                          size="small"
-                          title={runId}
-                          type="link"
-                          onClick={() => {
-                            rememberSelectedRun(runId);
-                            onOpenWorkspace?.("project_tasks");
-                          }}
-                        >
-                          {compactProvenanceId(runId)}
-                        </Button>
-                      ))}
+                      <Text>{L("r4.assets.runCount", { count: selectedAsset.run_ids.length })}</Text>
+                      <Button
+                        size="small"
+                        type="link"
+                        onClick={() => {
+                          rememberSelectedRun(selectedAsset.run_ids[0]);
+                          onOpenWorkspace?.("project_tasks");
+                        }}
+                      >
+                        {L("r4.assets.openRuns")}
+                      </Button>
                     </Space>
                   ) : L("r3.common.notAvailable"),
                 },
-                { key: "observations", label: L("r4.assets.provenanceObservationIds"), children: <ProvenanceIdList values={selectedAsset.observation_ids} /> },
-                { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: <ProvenanceIdList values={selectedAsset.evidence_ids} /> },
-                { key: "artifacts", label: L("r4.assets.provenanceArtifactIds"), children: <ProvenanceIdList values={selectedAsset.artifact_ids} /> },
+                { key: "observations", label: L("r4.assets.provenanceObservationIds"), children: formatCount(selectedAsset.observation_ids.length) },
+                { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: formatCount(selectedAsset.evidence_ids.length) },
+                { key: "artifacts", label: L("r4.assets.provenanceArtifactIds"), children: formatCount(selectedAsset.artifact_ids.length) },
                 {
                   key: "capabilities",
                   label: L("r4.assets.provenanceCapabilities"),

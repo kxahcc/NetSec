@@ -75,7 +75,8 @@
 
 - Run 必须能解释：终态、termination reason、授权边界、模型/角色/环境、每个确认 finding 的
   evidence/verdict/provenance、报告来源、限制与缺失项。
-- 报告页必须展示 canonical Markdown 主阅读区和结构化 ProofChain；任何 missing/unknown/
+- 报告页必须展示面向用户的双语专业报告主阅读区（阅读器内可切换中文/English，支持 GFM/KaTeX）
+  和结构化 ProofChain；主视图不展示内部 ID/hash/路径/原始转储，任何 missing/unknown/
   truncated/partial 都可见，不能以“成功”文案覆盖。
 - 变更存在时，终态前不得残留 pending cleanup；Operation 终态不得残留活跃 lease、Run 或未结算
   claim。无活跃任务不等于可以跳过读回。

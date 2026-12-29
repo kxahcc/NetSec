@@ -377,8 +377,13 @@ def test_run_panel_projects_provenance_and_downloads_artifacts() -> None:
 
     assert "downloadRuntimeV3Artifact" in panel
     assert "downloadRuntimeV3Artifact" in evaluator_trace
-    assert "downloadRunReportMarkdown" in panel
+    assert "ProfessionalReportReader" in panel
+    assert "onLanguageChange={setReportLanguage}" in panel
     assert 'view.report.status === "final"' in panel
+    assert "canonical-audit" not in panel
+    assert "ReactMarkdown" not in panel
+    assert "artifactSha" not in panel
+    assert "{summary.run_id}" not in panel
     assert "item.artifact_id" in panel
     assert "view.actions" in panel
     assert "view.observations" in panel
@@ -1341,6 +1346,7 @@ def test_response_language_report_reading_and_display_closure_contracts() -> Non
     quickstart = _read("features/projects/AssessmentQuickStartDrawer.tsx")
     product_api = _read("product/product-api.ts")
     reports = _read("features/reports/ReportsPage.tsx")
+    markdown_view = _read("components/markdown-view.tsx")
     relations = _read("components/product-relation-panel.tsx")
     assets = _read("features/assets/AssetsPage.tsx")
     skill_board = _read("components/skill-board.tsx")
@@ -1359,10 +1365,16 @@ def test_response_language_report_reading_and_display_closure_contracts() -> Non
     assert "launchWorkItem(workItemId, \"\", locale)" in quickstart
     assert "response_language: responseLanguage" in product_api
 
-    assert 'import ReactMarkdown from "react-markdown"' in reports
+    assert 'import ReactMarkdown from "react-markdown"' in markdown_view
+    assert "remarkGfm" in markdown_view
+    assert "remarkMath" in markdown_view
+    assert "rehypeKatex" in markdown_view
+    assert 'import "katex/dist/katex.min.css"' in markdown_view
+    assert 'import ReactMarkdown from "react-markdown"' not in reports
     assert 'className="panel v43-final-report"' in reports
     assert 'v43-final-report-body' in reports
     assert "v43-canonical-markdown" not in reports
+    assert "canonical_markdown" not in reports
 
     assert 'onClick={() => onInspect(record)}' in relations
     assert "summary && summary !== title" in assets
@@ -1584,12 +1596,16 @@ def test_g54c_normalized_result_presentation_contract() -> None:
     assert "g54c.result.tabResults" in assets
     assert "capabilityResultsQuery.isLoading" in assets
     assert 'capabilityResultsQuery.data ? formatCount(capabilityResultsQuery.data.total) : "…"' in assets
-    assert "function ProvenanceIdList(" in assets
-    assert "function compactProvenanceId(" in assets
+    assert "function ProvenanceIdList(" not in assets
+    assert "function compactProvenanceId(" not in assets
     assert "r4-asset-provenance-drawer" in assets
-    assert "<ProvenanceIdList values={selectedAsset.observation_ids} />" in assets
-    assert "<ProvenanceIdList values={selectedAsset.evidence_ids} />" in assets
-    assert "<ProvenanceIdList values={selectedAsset.artifact_ids} />" in assets
+    assert "selectedAsset.observation_ids.length" in assets
+    assert "selectedAsset.evidence_ids.length" in assets
+    assert "selectedAsset.artifact_ids.length" in assets
+    assert "answer_sha256" not in panel
+    assert "submission_id" not in panel
+    assert "JSON.stringify(result" not in panel
+    assert "g54c.result.delivery.unverifiedCandidate" in panel
     assert "RunCapabilityResultsPanel" in run_panel
     assert "projectId={view.summary.project_id || \"\"}" in run_panel
 
@@ -1814,6 +1830,7 @@ def test_professional_report_and_verified_result_reading_contract() -> None:
     run_panel = _read("components/runtime-v3-run-panel.tsx")
     proof_reader = _read("components/proof-chain-viewer.tsx")
     professional = _read("components/professional-report-reader.tsx")
+    markdown_view = _read("components/markdown-view.tsx")
     readable = _read("components/readable-excerpt.tsx")
     report_css = _read("styles/v43-reports.css")
     runtime_css = _read("styles/runtime-v3-presentation.css")
@@ -1825,23 +1842,106 @@ def test_professional_report_and_verified_result_reading_contract() -> None:
     assert "dossier.documents" in reports
     assert "reportLanguage" in reports
     assert "onExport(\"markdown\")" not in reports
-    assert "v43-final-report-body" in professional
-    assert 'archive_path' in professional
-    assert 'ReactMarkdown' in professional
+    assert "v43-final-report-body" in reports
+    assert "archive_path" not in professional
+    assert "content_sha256" not in professional
+    assert "canonicalSnapshotNote" not in professional
+    assert "ReactMarkdown" not in professional
+    assert "MarkdownView" in professional
+    assert "onLanguageChange" in professional
+    assert 'import ReactMarkdown from "react-markdown"' in markdown_view
+    assert "remarkGfm" in markdown_view
+    assert "remarkMath" in markdown_view
+    assert "rehypeKatex" in markdown_view
+    assert 'import "katex/dist/katex.min.css"' in markdown_view
     assert "normalizeReadableText" in readable
     assert "ReadableExcerpt" in verified
     assert "VerifiedResultPanel" in verified
     assert "verifiedResult" in verified
     assert "titleRepeatsSummary" in verified
+    assert "compactReference" not in verified
+    assert "<code title={id}>" not in verified
+    assert "finding.aliases.map" not in verified
     assert "ReadableExcerpt" in evidence_drawer
-    assert "TechnicalRawText" in evidence_drawer
+    assert "TechnicalRawText" not in evidence_drawer
+    assert "<Text code>{evidence.evidence_id}</Text>" not in evidence_drawer
+    assert "reports.evidence.sha256" not in evidence_drawer
+    assert "runtimeV3UserTarget" in evidence_drawer
     assert "ReadableExcerpt" in run_panel
     assert "ReadableExcerpt" in proof_reader
+    assert "canonical-audit" not in run_panel
+    assert "ReactMarkdown" not in run_panel
+    assert "artifactSha" not in run_panel
+    assert "action_sha256" not in run_panel
+    assert "scope_hash" not in run_panel
+    assert "{item.approval_id}</Text>" not in run_panel
+    assert "item.sha256" not in proof_reader
+    assert "MissingNodeRow" not in proof_reader
+    assert "runtimeV3UserTarget" in proof_reader
     assert "accepted tool action" not in run_panel.lower()
     assert ".professional-report-reader" in report_css
+    assert ".professional-report-actions" in report_css
+    assert ".katex-display" in report_css
     assert ".verified-result-panel" in runtime_css
     assert ".readable-excerpt" in runtime_css
     assert i18n.count('"runtimeV3.finding.verifiedResult"') == 2
     assert i18n.count('"runtimeV3.finding.verifiedFindingTitle"') == 2
     assert report_i18n.count('"v43.reports.language.zh-CN"') == 2
     assert report_i18n.count('"v43.reports.language.en-US"') == 2
+
+
+def test_primary_runtime_surfaces_render_user_labels_not_internal_record_ids() -> None:
+    files = (
+        "components/runtime-v3-run-panel.tsx",
+        "components/verified-finding-card.tsx",
+        "components/verified-result-panel.tsx",
+        "components/evidence-drawer.tsx",
+        "components/proof-chain-viewer.tsx",
+        "components/report-block-reader.tsx",
+        "components/delivery-outcome-card.tsx",
+        "components/product-run-provenance.tsx",
+        "components/domain-result-panel.tsx",
+        "features/reports/ReportsPage.tsx",
+        "features/project-tasks/ProjectTasksPage.tsx",
+    )
+    raw_internal_render = re.compile(
+        r"<(?:Text code|code)[^>]*>\{[^}]*(?:"
+        r"evidence_id|observation_id|artifact_id|claim_id|verdict_id|finding_id|"
+        r"approval_id|run_id|project_id|submission_id|sha256|archive_path|"
+        r"content_sha256|source_sha256|projection_sha256)[^}]*\}",
+        re.IGNORECASE,
+    )
+    for relative in files:
+        source = _read(relative)
+        assert not raw_internal_render.search(source), relative
+        for forbidden in ("workspace://", "runtime-v3-workspaces", "[REDACTED]"):
+            assert forbidden not in source, (relative, forbidden)
+
+    report_reader = _read("components/professional-report-reader.tsx")
+    assert "archive_path" not in report_reader
+    assert "content_sha256" not in report_reader
+    assert "canonicalSnapshotNote" not in report_reader
+    assert "v43.reports.language.zh-CN" in report_reader
+    assert "v43.reports.language.en-US" in report_reader
+    assert "MarkdownView" in report_reader
+
+    reports = _read("features/reports/ReportsPage.tsx")
+    assert "canonical_markdown" not in reports
+    assert "projection_sha256" not in reports
+    assert "{report.run_id}" not in reports
+    assert "{run.run_id}</Text>" not in reports
+
+    run_panel = _read("components/runtime-v3-run-panel.tsx")
+    assert "canonical-audit" not in run_panel
+    assert "view.report.markdown" not in run_panel
+    assert "<Text code>{summary.run_id}</Text>" not in run_panel
+
+    evidence_drawer = _read("components/evidence-drawer.tsx")
+    assert "TechnicalRawText" not in evidence_drawer
+    assert "reports.evidence.sha256" not in evidence_drawer
+    assert "runtimeV3UserTarget" in evidence_drawer
+
+    proof_reader = _read("components/proof-chain-viewer.tsx")
+    assert "item.sha256" not in proof_reader
+    assert "MissingNodeRow" not in proof_reader
+    assert "runtimeV3UserTarget" in proof_reader

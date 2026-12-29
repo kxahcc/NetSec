@@ -18,10 +18,10 @@ ReportView
 ```
 
 Product report projections additionally expose typed `documents[]` with
-`zh-CN` and `en-US` professional Markdown, stable archive paths and content
-hashes. The immutable `ReportView.markdown` remains an audit snapshot and is
-shown only as secondary technical detail; the browser must not treat it as the
-primary report reading surface.
+`zh-CN` and `en-US` domain-profiled professional Markdown, semantic filenames
+and content hashes (audit-only fields). The immutable `ReportView.markdown`
+remains an audit snapshot in the typed projection and is never rendered in the
+primary UI; the browser must not treat it as the report reading surface.
 
 The UI must not import obligation/debt/settlement/repair types or infer success
 from model text.
@@ -90,10 +90,18 @@ replace Cockpit, Task Center, Reports or Host with bare text panels:
   final report into readable sections;
 - all visible Runtime V3 copy is addressed through `runtimeV3.*` localization
   keys present in both `zh-CN` and `en-US`;
-- the primary final report renders the bilingual professional document
-  projection from canonical typed blocks; the browser never manufactures missing
-  findings or report prose. The frozen canonical Markdown remains inspectable as
-  provenance, not as the default reading experience.
+- the final-report surface renders only the user-facing bilingual deliverable
+  document; it carries a visible in-reader `中文 / English` switch and renders
+  GFM Markdown, tables, fenced code, links and KaTeX math (`$...$`, `$$...$$`).
+  The frozen `ReportView.markdown` is never rendered in the primary Web/CLI
+  report view; full provenance remains in the JSON/technical export.
+- main report and card views contain no platform entity IDs, evidence/observation
+  ID lists, source/content/projection hashes, workspace absolute paths, raw
+  stdout/bytes or internal enum values. Those identifiers move to the JSON
+  technical export and typed API projection and are not rendered in the primary UI.
+- the confirmed-finding card and drawer put the official accepted flag/result,
+  a readable analysis summary and human evidence summaries first. Internal claim,
+  verdict, evidence and artifact identifiers are not primary content.
 - the console locale is submitted as `response_language` (`auto`, `zh-CN` or
   `en-US`) when a Run starts, frozen into `TaskSpec` / `ModelVisibleContext`,
   and inherited by delegated child Agents. Model-authored prose follows that
@@ -101,10 +109,10 @@ replace Cockpit, Task Center, Reports or Host with bare text panels:
   fields, URLs and verbatim target/tool output remain unchanged. Deterministic
   report headings and fallback copy use the same language; stored historical
   reports are never rewritten.
-- UI chrome and source data are separate display categories. Bilingual
-  dictionaries own system labels and states; user/project text, external
-  Skill/MCP text, evidence excerpts and target output retain their source
-  language and are not machine-translated to make a screenshot look uniform.
+- UI chrome and source data are separate display categories. Reports are authored
+  in both `zh-CN` and `en-US` by the Agent and validated by the platform; the UI
+  never fabricates a translation or promotes raw technical fields into the
+  deliverable body.
 
 ## Conversation-first product hierarchy
 

@@ -225,6 +225,35 @@ export function runtimeV3PresetLabel(L: Localizer, presetId: string | null | und
   return label === key ? L("runtimeV3.preset.unknown", { preset: raw }) : label;
 }
 
+export function runtimeV3OptionalPresetLabel(
+  L: Localizer,
+  presetId: string | null | undefined,
+): string {
+  const raw = String(presetId || "").trim();
+  if (!raw) return "";
+  const key = `r3.professional.preset.${raw}`;
+  const label = L(key);
+  return label === key ? "" : label;
+}
+
+export function runtimeV3UserTarget(L: Localizer, target: string | null | undefined): string {
+  const raw = String(target || "").trim();
+  if (!raw) return L("runtimeV3.run.notAvailable");
+  const lowered = raw.toLowerCase();
+  if (lowered.startsWith("workspace://") || lowered.includes("runtime-v3-workspaces")) {
+    return L("runtimeV3.run.workspaceTarget");
+  }
+  return raw;
+}
+
+export function runtimeV3RiskLabel(L: Localizer, risk: string | null | undefined): string {
+  const normalized = String(risk || "").trim().toLowerCase();
+  if (!normalized) return L("settings.tools.risk.unknown");
+  const key = `settings.tools.risk.${normalized}`;
+  const label = L(key);
+  return label === key ? L("settings.tools.risk.unknown") : label;
+}
+
 export function runtimeV3TargetContextLabel(L: Localizer, value: string | null | undefined): string {
   const raw = String(value || "").trim();
   if (!raw) return L("runtimeV3.run.notAvailable");

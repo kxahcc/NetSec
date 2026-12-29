@@ -7,7 +7,7 @@ import type { ProductRunBrief } from "../types/product-v3";
 import {
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
-  runtimeV3PresetLabel,
+  runtimeV3OptionalPresetLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
@@ -37,7 +37,7 @@ export function ProductRunCard({
         ? L("r3.tasks.unknownSource")
         : "";
   const preset = run.preset_id
-    ? runtimeV3PresetLabel(L, run.preset_id)
+    ? runtimeV3OptionalPresetLabel(L, run.preset_id)
     : "";
   const role = run.agent_role ? runtimeV3RoleLabel(L, run.agent_role) : "";
   const source = [sourceKind, preset, role].filter(Boolean).join(" · ");
@@ -51,12 +51,12 @@ export function ProductRunCard({
       <span className="r3-run-card-top">
         <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(run.status))}>{runtimeV3StatusLabel(L, run.status)}</Tag>
         <Tag>{runtimeV3TaskTypeLabel(L, run.task_type)}</Tag>
-        {run.plan_id ? <Tag title={run.plan_id}>{L("r4.plan.label")}</Tag> : null}
-        {run.work_item_id ? <Tag color="cyan" title={run.work_item_id}>{L("r4.workItem.label")}</Tag> : null}
+        {run.plan_id ? <Tag>{L("r4.plan.label")}</Tag> : null}
+        {run.work_item_id ? <Tag color="cyan">{L("r4.workItem.label")}</Tag> : null}
         {run.continuity_mode === "sustained" ? <Tag color="purple">{L("r3.professional.continuity.sustained")}</Tag> : null}
         {selected ? <Text strong className="r3-run-card-selected">{L("r3.projects.selected")}</Text> : null}
       </span>
-      <strong className="r3-run-card-title">{run.title || run.objective || run.run_id}</strong>
+      <strong className="r3-run-card-title">{run.title || run.objective || L("runtimeV3.run.fallbackTitle")}</strong>
       {!compact ? <Text type="secondary" className="r3-run-card-objective">{run.objective}</Text> : null}
       {source ? <span className="r3-run-card-source">{source}</span> : null}
       <span className="r3-run-card-meta">

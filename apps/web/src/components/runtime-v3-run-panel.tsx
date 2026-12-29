@@ -2,7 +2,6 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   DownloadOutlined,
-  FileMarkdownOutlined,
 } from "@ant-design/icons";
 import {
   Alert,
@@ -17,8 +16,6 @@ import {
 } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 
 import { api, streamRuntimeV3Events } from "../api";
 import { useI18n } from "../i18n";
@@ -60,31 +57,15 @@ import {
   runtimeV3ObservationTrustLabel,
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
+  runtimeV3RiskLabel,
   runtimeV3StatusLabel,
   runtimeV3StatusTone,
   runtimeV3TaskTypeLabel,
+  runtimeV3UserTarget,
   runtimeV3VerdictStatusLabel,
 } from "./runtime-v3-format";
 
 const { Text } = Typography;
-
-function compactReference(value: string): string {
-  const trimmed = String(value || "").trim();
-  if (trimmed.length <= 28) return trimmed;
-  return `${trimmed.slice(0, 14)}…${trimmed.slice(-8)}`;
-}
-
-function downloadRunReportMarkdown(filename: string, markdown: string): void {
-  const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
 
 function EmptyBlock({ title, hint }: { title: string; hint?: string }) {
   return (
@@ -107,6 +88,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("findings");
   const [evidenceId, setEvidenceId] = useState("");
+  const [reportLanguage, setReportLanguage] = useState<"zh-CN" | "en-US">(locale);
   const query = useQuery({
     queryKey: ["runtime-v3-run-view", runId],
     queryFn: () => api.runtimeV3Run(runId) as Promise<RuntimeV3RunViewModel>,
@@ -122,6 +104,9 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     setActiveTab("findings");
     setEvidenceId("");
   }, [runId]);
+  useEffect(() => {
+    setReportLanguage(locale);
+  }, [locale, runId]);
   useEffect(() => {
     const status = query.data?.summary.status;
     if (!runId || !query.data || !status || !["planned", "running", "paused"].includes(status)) return undefined;
@@ -151,7 +136,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   const reportDetailQuery = useQuery({
     queryKey: productQueryKeys.reportDetail(reportProjectId, runId),
     queryFn: () => productApi.getRunReportDetail(reportProjectId, runId),
-    enabled: Boolean(reportProjectId && query.data?.report.status === "final"),
+    enabled: Boolean(reportProjectId),
     retry: false,
   });
 
@@ -196,9 +181,8 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         : null
     )
   );
-  const primaryReportDocument = reportDetail?.documents.find(
-    (document) => document.language === locale,
-  ) || reportDetail?.documents[0] || null;
+  const readableDocuments = reportDetail?.documents || [];
+  const hasReadableReport = readableDocuments.length > 0 && view.report.status === "final";
   const pendingApprovals = view.approvals.filter((item) => item.status === "pending");
   const promptTokens = Number(summary.prompt_tokens || 0);
   const cachedTokens = Number(summary.cached_prompt_tokens || 0);
@@ -213,7 +197,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   view.verdicts.forEach((verdict) => {
     if (!verdict.canonical_finding_id) return;
     const rows = verdictsByFinding.get(verdict.canonical_finding_id) || [];
-    rows.push(`${runtimeV3VerdictStatusLabel(L, verdict.status)} · ${compactReference(verdict.verdict_id)}`);
+    rows.push(runtimeV3VerdictStatusLabel(L, verdict.status));
     verdictsByFinding.set(verdict.canonical_finding_id, rows);
   });
 
@@ -274,51 +258,55 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     {
       key: "findings",
       label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabFindings"), count: findings.length }),
-      children: findings.length ? (
+      children: (
         <div className="runtime-v3-verified-findings-stack">
-          {verifiedResult && findings.length > 1 ? (
+          {verifiedResult && findings.length !== 1 ? (
             <VerifiedResultPanel result={verifiedResult} />
           ) : null}
-          <PagedItems
-            items={view.findings}
-            pageSize={4}
-            className="runtime-v3-verified-findings"
-            pagerClassName="product-list-pager"
-            resetKey={runId}
-            getKey={(finding) => finding.finding_id}
-            renderItem={(finding) => (
-              <VerifiedFindingCard
-                finding={{
-                  findingId: finding.finding_id,
-                  title: finding.title,
-                  summary: finding.summary,
-                  evidenceIds: finding.evidence_ids,
-                  evidenceItems: finding.evidence_ids.map((evidenceId) => {
-                    const evidence = view.evidence.find((item) => item.evidence_id === evidenceId);
-                    return {
-                      evidenceId,
-                      kind: evidence?.kind,
-                      label: evidence?.kind ? runtimeV3ObservationKindLabel(L, evidence.kind) : evidenceId,
-                      summary: evidence?.summary,
-                      target: evidence?.target,
-                    };
-                  }),
-                  verdictLabels: verdictsByFinding.get(finding.finding_id) || [],
-                  verdictCount: (verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).length,
-                  aliases: finding.aliases,
-                  runId: summary.run_id,
-                  verifiedResult: findings.length === 1 ? verifiedResult : null,
-                }}
-                onOpenEvidence={(id) => {
-                  setActiveTab("evidence");
-                  if (reportDetail) setEvidenceId(id);
-                }}
-              />
-            )}
-          />
+          {findings.length ? (
+            <PagedItems
+              items={view.findings}
+              pageSize={4}
+              className="runtime-v3-verified-findings"
+              pagerClassName="product-list-pager"
+              resetKey={runId}
+              getKey={(finding) => finding.finding_id}
+              renderItem={(finding) => (
+                <VerifiedFindingCard
+                  finding={{
+                    findingId: finding.finding_id,
+                    title: finding.title,
+                    summary: finding.summary,
+                    evidenceIds: finding.evidence_ids,
+                    evidenceItems: finding.evidence_ids.map((evidenceId) => {
+                      const evidence = view.evidence.find((item) => item.evidence_id === evidenceId);
+                      return {
+                        evidenceId,
+                        kind: evidence?.kind,
+                        label: evidence?.kind
+                          ? runtimeV3ObservationKindLabel(L, evidence.kind)
+                          : L("runtimeV3.run.observationsTitle"),
+                        summary: evidence?.summary,
+                        target: evidence?.target,
+                      };
+                    }),
+                    verdictLabels: verdictsByFinding.get(finding.finding_id) || [],
+                    verdictCount: (verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).length,
+                    aliases: finding.aliases,
+                    runId: summary.run_id,
+                    verifiedResult: findings.length === 1 ? verifiedResult : null,
+                  }}
+                  onOpenEvidence={(id) => {
+                    setActiveTab("evidence");
+                    setEvidenceId(id);
+                  }}
+                />
+              )}
+            />
+          ) : (
+            <EmptyBlock title={L("runtimeV3.run.noFindings")} hint={L("runtimeV3.run.noFindingsHint")} />
+          )}
         </div>
-      ) : (
-        <EmptyBlock title={L("runtimeV3.run.noFindings")} hint={L("runtimeV3.run.noFindingsHint")} />
       ),
     },
     {
@@ -378,23 +366,28 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               <article className="runtime-v3-record-card">
                 <div className="runtime-v3-record-head">
                   <div>
-                    <Text strong>{item.kind ? runtimeV3ObservationKindLabel(L, item.kind) : item.evidence_id}</Text>
-                    <Text type="secondary" className="runtime-v3-record-id">{item.evidence_id}</Text>
+                    <Text strong>
+                      {item.kind
+                        ? runtimeV3ObservationKindLabel(L, item.kind)
+                        : L("runtimeV3.run.observationsTitle")}
+                    </Text>
                   </div>
                   <Text type="secondary">{formatTimestamp(item.observed_at)}</Text>
                 </div>
                 {item.summary ? <ReadableExcerpt text={item.summary} limit={320} /> : null}
                 <Descriptions
                   size="small"
-                  column={2}
+                  column={1}
                   items={[
-                    { key: "target", label: L("runtimeV3.run.target"), children: item.target || L("runtimeV3.run.notAvailable") },
-                    { key: "observation", label: L("runtimeV3.run.observation", { id: item.observation_id || "—" }), children: item.observation_id || "—" },
+                    {
+                      key: "target",
+                      label: L("runtimeV3.run.target"),
+                      children: runtimeV3UserTarget(L, item.target),
+                    },
                   ]}
                 />
                 {item.artifact_id ? (
                   <div className="runtime-v3-record-actions">
-                    <Text code>{item.artifact_id}</Text>
                     <Button
                       size="small"
                       icon={<DownloadOutlined />}
@@ -459,8 +452,8 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 renderItem={(item) => (
                   <div className="runtime-v3-mini-card">
                     <SpaceHeader
-                      title={runtimeV3ObservationKindLabel(L, item.kind) || L("runtimeV3.run.observationLabel", { id: compactReference(item.observation_id) })}
-                      meta={item.target || formatTimestamp(item.occurred_at)}
+                      title={runtimeV3ObservationKindLabel(L, item.kind) || L("runtimeV3.run.observationsTitle")}
+                      meta={runtimeV3UserTarget(L, item.target) || formatTimestamp(item.occurred_at)}
                       tone={runtimeV3ObservationStatusTone(item.status)}
                     />
                     <ReadableExcerpt
@@ -486,7 +479,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 renderItem={(item) => (
                   <div className="runtime-v3-mini-card">
                     <SpaceHeader
-                      title={L("runtimeV3.run.claimFallback", { id: compactReference(item.claim_id) })}
+                      title={L("runtimeV3.run.claimLabel")}
                       meta={formatTimestamp(item.created_at)}
                     />
                     <ReadableExcerpt text={item.summary} limit={360} />
@@ -538,7 +531,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               <div className="runtime-v3-record-head">
                 <div>
                   <SpaceTag tone={runtimeV3ApprovalTone(item.status)}>{runtimeV3ApprovalStatusLabel(L, item.status)}</SpaceTag>
-                  <Text strong className="runtime-v3-record-id">{item.approval_id}</Text>
+                  <Text strong>{L("runtimeV3.run.tabApprovals")}</Text>
                 </div>
                 {item.status === "pending" ? (
                   <div className="runtime-v3-record-actions">
@@ -565,10 +558,8 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 size="small"
                 column={2}
                 items={[
-                  { key: "target", label: L("runtimeV3.run.approvalTarget"), children: item.target || "—" },
-                  { key: "risk", label: L("runtimeV3.run.approvalRisk"), children: item.risk || "—" },
-                  { key: "action", label: L("runtimeV3.run.approvalAction"), children: item.action_sha256 || item.action_id || "—" },
-                  { key: "scope", label: L("runtimeV3.run.approvalScope"), children: item.scope_hash || "—" },
+                  { key: "target", label: L("runtimeV3.run.approvalTarget"), children: runtimeV3UserTarget(L, item.target) },
+                  { key: "risk", label: L("runtimeV3.run.approvalRisk"), children: runtimeV3RiskLabel(L, item.risk) },
                   { key: "expires", label: L("runtimeV3.run.approvalExpires"), children: item.expires_at ? formatTimestamp(item.expires_at) : L("runtimeV3.run.approvalNoExpiry") },
                 ]}
               />
@@ -592,7 +583,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             <article className="runtime-v3-record-card">
               <div className="runtime-v3-record-head">
                 <SpaceTag tone={runtimeV3EvaluatorTone(item.status)}>{runtimeV3EvaluatorStatusLabel(L, item.status)}</SpaceTag>
-                <Text strong>{item.submission_id || L("runtimeV3.run.evaluatorEvent", { sequence: item.sequence })}</Text>
+                <Text strong>{L("runtimeV3.run.tabEvaluator")}</Text>
                 {item.score !== null ? <Text type="secondary">{L("runtimeV3.run.evaluatorScore", { score: item.score })}</Text> : null}
               </div>
               <ReadableExcerpt
@@ -619,7 +610,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             <article className="runtime-v3-record-card">
               <div className="runtime-v3-record-head">
                 <div>
-                  <Text strong>{item.artifact_id}</Text>
+                  <Text strong>{runtimeV3MediaTypeLabel(L, item.media_type)}</Text>
                   <Text type="secondary" className="runtime-v3-record-id">{runtimeV3MediaTypeLabel(L, item.media_type)}</Text>
                 </div>
                 <Button
@@ -633,7 +624,6 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
               </div>
               {item.summary ? <ReadableExcerpt text={item.summary} limit={280} /> : null}
               <Text type="secondary">{L("runtimeV3.run.artifactSize", { size: formatRuntimeV3Bytes(item.size) })}</Text>
-              <Text code className="runtime-v3-hash">{L("runtimeV3.run.artifactSha", { sha: item.sha256 })}</Text>
             </article>
           )}
         />
@@ -641,57 +631,28 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     },
     {
       key: "report",
-      label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabReport"), count: view.report.markdown || primaryReportDocument ? 1 : 0 }),
-      children: view.report.markdown ? (
+      label: L("runtimeV3.run.tabCount", { label: L("runtimeV3.run.tabReport"), count: hasReadableReport ? 1 : 0 }),
+      children: hasReadableReport ? (
         <div className="runtime-v3-report-view">
-          <div className="runtime-v3-report-toolbar">
-            <div>
-              <Text strong>{L("runtimeV3.run.reportMarkdown")}</Text>
-              <Tag color={runtimeV3ReportStatusTone(view.report.status)}>
-                {runtimeV3ReportStatusLabel(L, view.report.status)}
-              </Tag>
-            </div>
-            {view.report.status === "final" && primaryReportDocument ? (
-              <Button
-                icon={<FileMarkdownOutlined />}
-                onClick={() => downloadRunReportMarkdown(primaryReportDocument.filename, primaryReportDocument.markdown)}
-              >
-                {L("runtimeV3.run.downloadReport")}
-              </Button>
-            ) : null}
-          </div>
-          {reportDetailQuery.isLoading ? (
-            <Skeleton active paragraph={{ rows: 7 }} />
-          ) : reportDetail?.documents.length ? (
-            <ProfessionalReportReader
-              documents={reportDetail.documents}
-              language={locale}
-            />
-          ) : (
-            <Alert
-              type="info"
-              showIcon
-              title={L("runtimeV3.run.professionalReportUnavailable")}
-              description={L("runtimeV3.run.professionalReportUnavailableHint")}
-            />
-          )}
-          <Collapse
-            ghost
-            items={[{
-              key: "canonical-audit",
-              label: L("runtimeV3.run.sourceAuditReport"),
-              children: (
-                <div className="runtime-v3-markdown">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{view.report.markdown}</ReactMarkdown>
-                </div>
-              ),
-            }]}
+          <ProfessionalReportReader
+            documents={readableDocuments}
+            language={reportLanguage}
+            onLanguageChange={setReportLanguage}
           />
         </div>
-      ) : (
+      ) : reportDetailQuery.isLoading && query.data?.report.status === "final" ? (
+        <Skeleton active paragraph={{ rows: 7 }} />
+      ) : query.data?.report.status === "pending" || query.data?.report.status === "not_started" ? (
         <EmptyBlock
           title={view.report.status === "pending" ? L("runtimeV3.run.reportPending") : L("runtimeV3.run.noReport")}
           hint={view.report.status !== "pending" ? L("runtimeV3.run.reportNotStarted") : undefined}
+        />
+      ) : (
+        <Alert
+          type="info"
+          showIcon
+          title={L("runtimeV3.run.professionalReportUnavailable")}
+          description={L("v43.reports.runs.noReport")}
         />
       ),
     },
@@ -706,7 +667,6 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             {summary.objective || L("runtimeV3.run.fallbackTitle")}
           </h3>
           <div className="runtime-v3-run-identity">
-            <Text code>{summary.run_id}</Text>
             <Tag color={runtimeV3StatusTone(summary.status)}>
               {runtimeV3StatusLabel(L, summary.status)}
             </Tag>

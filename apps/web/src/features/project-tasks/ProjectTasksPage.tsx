@@ -1,5 +1,5 @@
 import { FolderOpenOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Collapse, Empty, Pagination, Select, Space, Tag, Typography } from "antd";
+import { Alert, Button, Empty, Pagination, Select, Space, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -275,7 +275,7 @@ export function ProjectTasksPage({
             <>
               <section className="panel r3-task-provenance">
                 <div className="panel-head">
-                  <div><p className="eyebrow">{L("r3.tasks.detailTitle")}</p><h2>{selectedTask.title || selectedTask.objective || selectedTask.run_id}</h2></div>
+                  <div><p className="eyebrow">{L("r3.tasks.detailTitle")}</p><h2>{selectedTask.title || selectedTask.objective || L("runtimeV3.run.fallbackTitle")}</h2></div>
                   <Space wrap>
                     <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(selectedTask.status))}>
                       {runtimeV3StatusLabel(L, selectedTask.status)}
@@ -315,31 +315,6 @@ export function ProjectTasksPage({
                   <span>{L("r3.tasks.reports")}: <strong>{runtimeV3ReportStatusLabel(L, selectedTask.report_status)}</strong></span>
                   <span>{L("r3.tasks.updatedAt")}: <strong>{formatTimestamp(selectedTask.updated_at || "")}</strong></span>
                 </div>
-                <Collapse
-                  ghost
-                  className="r3-task-technical"
-                  items={[{
-                    key: "technical",
-                    label: (
-                      <span>
-                        <strong>{L("r3.tasks.technicalTitle")}</strong>
-                        <Text type="secondary"> · {L("r3.tasks.technicalHint")}</Text>
-                      </span>
-                    ),
-                    children: (
-                      <div className="r3-task-technical-grid">
-                        <span>{L("r3.tasks.runId")}</span><Text code copyable={{ text: selectedTask.run_id }}>{selectedTask.run_id}</Text>
-                        <span>{L("r3.tasks.workSession")}</span><Text code copyable={{ text: selectedTask.work_session_id }}>{selectedTask.work_session_id || L("r3.common.notAvailable")}</Text>
-                        <span>{L("r3.tasks.workSessionVersion")}</span><strong>{selectedTask.work_session_version || L("r3.common.notAvailable")}</strong>
-                        <span>{L("r3.tasks.adapter")}</span><strong>{selectedTask.adapter_id || L("r3.common.notAvailable")}</strong>
-                        <span>{L("r3.tasks.operation")}</span><strong>{selectedTask.operation_id || L("r3.tasks.noOperation")}</strong>
-                        <span>{L("r3.tasks.configSnapshot")}</span><Text code copyable={{ text: selectedTask.config_snapshot_id }}>{selectedTask.config_snapshot_id || L("r3.common.notAvailable")}</Text>
-                        <span>{L("r3.tasks.scopeSnapshot")}</span><Text code copyable={{ text: selectedTask.scope_snapshot_id }}>{selectedTask.scope_snapshot_id || L("r3.common.notAvailable")}</Text>
-                        <span>{L("r3.tasks.createdAt")}</span><strong>{formatTimestamp(selectedTask.created_at || "")}</strong>
-                      </div>
-                    ),
-                  }]}
-                />
               </section>
 
               {selectedTask.operation_id ? <SustainedOperationPanel operationId={selectedTask.operation_id} /> : null}

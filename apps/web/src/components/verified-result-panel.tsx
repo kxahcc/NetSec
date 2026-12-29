@@ -1,10 +1,8 @@
 import { SafetyCertificateFilled } from "@ant-design/icons";
-import { Tag, Typography } from "antd";
+import { Tag } from "antd";
 
 import { useI18n } from "../i18n";
 import type { ProductDeliveryOutcome } from "../types";
-
-const { Text } = Typography;
 
 export interface VerifiedResultModel {
   value: string;
@@ -36,11 +34,6 @@ export function verifiedResultFromDeliveryOutcome(
   };
 }
 
-function shortDigest(value: string): string {
-  if (value.length <= 20) return value;
-  return `${value.slice(0, 12)}…${value.slice(-8)}`;
-}
-
 export function VerifiedResultPanel({
   result,
   compact = false,
@@ -63,21 +56,6 @@ export function VerifiedResultPanel({
           <Tag color="success">
             {L("runtimeV3.finding.evaluatorAccepted")}
           </Tag>
-          {result.submissionId ? (
-            <Text type="secondary">
-              {L("runtimeV3.finding.submission", { id: result.submissionId })}
-            </Text>
-          ) : null}
-          {result.sequence ? (
-            <Text type="secondary">
-              {L("runtimeV3.finding.terminalSequence", { sequence: result.sequence })}
-            </Text>
-          ) : null}
-          {result.sha256 ? (
-            <Text type="secondary" title={result.sha256}>
-              {L("runtimeV3.finding.resultSha", { sha: shortDigest(result.sha256) })}
-            </Text>
-          ) : null}
         </div>
       </div>
     </section>

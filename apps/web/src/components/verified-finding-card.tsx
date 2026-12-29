@@ -11,6 +11,7 @@ import { useState } from "react";
 import { useI18n } from "../i18n";
 import { PagedItems } from "./paged-items";
 import { ReadableExcerpt } from "./readable-excerpt";
+import { runtimeV3ObservationKindLabel, runtimeV3UserTarget } from "./runtime-v3-format";
 import {
   VerifiedResultPanel,
   type VerifiedResultModel,
@@ -38,12 +39,6 @@ export interface VerifiedFindingCardModel {
   proofComplete?: boolean | null;
   verifiedResult?: VerifiedResultModel | null;
   evidenceItems?: VerifiedFindingEvidenceModel[];
-}
-
-function compactReference(value: string): string {
-  const trimmed = String(value || "").trim();
-  if (trimmed.length <= 24) return trimmed;
-  return `${trimmed.slice(0, 12)}…${trimmed.slice(-7)}`;
 }
 
 function normalizedCopy(value: string): string {
@@ -140,7 +135,6 @@ export function VerifiedFindingCard({
           <section className="verified-finding-facts">
             <div><span>{L("runtimeV3.finding.evidenceCountLabel")}</span><strong>{evidenceCount}</strong></div>
             <div><span>{L("runtimeV3.finding.verdictCountLabel")}</span><strong>{verdictCount}</strong></div>
-            <div><span>{L("runtimeV3.finding.run")}</span><code>{compactReference(finding.runId || finding.findingId)}</code></div>
           </section>
           {finding.verdictLabels.length ? (
             <section>
@@ -166,14 +160,21 @@ export function VerifiedFindingCard({
                       <div className="verified-finding-evidence-copy">
                         {item ? (
                           <>
-                            <Text strong>{item.label || item.kind || id}</Text>
+                            <Text strong>
+                              {item.label
+                                || (item.kind ? runtimeV3ObservationKindLabel(L, item.kind) : "")
+                                || L("runtimeV3.run.observationsTitle")}
+                            </Text>
                             {item.summary ? (
                               <ReadableExcerpt text={item.summary} limit={200} />
                             ) : null}
-                            {item.target ? <Text type="secondary">{item.target}</Text> : null}
-                            <code title={id}>{id}</code>
+                            {item.target ? (
+                              <Text type="secondary">{runtimeV3UserTarget(L, item.target)}</Text>
+                            ) : null}
                           </>
-                        ) : <code title={id}>{id}</code>}
+                        ) : (
+                          <Text type="secondary">{L("v43.reports.proof.notLinked")}</Text>
+                        )}
                       </div>
                       {onOpenEvidence ? (
                         <Button
@@ -194,14 +195,6 @@ export function VerifiedFindingCard({
               />
             ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("runtimeV3.run.notAvailable")} />}
           </section>
-          {finding.aliases.length ? (
-            <section>
-              <span className="verified-finding-label">{L("runtimeV3.finding.aliases")}</span>
-              <div className="verified-finding-pill-row">
-                {finding.aliases.map((alias) => <Tag key={alias}>{alias}</Tag>)}
-              </div>
-            </section>
-          ) : null}
           {onOpenRun && finding.runId ? (
             <Space>
               <Button type="primary" onClick={() => onOpenRun(finding.runId || "")}>

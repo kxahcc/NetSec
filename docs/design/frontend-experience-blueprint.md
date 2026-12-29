@@ -80,7 +80,7 @@ Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 | ContextInspector | 上下文构成与健康 | 结构性/摘要/provenance 视图，不展示秘密和隐藏私有推理 |
 | DecisionPanel | plan/reflection/decision rationale | 仅展示可披露的结构化摘要、工具选择理由和修正记录 |
 | ProofChain | Claim -> Evidence -> Artifact -> Verdict/Finding | 每步可点击到原始证据/artifact；不改变判定 |
-| EvaluatorTrace | 提交/官方反馈时间线 | 状态、attempt、opaque submission id、脱敏摘要、官方消息 |
+| EvaluatorTrace | 官方反馈时间线 | 状态、分数、可读官方消息与附件下载；opaque submission id、attempt 与 payload hash 只在技术 JSON 导出 |
 | ArtifactDrawer | 大产物/文本/截图查看 | 分页/截断提示、hash、来源；敏感内容脱敏 |
 | StatePanel | empty/loading/error/permission/readonly | 解释原因和下一步，不显示空白或假操作 |
 
@@ -204,16 +204,17 @@ decision event，不能由前端编造。
 
 ### 9.1 AgentTree
 
-- 节点显示 AgentInstance ID、Preset、Role、EffectiveProfile 版本/hash、目标、状态、
-  parent/child、预算消耗、返回摘要和证据指针；
+- 节点显示 Role、Preset、目标、状态、parent/child、步数/预算、返回摘要和证据数量；
+  内部 AgentInstance ID 只作为前端 key，不作为主文案；
 - 支持展开子节点、选择节点查看它自己的 Timeline/Context/Evidence；
 - 根 Agent 只展示子实例的结构化回执，不把子实例全部原始 stdout 平铺到根上；
-- 用户可以在有权限时打开 Artifact/Evidence 详情；默认对原始大输出折叠/分页。
+- 用户可以在有权限时打开可读 Evidence 详情或下载受控 Artifact；原始大输出不进入主界面，
+  只通过 artifact 下载或技术 JSON 导出查看。
 
 ### 9.2 ContextInspector
 
-- 展示上下文构成：稳定前缀版本/hash、已激活工具/Pack、已加载 Skills、最近观察数量、
-  Evidence/Artifact 指针数量、Memory 记录、cache/token/上下文水位；
+- 展示上下文构成：稳定前缀变化次数、已激活工具/Pack、最近观察/证据数量、Memory 记录、
+  cache/token/上下文水位与变量；内部版本/hash 只在技术 JSON 导出中提供。
 - 可以查看用于诊断的摘要/指针，不把密钥、秘密或不可安全披露的内部字段送到浏览器；
 - 若展示 Prompt/系统配置摘要，使用操作员可读的段落和版本/来源，不提供普通用户编辑入口。
 

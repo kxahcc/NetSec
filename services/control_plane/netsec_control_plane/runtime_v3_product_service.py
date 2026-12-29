@@ -89,6 +89,9 @@ class RuntimeV3ProductService(
         self.runtime_store = runtime_store
         self.product_store = product_store
         self.model_catalog_provider = model_catalog_provider
+        self.workspace_directory = (
+            Path(workspace_directory).resolve() if workspace_directory else None
+        )
         self._inventory_provider = inventory_provider
         self.mcp_config_store = mcp_config_store
         self.skill_registry = skill_registry
@@ -327,6 +330,7 @@ class RuntimeV3ProductService(
             run_id,
             runtime_store=self.runtime_store,
             product_store=self.product_store,
+            workspace_directory=self.workspace_directory,
         )
 
     def project_dossier_export(

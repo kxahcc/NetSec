@@ -148,7 +148,6 @@ export function SustainedOperationPanel({
           <Tag color={operationStatusColor(operation.status)}>
             {L(`r3.operation.status.${operation.status}`)}
           </Tag>
-          <Text code>{operation.operation_id}</Text>
           <Button
             size="small"
             icon={<ReloadOutlined />}
@@ -177,7 +176,13 @@ export function SustainedOperationPanel({
         <div className="r3-operation-summary-card">
           <Text strong>{L("r3.operation.currentRun")}</Text>
           <div className="r3-operation-value">
-            {operation.current_run_id ? <Text code>{operation.current_run_id}</Text> : <Text type="secondary">{L("r3.operation.noCurrentRun")}</Text>}
+            {operation.current_run_id ? (
+              <Tag color="blue">
+                {runtimeV3StatusLabel(L, operation.current_run_status || "running")}
+              </Tag>
+            ) : (
+              <Text type="secondary">{L("r3.operation.noCurrentRun")}</Text>
+            )}
           </div>
           {operation.current_run_status ? (
             <Text type="secondary">
@@ -194,7 +199,7 @@ export function SustainedOperationPanel({
             <div className="r3-operation-wait">
               <Space wrap size={[6, 6]}>
                 {operation.wait.kind ? <Tag color="gold">{L(`r3.operation.waitKind.${operation.wait.kind}`)}</Tag> : null}
-                {operation.wait.signal ? <Text code>{operation.wait.signal}</Text> : null}
+                {operation.wait.signal ? <Tag>{operation.wait.signal}</Tag> : null}
               </Space>
               {operation.wait.reason ? (
                 <Text title={operation.wait.reason}>
@@ -226,10 +231,10 @@ export function SustainedOperationPanel({
         description={hasCleanupIssue ? (
           <Space direction="vertical" size={2}>
             {operation.cleanup.pending_run_ids.length ? (
-              <Text>{L("r3.operation.cleanupPending", { runs: operation.cleanup.pending_run_ids.join(" · ") })}</Text>
+              <Text>{L("r3.operation.cleanupPending", { runs: String(operation.cleanup.pending_run_ids.length) })}</Text>
             ) : null}
             {operation.cleanup.unverified_run_ids.length ? (
-              <Text>{L("r3.operation.cleanupUnverified", { runs: operation.cleanup.unverified_run_ids.join(" · ") })}</Text>
+              <Text>{L("r3.operation.cleanupUnverified", { runs: String(operation.cleanup.unverified_run_ids.length) })}</Text>
             ) : null}
           </Space>
         ) : L("r3.operation.cleanupClear")}
@@ -288,9 +293,8 @@ export function SustainedOperationPanel({
           <div className="r3-operation-run-list">
             {runs.map((run) => (
               <article className="r3-operation-run-row" key={run.run_id}>
-                <span>{run.sequence}</span>
+                <span>{L("r3.operation.sequence")} {run.sequence}</span>
                 <div>
-                  <Text code>{run.run_id}</Text>
                   <Text type="secondary">
                     {runtimeV3StatusLabel(L, run.status)}
                     {run.terminal_reason ? ` · ${runtimeV3TerminalReasonLabel(L, run.terminal_reason)}` : ""}

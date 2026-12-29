@@ -241,8 +241,7 @@ export function RuntimeV3AnalyticsPage({
       width: 180,
       render: (_, run) => (
         <div className="runtime-v3-analytics-run-cell">
-          <Text strong title={run.objective}>{run.objective || run.run_id}</Text>
-          <Text code>{run.run_id}</Text>
+          <Text strong title={run.objective}>{run.objective || L("runtimeV3.run.fallbackTitle")}</Text>
         </div>
       ),
     },
@@ -536,13 +535,12 @@ export function RuntimeV3AnalyticsPage({
           ) : (
             <>
               <div className="runtime-v3-analytics-detail-run">
-                <Text strong>{selectedSummary.objective || selectedSummary.run_id}</Text>
+                <Text strong>{selectedSummary.objective || L("runtimeV3.run.fallbackTitle")}</Text>
                 <div className="runtime-v3-tag-row">
                   <Tag color={runtimeV3StatusTone(selectedSummary.status)}>
                     {runtimeV3StatusLabel(L, selectedSummary.status)}
                   </Tag>
                   <Tag>{runtimeV3TaskTypeLabel(L, selectedSummary.task_type)}</Tag>
-                  <Text code>{selectedSummary.run_id}</Text>
                 </div>
               </div>
               <div className="runtime-v3-analytics-detail-kpis">

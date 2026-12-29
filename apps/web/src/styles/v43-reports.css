@@ -418,6 +418,26 @@
   border-bottom: 1px solid var(--line);
 }
 
+.professional-report-reader-title {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.professional-report-actions {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 640px) {
+  .professional-report-actions {
+    width: 100%;
+  }
+
+  .professional-report-actions .ant-segmented,
+  .professional-report-actions .ant-btn {
+    flex: 1 1 auto;
+  }
+}
+
 .professional-report-reader-head h3 {
   display: flex;
   align-items: center;
@@ -520,10 +540,47 @@
 }
 
 .professional-report-markdown table {
-  display: block;
-  max-width: 100%;
+  width: 100%;
+  min-width: 480px;
   overflow-x: auto;
   border-collapse: collapse;
+}
+
+.professional-report-markdown .markdown-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid rgba(203, 213, 225, 0.88);
+  border-radius: 10px;
+}
+
+.professional-report-markdown .markdown-table-wrap table {
+  border: 0;
+}
+
+.professional-report-markdown blockquote {
+  margin: 0.85rem 0;
+  padding: 0.55rem 0.85rem;
+  border-left: 3px solid #60a5fa;
+  border-radius: 0 8px 8px 0;
+  background: #f3f8ff;
+  color: #28445f;
+}
+
+.professional-report-markdown blockquote p {
+  margin: 0.25rem 0;
+}
+
+.professional-report-markdown a {
+  color: #1558b0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.professional-report-markdown .katex-display {
+  max-width: 100%;
+  padding: 0.35rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .professional-report-reader-foot {

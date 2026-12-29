@@ -409,7 +409,7 @@ export function ProjectOverviewPanel({
                     <div className="r4-work-item-meta">
                       <Tag>{L(`r4.workItem.origin.${view.item.origin}`)}</Tag>
                       {view.item.agent_profile_id ? (
-                        <Tag title={view.item.agent_profile_id}>{profileLabel(view.item.agent_profile_id)}</Tag>
+                        <Tag>{profileLabel(view.item.agent_profile_id)}</Tag>
                       ) : null}
                     </div>
                     {view.last_run ? (

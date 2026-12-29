@@ -64,27 +64,18 @@ export function ProductRunProvenance({ summary }: { summary: RuntimeV3RunSummary
             {summary.agent_role ? runtimeV3RoleLabel(L, summary.agent_role) : L("runtimeV3.run.notAvailable")}
           </Field>
           <Field label={L("runtimeV3.run.preset")}>
-            {summary.preset_id ? runtimeV3PresetLabel(L, summary.preset_id) : L("runtimeV3.run.notAvailable")}
-          </Field>
-          <Field label={L("runtimeV3.run.profile")}>
-            {summary.agent_profile_id || L("runtimeV3.run.notAvailable")}
+            {summary.preset_id
+              ? runtimeV3PresetLabel(L, summary.preset_id)
+              : L("runtimeV3.run.notAvailable")}
           </Field>
           <Field label={L("runtimeV3.run.context")}>
             {runtimeV3TargetContextLabel(L, summary.target_context)} · {runtimeV3ContinuityModeLabel(L, summary.continuity_mode)}
           </Field>
           <Field label={L("runtimeV3.run.environmentProfile")}>{environment}</Field>
-          <Field label={L("runtimeV3.run.environmentId")}>
-            <Text code copyable={{ text: summary.environment_id || "" }}>{summary.environment_id || L("runtimeV3.run.notAvailable")}</Text>
-          </Field>
-          <Field label={L("runtimeV3.run.adapter")}>
-            {summary.adapter_id || L("runtimeV3.run.notAvailable")}
-          </Field>
           <Field label={L("runtimeV3.run.provider")}>
-            <span title={summary.provider_identity || undefined}>
-              {summary.provider_identity
-                ? providerLabel(summary.provider_identity)
-                : L("runtimeV3.run.notAvailable")}
-            </span>
+            {summary.provider_identity
+              ? providerLabel(summary.provider_identity)
+              : L("runtimeV3.run.notAvailable")}
           </Field>
           <Field label={L("runtimeV3.run.model")}>
             {summary.model_identity || L("runtimeV3.run.notAvailable")}
@@ -99,6 +90,11 @@ export function ProductRunProvenance({ summary }: { summary: RuntimeV3RunSummary
           </Field>
           <Field label={L("runtimeV3.run.reasoningSource")}>
             {runtimeV3ConfigurationSourceLabel(L, summary.reasoning_selection_source)}
+          </Field>
+          <Field label={L("runtimeV3.run.terminalReason")}>
+            {summary.terminal_reason
+              ? runtimeV3TerminalReasonLabel(L, summary.terminal_reason)
+              : L("runtimeV3.run.notAvailable")}
           </Field>
           <Field label={L("runtimeV3.run.budgetPolicy")}>
             {summary.max_cost_usd != null
@@ -139,9 +135,6 @@ export function ProductRunProvenance({ summary }: { summary: RuntimeV3RunSummary
         <Field label={L("runtimeV3.run.resourceScope")}>
           <TagList values={resourceScopes} empty={L("runtimeV3.run.notAvailable")} />
         </Field>
-        <Field label={L("runtimeV3.run.taskPackage")}>
-          {summary.task_package || L("runtimeV3.run.notAvailable")}
-        </Field>
         <Field label={L("runtimeV3.run.projectMaterials")}>
           {materials.length
             ? <TagList values={materials.map((item) => `${item.name} → ${item.workspace_path}`)} empty={L("runtimeV3.run.notAvailable")} />
@@ -149,25 +142,6 @@ export function ProductRunProvenance({ summary }: { summary: RuntimeV3RunSummary
         </Field>
       </section>
 
-      <section className="runtime-v3-provenance-section runtime-v3-provenance-audit">
-        <h4>{L("runtimeV3.run.provenanceAudit")}</h4>
-        <div className="runtime-v3-provenance-fields">
-          <Field label={L("runtimeV3.run.runId")}>
-            <Text code copyable={{ text: summary.run_id }}>{summary.run_id}</Text>
-          </Field>
-          <Field label={L("runtimeV3.run.taskId")}>
-            <Text code copyable={{ text: summary.task_id }}>{summary.task_id || L("runtimeV3.run.notAvailable")}</Text>
-          </Field>
-          <Field label={L("runtimeV3.run.terminalReason")}>
-            {summary.terminal_reason
-              ? runtimeV3TerminalReasonLabel(L, summary.terminal_reason)
-              : L("runtimeV3.run.notAvailable")}
-          </Field>
-          <Field label={L("runtimeV3.run.metricRevision")}>{summary.revision}</Field>
-          <Field label={L("runtimeV3.run.metricContractFailures")}>{summary.contract_failure_count || 0}</Field>
-          <Field label={L("runtimeV3.run.metricDuplicateActions")}>{summary.duplicate_action_count || 0}</Field>
-        </div>
-      </section>
     </div>
   );
 }

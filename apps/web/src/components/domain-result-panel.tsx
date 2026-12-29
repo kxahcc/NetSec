@@ -1,4 +1,4 @@
-import { Collapse, Descriptions, Empty, Space, Tag, Typography } from "antd";
+import { Descriptions, Empty, Space, Tag, Typography } from "antd";
 import { Children, type ReactNode } from "react";
 
 import { useI18n } from "../i18n";
@@ -57,12 +57,6 @@ const DELIVERY_KIND_KEYS: Record<string, string> = {
   evaluator: "g54c.result.delivery.kind.evaluator",
   repair: "g54c.result.delivery.kind.repair",
 };
-
-function compactId(value: string): string {
-  const raw = String(value || "");
-  if (raw.length <= 28) return raw;
-  return `${raw.slice(0, 16)}…${raw.slice(-8)}`;
-}
 
 function boundedDisplay(value: string, limit = 500): string {
   return normalizeReadableText(value, limit);
@@ -188,7 +182,7 @@ function SignalRow({ item, group }: { item: CapabilityResultSignal; group: Domai
     <article className="g54c-signal-row">
       <div className="g54c-result-row-head">
         <Space wrap size={6}>
-          <code className="g54c-signal-code">{item.signal_type}</code>
+          <Tag>{runtimeV3StructuredFieldLabel(L, item.signal_type)}</Tag>
           {item.confidence !== null && item.confidence !== undefined ? (
             <Tag>{Math.round(item.confidence * 100)}%</Tag>
           ) : null}
@@ -222,6 +216,9 @@ function RelationRow({ item }: { item: CapabilityResultRelation }) {
 function DeliveryCard({ delivery }: { delivery: CapabilityResultDelivery }) {
   const { L } = useI18n();
   const answer = observedText(delivery.answer);
+  const acceptedAnswer = delivery.status === "accepted" && delivery.answer_present
+    ? answer
+    : "";
   return (
     <div className="g54c-delivery-card">
       <div className="g54c-result-row-head">
@@ -246,26 +243,18 @@ function DeliveryCard({ delivery }: { delivery: CapabilityResultDelivery }) {
             children: delivery.answer_present ? L("r3.common.yes") : L("r3.common.no"),
           },
           {
-            key: "submission",
-            label: L("g54c.result.delivery.submission"),
-            children: observedText(delivery.submission_id) || L("r3.common.notAvailable"),
-          },
-          {
             key: "score",
             label: L("g54c.result.delivery.score"),
             children: delivery.score === null || delivery.score === undefined
               ? L("r3.common.notAvailable")
               : String(delivery.score),
           },
-          {
-            key: "answer_sha256",
-            label: L("g54c.result.delivery.answerDigest"),
-            children: observedText(delivery.answer_sha256) || L("r3.common.notAvailable"),
-          },
         ]}
       />
-      {delivery.answer_present && answer ? (
-        <pre className="g54c-delivery-answer">{answer.slice(0, 2000)}</pre>
+      {acceptedAnswer ? (
+        <pre className="g54c-delivery-answer">{acceptedAnswer.slice(0, 2000)}</pre>
+      ) : delivery.answer_present ? (
+        <Text type="secondary">{L("g54c.result.delivery.unverifiedCandidate")}</Text>
       ) : null}
     </div>
   );
@@ -326,7 +315,7 @@ export function CapabilityResultPanel({
   const compactSignal = shownSignals[0] || null;
   const environment = result.environment_kind
     ? runtimeV3EnvironmentKindLabel(L, result.environment_kind)
-    : result.environment_id || L("r3.common.notAvailable");
+    : L("r3.common.notAvailable");
 
   return (
     <article className={`g54c-result-panel ${compact ? "compact" : "full"}`}>
@@ -388,7 +377,7 @@ export function CapabilityResultPanel({
           ))}
           {compactSignal ? (
             <span className="g54c-result-glance-signal">
-              <code>{compactSignal.signal_type}</code>
+              <Tag>{runtimeV3StructuredFieldLabel(L, compactSignal.signal_type)}</Tag>
               <Text type="secondary">
                 {observedText(compactSignal.summary) || compactSignal.summary || L("g54c.result.empty.signals")}
               </Text>
@@ -482,47 +471,8 @@ export function CapabilityResultPanel({
               ...(result.capability_version ? [{
                 key: "capabilityVersion",
                 label: L("g54c.result.meta.capabilityVersion"),
-                children: <Text code>{result.capability_version}</Text>,
+                children: result.capability_version,
               }] : []),
-              {
-                key: "run",
-                label: L("g54c.result.meta.run"),
-                children: <Text code copyable={{ text: result.run_id }}>{result.run_id}</Text>,
-              },
-              ...(result.action_id ? [{
-                key: "action",
-                label: L("g54c.result.meta.action"),
-                children: <Text code copyable={{ text: result.action_id }}>{result.action_id}</Text>,
-              }] : []),
-              {
-                key: "result",
-                label: L("g54c.result.meta.resultId"),
-                children: <Text code copyable={{ text: result.result_id }}>{result.result_id}</Text>,
-              },
-              {
-                key: "evidence",
-                label: L("g54c.result.meta.evidence"),
-                children: result.evidence_ids.length ? (
-                  <Space wrap size={4}>
-                    {result.evidence_ids.slice(0, 12).map((id) => (
-                      <Tag title={id} key={id}>{compactId(id)}</Tag>
-                    ))}
-                    {result.evidence_ids.length > 12 ? <Tag>+{result.evidence_ids.length - 12}</Tag> : null}
-                  </Space>
-                ) : L("r3.common.notAvailable"),
-              },
-              {
-                key: "artifacts",
-                label: L("g54c.result.meta.artifacts"),
-                children: result.artifact_ids.length ? (
-                  <Space wrap size={4}>
-                    {result.artifact_ids.slice(0, 12).map((id) => (
-                      <Tag title={id} key={id}>{compactId(id)}</Tag>
-                    ))}
-                    {result.artifact_ids.length > 12 ? <Tag>+{result.artifact_ids.length - 12}</Tag> : null}
-                  </Space>
-                ) : L("r3.common.notAvailable"),
-              },
               {
                 key: "trust",
                 label: L("g54c.result.meta.trustLevel"),
@@ -543,19 +493,6 @@ export function CapabilityResultPanel({
         </ResultSection>
       ) : null}
 
-      {!compact ? (
-        <Collapse
-          size="small"
-          items={[{
-            key: "raw",
-            label: L("g54c.result.technical"),
-            children: (() => {
-              const raw = JSON.stringify(result, null, 2);
-              return <pre>{raw.length > 16000 ? `${raw.slice(0, 15999)}…` : raw}</pre>;
-            })(),
-          }]}
-        />
-      ) : null}
     </article>
   );
 }

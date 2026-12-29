@@ -70,6 +70,14 @@ Declarative task-package files remain at the workspace-relative paths declared b
 manifest so task entry points keep working; they, like `inputs/`, are read-only input and are not
 moved just to make the tree look uniform. The same layout and ownership rule is stated in model
 guidance and capability descriptors.
+
+For every substantive completed task, the Agent writes paired user-facing deliverables
+`reports/<semantic-kebab-name>.zh-CN.md` and `reports/<semantic-kebab-name>.en-US.md`.
+Both files are complete, domain-appropriate reports (CTF write-up, vulnerability assessment,
+reverse/forensic analysis, recon/OSINT, or general analysis), not internal run logs. They must
+exclude platform entity IDs, evidence/observation/artifact IDs, report hashes, workspace absolute
+paths, raw stdout/bytes and internal runner terminology. Internal provenance stays in the platform
+projection and JSON technical export.
 Capability-generated outputs use
 `artifacts/<domain>/<capability>/<semantic-name>-<digest>.<ext>` with ASCII
 lowercase kebab-case components. They do not use random UUID filenames or

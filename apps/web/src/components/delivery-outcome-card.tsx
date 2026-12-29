@@ -33,7 +33,6 @@ export function DeliveryOutcomeCard({
 }) {
   const { L } = useI18n();
   const deliveryMode = String(contract.verification_mode || outcome?.delivery_mode || "");
-  const adapter = String(contract.adapter_id || outcome?.adapter_id || "");
   const status = outcome?.status || evaluatorFeedback.at(-1)?.status || "unverified";
   const statusLabel = authority === "official_evaluator"
     ? L(`v43.reports.delivery.status.${status}`)
@@ -53,7 +52,6 @@ export function DeliveryOutcomeCard({
           {deliveryMode ? (
             <Tag color="blue">{runtimeV3DeliveryModeLabel(L, deliveryMode)}</Tag>
           ) : null}
-          {adapter ? <Tag>{adapter}</Tag> : null}
           <Tag color={outcomeTone(status)}>
             {statusLabel}
           </Tag>
@@ -68,14 +66,6 @@ export function DeliveryOutcomeCard({
           <strong>
             {deliveryMode ? runtimeV3DeliveryModeLabel(L, deliveryMode) : L("v43.reports.delivery.notAvailable")}
           </strong>
-        </div>
-        <div>
-          <span>{L("v43.reports.delivery.adapter")}</span>
-          <strong>{adapter || L("v43.reports.delivery.notAvailable")}</strong>
-        </div>
-        <div>
-          <span>{L("v43.reports.delivery.submission")}</span>
-          <strong>{outcome?.submission_id || L("v43.reports.delivery.notAvailable")}</strong>
         </div>
         <div>
           <span>{L("v43.reports.delivery.score")}</span>
@@ -96,11 +86,11 @@ export function DeliveryOutcomeCard({
         <div className="v43-delivery-history">
           <Text strong>{L("v43.reports.delivery.outcome")}</Text>
           {evaluatorFeedback.map((item) => (
-            <div key={`${item.sequence}:${item.submission_id}`}>
+            <div key={`${item.sequence}:${item.status}`}>
               <Tag color={outcomeTone(item.status)}>
                 {L(`v43.reports.delivery.status.${item.status}`)}
               </Tag>
-              <Text>{item.message || item.submission_id || L("v43.reports.delivery.notAvailable")}</Text>
+              <Text>{item.message || L("v43.reports.delivery.notAvailable")}</Text>
             </div>
           ))}
         </div>

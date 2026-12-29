@@ -1,14 +1,15 @@
 import { DownloadOutlined } from "@ant-design/icons";
-import { Button, Collapse, Drawer, Empty, Tag, Typography } from "antd";
+import { Button, Drawer, Empty, Tag, Typography } from "antd";
 
 import { useI18n } from "../i18n";
 import type { RunReportDetailView } from "../types/product-v3";
-import { ReadableExcerpt, TechnicalRawText } from "./readable-excerpt";
+import { ReadableExcerpt } from "./readable-excerpt";
 import {
   formatRuntimeV3Bytes,
   runtimeV3MediaTypeLabel,
   runtimeV3ObservationKindLabel,
   runtimeV3ObservationStatusLabel,
+  runtimeV3UserTarget,
 } from "./runtime-v3-format";
 
 const { Text } = Typography;
@@ -57,14 +58,13 @@ export function EvidenceDrawer({
                 <strong>
                   {evidence.kind
                     ? runtimeV3ObservationKindLabel(L, evidence.kind)
-                    : evidence.evidence_id}
+                    : L("v43.reports.evidence.title")}
                 </strong>
                 <ReadableExcerpt
                   text={evidence.summary}
                   limit={320}
                   className="v43-evidence-readable-summary"
                 />
-                <Text code>{evidence.evidence_id}</Text>
               </div>
               {evidence.kind ? <Tag color="blue">{runtimeV3ObservationKindLabel(L, evidence.kind)}</Tag> : null}
             </div>
@@ -73,13 +73,9 @@ export function EvidenceDrawer({
                 <span>{L("v43.reports.evidence.kind")}</span>
                 <strong>{evidence.kind ? runtimeV3ObservationKindLabel(L, evidence.kind) : L("v43.reports.delivery.notAvailable")}</strong>
               </div>
-              <div>
-                <span>{L("v43.reports.evidence.observation")}</span>
-                <strong>{evidence.observation_id || L("v43.reports.evidence.noObservation")}</strong>
-              </div>
               <div className="v43-evidence-wide">
                 <span>{L("runtimeV3.run.target")}</span>
-                <Text>{evidence.target || L("v43.reports.delivery.notAvailable")}</Text>
+                <Text>{runtimeV3UserTarget(L, evidence.target)}</Text>
               </div>
             </div>
           </section>
@@ -99,10 +95,6 @@ export function EvidenceDrawer({
                   <span>{L("v43.reports.proof.nodeObservation")}</span>
                   <ReadableExcerpt text={observation.summary} limit={360} />
                 </div>
-                <div className="v43-evidence-wide">
-                  <span>{L("v43.reports.evidence.observation")}</span>
-                  <Text code>{observation.observation_id}</Text>
-                </div>
               </div>
             ) : <Text type="secondary">{L("v43.reports.evidence.noObservation")}</Text>}
           </section>
@@ -115,9 +107,8 @@ export function EvidenceDrawer({
                     {artifact.summary ? (
                       <ReadableExcerpt text={artifact.summary} limit={200} />
                     ) : (
-                      <Text strong>{artifact.artifact_id}</Text>
+                      <Text strong>{L("v43.reports.proof.nodeArtifact")}</Text>
                     )}
-                    <Text code>{artifact.artifact_id}</Text>
                   </div>
                   <Tag>{runtimeV3MediaTypeLabel(L, artifact.media_type)}</Tag>
                 </div>
@@ -125,10 +116,6 @@ export function EvidenceDrawer({
                   <div>
                     <span>{L("v43.reports.evidence.size")}</span>
                     <strong>{formatRuntimeV3Bytes(artifact.size)}</strong>
-                  </div>
-                  <div className="v43-evidence-wide">
-                    <span>{L("v43.reports.evidence.sha256")}</span>
-                    <Text code>{artifact.sha256 || L("v43.reports.delivery.notAvailable")}</Text>
                   </div>
                 </div>
                 <Button
@@ -140,27 +127,6 @@ export function EvidenceDrawer({
                 </Button>
               </div>
             ) : <Text type="secondary">{L("v43.reports.evidence.noArtifact")}</Text>}
-          </section>
-          <section className="v43-evidence-card v43-evidence-technical">
-            <Collapse
-              ghost
-              items={[{
-                key: "technical-record",
-                label: L("v43.reports.evidence.technicalRecord"),
-                children: (
-                  <div className="v43-evidence-raw-stack">
-                    <span>{L("v43.reports.evidence.rawEvidenceSummary")}</span>
-                    <TechnicalRawText text={evidence.summary} />
-                    {observation?.summary ? (
-                      <>
-                        <span>{L("v43.reports.evidence.rawObservationSummary")}</span>
-                        <TechnicalRawText text={observation.summary} />
-                      </>
-                    ) : null}
-                  </div>
-                ),
-              }]}
-            />
           </section>
         </div>
       )}

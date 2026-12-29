@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from agent.verification.viewmodel import RuntimeV3ViewModelProjector
-from agent.runtime.text_safety import readable_excerpt
 
 from .runtime_v3_product_models import ProjectDossier, ProjectFinding
 from .runtime_v3_product_utils import canonical_sha256
@@ -33,11 +32,16 @@ from .runtime_v3_report_models import (
     ProofReportBlock,
     ProofVerdictNode,
     ReportBlock,
-    ReportDocumentView,
     ReportExportView,
     ReportLimitationItem,
     RunReportDetailView,
     RunSummaryReportBlock,
+)
+from .runtime_v3_report_documents import (
+    REPORT_LANGUAGES,
+    build_report_documents,
+    load_model_deliverables,
+    report_profile_for_task_type,
 )
 
 
@@ -252,6 +256,7 @@ def build_run_report_detail(
     *,
     runtime_store: Any,
     product_store: Any,
+    workspace_directory: str | Path | None = None,
     generated_at: datetime | None = None,
 ) -> RunReportDetailView:
     """Build a canonical Run report view without re-judging findings."""
@@ -423,8 +428,33 @@ def build_run_report_detail(
         delivery_outcome=delivery,
         canonical_markdown=view.report.markdown,
     )
+    profile = report_profile_for_task_type(
+        summary.task_type,
+        delivery_mode=_text(contract.get("verification_mode") or ""),
+    )
+    accepted_result = ""
+    if (
+        delivery is not None
+        and delivery.status == "accepted"
+        and delivery.answer_present
+        and delivery.answer
+        and delivery.terminal_status == "succeeded"
+        and delivery.terminal_reason == "evaluator_accepted"
+    ):
+        accepted_result = str(delivery.answer)
+    deliverables = load_model_deliverables(
+        workspace_directory,
+        task.task_id,
+        profile=profile,
+        accepted_result=accepted_result,
+    )
     detail = detail.model_copy(
-        update={"documents": build_report_documents(detail)}
+        update={
+            "documents": build_report_documents(
+                detail,
+                model_deliverables=deliverables,
+            )
+        }
     )
     return detail.model_copy(update={"projection_sha256": _view_hash(detail)})
 
@@ -593,505 +623,6 @@ def build_project_dossier_view(
     return view.model_copy(update={"projection_sha256": _view_hash(view)})
 
 
-REPORT_LANGUAGES = ("zh-CN", "en-US")
-REPORT_EVIDENCE_PREVIEW_LIMIT = 6
-
-
-def _path_segment(value: Any, *, fallback: str) -> str:
-    normalized = re.sub(
-        r"[^a-z0-9]+",
-        "-",
-        str(value or "").casefold(),
-    ).strip("-")
-    return normalized[:96].strip("-") or fallback
-
-
-def _clean_text(value: Any, *, limit: int = 420) -> str:
-    return readable_excerpt(str(value or ""), limit=limit)
-
-
-def _one_line(value: Any, *, limit: int = 240) -> str:
-    return re.sub(r"\s+", " ", _clean_text(value, limit=limit)).strip()
-
-
-def _markdown_cell(value: Any, *, limit: int = 180) -> str:
-    return _one_line(value, limit=limit).replace("|", "\\|")
-
-
-def _finding_heading(
-    *,
-    title: Any,
-    summary: Any,
-    index: int,
-    language: str,
-) -> str:
-    normalized_title = _one_line(title, limit=180)
-    normalized_summary = _one_line(summary, limit=240)
-    if (
-        not normalized_title
-        or not normalized_summary
-        or normalized_title.rstrip("…") in normalized_summary
-    ):
-        return f"发现 {index}" if language == "zh-CN" else f"Finding {index}"
-    return normalized_title
-
-
-def _verified_run_outcome(outcome: Any) -> Any | None:
-    if (
-        outcome is not None
-        and outcome.status == "accepted"
-        and outcome.answer_present
-        and outcome.answer
-        and outcome.terminal_status == "succeeded"
-        and outcome.terminal_reason == "evaluator_accepted"
-    ):
-        return outcome
-    return None
-
-
-def _document(
-    *,
-    language: str,
-    title: str,
-    filename: str,
-    archive_path: str,
-    lines: list[str],
-) -> ReportDocumentView:
-    markdown = "\n".join(lines).rstrip() + "\n"
-    return ReportDocumentView(
-        language=language,  # type: ignore[arg-type]
-        title=title,
-        filename=filename,
-        archive_path=archive_path,
-        markdown=markdown,
-        content_sha256=hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
-    )
-
-
-def _run_report_document(
-    model: RunReportDetailView,
-    *,
-    language: str,
-) -> ReportDocumentView:
-    zh = language == "zh-CN"
-    summary_block = next(
-        (block for block in model.blocks if block.block_kind == "run_summary"),
-        None,
-    )
-    delivery_block = next(
-        (block for block in model.blocks if block.block_kind == "delivery"),
-        None,
-    )
-    limitations_block = next(
-        (block for block in model.blocks if block.block_kind == "limitations"),
-        None,
-    )
-    outcome = model.delivery_outcome
-    verified = _verified_run_outcome(outcome)
-    chains = tuple(model.proof_chains)
-    finding_count = len(chains) or len(model.findings)
-    evidence_count = len(model.evidence)
-    artifact_count = len(model.artifacts)
-    limitations = limitations_block.items if limitations_block is not None else ()
-    title = f"运行报告：{model.run_id}" if zh else f"Run Report: {model.run_id}"
-    lines = [
-        f"# {title}",
-        "",
-        f"**{'项目' if zh else 'Project'}:** `{model.project_id}` · "
-        f"**{'运行' if zh else 'Run'}:** `{model.run_id}`",
-        "",
-        f"## {'执行摘要' if zh else 'Executive Summary'}",
-        "",
-    ]
-    if zh:
-        delivery_text = (
-            "官方 Evaluator 已接受交付"
-            if verified is not None
-            else f"外部验收状态为 {outcome.status}" if outcome is not None
-            else "没有外部验收记录"
-        )
-        lines.append(
-            f"本次运行记录了 **{finding_count}** 项确认发现、**{evidence_count}** 条规范化证据和 "
-            f"**{artifact_count}** 个产物；{delivery_text}，并记录了 **{len(limitations)}** 项限制或缺失项。"
-        )
-        if verified is not None:
-            lines.append(f"官方已接受结果：`{verified.answer}`。")
-    else:
-        delivery_text = (
-            "the official evaluator accepted the delivery"
-            if verified is not None
-            else f"delivery status is {outcome.status}" if outcome is not None
-            else "no external delivery outcome is recorded"
-        )
-        lines.append(
-            f"This Run records **{finding_count}** confirmed finding(s), **{evidence_count}** normalized "
-            f"evidence item(s) and **{artifact_count}** artifact(s); {delivery_text}, with "
-            f"**{len(limitations)}** recorded limitation(s)."
-        )
-        if verified is not None:
-            lines.append(f"Officially accepted result: `{verified.answer}`.")
-    lines.extend(("", f"## {'已验证结果' if zh else 'Verified Result'}", ""))
-    if verified is not None:
-        lines.extend((
-            f"- **{'结果' if zh else 'Result'}:** `{verified.answer}`",
-            f"- **{'来源' if zh else 'Source'}:** `{verified.terminal_reason or 'evaluator_accepted'}`",
-            f"- **{'终态序号' if zh else 'Terminal sequence'}:** `{verified.sequence}`",
-            f"- **{'结果 SHA-256' if zh else 'Result SHA-256'}:** `{verified.answer_sha256}`",
-        ))
-        if verified.submission_id:
-            lines.append(
-                f"- **{'提交 ID' if zh else 'Submission ID'}:** `{verified.submission_id}`"
-            )
-    else:
-        lines.append(
-            "未记录官方已接受的提交结果。"
-            if zh
-            else "No officially accepted submitted result was recorded."
-        )
-    lines.extend(("", f"## {'运行摘要' if zh else 'Run summary'}", ""))
-    if summary_block is not None and summary_block.block_kind == "run_summary":
-        lines.extend((
-            f"- **{'目标' if zh else 'Objective'}:** {_clean_text(summary_block.objective, limit=900)}",
-            f"- **{'状态' if zh else 'Status'}:** `{summary_block.status}`",
-            f"- **{'终止原因' if zh else 'Termination reason'}:** `{summary_block.terminal_reason or 'none'}`",
-            f"- **{'任务类型' if zh else 'Task type'}:** `{summary_block.task_type or 'unspecified'}`",
-            f"- **{'角色 / Preset' if zh else 'Role / preset'}:** "
-            f"`{summary_block.agent_role or 'unspecified'}` / `{summary_block.preset_id or 'unspecified'}`",
-            f"- **{'环境 / 交付模式' if zh else 'Environment / delivery'}:** "
-            f"`{summary_block.environment_profile or 'unspecified'}` / "
-            f"`{summary_block.delivery_mode or 'unspecified'}`",
-            f"- **{'适配器' if zh else 'Adapter'}:** `{summary_block.adapter_id or 'none'}`",
-            f"- **{'模型' if zh else 'Model'}:** "
-            f"`{summary_block.provider_identity or 'not recorded'}` / "
-            f"`{summary_block.model_identity or 'not recorded'}`",
-        ))
-    else:
-        lines.append(
-            "未记录运行摘要。"
-            if zh
-            else "No Run summary block was recorded."
-        )
-    lines.extend(("", f"## {'确认发现与证明链' if zh else 'Findings and proof chains'}", ""))
-    if chains:
-        for index, chain in enumerate(chains, start=1):
-            lines.extend((
-                f"### {_finding_heading(title=chain.finding_title or chain.finding_id, summary=chain.finding_summary, index=index, language=language)}",
-                "",
-                _clean_text(chain.finding_summary, limit=360)
-                or ("未记录摘要。" if zh else "No summary was recorded."),
-                "",
-                f"- **{'证明链' if zh else 'Proof chain'}:** "
-                f"{'完整' if zh and chain.complete else '不完整' if zh else 'complete' if chain.complete else 'incomplete'}",
-                f"- **{'已接受判定' if zh else 'Accepted verdicts'}:** `{chain.accepted_verdict_count}`",
-                f"- **{'证据 / 产物' if zh else 'Evidence / artifacts'}:** "
-                f"`{len(chain.evidence)}` / `{len(chain.artifacts)}`",
-                "",
-            ))
-    else:
-        lines.append(
-            "未记录经 Judge 确认的发现。"
-            if zh
-            else "No Judge-confirmed finding was recorded."
-        )
-        lines.append("")
-    lines.extend((f"## {'证据概览' if zh else 'Evidence overview'}", ""))
-    if model.evidence:
-        evidence_by_id = {item.evidence_id: item for item in model.evidence}
-        preferred_ids = [
-            evidence.evidence_id
-            for chain in chains
-            for evidence in chain.evidence
-        ]
-        preview_ids = list(dict.fromkeys(preferred_ids))
-        preview_evidence = [
-            evidence_by_id[evidence_id]
-            for evidence_id in preview_ids
-            if evidence_id in evidence_by_id
-        ][:REPORT_EVIDENCE_PREVIEW_LIMIT]
-        if len(preview_evidence) < REPORT_EVIDENCE_PREVIEW_LIMIT:
-            selected_ids = {item.evidence_id for item in preview_evidence}
-            preview_evidence.extend(
-                item
-                for item in model.evidence
-                if item.evidence_id not in selected_ids
-            )
-            preview_evidence = preview_evidence[:REPORT_EVIDENCE_PREVIEW_LIMIT]
-        for item in preview_evidence:
-            summary = _one_line(item.summary, limit=180) or (
-                "无摘要" if zh else "no summary"
-            )
-            target = _one_line(item.target, limit=140) or (
-                "未记录目标" if zh else "no target"
-            )
-            lines.append(
-                f"- **{_one_line(item.kind, limit=48) or 'evidence'}** · "
-                f"`{target}` — {summary}"
-            )
-        remaining = len(model.evidence) - len(preview_evidence)
-        if remaining > 0:
-            lines.append("")
-            lines.append(
-                f"另有 **{remaining}** 条规范化证据保留在“证据与证明”视图与 JSON 技术导出中。"
-                if zh
-                else f"The remaining **{remaining}** normalized evidence item(s) remain in the Evidence and proof view and JSON technical export."
-            )
-    else:
-        lines.append("未记录规范化证据。" if zh else "No normalized evidence was recorded.")
-    lines.extend(("", f"## {'交付与外部验收' if zh else 'Delivery and evaluator'}", ""))
-    if outcome is not None:
-        lines.extend((
-            f"- **{'交付状态' if zh else 'Delivery status'}:** `{outcome.status}`",
-            f"- **{'交付模式' if zh else 'Delivery mode'}:** `{outcome.delivery_mode or 'none'}`",
-            f"- **{'适配器' if zh else 'Adapter'}:** `{outcome.adapter_id or 'none'}`",
-            f"- **{'提交 ID' if zh else 'Submission ID'}:** `{outcome.submission_id or 'none recorded'}`",
-            f"- **{'分数' if zh else 'Score'}:** "
-            f"`{outcome.score if outcome.score is not None else 'not scored'}`",
-            f"- **{'Evaluator 信息' if zh else 'Evaluator message'}:** "
-            f"{_one_line(outcome.evaluator_message, limit=360) or ('未记录' if zh else 'none recorded')}",
-        ))
-    else:
-        lines.append(
-            "未记录交付结果。"
-            if zh
-            else "No delivery outcome was recorded."
-        )
-    if delivery_block is not None and delivery_block.block_kind == "delivery":
-        lines.append(
-            f"- **{'验收权威' if zh else 'Authority'}:** `{delivery_block.authority}`"
-        )
-    lines.extend(("", f"## {'限制与缺失项' if zh else 'Limitations'}", ""))
-    if limitations:
-        for item in limitations:
-            detail = f" — {_one_line(item.detail, limit=280)}" if item.detail else ""
-            lines.append(
-                f"- **{item.severity}** · `{item.code}`{detail}"
-            )
-    else:
-        lines.append("未记录额外限制。" if zh else "No additional limitations were recorded.")
-    lines.extend(("", f"## {'溯源' if zh else 'Provenance'}", ""))
-    lines.extend((
-        f"- **Report ID:** `{model.report_id}`",
-        f"- **Report status:** `{model.status}`",
-        f"- **Content SHA-256:** `{model.content_sha256 or 'not recorded'}`",
-        f"- **Source SHA-256:** `{model.source_sha256 or 'not recorded'}`",
-        f"- **Source revision:** `{model.source_revision}`",
-    ))
-    safe_project = _path_segment(model.project_id, fallback="project")
-    safe_run = _path_segment(model.run_id, fallback="run")
-    filename = f"report.{language}.md"
-    return _document(
-        language=language,
-        title=title,
-        filename=filename,
-        archive_path=f"reports/{safe_project}/{safe_run}/{filename}",
-        lines=lines,
-    )
-def _dossier_report_document(
-    model: ProjectDossierView,
-    *,
-    language: str,
-) -> ReportDocumentView:
-    zh = language == "zh-CN"
-    scope_block = next(
-        (block for block in model.blocks if block.block_kind == "project_scope"),
-        None,
-    )
-    coverage_block = next(
-        (block for block in model.blocks if block.block_kind == "coverage"),
-        None,
-    )
-    limitations_block = next(
-        (block for block in model.blocks if block.block_kind == "limitations"),
-        None,
-    )
-    limitations = limitations_block.items if limitations_block is not None else ()
-    accepted_outcomes = tuple(
-        item
-        for item in model.delivery_outcomes
-        if item.status == "accepted"
-        and item.answer_present
-        and item.answer
-        and item.terminal_status == "succeeded"
-        and item.terminal_reason == "evaluator_accepted"
-    )
-    title = (
-        f"项目交付卷宗：{model.title or model.project_id}"
-        if zh
-        else f"Project Delivery Dossier: {model.title or model.project_id}"
-    )
-    lines = [
-        f"# {title}",
-        "",
-        f"**{'项目' if zh else 'Project'}:** `{model.project_id}` · "
-        f"**{'卷宗' if zh else 'Dossier'}:** `{model.dossier_id}`",
-        "",
-        f"## {'执行摘要' if zh else 'Executive Summary'}",
-        "",
-    ]
-    if zh:
-        lines.append(
-            f"本卷宗汇总 **{len(model.source_run_ids)}** 个来源运行、"
-            f"**{len(model.confirmed_findings)}** 项确认发现和 "
-            f"**{len(model.run_report_ids)}** 份最终报告；卷宗状态为 `{model.status}`，"
-            f"并记录 **{len(accepted_outcomes)}** 项官方已接受交付结果。"
-        )
-    else:
-        lines.append(
-            f"This dossier aggregates **{len(model.source_run_ids)}** source Run(s), "
-            f"**{len(model.confirmed_findings)}** confirmed finding(s) and "
-            f"**{len(model.run_report_ids)}** final report(s). Its status is `{model.status}` "
-            f"and it records **{len(accepted_outcomes)}** officially accepted delivery result(s)."
-        )
-    lines.extend(("", f"## {'授权范围与 RoE' if zh else 'Authorized scope and RoE'}", ""))
-    if scope_block is not None and scope_block.block_kind == "project_scope":
-        roots = ", ".join(
-            f"`{_one_line(root, limit=140)}`" for root in scope_block.allowed_roots
-        ) or ("未记录" if zh else "none recorded")
-        lines.extend((
-            f"- **{'项目标题' if zh else 'Project title'}:** "
-            f"{_one_line(scope_block.project_title or model.title, limit=180) or ('未记录' if zh else 'not recorded')}",
-            f"- **{'授权根' if zh else 'Authorized roots'}:** {roots}",
-            f"- **{'风险模式' if zh else 'Risk mode'}:** `{scope_block.risk_mode or 'unspecified'}`",
-            f"- **{'RoE' if zh else 'RoE notes'}:** "
-            f"{_one_line(scope_block.roe_notes, limit=360) or ('未记录' if zh else 'none recorded')}",
-            f"- **{'配置快照' if zh else 'Config snapshot'}:** "
-            f"`{scope_block.config_snapshot_id or 'not recorded'}`",
-        ))
-    else:
-        lines.append("未记录授权范围。" if zh else "No authorized scope block was recorded.")
-    lines.extend(("", f"## {'覆盖情况' if zh else 'Coverage'}", ""))
-    if coverage_block is not None and coverage_block.block_kind == "coverage":
-        lines.extend((
-            f"- **{'覆盖记录' if zh else 'Coverage records'}:** `{coverage_block.record_count}`",
-            f"- **{'已观察 / 阴性观察' if zh else 'Observed / observed negative'}:** "
-            f"`{coverage_block.observed}` / `{coverage_block.observed_negative}`",
-            f"- **{'未知 / 阻塞 / 不可用' if zh else 'Unknown / blocked / unavailable'}:** "
-            f"`{coverage_block.unknown}` / `{coverage_block.blocked}` / "
-            f"`{coverage_block.unavailable}`",
-            f"- **{'未分类观察' if zh else 'Unclassified observations'}:** "
-            f"`{coverage_block.unclassified_observations}`",
-        ))
-        if coverage_block.surfaces:
-            lines.append(
-                f"- **{'已观察表面' if zh else 'Observed surfaces'}:** "
-                + ", ".join(
-                    f"`{_one_line(item, limit=72)}`"
-                    for item in coverage_block.surfaces[:20]
-                )
-            )
-    else:
-        lines.append("未记录覆盖数据。" if zh else "No coverage records were observed.")
-    lines.extend(("", f"## {'已验证交付结果' if zh else 'Verified delivery outcomes'}", ""))
-    if accepted_outcomes:
-        for outcome in accepted_outcomes:
-            lines.extend((
-                f"### Run `{outcome.run_id}`",
-                "",
-                f"- **{'已接受结果' if zh else 'Accepted result'}:** `{outcome.answer}`",
-                f"- **{'提交 ID' if zh else 'Submission ID'}:** "
-                f"`{outcome.submission_id or 'not recorded'}`",
-                f"- **{'结果 SHA-256' if zh else 'Result SHA-256'}:** `{outcome.answer_sha256}`",
-                f"- **{'终态序号' if zh else 'Terminal sequence'}:** `{outcome.sequence}`",
-                "",
-            ))
-    else:
-        lines.append(
-            "未记录官方已接受的提交结果。"
-            if zh
-            else "No officially accepted submitted result was recorded."
-        )
-    lines.extend(("", f"## {'确认发现' if zh else 'Confirmed findings'}", ""))
-    if model.confirmed_findings:
-        chains = {chain.finding_id: chain for chain in model.proof_chains}
-        for index, finding in enumerate(model.confirmed_findings, start=1):
-            chain = chains.get(finding.finding_id)
-            proof_label = (
-                "未记录"
-                if chain is None
-                else "完整"
-                if chain.complete
-                else "不完整"
-            ) if zh else (
-                "not recorded"
-                if chain is None
-                else "complete"
-                if chain.complete
-                else "incomplete"
-            )
-            lines.extend((
-                f"### {_finding_heading(title=finding.title or finding.finding_id, summary=finding.summary, index=index, language=language)}",
-                "",
-                _clean_text(finding.summary, limit=360)
-                or ("未记录摘要。" if zh else "No summary was recorded."),
-                "",
-                f"- **{'来源运行' if zh else 'Source Run'}:** `{finding.run_id}`",
-                f"- **{'证据数量' if zh else 'Evidence count'}:** `{len(finding.evidence_ids)}`",
-                f"- **{'证明链' if zh else 'Proof chain'}:** {proof_label}",
-                "",
-            ))
-    else:
-        lines.append(
-            "未记录经 Judge 确认的发现。"
-            if zh
-            else "No Judge-confirmed finding was recorded."
-        )
-    lines.extend(("", f"## {'来源运行与报告' if zh else 'Source runs and reports'}", ""))
-    status_counts: dict[str, int] = {}
-    for run in model.runs:
-        status_counts[run.status] = status_counts.get(run.status, 0) + 1
-    if status_counts:
-        lines.append(
-            f"- **{'运行状态分布' if zh else 'Run status distribution'}:** "
-            + ", ".join(
-                f"`{key}`={value}" for key, value in sorted(status_counts.items())
-            )
-        )
-    lines.extend((
-        f"- **{'最终报告' if zh else 'Final reports'}:** `{len(model.run_report_ids)}`",
-        f"- **{'缺失报告' if zh else 'Missing reports'}:** `{len(model.missing_report_run_ids)}`",
-        f"- **{'待确认交付' if zh else 'Pending delivery'}:** `{len(model.pending_delivery_run_ids)}`",
-        f"- **{'已观察表面数' if zh else 'Observed surface count'}:** `{model.observed_surface_count}`",
-    ))
-    lines.extend(("", f"## {'限制与缺失项' if zh else 'Limitations'}", ""))
-    if limitations:
-        for item in limitations:
-            detail = f" — {_one_line(item.detail, limit=280)}" if item.detail else ""
-            suffix = f" (`{item.run_id}`)" if item.run_id else ""
-            lines.append(f"- **{item.severity}** · `{item.code}`{suffix}{detail}")
-    else:
-        lines.append("未记录额外限制。" if zh else "No additional limitations were recorded.")
-    lines.extend(("", f"## {'溯源' if zh else 'Provenance'}", ""))
-    lines.extend((
-        f"- **Dossier status:** `{model.status}`",
-        f"- **Config snapshot:** `{model.config_snapshot_id or 'not recorded'}`",
-        f"- **Config version:** `{model.config_version}`",
-        "- **Complete graph, hashes and source identifiers:** available in the UI and JSON export.",
-    ))
-    safe_project = _path_segment(model.project_id, fallback="project")
-    filename = f"dossier.{language}.md"
-    return _document(
-        language=language,
-        title=title,
-        filename=filename,
-        archive_path=f"reports/{safe_project}/{filename}",
-        lines=lines,
-    )
-
-
-def build_report_documents(
-    model: ProjectDossierView | RunReportDetailView,
-) -> tuple[ReportDocumentView, ...]:
-    if isinstance(model, RunReportDetailView):
-        return tuple(
-            _run_report_document(model, language=language)
-            for language in REPORT_LANGUAGES
-        )
-    return tuple(
-        _dossier_report_document(model, language=language)
-        for language in REPORT_LANGUAGES
-    )
-
-
 def render_report_export(
     source: ProjectDossierView | RunReportDetailView,
     *,
@@ -1116,12 +647,7 @@ def render_report_export(
             separators=(",", ":"),
         )
         media_type = "application/json; charset=utf-8"
-        safe_project = _path_segment(source.project_id, fallback="project")
-        if isinstance(source, RunReportDetailView):
-            safe_run = _path_segment(source.run_id, fallback="run")
-            filename = f"{safe_project}--{safe_run}--technical-projection.json"
-        else:
-            filename = f"{safe_project}--dossier--technical-projection.json"
+        filename = "technical-projection.json"
     else:
         normalized_language = language.strip()
         if normalized_language not in REPORT_LANGUAGES:
@@ -1133,12 +659,7 @@ def render_report_export(
         )
         content = selected.markdown
         media_type = "text/markdown; charset=utf-8"
-        safe_project = _path_segment(source.project_id, fallback="project")
-        if isinstance(source, RunReportDetailView):
-            safe_run = _path_segment(source.run_id, fallback="run")
-            filename = f"{safe_project}--{safe_run}--report.{selected.language}.md"
-        else:
-            filename = f"{safe_project}--dossier.{selected.language}.md"
+        filename = selected.filename
 
     return ReportExportView(
         artifact_kind=artifact_kind,

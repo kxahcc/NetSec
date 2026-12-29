@@ -4,7 +4,7 @@ import {
   ReloadOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Space, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Space, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 
 import { ProductLoadingPanel } from "../../components/product-state-panel";
@@ -23,11 +23,6 @@ import type {
 } from "../../types/product-v3";
 
 const { Paragraph, Text } = Typography;
-
-function shortHash(value: string): string {
-  const raw = String(value || "").trim();
-  return raw.length > 16 ? `${raw.slice(0, 16)}…` : raw || "—";
-}
 
 export function ProjectResourceMatrixPanel({
   projectId,
@@ -99,12 +94,6 @@ function ProjectResourceMatrix({ matrix }: { matrix: ProjectResourceMatrixView }
     <div className="v44-matrix-body">
       <div className="v44-matrix-meta">
         <Tag>{L("v44.matrix.configVersion", { version: matrix.config_version })}</Tag>
-        <span>
-          {L("v44.matrix.policyHash")}: <Text code title={matrix.policy_sha256}>{shortHash(matrix.policy_sha256)}</Text>
-        </span>
-        <span>
-          {L("v44.matrix.projectionHash")}: <Text code title={matrix.projection_sha256}>{shortHash(matrix.projection_sha256)}</Text>
-        </span>
         <span>{formatTimestamp(matrix.generated_at)}</span>
       </div>
       <div className="v44-matrix-grid">
@@ -154,9 +143,7 @@ function MatrixCategoryCard({ category }: { category: ProjectResourceMatrixCateg
           <span><WarningOutlined /> {L("v44.matrix.missing")}</span>
           <div className="v44-matrix-id-list">
             {category.missing_ids.slice(0, 5).map((id) => (
-              <Tooltip key={id} title={id}>
-                <Tag color="red">{projectResourceLabel(L, resourceCategory, id)}</Tag>
-              </Tooltip>
+              <Tag color="red" key={id}>{projectResourceLabel(L, resourceCategory, id)}</Tag>
             ))}
             {category.missing_ids.length > 5 ? <Tag color="red">+{category.missing_ids.length - 5}</Tag> : null}
           </div>
@@ -198,9 +185,7 @@ function MatrixIdGroup({
       <span>{label}</span>
       <div className="v44-matrix-id-list">
         {ids.slice(0, 6).map((id) => (
-          <Tooltip key={id} title={id}>
-            <Tag color={color}>{projectResourceLabel(L, category, id)}</Tag>
-          </Tooltip>
+          <Tag color={color} key={id}>{projectResourceLabel(L, category, id)}</Tag>
         ))}
         {ids.length > 6 ? <Tag color={color}>+{ids.length - 6}</Tag> : null}
       </div>

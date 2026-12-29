@@ -132,12 +132,12 @@ export function PlanProposalInbox({
           ) : null}
           <div className="r4-proposal-meta">
             {item.proposal.template_id ? (
-              <Tag title={item.proposal.template_id}>
+              <Tag>
                 {runtimeV3AssessmentTemplateLabel(L, item.proposal.template_id)}
               </Tag>
             ) : null}
             {item.proposal.agent_profile_id ? (
-              <Tag title={item.proposal.agent_profile_id}>
+              <Tag>
                 {role ? runtimeV3RoleLabel(L, role) : L("runtimeV3.profile.unknown")}
               </Tag>
             ) : null}

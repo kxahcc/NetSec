@@ -349,8 +349,8 @@ export function RelationProvenance({ relation }: { relation: ProjectRelationReco
           label: L("r4.assets.columnTarget"),
           children: `${runtimeV3AssetTypeLabel(L, relation.target_type)} · ${relation.target_value}`,
         },
-        { key: "runs", label: L("r4.assets.provenanceRunIds"), children: relation.run_ids.join(", ") || L("r3.common.notAvailable") },
-        { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: relation.evidence_ids.join(", ") || L("r3.common.notAvailable") },
+        { key: "runs", label: L("r4.assets.provenanceRunIds"), children: formatCount(relation.run_ids.length) },
+        { key: "evidence", label: L("r4.assets.provenanceEvidenceIds"), children: formatCount(relation.evidence_ids.length) },
         {
           key: "capabilities",
           label: L("r4.assets.provenanceCapabilities"),

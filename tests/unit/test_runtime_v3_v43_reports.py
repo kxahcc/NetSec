@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +44,21 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
 
 
 PROJECT_ID = "proj-v43-reports"
+
+
+def _assert_user_report_surface(text: str) -> None:
+    assert "workspace://" not in text
+    assert "runtime-v3-workspaces" not in text
+    assert "[REDACTED]" not in text
+    assert "b'" not in text
+    assert 'b"' not in text
+    assert not re.search(r"\b[a-f0-9]{40,64}\b", text, re.IGNORECASE)
+    assert not re.search(
+        r"(?i)\b(?:evidence|observation|obs|artifact|claim|verdict|finding|approval|report|"
+        r"run|task|session|workspace|operation|projcfg|mat|ws|v3)-"
+        r"(?:(?=[a-z0-9_.:-]*\d)[a-z0-9][a-z0-9_.:-]{5,}|[a-z0-9][a-z0-9_.:-]{19,})\b",
+        text,
+    )
 
 
 def _project(tmp_path: Path):
@@ -239,8 +255,12 @@ def test_run_report_detail_builds_canonical_blocks_and_export(tmp_path: Path) ->
     structured = render_report_export(detail, format="json")
     assert markdown.artifact_kind == "run_report"
     assert markdown.format == "markdown"
-    assert "## Run summary" in markdown.content
-    assert "## Findings and proof chains" in markdown.content
+    assert "## Executive Summary" in markdown.content
+    assert "## Confirmed Findings Overview" in markdown.content
+    assert "## Validation" in markdown.content
+    assert "## Limitations and Follow-up" in markdown.content
+    assert "run-v43" not in markdown.content
+    _assert_user_report_surface(markdown.content)
     assert markdown.source_projection_sha256 == detail.projection_sha256
     assert markdown.content_sha256 == hashlib.sha256(
         markdown.content.encode("utf-8")
@@ -342,39 +362,44 @@ def test_professional_bilingual_reports_expose_verified_result_and_hide_raw_dump
     assert tuple(documents) == ("zh-CN", "en-US")
     chinese = documents["zh-CN"]
     english = documents["en-US"]
-    assert chinese.archive_path == (
-        f"reports/{PROJECT_ID}/run-verified-flag/report.zh-CN.md"
-    )
-    assert english.archive_path == (
-        f"reports/{PROJECT_ID}/run-verified-flag/report.en-US.md"
-    )
-    assert chinese.filename == "report.zh-CN.md"
-    assert english.filename == "report.en-US.md"
+    assert chinese.archive_path == "reports/ctf-writeup.zh-CN.md"
+    assert english.archive_path == "reports/ctf-writeup.en-US.md"
+    assert chinese.filename == "ctf-writeup.zh-CN.md"
+    assert english.filename == "ctf-writeup.en-US.md"
     assert chinese.content_sha256 == hashlib.sha256(
         chinese.markdown.encode("utf-8")
     ).hexdigest()
     assert "## 执行摘要" in chinese.markdown
     assert "## 已验证结果" in chinese.markdown
-    assert "## 确认发现与证明链" in chinese.markdown
+    assert "## 题目概述" in chinese.markdown
+    assert "## 解题分析" in chinese.markdown
+    assert "## 验证情况" in chinese.markdown
+    assert "## 限制与后续事项" in chinese.markdown
     assert "HTB{verified_flag_contract}" in chinese.markdown
-    assert "submission-flag-1" in chinese.markdown
+    assert "submission-flag-1" not in chinese.markdown
     assert "## Executive Summary" in english.markdown
     assert "## Verified Result" in english.markdown
-    assert "## Findings and proof chains" in english.markdown
-    assert "### 发现 1" in chinese.markdown
-    assert "### Finding 1" in english.markdown
+    assert "## Challenge Overview" in english.markdown
+    assert "## Solution Analysis" in english.markdown
+    assert "## Validation" in english.markdown
+    assert "## Limitations and Follow-up" in english.markdown
     assert "HTB{verified_flag_contract}" in english.markdown
     assert "legacy markdown should remain secondary" not in chinese.markdown
     assert "legacy markdown should remain secondary" not in english.markdown
     assert "b'" not in chinese.markdown
     assert "A" * 200 not in chinese.markdown
-    remaining_evidence = len(detail.evidence) - 6
-    assert f"另有 **{remaining_evidence}** 条规范化证据" in chinese.markdown
-    assert f"remaining **{remaining_evidence}** normalized evidence" in english.markdown
+    assert f"{len(detail.evidence)} 条规范化证据" in chinese.markdown
+    assert f"{len(detail.evidence)} normalized evidence item(s)" in english.markdown
+    assert "run-verified-flag" not in chinese.markdown
+    assert "run-verified-flag" not in english.markdown
+    assert PROJECT_ID not in chinese.markdown
+    assert PROJECT_ID not in english.markdown
+    _assert_user_report_surface(chinese.markdown)
+    _assert_user_report_surface(english.markdown)
 
     exported = render_report_export(detail, format="markdown", language="zh-CN")
     assert exported.content == chinese.markdown
-    assert exported.filename.endswith("report.zh-CN.md")
+    assert exported.filename == "ctf-writeup.zh-CN.md"
 
     dossier = build_project_dossier_view(
         PROJECT_ID,
@@ -385,9 +410,13 @@ def test_professional_bilingual_reports_expose_verified_result_and_hide_raw_dump
     dossier_documents = {document.language: document for document in dossier.documents}
     assert set(dossier_documents) == {"zh-CN", "en-US"}
     assert dossier_documents["zh-CN"].archive_path == (
-        f"reports/{PROJECT_ID}/dossier.zh-CN.md"
+        f"reports/{dossier_documents['zh-CN'].filename}"
     )
+    assert dossier_documents["zh-CN"].filename.endswith(".zh-CN.md")
+    assert PROJECT_ID not in dossier_documents["zh-CN"].archive_path
     assert "HTB{verified_flag_contract}" in dossier_documents["zh-CN"].markdown
+    _assert_user_report_surface(dossier_documents["zh-CN"].markdown)
+    _assert_user_report_surface(dossier_documents["en-US"].markdown)
     confirmed = next(
         block for block in dossier.blocks if block.block_kind == "confirmed_findings"
     )
@@ -461,8 +490,13 @@ def test_project_dossier_only_projects_confirmed_findings_and_limitations(
     assert repeated.projection_sha256 == dossier.projection_sha256
 
     exported = render_report_export(dossier, format="markdown")
-    assert "## Confirmed findings" in exported.content
-    assert "Proof marker" not in exported.content or "finding-proof" in exported.content
+    assert "## Executive Summary" in exported.content
+    assert "## Confirmed Findings" in exported.content
+    assert "## Limitations and Gaps" in exported.content
+    assert "finding-proof" not in exported.content
+    assert "run-pending" not in exported.content
+    assert PROJECT_ID not in exported.content
+    _assert_user_report_surface(exported.content)
     assert exported.source_projection_sha256 == dossier.projection_sha256
 
 

@@ -154,19 +154,23 @@ Runtime 生产装配：
 
 - Project Finding 只来自 Runtime V3 中经过 Judge accepted 的 `FindingView`，聚合时只做跨 Run 展示
   分组，不重新评级、不改变 verdict/evidence；
-- Run Report 保留原始 report hash/status/source revision；Project Dossier 是按需生成的汇总视图，
-  不覆盖 Run Report；
-- 产品层从 canonical typed blocks 生成独立的 `zh-CN` / `en-US` 专业 Markdown 阅读文档，
-  使用稳定归档路径 `reports/<project>/<run>/report.<language>.md`（Dossier 使用
-  `reports/<project>/dossier.<language>.md`）；原始 `ReportView.markdown` 继续作为不可变审计快照，
-  只在技术详情中展示，不能替代主阅读文档；
+- Run Report 的内部技术对象保留原始 report hash/status/source revision；面向用户的 Run Report
+  与 Project Dossier 是独立交付文档，使用稳定归档路径
+  `reports/<semantic-report-name>.<language>.md`（从用户可读标题生成，不含 project/run ID）；
+  原始 `ReportView.markdown` 只存在于技术导出/审计 API，不渲染为产品报告页面；
+- 用户报告按任务域选择结构模板（CTF WP、漏洞/渗透评估、逆向/取证/密码、Recon/OSINT、通用分析），
+  由 workspace `reports/<slug>.{zh-CN,en-US}.md` 的模型整理正文与平台确定性的已验证结果/
+  验证状态/限制信息组合生成。报告正文不得含平台实体 ID、hash、工作区绝对路径、原始 stdout/
+  bytes 或内部 runner/枚举术语；技术数据只进 JSON/技术导出；
 - 主报告与证据摘要只呈现规范化、可读且有界的内容。原始 stdout、Python bytes 表示、编码块与
-  全量技术标识进入 artifact 或折叠技术附录，不直接铺进面向用户的正文或卡片；
+  全量技术标识进入受控 artifact 下载或技术 JSON 导出，不直接铺进面向用户的正文或卡片；
 - 只有 evaluator 明确 accepted 且终态 `status=succeeded` 的交付结果才可成为“已验证结果”；
-  该结果在运行摘要、确认发现上下文和双语文档中显示原值、SHA-256、终态 sequence 与可选
-  submission ID。Judge accepted 与 evaluator accepted 保持两个独立事实，不能互相冒充；
-- Dossier 明确列出已确认 finding、每 Run report、来源 Run 与 projection hash；缺失/失败报告保持
-  truthful 状态。
+  该结果在运行摘要、确认发现上下文和双语文档中显示原值；内部 sequence、提交 ID 与 SHA-256
+  仅留在 typed projection 与技术 JSON 导出，不在 UI 主视图展示。Judge accepted 与
+  evaluator accepted 保持两个独立事实；
+- 报告中的风险评级和修复建议只来自已验证的记录或模型整理正文；无法确定时必须写明未记录，
+  不得由确定性排版层编造。Dossier 用用户可理解的 Run 标题/目标（而不是裸 run_id）标识来源，
+  缺失/失败报告保持 truthful 状态。
 
 ## 6. D2.5 代表性能力结果 Normalizer
 

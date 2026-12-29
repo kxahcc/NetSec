@@ -455,6 +455,13 @@ capability 自动写出的文件使用稳定、可读、按领域归类的相对
 ArtifactStore，并在模型上下文中只携带摘要和 artifact 引用，而不是把大段原始文本复制进
 claim、evidence summary 或最终报告。
 
+面向用户的最终交付文档必须由 Agent 实际整理并写入：
+`reports/<semantic-kebab-name>.zh-CN.md` 与 `reports/<semantic-kebab-name>.en-US.md`。
+两份文件分别用简体中文和英文表达等价的完整内容；平台可额外生成缺失语言的确定性回退版，
+但不得把同一语言正文伪装成双语版本。用户文档不得包含平台实体 ID、证据/观察/产物编号、
+报告哈希、工作区绝对路径、原始 stdout、Python bytes 表示或内部 event/runner 术语；这些
+审计事实只保留在 typed projection、结构化 JSON 导出和受控 artifact 中。
+
 ### 5.5 降级语义
 
 若平台只提供 QuickJS：
@@ -609,15 +616,27 @@ workspace `inputs/` 中形成只读来源快照。
 - 中英文共享同一套 key 和状态语义，禁止中英混杂、裸 key 与未翻译的运行值；
 - 桌面与 390×844 窄屏均保持项目管理、任务配置、对话、运行分析、报告和设置可操作。
 - 证据、观察、动作和证明链的主视图只展示规范化短摘要与可操作事实；原始长输出、字节表示、
-  编码块和全量技术字段只进入二级技术详情或受控 artifact 下载，不得直接把卡片和报告正文撑成
-  原始转储。
-- 面向人的 Run Report 与 Project Dossier 必须从 canonical typed projection 生成规范 Markdown
-  阅读文档，并同时提供 `zh-CN` 与 `en-US` 两份；结构标题、状态说明和确定性摘要随文档语言
-  本地化，模型或目标原文保持原样。历史 `ReportView.markdown` 是不可变审计快照，只作为技术
-  附录保留，不替代主阅读视图。
+  编码块和全量技术字段只进入受控 artifact 下载或技术 JSON 导出，不得直接把卡片、抽屉和
+  报告正文撑成原始转储。
+- 面向人的 Run Report 与 Project Dossier 是最终用户交付物，不是内部事件或 evidence 索引。
+  主报告不得出现 Run/Project/Evidence/Observation/Artifact/Claim/Verdict/Finding/Approval ID、
+  内容/来源/projection hash、工作区绝对路径、原始 stdout/bytes 或内部状态枚举；这些信息只能
+  出现在结构化 JSON/技术导出中。UI 不把历史 `ReportView.markdown` 渲染为用户报告。
+- 报告必须按任务语义选择面向读者的结构：CTF 为解题报告（题目理解、思路、推导/利用步骤、
+  验证、结果与限制）；漏洞/渗透评估为执行摘要、授权范围、方法、逐项发现的详细分析与 PoC、
+  风险/影响、受影响目标和修复建议；逆向/取证/密码为技术分析、产物、方法、结论与限制；
+  Recon/OSINT 为范围、来源、暴露面/关系与后续建议。无法从已验证事实得到的风险等级或修复
+  建议必须明确标注未记录，不得由排版层编造。
+- `zh-CN` 与 `en-US` 两份用户报告必须在同一阅读器内直接切换；阅读器必须渲染 GFM Markdown、
+  表格、代码块、链接以及 KaTeX 数学公式（`$...$` / `$$...$$`）。报告切换器、正文和导出按钮
+  使用同一当前文档语言。
+- 报告正文采用“模型整理的用户文档 + 平台确定性的验证外壳”组合：领域正文可来自 workspace
+  `reports/` 的双语交付文件，但必须经过 ID/hash/路径/secret/原始输出清理与结果一致性校验；
+  平台只叠加经过验证的结果、发现数量、验证状态和诚实限制，不能由模型文本覆盖平台判定。
 - 外部 Evaluator 已接受且持久化到终态记录的结果（包括 CTF flag/answer）必须明确显示在
-  已验证结果与确认发现上下文中，并给出来源、终态 sequence、提交 ID（如有）和 SHA-256；
-  rejected、partial、pending 或未经官方验收的值永远不得按“已验证结果”展示。
+  已验证结果与确认发现上下文中；UI 主视图给出来源和验证状态，内部 sequence/提交 ID/SHA-256
+  仅留在 typed projection 与技术 JSON 导出。rejected、partial、pending 或未经官方验收的值
+  永远不得按“已验证结果”展示。
 
 ### 7.4 仓库与领域扩展边界
 
@@ -865,6 +884,9 @@ ChallengeSession、adapter/oracle、portable deployment、故障恢复、分阶�
 - provenance。
 - canonical typed projection 生成的专业 `zh-CN` / `en-US` 阅读报告，以及独立于全局脱敏策略的
   “仅官方已接受交付结果”投影；
+- 基于任务域的最终交付模板（CTF WP、漏洞/渗透评估、逆向/取证/密码、Recon/OSINT、通用分析）
+  与 workspace 双语模型报告清洗/组装：去除内部 ID、hash、路径和原始输出，保留公式、表格、
+  PoC/代码块和可执行建议；
 - workspace `inputs/`、`work/`、`artifacts/`、`reports/` 目录契约与稳定产出命名。
 
 验收：
@@ -875,7 +897,10 @@ ChallengeSession、adapter/oracle、portable deployment、故障恢复、分阶�
 - accepted evidence 不会因展示去重丢失；
 - evaluator rejected 不得成为成功，也不得展示候选答案原文；
 - accepted evaluator 结果在确认发现、运行详情和双语文档中都能回指到同一条终态事件与摘要；
-- 主报告不包含无界原始输出；历史 canonical report 仍可按 hash 校验并从技术详情访问。
+- 主报告不包含内部 ID/hash/路径、无界原始输出或内部术语；它必须是按任务域组织的用户报告；
+- 同一报告可在 zh-CN / en-US 间直接切换，Markdown/GFM、表格、代码块与 KaTeX 公式在浏览器中
+  正确渲染；确认发现主视图突出已验证 flag/结果，不把 ID 列表当作结果展示；
+- 历史 canonical report 只保留在技术导出与审计 API 中，不进入用户报告页面。
 
 ### Phase 5：Task / Benchmark Adapter
 

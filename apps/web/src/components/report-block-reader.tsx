@@ -21,7 +21,7 @@ import {
   runtimeV3CoverageSurfaceLabel,
   runtimeV3EnvironmentProfileLabel,
   runtimeV3EvaluatorStatusLabel,
-  runtimeV3PresetLabel,
+  runtimeV3OptionalPresetLabel,
   runtimeV3RoleLabel,
   runtimeV3StatusLabel,
   runtimeV3TaskTypeLabel,
@@ -122,10 +122,6 @@ export function ReportBlockReader({
               <span>{L("v43.reports.scope.roe")}</span>
               <Text>{block.roe_notes || L("v43.reports.scope.none")}</Text>
             </div>
-            <div>
-              <span>{L("v43.reports.scope.configSnapshot")}</span>
-              <Text code>{block.config_snapshot_id || L("v43.reports.scope.none")}</Text>
-            </div>
           </div>
         );
       case "coverage":
@@ -156,13 +152,11 @@ export function ReportBlockReader({
           const verified = verifiedResultFromDeliveryOutcome(outcome);
           if (verified) acceptedByRun.set(outcome.run_id, verified);
         });
-        const acceptedEntries = Array.from(acceptedByRun.entries());
         return (
           <div className="verified-findings-stack">
             {block.findings.length > 1
-              ? acceptedEntries.map(([runId, result]) => (
+              ? Array.from(acceptedByRun.entries()).map(([runId, result]) => (
                 <div className="verified-result-run-group" key={runId}>
-                  <Text code>{runId}</Text>
                   <VerifiedResultPanel result={result} />
                 </div>
               ))
@@ -213,7 +207,12 @@ export function ReportBlockReader({
             </div>
             <div>
               <span>{L("v43.reports.run.role")}</span>
-              <strong>{runtimeV3RoleLabel(L, block.agent_role)} · {block.preset_id ? runtimeV3PresetLabel(L, block.preset_id) : L("runtimeV3.run.notAvailable")}</strong>
+              <strong>
+                {[
+                  runtimeV3RoleLabel(L, block.agent_role),
+                  runtimeV3OptionalPresetLabel(L, block.preset_id),
+                ].filter(Boolean).join(" · ") || L("runtimeV3.run.notAvailable")}
+              </strong>
             </div>
             <div>
               <span>{L("v43.reports.run.context")}</span>
@@ -224,12 +223,8 @@ export function ReportBlockReader({
               <strong>{runtimeV3EnvironmentProfileLabel(L, block.environment_profile)} · {runtimeV3DeliveryModeLabel(L, block.delivery_mode)}</strong>
             </div>
             <div>
-              <span>{L("v43.reports.run.adapter")}</span>
-              <strong>{block.adapter_id || L("runtimeV3.run.notAvailable")}</strong>
-            </div>
-            <div>
               <span>{L("v43.reports.run.model")}</span>
-              <strong title={[block.provider_identity, block.model_identity].filter(Boolean).join(" / ")}>
+              <strong>
                 {[
                   block.provider_identity ? providerLabel(block.provider_identity) : "",
                   block.model_identity,
@@ -283,7 +278,6 @@ export function ReportBlockReader({
                 </Tag>
                 <div>
                   <strong>{reasonLabel(item.code)}</strong>
-                  {item.run_id ? <Text code>{item.run_id}</Text> : null}
                 </div>
               </div>
             )}

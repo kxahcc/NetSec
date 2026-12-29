@@ -12,13 +12,15 @@ ProductResultPanel`。UI 不从自由文本解析结论，不增加领域 workfl
   capability_id/asset_type/asset_value` 有界过滤（资产值按规范身份比较），默认最新优先；
   工作区按结果类型、能力或运行重新向服务端取数，结果域筛选只作用于已载入结果。
 - 共享组件：`CapabilityResultPanel` 负责头部、对象、覆盖、信号、显式关系、交付状态、
-  来源/环境、证据/产物引用和技术原文折叠；`CapabilityResultsWorkspace` 负责过滤、分页、
+  来源/环境与证据/产物数量摘要，不展示平台 ID、hash 或原始 JSON 转储；
+  `CapabilityResultsWorkspace` 负责过滤、分页、
   详情抽屉和空错状态；列表卡额外显示交付/覆盖摘要与首个信号，资产抽屉按精确资产
   身份单独查询匹配结果。
 - typed registry 只按 `result_kind / capability_id` 映射 10 个展示组和字段优先级；
   未知 kind 走通用 renderer，不丢失观察。
 - 证据身份只由平台字段提供：`evidence_ids`、`artifact_ids`、`coverage`、`delivery`；
-  前端不生成新的 evidence、finding、verdict 或 evaluator 结果。
+  这些字段用于计数、关联和状态判断，主界面不逐条渲染平台 ID；前端不生成新的 evidence、
+  finding、verdict 或 evaluator 结果。
 - 公共状态词固定为：`observed`、`observed_negative`、`unknown`、`blocked`、`unavailable`、
   `truncated`、`unclassified`、`pending`、`accepted`、`rejected`、`unverified`。
 
@@ -52,7 +54,7 @@ ProductResultPanel`。UI 不从自由文本解析结论，不增加领域 workfl
   gRPC/WebSocket 显示 rpc status、frame count、sent/received bytes、close code；
   `delivery` 若存在沿用 Deliver 条款。
 - **交互**：可按结果类型和能力过滤；点击 Run/证据跳转沿用现有项目任务/报告入口；
-  技术详情可折叠；不提供前端拼接请求或重放按钮。
+  原始结构化字段只保留在 typed API/技术 JSON 导出；不提供前端拼接请求或重放按钮。
 - **边界**：响应正文只通过 Evidence/Artifact 读取；cookie 值永不进入结果结构；
   `body_truncated/response_truncated/timed_out` 必须显式显示；3xx 在其状态语义下不伪装
   200，验证结论仍由独立 Judge/Verdict 决定。
@@ -179,18 +181,19 @@ ProductResultPanel`。UI 不从自由文本解析结论，不增加领域 workfl
 ## 10. Competition / Benchmark / Evaluator（competition_benchmark）
 
 - **用户问题**：这是 flag 候选、答案、提交还是官方 Evaluator 反馈？是否 accepted/
-  pending/rejected/unverified，分数和 submission id 是什么？前端是否伪造了提交？
+  pending/rejected/unverified，分数和验证结果是什么？前端是否伪造了提交？
 - **结果事实**：`flag_candidates`、`evaluator`、`evaluator_submission` 及
   `CapabilityDelivery(kind,status,answer_present,answer_sha256,submission_id,score)`。
-- **布局**：交付状态卡优先显示 kind/status、官方状态、submission id、score；
-  `flag_candidates` 默认 `unverified`，只展示 value_sha256/value_length/pattern hash；
-  不把候选徽章写成“已解答”。
+- **布局**：交付状态卡优先显示交付类型、官方状态、分数与评估器反馈；只有 accepted 且终态
+  成功的 answer/flag 才展示原值；未 accepted 的候选只显示“未通过官方验证/未验证”状态，
+  不展示候选值、submission id 或哈希；不把候选徽章写成“已解答”。
 - **交互**：只读查看与跳转官方来源 Run/报告；没有假提交按钮、键盘 Enter 自动提交或
-  前端评分；原始 answer 仅在交付对象确有值时以有界预格式展示。
+  前端评分；已接受 answer 以有界文本展示，技术 ID 和哈希只在 API/技术 JSON 导出中。
 - **边界**：只有官方 Evaluator 可给 accepted；缺配置显示 unavailable 原因；
   Base64/hex 等证明材料保留原语言；评分/反馈不重算。
 - **验收**：flag_candidates、evaluator accepted/pending/rejected/unreachable 的 fixture
-  与 API 回读；英文/中文界面不泄漏 raw i18n key；移动端交付卡不溢出。
+  与 API 回读；英文/中文界面不泄漏 raw i18n key；主视图不展示内部 ID/hash/原始 JSON；
+  移动端交付卡不溢出。
 
 ## 11. 共享验收矩阵
 
@@ -199,7 +202,7 @@ ProductResultPanel`。UI 不从自由文本解析结论，不增加领域 workfl
 - 每个组必须具备：正例结果、observed_negative/unknown/blocked/unavailable 之一、
   `truncated` 或缺失证据样本、来源 Run 与 artifact/evidence 引用。
 - 浏览器验收：1440×1000 与 390×844、zh-CN/en-US、结果列表与详情抽屉、资产详情
-  抽屉、Run 详情结果 tab；0 横向溢出、0 裸 i18n key、0 console/page error、
-  0 失败请求。
+  抽屉、Run 详情结果 tab；主界面 0 内部 ID/hash/原始 JSON 转储、0 横向溢出、
+  0 裸 i18n key、0 console/page error、0 失败请求。
 - 真实 Flash 样本：DVWA A1 结果必须能在项目资产与 Run 详情中展示真实 302/200、
   provider、耗时、证据/产物引用与限制；不得用 fixture 结果覆盖。

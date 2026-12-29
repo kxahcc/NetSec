@@ -34,9 +34,19 @@ def append_operational_guidance(
         "relative paths; both are read-only inputs. work/ is for disposable scripts, "
         "downloads and scratch files; artifacts/ is for durable referenced outputs "
         "with lowercase kebab-case paths under artifacts/<domain>/<capability>/; "
-        "reports/ is for human-readable Markdown deliverables. Do not copy unbounded "
-        "stdout, byte reprs or encoded blobs into claims, evidence summaries or report "
-        "prose; keep the artifact reference and write a short factual summary."
+        "reports/ is for human-readable Markdown deliverables. Before finish for a "
+        "substantive task, produce equivalent reports/<semantic-kebab-name>.zh-CN.md "
+        "and reports/<semantic-kebab-name>.en-US.md with a domain-appropriate reader "
+        "structure: CTF write-ups (challenge, reasoning, derivation or exploit, "
+        "validation, limits), vulnerability assessments (summary, scope, method, "
+        "per-finding analysis, PoC, impact, risk, remediation, limits), technical "
+        "analyses (inputs, method, findings, conclusion, limits), or recon/OSINT "
+        "coverage (scope, sources, surface or relationships, next steps). Write for "
+        "readers with Markdown tables, fenced code and LaTeX math where useful. Do not "
+        "put platform entity IDs, hashes, workspace paths, evaluator configuration, "
+        "internal status enums, unbounded stdout, byte reprs or encoded blobs into "
+        "reports, claims or evidence summaries; cite the artifact and write a short "
+        "factual summary. Report a result as verified only after official acceptance."
     )
 
     has_network_scope = bool(str(task.target or "").strip()) or bool(
