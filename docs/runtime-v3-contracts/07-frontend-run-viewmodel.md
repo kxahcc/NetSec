@@ -87,7 +87,11 @@ Controls:
   pointer or an explicit raw-output-omitted note. Artifact cards state that raw
   content is available through controlled download. Python bytes wrappers,
   platform entity IDs, UUIDs, long hex digests, absolute workspace paths and
-  redaction sentinels never become primary card, drawer or report text;
+  redaction sentinels never become primary card, drawer or report text. Hidden
+  values use the literal redaction mark `***`; parenthetical explanatory text
+  such as `（敏感内容已隐去）` or `(sensitive content removed)` is forbidden in
+  user-facing prose. The Markdown renderer renders these marks as literal
+  asterisks outside code and math spans instead of treating them as emphasis;
 - model-authored Finding summaries, Claim summaries and Verdict reasons are
   rendered through the shared Markdown + KaTeX reader rather than the plain-text
   excerpt flattener. Newlines and Markdown structure must be preserved, and
@@ -95,7 +99,8 @@ Controls:
   without changing their content. ASCII exponent/subscript tokens in legacy
   unformatted summaries may be promoted to KaTeX outside code blocks and
   existing math spans so multiplication signs are not consumed as Markdown
-  emphasis;
+  emphasis. A Claim already exposed as the top-level Finding narrative is not
+  repeated as a second identical text card; its count remains available as a tag;
 - artifact cards expose an in-product preview before download. Markdown
   artifacts render through the Markdown + KaTeX reader; JSON is formatted;
   UTF-8 text/code renders in a bounded scrollable code surface; images and PDFs

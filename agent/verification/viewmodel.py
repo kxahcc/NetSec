@@ -86,40 +86,15 @@ def _redact(value: object) -> str:
     return redact_evidence_text(text, max(4096, len(text) * 2))
 
 
-def _entity_replacement(kind: str, *, language: str) -> str:
-    zh = language == "zh-CN"
-    key = kind.casefold()
-    if key == "artifact":
-        return "相关产物" if zh else "the related artifact"
-    if key == "report":
-        return "报告" if zh else "the report"
-    if key == "approval":
-        return "审批记录" if zh else "the approval record"
-    if key in {"claim", "verdict", "finding"}:
-        return "相关分析" if zh else "the related analysis"
-    if key in {"evidence", "observation", "obs"}:
-        return "相关记录" if zh else "the related record"
-    return "本次任务" if zh else "this task"
-
-
 def _sanitize_user_text(value: object, *, language: str) -> str:
-    zh = language == "zh-CN"
+    del language
     text = _redact(value)
-    text = text.replace(
-        "[REDACTED]",
-        "（敏感内容已隐去）" if zh else "(sensitive content removed)",
-    )
+    text = text.replace("[REDACTED]", "***")
     text = _PYTHON_BYTES_LITERAL.sub(lambda match: match.group(2), text)
-    text = _INTERNAL_ENTITY.sub(
-        lambda match: _entity_replacement(match.group(1), language=language),
-        text,
-    )
-    text = _UNDERSCORE_ENTITY.sub(
-        "相关记录" if zh else "the related record",
-        text,
-    )
-    text = _UUID.sub("（内部标识已略）" if zh else "(internal identifier omitted)", text)
-    text = _LONG_HEX.sub("（摘要已略）" if zh else "(digest omitted)", text)
+    text = _INTERNAL_ENTITY.sub("***", text)
+    text = _UNDERSCORE_ENTITY.sub("***", text)
+    text = _UUID.sub("***", text)
+    text = _LONG_HEX.sub("***", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
     return text.strip()
 

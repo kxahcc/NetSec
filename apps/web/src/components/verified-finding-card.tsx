@@ -129,7 +129,6 @@ export function VerifiedFindingCard({
               <MarkdownExcerpt
                 markdown={finding.summary}
                 className="verified-finding-full-copy"
-                scrollable
               />
             ) : null}
           </section>

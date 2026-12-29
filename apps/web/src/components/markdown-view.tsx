@@ -91,6 +91,10 @@ function normalizeExcerptMarkdown(value: string): string {
   return prepared;
 }
 
+function escapeRedactionAsterisks(markdown: string): string {
+  return markdown.replace(/(?<!\\)\*{3}(?!\*)/g, "&#42;&#42;&#42;");
+}
+
 export function MarkdownView({
   markdown,
   className = "",
@@ -100,6 +104,10 @@ export function MarkdownView({
   className?: string;
   hideLeadingHeading?: boolean;
 }) {
+  const prepared = transformOutsideMarkdownLiterals(
+    normalizeMarkdown(markdown, hideLeadingHeading),
+    escapeRedactionAsterisks,
+  );
   return (
     <div className={className || undefined}>
       <ReactMarkdown
@@ -118,7 +126,7 @@ export function MarkdownView({
           ),
         }}
       >
-        {normalizeMarkdown(markdown, hideLeadingHeading)}
+        {prepared}
       </ReactMarkdown>
     </div>
   );

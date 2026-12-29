@@ -338,18 +338,6 @@ def _extract_title_and_demote(markdown: str) -> tuple[str, str]:
     return title, "\n".join(body_lines).strip() + "\n"
 
 
-def _mapped_entity_word(kind: str, language: str) -> str:
-    zh = language == "zh-CN"
-    key = kind.casefold()
-    if key in {"evidence", "observation", "obs", "artifact"}:
-        return "相关记录" if zh else "the related record"
-    if key in {"claim", "verdict", "finding"}:
-        return "相关分析" if zh else "the analysis"
-    if key == "approval":
-        return "审批记录" if zh else "the approval record"
-    return "本次任务" if zh else "this task"
-
-
 def _sanitize_prose_text(
     text: str,
     *,
@@ -360,7 +348,7 @@ def _sanitize_prose_text(
     cleaned = normalize_technical_text(text)
     cleaned = cleaned.replace(
         "[binary data omitted]",
-        "（二进制内容已省略）" if zh else "(binary content omitted)",
+        "***",
     )
     result_token = ""
     if accepted_result:
@@ -372,25 +360,16 @@ def _sanitize_prose_text(
         preserve_flags=False,
     )
     cleaned = _CANDIDATE_FLAG.sub(
-        "（未验证候选结果已隐去）" if zh else "(unverified candidate omitted)",
+        "***",
         cleaned,
     )
-    cleaned = cleaned.replace(
-        "[REDACTED]",
-        "（敏感内容已隐去）" if zh else "(sensitive value removed)",
-    )
+    cleaned = cleaned.replace("[REDACTED]", "***")
     workspace_label = "任务工作区" if zh else "task workspace"
     cleaned = _WORKSPACE_PATH.sub(workspace_label, cleaned)
-    cleaned = _ENTITY_REFERENCE.sub(
-        lambda match: _mapped_entity_word(match.group(1), language),
-        cleaned,
-    )
-    cleaned = _UNDERSCORE_ENTITY_REFERENCE.sub(
-        "相关记录" if zh else "the related record",
-        cleaned,
-    )
-    cleaned = _UUID.sub("（内部标识已略）" if zh else "(internal identifier omitted)", cleaned)
-    cleaned = _LONG_HEX.sub("（摘要已略）" if zh else "(digest omitted)", cleaned)
+    cleaned = _ENTITY_REFERENCE.sub("***", cleaned)
+    cleaned = _UNDERSCORE_ENTITY_REFERENCE.sub("***", cleaned)
+    cleaned = _UUID.sub("***", cleaned)
+    cleaned = _LONG_HEX.sub("***", cleaned)
     cleaned = "\n".join(
         line for line in cleaned.splitlines() if not _META_LINE.match(line)
     )
@@ -440,23 +419,17 @@ def _protect_markdown_literals(
             preserve_flags=False,
         )
         block = _CANDIDATE_FLAG.sub(
-            "（未验证候选结果已隐去）" if zh else "(unverified candidate omitted)",
+            "***",
             block,
         )
         block = _WORKSPACE_PATH.sub(
             "task-workspace" if not zh else "任务工作区",
             block,
         )
-        block = _ENTITY_REFERENCE.sub(
-            lambda match: _mapped_entity_word(match.group(1), language),
-            block,
-        )
-        block = _UNDERSCORE_ENTITY_REFERENCE.sub(
-            "related-record" if not zh else "相关记录",
-            block,
-        )
+        block = _ENTITY_REFERENCE.sub("***", block)
+        block = _UNDERSCORE_ENTITY_REFERENCE.sub("***", block)
         block = _LABELLED_HASH_VALUE.sub(
-            lambda match: f"{match.group(1)}: {'（摘要已略）' if zh else '(digest omitted)'}",
+            lambda match: f"{match.group(1)}: ***",
             block,
         )
         return protect(block)
@@ -505,10 +478,7 @@ def sanitize_model_deliverable(
         protected,
         accepted_result=accepted_result,
     )
-    cleaned = cleaned.replace(
-        "[REDACTED]",
-        "（敏感内容已隐去）" if language == "zh-CN" else "(sensitive value removed)",
-    )
+    cleaned = cleaned.replace("[REDACTED]", "***")
     title, body = _extract_title_and_demote(cleaned)
     title = _sanitize_prose_text(
         title,

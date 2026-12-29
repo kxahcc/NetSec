@@ -97,7 +97,8 @@ Evaluator accepted the submission before finalization.
     assert title == "CTF Writeup: Permutation-based Diffie-Hellman"
     assert ACCEPTED_FLAG in body
     assert candidate not in body
-    assert "unverified candidate omitted" in body
+    assert "***" in body
+    assert "(unverified candidate omitted)" not in body
     assert "evidence-backed analysis is task-specific and workspace-scoped" in body
     assert "$g^a \\bmod p$" in body
     assert "$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}$$" in body
@@ -383,7 +384,9 @@ def test_build_report_documents_hides_unverified_candidate_flags() -> None:
     for document in docs:
         assert candidate not in document.markdown
         assert "尚未通过" in document.markdown or "not accepted" in document.markdown
-        assert "未验证候选结果已隐去" in document.markdown or "unverified candidate omitted" in document.markdown
+        assert "***" in document.markdown
+        assert "未验证候选结果已隐去" not in document.markdown
+        assert "(unverified candidate omitted)" not in document.markdown
         _assert_no_internal_surface(document.markdown)
 
 

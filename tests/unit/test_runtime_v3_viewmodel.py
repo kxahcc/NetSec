@@ -906,18 +906,16 @@ def test_viewmodel_presents_human_evidence_and_sanitizes_internal_refs(
     assert view.evidence[0].summary == "Shell 命令执行成功（退出码 0） · 输出已收起到关联产物"
     assert view.artifacts[0].summary == "任务产物 · 可下载查看原始内容"
     assert view.findings[0].summary == (
-        "结果来自 相关产物，明文为 （敏感内容已隐去），并已通过验证。 "
-        "（敏感内容已隐去）"
+        "结果来自 ***，明文为 ***，并已通过验证。 ***"
     )
     assert "artifact-" not in view.findings[0].summary
     assert "[REDACTED]" not in view.findings[0].summary
     assert evidence_id not in view.findings[0].summary
     assert view.claims[0].summary == (
-        "结果来自 相关产物，明文为 （敏感内容已隐去），并已通过验证。 "
-        "（敏感内容已隐去）"
+        "结果来自 ***，明文为 ***，并已通过验证。 ***"
     )
     assert "b'" not in view.claims[0].summary
-    assert view.verdicts[0].reason == "证据来自 相关记录，可以确认。"
+    assert view.verdicts[0].reason == "证据来自 ***，可以确认。"
     english = RuntimeV3ViewModelProjector().project(
         "run-ui-presentation",
         store,

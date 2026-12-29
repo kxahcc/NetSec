@@ -17,6 +17,10 @@ import {
 
 const { Text } = Typography;
 
+function normalizedAnalysis(value: string): string {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+
 function verdictTone(status: string): string {
   if (status === "accepted") return "green";
   if (status === "rejected") return "red";
@@ -44,6 +48,17 @@ export function ProofChainViewer({
     }
     return title;
   };
+  const visibleSelectedClaims = selected
+    ? (() => {
+      const seen = new Set([normalizedAnalysis(selected.finding_summary)]);
+      return selected.claims.filter((claim) => {
+        const key = normalizedAnalysis(claim.summary);
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    })()
+    : [];
   return (
     <>
       <PagedItems
@@ -60,7 +75,7 @@ export function ProofChainViewer({
               {chain.finding_summary && chain.finding_summary !== titleOf(chain) ? (
                 <MarkdownExcerpt
                   markdown={chain.finding_summary}
-                  className="proof-chain-markdown"
+                  className="proof-chain-summary-markdown"
                   scrollable
                 />
               ) : null}
@@ -92,13 +107,15 @@ export function ProofChainViewer({
                 <MarkdownExcerpt
                   markdown={selected.finding_summary}
                   className="proof-chain-detail-markdown"
-                  scrollable
                 />
               ) : null}
               <div className="v43-tag-row">
                 <Tag color={selected.complete ? "green" : "red"}>
                   {L(selected.complete ? "v43.reports.proof.complete" : "v43.reports.proof.incomplete")}
                 </Tag>
+                {selected.claims.length ? (
+                  <Tag>{L("v43.reports.proof.nodeClaim")} {selected.claims.length}</Tag>
+                ) : null}
                 <Tag>{L("v43.reports.proof.acceptedVerdicts")} {selected.accepted_verdict_count}</Tag>
               </div>
             </section>
@@ -108,11 +125,11 @@ export function ProofChainViewer({
                 <Text type="secondary">{L("v43.reports.proof.notLinked")}</Text>
               </section>
             ) : null}
-            <section className="proof-chain-node-section">
-              <strong>{L("v43.reports.proof.nodeClaim")} · {selected.claims.length}</strong>
-              {selected.claims.length ? (
+            {visibleSelectedClaims.length ? (
+              <section className="proof-chain-node-section">
+                <strong>{L("v43.reports.proof.nodeClaim")} · {visibleSelectedClaims.length}</strong>
                 <PagedItems
-                  items={selected.claims}
+                  items={visibleSelectedClaims}
                   pageSize={5}
                   getKey={(claim) => claim.claim_id}
                   className="v43-proof-list"
@@ -130,8 +147,8 @@ export function ProofChainViewer({
                     </div>
                   )}
                 />
-              ) : <Text type="secondary">{L("v43.reports.proof.emptyClaims")}</Text>}
-            </section>
+              </section>
+            ) : null}
             <section className="proof-chain-node-section">
               <strong>{L("v43.reports.proof.nodeEvidence")} · {selected.evidence.length}</strong>
               {selected.evidence.length ? (

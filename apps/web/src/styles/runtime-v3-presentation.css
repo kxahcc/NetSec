@@ -285,7 +285,7 @@
   min-width: 0;
   color: inherit;
   font-size: inherit;
-  line-height: inherit;
+  line-height: 1.72;
   overflow-wrap: anywhere;
 }
 
@@ -294,7 +294,7 @@
 }
 
 .readable-markdown p {
-  margin: 0 0 0.65em;
+  margin: 0 0 0.78em;
 }
 
 .readable-markdown p:last-child {
@@ -353,8 +353,8 @@
   max-height: 9rem;
 }
 
-.proof-chain-detail-markdown.readable-markdown-scroll {
-  max-height: 18rem;
+.proof-chain-summary-markdown.readable-markdown-scroll {
+  max-height: 7.5rem;
 }
 
 .v43-proof-markdown.readable-markdown-scroll {
@@ -610,9 +610,27 @@
 
 .proof-chain-detail {
   display: grid;
-  gap: 0.9rem;
+  gap: 1rem;
   min-width: 0;
   padding-bottom: 1.2rem;
+}
+
+.proof-chain-detail > section:first-child {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.proof-chain-detail h3 {
+  margin: 0;
+  color: #142b42;
+  font-size: 1.08rem;
+  line-height: 1.4;
+}
+
+.proof-chain-detail-markdown {
+  color: #24384d;
+  font-size: 0.86rem;
 }
 
 .proof-chain-node-section {

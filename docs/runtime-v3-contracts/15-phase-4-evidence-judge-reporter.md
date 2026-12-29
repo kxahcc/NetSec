@@ -58,7 +58,10 @@ report schema.
   not rendered in the primary UI;
 - Finding, Claim and Verdict analysis text is rendered as Markdown with KaTeX support in proof
   chains and finding drawers; it must not be flattened into a plain-text excerpt. Agent guidance
-  requires concise Markdown and `$...$` equations for these analysis fields;
+  requires concise Markdown and `$...$` equations for these analysis fields. Duplicate claims that
+  repeat the Finding narrative are summarized by count rather than rendered as duplicate cards;
+- user-facing redactions use literal `***` rather than parenthetical explanations; Markdown
+  rendering must preserve those stars as literal text;
 - artifact download surfaces provide a rendered preview before download (Markdown/KaTeX, JSON,
   text/code, image, PDF), with explicit binary/oversize fallbacks and no raw HTML injection;
 - `verdict.recorded` is replayed from its stored verdict payload; canonical
