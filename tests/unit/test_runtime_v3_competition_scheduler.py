@@ -58,6 +58,11 @@ def _summary(entry_id: str, *, score: float = 0.0) -> CampaignTaskSummary:
         effective_limits={"max_cost_usd": 0.12},
         evidence_bound=2,
         artifacts_created=1,
+        verified_progress_gain=max(0.0, score),
+        productive_posterior=0.75,
+        normalized_cost_since_grant=0.25,
+        priority_index=max(0.0, score) * 2.0,
+        progress_signal_available=True,
     )
 
 
@@ -119,6 +124,10 @@ def test_model_scheduler_orders_wave_with_platform_clamps_and_sanitized_input() 
     assert payload["eligible_task_ids"] == ["first", "second"]
     assert "answer" not in payload["tasks"][0]
     assert "objective" not in payload["tasks"][0]
+    assert payload["tasks"][0]["verified_progress_gain"] == 1.0
+    assert payload["tasks"][0]["productive_posterior"] == 0.75
+    assert payload["tasks"][0]["normalized_cost_since_grant"] == 0.25
+    assert payload["tasks"][0]["priority_index"] == 2.0
     assert "secret" not in json.dumps(payload).casefold()
 
 

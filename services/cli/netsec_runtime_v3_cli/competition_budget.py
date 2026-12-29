@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .competition_progress import VERIFIED_PROGRESS_SIGNAL_VERSION
+
 
 AGGREGATE_LIMIT_FIELDS = (
     "max_cost_usd",
@@ -35,7 +37,7 @@ class CompetitionBudgetPolicy(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    mode: Literal["adaptive_shared"] = "adaptive_shared"
+    mode: Literal["adaptive_shared", "verified_progress"] = "adaptive_shared"
     max_continuations_per_task: int = Field(default=2, ge=0, le=10)
     continuation_fraction: float = Field(
         default=0.5,
@@ -64,6 +66,10 @@ class CompetitionBudgetPolicy(BaseModel):
         ):
             raise ValueError(
                 "max_task_multiplier must be greater than 1 when continuation is enabled"
+            )
+        if self.mode == "verified_progress" and self.min_progress_gain <= 0:
+            raise ValueError(
+                "verified_progress requires a positive min_progress_gain"
             )
         return self
 
@@ -201,7 +207,17 @@ class CampaignBudgetPool:
             entry_id: {field: 0 for field in AGGREGATE_LIMIT_FIELDS}
             for entry_id in self.task_caps
         }
+        self.usage_baselines: dict[str, dict[str, int | float]] = {
+            entry_id: {field: 0 for field in AGGREGATE_LIMIT_FIELDS}
+            for entry_id in self.task_caps
+        }
         self.continuation_counts = {
+            entry_id: 0 for entry_id in self.task_caps
+        }
+        self.slice_observations = {
+            entry_id: 0 for entry_id in self.task_caps
+        }
+        self.productive_slices = {
             entry_id: 0 for entry_id in self.task_caps
         }
         self.grant_records: list[dict[str, Any]] = []
@@ -264,6 +280,73 @@ class CampaignBudgetPool:
             previous = self.usage[entry_id][field]
             self.usage[entry_id][field] = max(previous, value)
 
+    def usage_delta(self, entry_id: str) -> dict[str, float]:
+        baseline = self.usage_baselines.get(entry_id, {})
+        return {
+            field: max(
+                0.0,
+                float(self.usage[entry_id][field])
+                - float(baseline.get(field, 0)),
+            )
+            for field in self.campaign_limits
+        }
+
+    def normalized_usage_cost(self, entry_id: str) -> float:
+        delta = self.usage_delta(entry_id)
+        ratios = [
+            delta[field] / float(total)
+            for field, total in self.campaign_limits.items()
+            if float(total) > 0
+        ]
+        return max(ratios) if ratios else 0.0
+
+    def posterior_productive(self, entry_id: str) -> float:
+        observed = int(self.slice_observations.get(entry_id, 0))
+        productive = int(self.productive_slices.get(entry_id, 0))
+        return (productive + 1.0) / (observed + 2.0)
+
+    def record_slice_outcome(self, entry_id: str, *, productive: bool) -> None:
+        if entry_id not in self.task_caps:
+            return
+        self.slice_observations[entry_id] = (
+            int(self.slice_observations.get(entry_id, 0)) + 1
+        )
+        if productive:
+            self.productive_slices[entry_id] = (
+                int(self.productive_slices.get(entry_id, 0)) + 1
+            )
+
+    def restore_progress_state(
+        self,
+        entry_id: str,
+        *,
+        observed: int,
+        productive: int,
+        usage_baseline: Mapping[str, float | int] | None = None,
+    ) -> None:
+        if entry_id not in self.task_caps:
+            return
+        self.slice_observations[entry_id] = max(0, int(observed))
+        self.productive_slices[entry_id] = max(
+            0,
+            min(int(productive), int(observed)),
+        )
+        if isinstance(usage_baseline, Mapping):
+            for field in self.campaign_limits:
+                value = usage_baseline.get(field)
+                if value is None or isinstance(value, bool):
+                    continue
+                try:
+                    parsed = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(parsed) and parsed >= 0:
+                    self.usage_baselines[entry_id][field] = (
+                        _round_money(parsed)
+                        if field == "max_cost_usd"
+                        else int(parsed)
+                    )
+
     def apply_to_limits(self, entry_id: str, limits: Any) -> Any:
         updates = dict(self.allocations[entry_id])
         if not updates:
@@ -303,6 +386,9 @@ class CampaignBudgetPool:
         active_entry_ids: set[str],
         progress_gain: float,
         exhausted_fields: Sequence[str] = (),
+        priority_index: float = 0.0,
+        productive_posterior: float | None = None,
+        normalized_cost: float | None = None,
     ) -> dict[str, Any] | None:
         """Return a bounded platform-authored extension without mutating state."""
 
@@ -366,10 +452,28 @@ class CampaignBudgetPool:
             return None
         if not granted:
             return None
+        posterior = (
+            self.posterior_productive(entry_id)
+            if productive_posterior is None
+            else max(0.0, min(1.0, float(productive_posterior)))
+        )
+        cost = (
+            self.normalized_usage_cost(entry_id)
+            if normalized_cost is None
+            else max(0.0, float(normalized_cost))
+        )
         return {
             "entry_id": entry_id,
             "sequence": self.continuation_counts[entry_id] + 1,
             "progress_gain": round(float(progress_gain), 6),
+            "productive_posterior": round(posterior, 6),
+            "normalized_cost": round(cost, 6),
+            "priority_index": round(max(0.0, float(priority_index)), 6),
+            "progress_signal_version": (
+                VERIFIED_PROGRESS_SIGNAL_VERSION
+                if self.policy.mode == "verified_progress"
+                else ""
+            ),
             "previous": previous,
             "granted": granted,
             "effective": effective,
@@ -439,6 +543,7 @@ class CampaignBudgetPool:
                 float(value),
             )
         self.continuation_counts[entry_id] += 1
+        self.usage_baselines[entry_id] = dict(self.usage[entry_id])
         record = {
             **{key: value for key, value in extension.items() if key != "effective"},
             "effective": dict(self.allocations[entry_id]),
@@ -461,6 +566,16 @@ class CampaignBudgetPool:
                 for entry_id, values in self.usage.items()
             },
             "continuation_counts": dict(self.continuation_counts),
+            "usage_baselines": {
+                entry_id: dict(values)
+                for entry_id, values in self.usage_baselines.items()
+            },
+            "slice_observations": dict(self.slice_observations),
+            "productive_slices": dict(self.productive_slices),
+            "productive_posteriors": {
+                entry_id: round(self.posterior_productive(entry_id), 6)
+                for entry_id in self.task_caps
+            },
             "remaining": self.remaining(active_entry_ids),
         }
 

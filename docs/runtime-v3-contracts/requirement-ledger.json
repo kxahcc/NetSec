@@ -3790,6 +3790,28 @@
       "blocking": true,
       "notes": "Declarative evaluator receipts now map per-submission disposition, partial/complete progress, duplicate semantics and explicitly bounded fields; only accepted+complete terminates, while accepted partial/duplicate confirmations become evidence-bound canonical findings with verified results. Specialist task types can use official benchmark evaluators because authority follows OutcomeContract. Frontend cards/traces and bilingual reports render confirmed results without exposing rejected candidates or secrets. Offline fast gate passed 1154 tests with 2 skipped, guard 48 passed, and the production frontend build passed. No live TSecBench run was started in this slice.",
       "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.1.3-VERIFIED-PROGRESS-BUDGET",
+      "phase": "3.1.3",
+      "owner": "competition-campaign-budget",
+      "status": "verified",
+      "design_section": "docs/design/v3.1.3-verified-progress-and-target-recovery-design.md §2–3/§7.1; docs/runtime-v3-contracts/26-competition-harness.md Verified progress budget mode",
+      "tests": [
+        "tests/unit/test_runtime_v3_competition_progress.py",
+        "tests/unit/test_runtime_v3_competition_budget.py",
+        "tests/unit/test_runtime_v3_competition_campaign.py",
+        "tests/unit/test_runtime_v3_competition_scheduler.py"
+      ],
+      "evidence": [
+        "docs/design/v3.1.3-verified-progress-and-target-recovery-design.md",
+        "docs/decisions/0002-verified-progress-and-target-recovery.md",
+        "docs/runtime-v3-contracts/26-competition-harness.md",
+        "services/cli/netsec_runtime_v3_cli/competition_progress.py"
+      ],
+      "blocking": true,
+      "notes": "Verified-progress budget mode derives gain only from durable Run events after a cursor, deduplicates official results, bounds weak/noisy signals, tracks productive-slice Beta posterior and normalized resource cost, persists secret-free baselines atomically, and orders eligible continuations before the model director. Impact-scoped fast gate passed 98 tests; target recovery remains a separate in-progress V3.1.3 slice and no live benchmark was run.",
+      "verification_scope": "kernel"
     }
   ]
 }

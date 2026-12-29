@@ -83,6 +83,28 @@ class CampaignTaskSummary(_Frozen):
         ge=0.0,
         allow_inf_nan=False,
     )
+    verified_progress_gain: float = Field(
+        default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
+    )
+    productive_posterior: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+    )
+    normalized_cost_since_grant: float = Field(
+        default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
+    )
+    priority_index: float = Field(
+        default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
+    )
+    progress_signal_available: bool = True
 
 
 class CampaignSchedulerDecision(_Frozen):
@@ -441,7 +463,11 @@ class ModelCampaignScheduler:
                     "but never omit them. Among tasks marked continuation_eligible, "
                     "you may rank those with durable progress and higher "
                     "progress_since_last_grant first, but you cannot grant or "
-                    "increase any budget. Do not infer hidden answers or use "
+                    "increase any budget. verified_progress_gain, productive_posterior, "
+                    "normalized_cost_since_grant and priority_index are platform-owned "
+                    "advisory facts; never alter or invent them. Tasks with "
+                    "progress_signal_available=false must not be treated as proven "
+                    "progressing. Do not infer hidden answers or use "
                     "benchmark identity, task titles or target names."
                 ),
             },

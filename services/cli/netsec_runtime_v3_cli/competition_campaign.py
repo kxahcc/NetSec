@@ -34,6 +34,15 @@ from .competition_results import (
     CompetitionRunResult,
     competition_result_payload,
 )
+from .competition_progress import (
+    CampaignProgressStateStore,
+    PersistedProgressEntry,
+    VERIFIED_PROGRESS_SIGNAL_VERSION,
+    continuation_priority,
+    estimate_verified_progress,
+    merge_verified_progress_metrics,
+    unavailable_progress,
+)
 from .competition_scheduler import (
     SCHEDULER_DECISION_SCHEMA_VERSION,
     CampaignScheduler,
@@ -168,6 +177,8 @@ class CompetitionCampaignTaskResult(_CampaignModel):
     error: str = ""
     attempt_count: int = 0
     continuation_count: int = 0
+    verified_progress: float | None = None
+    progress_signal_available: bool | None = None
     effective_limits: dict[str, int | float | None] = Field(default_factory=dict)
     result: dict[str, Any] | None = None
 
@@ -176,6 +187,10 @@ class CompetitionBudgetContinuation(_CampaignModel):
     entry_id: str
     sequence: int = Field(ge=1)
     progress_gain: float = Field(ge=0.0, allow_inf_nan=False)
+    productive_posterior: float = Field(default=0.5, ge=0.0, le=1.0)
+    normalized_cost: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    priority_index: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    progress_signal_version: str = ""
     previous: dict[str, int | float] = Field(default_factory=dict)
     granted: dict[str, int | float] = Field(default_factory=dict)
     effective: dict[str, int | float] = Field(default_factory=dict)
@@ -201,6 +216,8 @@ class CompetitionCampaignResult(_CampaignModel):
     budget_policy: dict[str, Any] = Field(default_factory=dict)
     budget_pool: dict[str, Any] = Field(default_factory=dict)
     continuations: tuple[CompetitionBudgetContinuation, ...] = ()
+    progress_state_path: str = ""
+    progress_signal_version: str = ""
     time_slice_seconds: float = 0.0
     scheduling_policy: Literal[
         "evidence_progress_round_robin",
@@ -630,6 +647,36 @@ class CompetitionCampaignHarness:
             if spec.wall_time_seconds is not None
             else None
         )
+        verified_progress_mode = bool(
+            spec.budget_policy is not None
+            and spec.budget_policy.mode == "verified_progress"
+        )
+        progress_state_path = (
+            self.sessions.root / f"{spec.campaign_id}.progress-state.json"
+            if verified_progress_mode
+            else None
+        )
+        progress_state_store = (
+            CampaignProgressStateStore(
+                progress_state_path,
+                campaign_id=spec.campaign_id,
+            )
+            if progress_state_path is not None
+            else None
+        )
+        saved_progress_entries: dict[str, PersistedProgressEntry] = {}
+        progress_state_invalid = False
+        if progress_state_store is not None and progress_state_path.is_file():
+            loaded_progress = progress_state_store.load()
+            if loaded_progress is None:
+                progress_state_invalid = True
+            else:
+                campaign_entry_ids = {item.entry_id for item in campaign.tasks}
+                saved_progress_entries = {
+                    entry_id: entry
+                    for entry_id, entry in loaded_progress.items()
+                    if entry_id in campaign_entry_ids
+                }
 
         def session_id_for(item: LoadedCompetitionCampaignTask) -> str:
             return f"{spec.campaign_id}-{item.entry_id}"
@@ -736,7 +783,13 @@ class CompetitionCampaignHarness:
         next_ready: dict[str, float] = {}
         active_seconds = {item.entry_id: 0.0 for item in campaign.tasks}
         progress_scores: dict[str, float] = {}
-        progress_metrics: dict[str, dict[str, int | float]] = {}
+        progress_metrics: dict[str, dict[str, Any]] = {}
+        progress_event_baselines = {item.entry_id: 0 for item in campaign.tasks}
+        progress_signal_available = {
+            item.entry_id: not progress_state_invalid for item in campaign.tasks
+        }
+        verified_priorities = {item.entry_id: 0.0 for item in campaign.tasks}
+        persisted_progress_entries = dict(saved_progress_entries)
         latest_results: dict[str, CompetitionCampaignTaskResult] = {}
         final_results: dict[str, CompetitionCampaignTaskResult] = {}
         continuation_waiting: set[str] = set()
@@ -754,6 +807,49 @@ class CompetitionCampaignHarness:
         scheduler_fallback_decisions = 0
         deadline_stopped = False
 
+        def sync_progress_state(entry_id: str) -> None:
+            if (
+                not verified_progress_mode
+                or progress_state_store is None
+                or budget_pool is None
+                or (
+                    entry_id not in persisted_progress_entries
+                    and entry_id not in progress_scores
+                )
+            ):
+                return
+            persisted_progress_entries[entry_id] = PersistedProgressEntry(
+                last_event_sequence=int(
+                    progress_event_baselines.get(entry_id, 0)
+                ),
+                cumulative_verified_gain=float(
+                    progress_scores.get(entry_id, 0.0)
+                ),
+                continuation_baseline=float(
+                    continuation_baselines.get(entry_id, 0.0)
+                ),
+                observed_slices=int(
+                    budget_pool.slice_observations.get(entry_id, 0)
+                ),
+                productive_slices=int(
+                    budget_pool.productive_slices.get(entry_id, 0)
+                ),
+                usage_baseline={
+                    key: value
+                    for key, value in budget_pool.usage_baselines.get(
+                        entry_id, {}
+                    ).items()
+                },
+                snapshot=dict(progress_metrics.get(entry_id, {})),
+            )
+            try:
+                progress_state_store.save(persisted_progress_entries)
+            except OSError:
+                # Scheduling can continue on the in-memory state; the next
+                # successful write restores durability, while resume will
+                # fail closed if no valid state exists.
+                pass
+
         # Recover durable progress before the first resumed scheduling wave so
         # a model director does not treat previously worked tasks as fresh.
         for item in campaign.tasks:
@@ -765,6 +861,24 @@ class CompetitionCampaignHarness:
                 record = self.sessions.get(session_id)
             except Exception:  # noqa: BLE001 - corrupt manifests fail in the runner
                 continue
+            if verified_progress_mode and budget_pool is not None:
+                saved = saved_progress_entries.get(item.entry_id)
+                if progress_state_invalid:
+                    progress_signal_available[item.entry_id] = False
+                elif saved is not None:
+                    progress_event_baselines[item.entry_id] = saved.last_event_sequence
+                    progress_scores[item.entry_id] = saved.cumulative_verified_gain
+                    continuation_baselines[item.entry_id] = saved.continuation_baseline
+                    progress_metrics[item.entry_id] = dict(saved.snapshot)
+                    progress_signal_available[item.entry_id] = bool(
+                        saved.snapshot.get("available", True)
+                    )
+                    budget_pool.restore_progress_state(
+                        item.entry_id,
+                        observed=saved.observed_slices,
+                        productive=saved.productive_slices,
+                        usage_baseline=saved.usage_baseline,
+                    )
             status_value = str(getattr(record.status, "value", record.status))
             prior_payload = dict(record.result) if isinstance(record.result, dict) else {}
             if not prior_payload:
@@ -853,17 +967,65 @@ class CompetitionCampaignHarness:
                 result=prior_payload,
             )
             latest_results[item.entry_id] = prior
-            progress_metrics[item.entry_id] = _progress_metrics(prior)
-            progress_scores[item.entry_id] = _progress_score(prior)
+            if verified_progress_mode and budget_pool is not None:
+                entry_id = item.entry_id
+                saved = saved_progress_entries.get(entry_id)
+                if progress_state_invalid:
+                    progress_signal_available[entry_id] = False
+                    progress_metrics[entry_id] = {
+                        "available": False,
+                        "reason": "progress_state_invalid",
+                    }
+                elif saved is not None:
+                    progress_event_baselines[entry_id] = saved.last_event_sequence
+                    progress_scores[entry_id] = saved.cumulative_verified_gain
+                    continuation_baselines[entry_id] = saved.continuation_baseline
+                    progress_metrics[entry_id] = dict(saved.snapshot)
+                    progress_signal_available[entry_id] = bool(
+                        saved.snapshot.get("available", True)
+                    )
+                    budget_pool.restore_progress_state(
+                        entry_id,
+                        observed=saved.observed_slices,
+                        productive=saved.productive_slices,
+                        usage_baseline=saved.usage_baseline,
+                    )
+                else:
+                    snapshot = estimate_verified_progress(
+                        Path(record.isolation_root)
+                        / "state"
+                        / "runtime-v3.sqlite3",
+                        run_id,
+                        after_sequence=0,
+                    )
+                    progress_metrics[entry_id] = snapshot.as_metrics()
+                    progress_signal_available[entry_id] = snapshot.available
+                    if snapshot.available:
+                        progress_event_baselines[entry_id] = snapshot.last_sequence
+                        progress_scores[entry_id] = snapshot.verified_gain
+            else:
+                progress_metrics[item.entry_id] = _progress_metrics(prior)
+                progress_scores[item.entry_id] = _progress_score(prior)
             if terminal_budget_partial:
                 attempts[item.entry_id] = prior.attempt_count
+                resumed_gain = max(
+                    0.0,
+                    progress_scores.get(item.entry_id, 0.0)
+                    - continuation_baselines.get(item.entry_id, 0.0),
+                )
+                progress_ok = (
+                    progress_signal_available.get(item.entry_id, False)
+                    and resumed_gain >= spec.budget_policy.min_progress_gain
+                    if verified_progress_mode
+                    else progress_scores.get(item.entry_id, 0.0)
+                    >= spec.budget_policy.min_progress_gain
+                )
                 if (
                     budget_pool is not None
                     and spec.budget_policy is not None
                     and budget_pool.continuation_counts[item.entry_id]
                     < spec.budget_policy.max_continuations_per_task
-                    and progress_scores[item.entry_id]
-                    >= spec.budget_policy.min_progress_gain
+                    and progress_ok
                 ):
                     continuation_waiting.add(item.entry_id)
                     next_ready[item.entry_id] = 0.0
@@ -871,11 +1033,22 @@ class CompetitionCampaignHarness:
                     final_results[item.entry_id] = prior
                     remaining.pop(item.entry_id, None)
                     recovered_budget_partials_to_release.append(item)
+            if verified_progress_mode and item.entry_id in latest_results:
+                latest_results[item.entry_id] = latest_results[item.entry_id].model_copy(
+                    update={
+                        "verified_progress": progress_scores.get(item.entry_id, 0.0),
+                        "progress_signal_available": progress_signal_available.get(
+                            item.entry_id, False
+                        ),
+                    }
+                )
 
         def continuation_is_eligible(entry_id: str) -> bool:
             if budget_pool is None or spec.budget_policy is None:
                 return False
             if budget_pool.continuation_counts[entry_id] >= spec.budget_policy.max_continuations_per_task:
+                return False
+            if verified_progress_mode and not progress_signal_available.get(entry_id, False):
                 return False
             gain = progress_scores.get(entry_id, 0.0) - continuation_baselines.get(
                 entry_id, 0.0
@@ -966,6 +1139,26 @@ class CompetitionCampaignHarness:
                         0.0,
                         progress_scores.get(item.entry_id, 0.0) - baseline,
                     )
+                    if verified_progress_mode and budget_pool is not None:
+                        productive_posterior = budget_pool.posterior_productive(
+                            item.entry_id
+                        )
+                        normalized_cost = budget_pool.normalized_usage_cost(
+                            item.entry_id
+                        )
+                        priority_index = continuation_priority(
+                            verified_gain=progress_gain,
+                            min_verified_gain=float(
+                                spec.budget_policy.min_progress_gain
+                            ),
+                            productive_posterior=productive_posterior,
+                            normalized_cost=normalized_cost,
+                        ) if progress_signal_available.get(item.entry_id, False) else 0.0
+                        verified_priorities[item.entry_id] = priority_index
+                    else:
+                        productive_posterior = 0.5
+                        normalized_cost = 0.0
+                        priority_index = 0.0
                     summaries.append(
                         CampaignTaskSummary(
                             entry_id=item.entry_id,
@@ -1017,6 +1210,14 @@ class CompetitionCampaignHarness:
                                 else 0
                             ),
                             progress_since_last_grant=round(progress_gain, 6),
+                            verified_progress_gain=round(progress_gain, 6),
+                            productive_posterior=round(productive_posterior, 6),
+                            normalized_cost_since_grant=round(normalized_cost, 6),
+                            priority_index=round(priority_index, 6),
+                            progress_signal_available=progress_signal_available.get(
+                                item.entry_id,
+                                not progress_state_invalid,
+                            ),
                         )
                     )
                 remaining_wall_seconds = (
@@ -1049,6 +1250,31 @@ class CompetitionCampaignHarness:
                 for item in ready:
                     if item not in ordered_ready:
                         ordered_ready.append(item)
+                if (
+                    verified_progress_mode
+                    and initial_round_complete
+                    and budget_pool is not None
+                ):
+                    continuation_slots = [
+                        item
+                        for item in ordered_ready
+                        if item.entry_id in continuation_waiting
+                    ]
+                    if len(continuation_slots) > 1:
+                        continuation_slots.sort(
+                            key=lambda item: (
+                                -verified_priorities.get(item.entry_id, 0.0),
+                                budget_pool.continuation_counts[item.entry_id],
+                                manifest_index[item.entry_id],
+                            )
+                        )
+                        continuation_iter = iter(continuation_slots)
+                        ordered_ready = [
+                            next(continuation_iter)
+                            if item.entry_id in continuation_waiting
+                            else item
+                            for item in ordered_ready
+                        ]
 
                 launchable: list[LoadedCompetitionCampaignTask] = []
                 extension_this_round: set[str] = set()
@@ -1086,6 +1312,17 @@ class CompetitionCampaignHarness:
                         active_entry_ids=set(remaining),
                         progress_gain=progress_gain,
                         exhausted_fields=exhausted_fields,
+                        priority_index=verified_priorities.get(entry_id, 0.0),
+                        productive_posterior=(
+                            budget_pool.posterior_productive(entry_id)
+                            if verified_progress_mode
+                            else None
+                        ),
+                        normalized_cost=(
+                            budget_pool.normalized_usage_cost(entry_id)
+                            if verified_progress_mode
+                            else None
+                        ),
                     )
                     if extension is None:
                         # The task remains queued for a later wave while other
@@ -1100,6 +1337,7 @@ class CompetitionCampaignHarness:
                         entry_id,
                         0.0,
                     )
+                    sync_progress_state(entry_id)
                     current_limits[entry_id] = budget_pool.apply_to_limits(
                         entry_id,
                         item.effective_limits,
@@ -1164,6 +1402,22 @@ class CompetitionCampaignHarness:
                         "rejected_order_entries": list(
                             decision.rejected_order_entries
                         ),
+                        "task_progress": [
+                            {
+                                "entry_id": summary.entry_id,
+                                "verified_progress_gain": summary.verified_progress_gain,
+                                "productive_posterior": summary.productive_posterior,
+                                "normalized_cost_since_grant": (
+                                    summary.normalized_cost_since_grant
+                                ),
+                                "priority_index": summary.priority_index,
+                                "continuation_eligible": summary.continuation_eligible,
+                                "progress_signal_available": (
+                                    summary.progress_signal_available
+                                ),
+                            }
+                            for summary in summaries
+                        ],
                         "usage": decision.usage,
                     },
                 )
@@ -1217,9 +1471,6 @@ class CompetitionCampaignHarness:
                             + max(0.0, elapsed),
                             6,
                         )
-                        latest_results[item.entry_id] = outcome
-                        progress_metrics[item.entry_id] = _progress_metrics(outcome)
-                        progress_scores[item.entry_id] = _progress_score(outcome)
                         if budget_pool is not None and isinstance(outcome.result, Mapping):
                             snapshot = outcome.result.get("execution_budget")
                             budget_pool.record_usage(
@@ -1233,6 +1484,112 @@ class CompetitionCampaignHarness:
                                 exhausted_fields_by_entry[item.entry_id] = tuple(
                                     str(field) for field in raw_exhausted
                                 )
+                        if verified_progress_mode and budget_pool is not None:
+                            entry_id = item.entry_id
+                            result_payload = (
+                                outcome.result
+                                if isinstance(outcome.result, Mapping)
+                                else {}
+                            )
+                            database_path = str(
+                                result_payload.get("database_path") or ""
+                            )
+                            run_id = str(result_payload.get("run_id") or "")
+                            progress_snapshot = (
+                                estimate_verified_progress(
+                                    database_path,
+                                    run_id,
+                                    after_sequence=progress_event_baselines.get(
+                                        entry_id, 0
+                                    ),
+                                )
+                                if database_path and run_id
+                                else unavailable_progress(
+                                    after_sequence=progress_event_baselines.get(
+                                        entry_id, 0
+                                    ),
+                                    reason="outcome_event_store_missing",
+                                )
+                            )
+                            if progress_state_invalid:
+                                progress_signal_available[entry_id] = False
+                                progress_metrics[entry_id] = {
+                                    **progress_metrics.get(entry_id, {}),
+                                    "available": False,
+                                    "reason": "progress_state_invalid",
+                                    "last_verified_gain": 0.0,
+                                }
+                            elif progress_snapshot.available:
+                                cumulative = (
+                                    progress_scores.get(entry_id, 0.0)
+                                    + progress_snapshot.verified_gain
+                                )
+                                progress_scores[entry_id] = round(cumulative, 6)
+                                progress_event_baselines[entry_id] = (
+                                    progress_snapshot.last_sequence
+                                )
+                                progress_metrics[entry_id] = (
+                                    merge_verified_progress_metrics(
+                                        progress_metrics.get(entry_id, {}),
+                                        progress_snapshot,
+                                        cumulative_gain=cumulative,
+                                    )
+                                )
+                                progress_signal_available[entry_id] = True
+                            else:
+                                progress_signal_available[entry_id] = False
+                                progress_metrics[entry_id] = {
+                                    **progress_metrics.get(entry_id, {}),
+                                    "available": False,
+                                    "reason": progress_snapshot.reason,
+                                    "last_verified_gain": 0.0,
+                                }
+                            budget_pool.record_slice_outcome(
+                                entry_id,
+                                productive=bool(
+                                    not progress_state_invalid
+                                    and progress_snapshot.available
+                                    and progress_snapshot.verified_gain
+                                    + 1e-9
+                                    >= spec.budget_policy.min_progress_gain
+                                ),
+                            )
+                            progress_gain = max(
+                                0.0,
+                                progress_scores.get(entry_id, 0.0)
+                                - continuation_baselines.get(entry_id, 0.0),
+                            )
+                            verified_priorities[entry_id] = (
+                                continuation_priority(
+                                    verified_gain=progress_gain,
+                                    min_verified_gain=float(
+                                        spec.budget_policy.min_progress_gain
+                                    ),
+                                    productive_posterior=(
+                                        budget_pool.posterior_productive(entry_id)
+                                    ),
+                                    normalized_cost=(
+                                        budget_pool.normalized_usage_cost(entry_id)
+                                    ),
+                                )
+                                if progress_signal_available.get(entry_id, False)
+                                else 0.0
+                            )
+                            latest_results[entry_id] = outcome.model_copy(
+                                update={
+                                    "verified_progress": progress_scores.get(
+                                        entry_id, 0.0
+                                    ),
+                                    "progress_signal_available": (
+                                        progress_signal_available.get(entry_id, False)
+                                    ),
+                                }
+                            )
+                            sync_progress_state(entry_id)
+                        else:
+                            latest_results[item.entry_id] = outcome
+                            progress_metrics[item.entry_id] = _progress_metrics(outcome)
+                            progress_scores[item.entry_id] = _progress_score(outcome)
                         if outcome.status != "paused":
                             if (
                                 budget_pool is not None
@@ -1252,7 +1609,9 @@ class CompetitionCampaignHarness:
                                 continuation_waiting.add(item.entry_id)
                                 next_ready[item.entry_id] = time.monotonic()
                                 continue
-                            finalized = outcome.model_copy(
+                            finalized = latest_results.get(
+                                item.entry_id, outcome
+                            ).model_copy(
                                 update={
                                     "continuation_count": (
                                         budget_pool.continuation_counts[item.entry_id]
@@ -1356,6 +1715,16 @@ class CompetitionCampaignHarness:
             continuations=tuple(
                 CompetitionBudgetContinuation.model_validate(record)
                 for record in (budget_pool.grant_records if budget_pool is not None else ())
+            ),
+            progress_state_path=(
+                str(progress_state_path)
+                if verified_progress_mode and progress_state_path is not None
+                else ""
+            ),
+            progress_signal_version=(
+                VERIFIED_PROGRESS_SIGNAL_VERSION
+                if verified_progress_mode
+                else ""
             ),
             time_slice_seconds=base_slice_seconds,
             scheduling_policy=scheduler_policy,

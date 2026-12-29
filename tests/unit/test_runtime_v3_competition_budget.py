@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -331,7 +332,7 @@ def test_campaign_auto_continues_progressing_budget_exhausted_task_on_same_run(
     assert calls[2][1] is True
     assert calls[2][2] == 0.15
     assert result.accepted_count == 2
-    assert result.continuations_granted == 1
+    assert result.continuations_granted == 1, result.continuations
     assert len(result.continuations) == 1
     grant = result.continuations[0]
     assert grant.entry_id == "first"
@@ -399,6 +400,337 @@ def test_campaign_does_not_renew_stalled_or_unfunded_tasks(
     assert result.continuations_granted == 0
     assert result.status == "completed_with_failures"
     assert all(item.status == "partial" for item in result.results)
+
+
+def test_campaign_verified_progress_renews_only_task_with_durable_progress(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    campaign_path = _write_campaign(tmp_path)
+    payload = yaml.safe_load(campaign_path.read_text(encoding="utf-8"))
+    payload["budget_policy"]["mode"] = "verified_progress"
+    payload["budget_policy"]["min_progress_gain"] = 1.0
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    calls: list[tuple[str, bool, float | None]] = []
+    created_runs: set[str] = set()
+
+    def _execution_budget(cost: float, total_tokens: int = 2000) -> dict:
+        return _snapshot(cost, total_tokens=total_tokens)
+
+    def fake_run(
+        self,
+        task_path,
+        *,
+        session_id="",
+        resume=False,
+        limit_overrides=None,
+    ):
+        del task_path
+        session_dir = self.sessions.root / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        (session_dir / "session.json").write_text("{}", encoding="utf-8")
+        entry = session_id.rsplit("-", 1)[-1]
+        cost = limit_overrides.max_cost_usd if limit_overrides is not None else None
+        calls.append((session_id, bool(resume), cost))
+        attempt = sum(1 for item in calls if item[0] == session_id)
+        run_id = f"{entry}-run"
+        database_path = session_dir / "state" / "runtime-v3.sqlite3"
+        if session_id not in created_runs:
+            store = RuntimeV3SQLiteStore(database_path)
+            try:
+                store.create_run(
+                    run_id,
+                    TaskSpec(
+                        task_id=f"task-{entry}",
+                        objective="Exercise verified progress budget scheduling.",
+                        task_type="general",
+                    ),
+                )
+                if entry == "first":
+                    store.append_event(
+                        run_id,
+                        RunEventType.OFFICIAL_RESULT_RECORDED,
+                        {
+                            "finding": {
+                                "finding_id": "official-finding-one",
+                                "verified_result": "flag{verified}",
+                            }
+                        },
+                        idempotency_key="official-first",
+                    )
+                else:
+                    store.append_event(
+                        run_id,
+                        RunEventType.TOOL_FAILED,
+                        {"summary": "bounded failure"},
+                        idempotency_key="failed-second",
+                    )
+            finally:
+                store.close()
+            created_runs.add(session_id)
+        if entry == "first" and attempt == 1:
+            return CompetitionRunResult(
+                challenge_id="first-challenge",
+                session_id=session_id,
+                status="partial",
+                accepted=False,
+                answer="",
+                exit_code=10,
+                target="",
+                database_path=str(database_path),
+                result_path="",
+                report_path="",
+                artifact_paths=(),
+                attachment_paths=(),
+                run_id=run_id,
+                terminal_reason="budget_exhausted",
+                execution_budget=_execution_budget(0.10),
+                budget_exhausted_fields=("max_cost_usd",),
+            )
+        if entry == "second":
+            return CompetitionRunResult(
+                challenge_id="second-challenge",
+                session_id=session_id,
+                status="partial",
+                accepted=False,
+                answer="",
+                exit_code=10,
+                target="",
+                database_path=str(database_path),
+                result_path="",
+                report_path="",
+                artifact_paths=(),
+                attachment_paths=(),
+                run_id=run_id,
+                terminal_reason="budget_exhausted",
+                execution_budget=_execution_budget(0.05, total_tokens=50_000),
+                budget_exhausted_fields=("max_cost_usd",),
+            )
+        return CompetitionRunResult(
+            challenge_id="first-challenge",
+            session_id=session_id,
+            status="succeeded",
+            accepted=True,
+            answer="flag{verified}",
+            exit_code=0,
+            target="",
+            database_path=str(database_path),
+            result_path="",
+            report_path="",
+            artifact_paths=(),
+            attachment_paths=(),
+            run_id=run_id,
+            terminal_reason="evaluator_accepted",
+            execution_budget=_execution_budget(0.13),
+        )
+
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign.CompetitionHarness.run",
+        fake_run,
+    )
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=1,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path)
+    finally:
+        manager.close()
+
+    assert [call[0] for call in calls].count("pooled-campaign-first") == 2
+    assert result.continuations_granted == 1
+    assert len(result.continuations) == 1
+    grant = result.continuations[0]
+    assert grant.entry_id == "first"
+    assert grant.progress_gain == 6.0
+    assert grant.priority_index > 0
+    assert grant.productive_posterior == pytest.approx(2.0 / 3.0, abs=1e-6)
+    assert grant.normalized_cost == pytest.approx(0.5)
+    assert grant.progress_signal_version == "netsec.runtime_v3_verified_progress/1"
+    assert result.progress_signal_version == "netsec.runtime_v3_verified_progress/1"
+    assert Path(result.progress_state_path).is_file()
+    state = json.loads(Path(result.progress_state_path).read_text(encoding="utf-8"))
+    assert state["entries"]["first"]["productive_slices"] == 1
+    assert state["entries"]["first"]["observed_slices"] == 2
+    assert result.results[0].continuation_count == 1
+    assert result.results[0].verified_progress == 6.0
+    assert result.results[1].continuation_count == 0
+    assert "flag{verified}" not in json.dumps(state)
+
+
+def test_campaign_verified_progress_prioritizes_higher_verified_gain_when_pool_is_scarce(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for entry in ("first", "second", "third"):
+        _write_entry(tmp_path, entry)
+    campaign_path = tmp_path / "campaign.yaml"
+    campaign_path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "netsec.runtime_v3_competition_campaign/1",
+                "campaign_id": "priority-campaign",
+                "max_parallel": 1,
+                "wall_time_seconds": 30,
+                "time_slice_seconds": 5,
+                "pending_retry_seconds": 0.01,
+                "limits": {
+                    "max_cost_usd": 0.30,
+                    "max_total_tokens": 450_000,
+                    "max_uncached_tokens": 225_000,
+                    "max_tool_calls": 120,
+                },
+                "budget_policy": {
+                    "mode": "verified_progress",
+                    "max_continuations_per_task": 1,
+                    "continuation_fraction": 0.5,
+                    "max_task_multiplier": 2.0,
+                    "min_progress_gain": 1.0,
+                },
+                "tasks": [
+                    {"id": "first", "task": "first/task.yaml"},
+                    {"id": "second", "task": "second/task.yaml"},
+                    {"id": "third", "task": "third/task.yaml"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    attempts: dict[str, int] = {}
+    created: set[str] = set()
+
+    def fake_run(
+        self,
+        task_path,
+        *,
+        session_id="",
+        resume=False,
+        limit_overrides=None,
+    ):
+        del task_path, resume
+        entry = session_id.rsplit("-", 1)[-1]
+        attempts[entry] = attempts.get(entry, 0) + 1
+        session_dir = self.sessions.root / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        (session_dir / "session.json").write_text("{}", encoding="utf-8")
+        run_id = f"{entry}-run"
+        database_path = session_dir / "state" / "runtime-v3.sqlite3"
+        if session_id not in created:
+            store = RuntimeV3SQLiteStore(database_path)
+            try:
+                store.create_run(
+                    run_id,
+                    TaskSpec(
+                        task_id=f"task-{entry}",
+                        objective="Compare verified progress priority.",
+                    ),
+                )
+                if entry == "first":
+                    store.append_event(
+                        run_id,
+                        RunEventType.OFFICIAL_RESULT_RECORDED,
+                        {
+                            "finding": {
+                                "finding_id": "priority-finding",
+                                "verified_result": "flag{priority}",
+                            }
+                        },
+                        idempotency_key="priority-official",
+                    )
+                elif entry == "second":
+                    store.append_event(
+                        run_id,
+                        RunEventType.VERDICT_RECORDED,
+                        {
+                            "verdict": {
+                                "verdict_id": "priority-verdict",
+                                "status": "accepted",
+                            }
+                        },
+                        idempotency_key="priority-verdict",
+                    )
+                else:
+                    for index in range(5):
+                        store.append_event(
+                            run_id,
+                            RunEventType.EVIDENCE_BOUND,
+                            {"evidence_id": f"third-evidence-{index}"},
+                            idempotency_key=f"third-evidence-{index}",
+                            evidence_id=f"third-evidence-{index}",
+                        )
+            finally:
+                store.close()
+            created.add(session_id)
+        budget = _snapshot(
+            0.04
+            if entry == "third"
+            else 0.16
+            if entry == "first" and attempts[entry] > 1
+            else 0.10,
+            total_tokens=50_000 if entry == "third" else 2000,
+        )
+        if entry == "third" or (entry == "first" and attempts[entry] > 1):
+            return CompetitionRunResult(
+                challenge_id=f"{entry}-challenge",
+                session_id=session_id,
+                status="succeeded",
+                accepted=True,
+                answer=f"flag{{{entry}}}",
+                exit_code=0,
+                target="",
+                database_path=str(database_path),
+                result_path="",
+                report_path="",
+                artifact_paths=(),
+                attachment_paths=(),
+                run_id=run_id,
+                terminal_reason="evaluator_accepted",
+                execution_budget=budget,
+            )
+        return CompetitionRunResult(
+            challenge_id=f"{entry}-challenge",
+            session_id=session_id,
+            status="partial",
+            accepted=False,
+            answer="",
+            exit_code=10,
+            target="",
+            database_path=str(database_path),
+            result_path="",
+            report_path="",
+            artifact_paths=(),
+            attachment_paths=(),
+            run_id=run_id,
+            terminal_reason="budget_exhausted",
+            execution_budget=budget,
+            budget_exhausted_fields=("max_cost_usd",),
+        )
+
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign.CompetitionHarness.run",
+        fake_run,
+    )
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=1,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path)
+    finally:
+        manager.close()
+
+    assert result.continuations_granted == 1, result.continuations
+    assert result.continuations[0].entry_id == "first"
+    assert result.continuations[0].progress_gain == 6.0
+    assert result.continuations[0].priority_index == pytest.approx(12.0)
+    by_entry = {item.entry_id: item for item in result.results}
+    assert by_entry["first"].status == "succeeded"
+    assert by_entry["first"].continuation_count == 1
+    assert by_entry["second"].status == "partial"
+    assert by_entry["second"].continuation_count == 0
+    assert by_entry["third"].status == "succeeded"
 
 
 def test_campaign_budget_policy_rejects_yaml_without_aggregate_limits(

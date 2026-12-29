@@ -9,6 +9,7 @@
 | --- | --- | --- |
 | Runtime V3 单一执行面、事件真值、权限与模型边界 | 已冻结 | [Runtime V3 ADR](../runtime-v3-contracts/29-runtime-v3-adr.md) |
 | 官方 Evaluator 回执与已验证结果 | 已确认 | [ADR-0001 Official Evaluator Results](0001-official-evaluator-results.md) |
+| 可验证进展预算与远程靶场恢复 | 已确认 | [ADR-0002 Verified Progress and Target Recovery](0002-verified-progress-and-target-recovery.md) |
 | 权限层级与术语（model/platform/scope/evidence） | 已冻结 | [Authority and Glossary](../runtime-v3-contracts/00-authority-and-glossary.md) |
 | D-01–D-10 产品/工程决策 | 已确认 | [R0 Design Decisions](../design/r0-design-decisions.md) |
 | 模型负责决策、平台负责证据与边界 | 已冻结 | [总体设计与验收规范](../design/runtime-v3-authoritative-design.md) |

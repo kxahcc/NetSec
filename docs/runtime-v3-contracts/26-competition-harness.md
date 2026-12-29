@@ -256,6 +256,35 @@ evidence, evaluator history and artifacts are preserved across that
 continuation; previous usage is hydrated from the event stream rather than
 reset.
 
+### Verified progress budget mode
+
+`budget_policy.mode: verified_progress` is the V3.1.3 opt-in policy. It keeps
+the same max-min first-round allocation, aggregate ceilings, bounded
+continuations and operator budget-extension authority, but derives eligibility
+from durable events since the last continuation baseline:
+
+- distinct official confirmed results have the strongest positive signal;
+  accepted evidence-bound verdicts, bounded novel evidence/claims/artifacts and
+  accepted evaluator feedback contribute weaker capped signals; duplicate
+  results contribute zero and repeated failures/rejections have a bounded
+  negative signal;
+- a task is eligible only when `verified_gain >= min_progress_gain`, the signal
+  source is available, the single-task multiplier has room and the aggregate
+  pool has funds after preserving fair reservations;
+- priority is the declared verified gain divided by normalized resource cost,
+  multiplied by a bounded Beta(1, 1) productive-slice posterior. The platform,
+  not the model director, orders continuation grants by this index;
+- event cursors, cumulative verified gain, continuation baselines, posterior
+  counts and usage baselines are written atomically to a secret-free
+  `*.progress-state.json`; resume reads the same state and never resells old
+  events as new progress;
+- an invalid state file or unreadable event store fails closed for automatic
+  continuation while preserving ordinary execution and operator extension.
+
+The scheduler summary may expose these bounded signals to the model director,
+but the director may only choose fair-wave order and shared slice duration. It
+cannot grant, increase or manufacture progress or budget fields.
+
 Every grant is recorded in the campaign result with entry ID, sequence,
 progress gain, previous and effective finite ceilings, and the bounded pool
 state. Continuation is unavailable for a task whose wall deadline has expired,
