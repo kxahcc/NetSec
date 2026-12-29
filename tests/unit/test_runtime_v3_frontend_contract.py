@@ -1598,6 +1598,8 @@ def test_g54c_normalized_result_presentation_contract() -> None:
         "redaction_state",
         "trust_level",
         "Children.toArray(children)",
+        "showCapabilityLabel",
+        "normalizeReadableText(compactSignal.summary, 180)",
     ):
         assert token in panel, token
     for forbidden in ("JSON.parse(", "verdict", "finding_id", "official_claim"):

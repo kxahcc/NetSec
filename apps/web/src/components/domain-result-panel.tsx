@@ -291,6 +291,11 @@ export function CapabilityResultPanel({
   const compact = density === "compact";
   const group = resultGroupFor(result);
   const groupMeta = DOMAIN_RESULT_GROUP_META[group];
+  const kindLabel = runtimeV3ObservationKindLabel(L, result.result_kind);
+  const capabilityLabel = result.capability_id
+    ? runtimeV3CapabilityLabel(L, result.capability_id)
+    : "";
+  const showCapabilityLabel = Boolean(capabilityLabel && capabilityLabel !== kindLabel);
   const metrics = [
     { key: "objects", label: L("g54c.result.metric.objects"), value: result.assets.length },
     { key: "coverage", label: L("g54c.result.metric.coverage"), value: result.coverage.length },
@@ -323,8 +328,8 @@ export function CapabilityResultPanel({
         <div className="g54c-result-title">
           <Space wrap size={6}>
             <Tag color={groupMeta.color}>{domainResultGroupLabel(L, group)}</Tag>
-            <strong>{runtimeV3ObservationKindLabel(L, result.result_kind)}</strong>
-            <Text type="secondary">{runtimeV3CapabilityLabel(L, result.capability_id)}</Text>
+            <strong>{kindLabel}</strong>
+            {showCapabilityLabel ? <Text type="secondary">{capabilityLabel}</Text> : null}
           </Space>
         </div>
         <Space wrap size={6}>
@@ -379,7 +384,7 @@ export function CapabilityResultPanel({
             <span className="g54c-result-glance-signal">
               <Tag>{runtimeV3StructuredFieldLabel(L, compactSignal.signal_type)}</Tag>
               <Text type="secondary">
-                {observedText(compactSignal.summary) || compactSignal.summary || L("g54c.result.empty.signals")}
+                {normalizeReadableText(compactSignal.summary, 180) || L("g54c.result.empty.signals")}
               </Text>
             </span>
           ) : null}
