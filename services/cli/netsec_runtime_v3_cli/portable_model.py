@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
+from agent.providers.http_transport import urlopen_with_address_fallback
 from agent.providers.model_runtime import (
     CostEstimator,
     metered_usage,
@@ -70,7 +71,10 @@ class PortableOpenAIProvider:
             headers=headers,
             method="POST",
         )
-        with urlopen(request, timeout=self.timeout_seconds) as response:
+        with urlopen_with_address_fallback(
+            request,
+            timeout=self.timeout_seconds,
+        ) as response:
             decoded = json.loads(response.read().decode("utf-8", errors="replace"))
         choices = decoded.get("choices")
         choice = choices[0] if isinstance(choices, list) and choices else {}

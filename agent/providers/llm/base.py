@@ -7,6 +7,8 @@ import os
 import urllib.error
 import urllib.request
 
+from agent.providers.http_transport import urlopen_with_address_fallback
+
 
 @dataclass(frozen=True)
 class LLMResult:
@@ -165,7 +167,7 @@ def post_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeou
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urlopen_with_address_fallback(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
@@ -188,7 +190,7 @@ def post_json_stream(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urlopen_with_address_fallback(request, timeout=timeout) as response:
             for raw_line in response:
                 line = raw_line.strip()
                 if not line or line.startswith(b":"):

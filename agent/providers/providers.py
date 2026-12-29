@@ -23,7 +23,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, Request
 
 from netsec_runtime_v3_contracts import ArtifactRef
 
@@ -31,6 +31,7 @@ from agent.kernel.arguments import CapabilityArgumentError
 from agent.kernel.errors import ToolTimeoutError
 from agent.kernel.execution_limits import remaining_timeout_seconds
 from agent.providers.process_environment import inherited_process_environment
+from agent.providers.http_transport import build_opener_with_address_fallback
 
 
 @dataclass
@@ -2206,7 +2207,10 @@ def _urllib_transport(
     timeout = remaining_timeout_seconds(timeout)
     request = Request(url, data=body, headers=dict(headers or {}), method=method)
     try:
-        response = build_opener(_NoRedirect()).open(request, timeout=timeout)
+        response = build_opener_with_address_fallback(_NoRedirect()).open(
+            request,
+            timeout=timeout,
+        )
     except HTTPError as exc:
         try:
             body_bytes, truncated = _read_bounded_response(exc)
