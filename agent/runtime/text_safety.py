@@ -194,8 +194,11 @@ def readable_excerpt(
                 if name:
                     entries.append(name)
         if entries:
-            visible = ", ".join(entries[:4])
-            remaining = len(entries) - min(len(entries), 4)
+            meaningful = [name for name in entries if name not in {".", ".."}]
+            if not meaningful:
+                return "directory listing"
+            visible = ", ".join(meaningful[:4])
+            remaining = len(meaningful) - min(len(meaningful), 4)
             suffix = f" (+{remaining} more)" if remaining > 0 else ""
             listing = f"directory listing: {visible}{suffix}"
             return listing[:ceiling]
