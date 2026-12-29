@@ -5,7 +5,6 @@ import sqlite3
 import sys
 import threading
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -60,8 +59,8 @@ from .headless_providers import (  # noqa: E402
     build_provider_bundle,
 )
 from .headless_target_lifecycle import (  # noqa: E402
-    ExternalTargetResetToolAdapter,
-    prepare_headless_target,
+    attach_external_target_reset_adapter,
+    prepare_runner_headless_target,
 )
 from .headless_controls import (  # noqa: E402
     _atomic_write,
@@ -370,23 +369,18 @@ class HeadlessRunner:
             agent_registry.role_catalog()
         )
         try:
-            target_context = prepare_headless_target(
+            target_context = prepare_runner_headless_target(
                 task=task,
-                run_id=config.run_id,
-                provider=config.provider,
+                config=config,
                 workspace=workspace,
-                manager=ephemeral_target_manager,
+                base_dir=base,
+                ephemeral_manager=ephemeral_target_manager,
+                external_manager=external_target_manager,
                 allow_reprovision=bool(
                     prepared_resume is not None
                     and prepared_resume.allow_target_reprovision
                 ),
-                external_lifecycle=config.external_target_lifecycle,
-                external_manager=external_target_manager,
-                external_state_path=(
-                    base / "state" / f"{config.run_id}.external-target.json"
-                ),
                 secrets=challenge.secret_values,
-                target_scope_targets=config.scope_targets,
             )
         except Exception as exc:  # noqa: BLE001 - infrastructure boundary
             store.close()
@@ -447,29 +441,13 @@ class HeadlessRunner:
             target_context.cleanup_unused(config.run_id, task)
             store.close()
             raise
-        if (
-            target_context.external_manager is not None
-            and target_context.external_target_key
-            and target_context.external_state_path is not None
-            and target_context.external_workspace is not None
-        ):
-            bundle = replace(
-                bundle,
-                tools=ExternalTargetResetToolAdapter(
-                    bundle.tools,
-                    manager=target_context.external_manager,
-                    target_key=target_context.external_target_key,
-                    state_path=target_context.external_state_path,
-                    workspace=target_context.external_workspace,
-                    target_scope_targets=(
-                        target_context.external_target_scope_targets
-                    ),
-                    event_store=store,
-                    run_id=config.run_id,
-                    root_agent_instance_id=task.agent_instance_id,
-                    base_capabilities=bundle.capabilities,
-                ),
-            )
+        bundle = attach_external_target_reset_adapter(
+            bundle,
+            target_context=target_context,
+            event_store=store,
+            run_id=config.run_id,
+            task=task,
+        )
         runtime_memory = bundle.memory or memory_port
         evaluator = (
             bundle.evaluator

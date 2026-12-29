@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -592,6 +592,38 @@ class ExternalTargetResetToolAdapter:
         )
 
 
+def attach_external_target_reset_adapter(
+    bundle: Any,
+    *,
+    target_context: HeadlessTargetContext,
+    event_store: Any,
+    run_id: str,
+    task: TaskSpec,
+) -> Any:
+    if (
+        target_context.external_manager is None
+        or not target_context.external_target_key
+        or target_context.external_state_path is None
+        or target_context.external_workspace is None
+    ):
+        return bundle
+    return replace(
+        bundle,
+        tools=ExternalTargetResetToolAdapter(
+            bundle.tools,
+            manager=target_context.external_manager,
+            target_key=target_context.external_target_key,
+            state_path=target_context.external_state_path,
+            workspace=target_context.external_workspace,
+            target_scope_targets=target_context.external_target_scope_targets,
+            event_store=event_store,
+            run_id=run_id,
+            root_agent_instance_id=task.agent_instance_id,
+            base_capabilities=bundle.capabilities,
+        ),
+    )
+
+
 def prepare_headless_target(
     *,
     task: TaskSpec,
@@ -677,4 +709,32 @@ def prepare_headless_target(
         provider_config=provider_config,
         materialization=materialization,
         ephemeral=True,
+    )
+
+
+def prepare_runner_headless_target(
+    *,
+    task: TaskSpec,
+    config: Any,
+    workspace: Path,
+    base_dir: Path,
+    ephemeral_manager: Any,
+    external_manager: Any,
+    allow_reprovision: bool,
+    secrets: Mapping[str, str],
+) -> HeadlessTargetContext:
+    return prepare_headless_target(
+        task=task,
+        run_id=str(config.run_id),
+        provider=config.provider,
+        workspace=workspace,
+        manager=ephemeral_manager,
+        allow_reprovision=allow_reprovision,
+        external_lifecycle=config.external_target_lifecycle,
+        external_manager=external_manager,
+        external_state_path=(
+            base_dir / "state" / f"{config.run_id}.external-target.json"
+        ),
+        secrets=secrets,
+        target_scope_targets=config.scope_targets,
     )
