@@ -2125,6 +2125,20 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 尚未收口：外部平台提交回执到 canonical challenge result / UI Finding 的完整映射、以及真实
   外部 benchmark 的并行 A/B 验收仍待完成，不能用本轮离线结果宣称竞赛得分提升。
 
+### V3.1.2 模型辅助角色路由补片
+
+- 代码提交 `69b5261ac` 增加有界 `ModelBenchmarkRolePlanner`：模型只看到截断后的题目描述、
+  显式映射字段、操作员声明路由和无秘密元数据，只能返回已声明 route_id；未知、重复、遗漏和
+  suite 不匹配逐项回退确定性路由，不能改变 Preset、Role、task-type、能力包、Scope、模型或目标；
+- 规划调用具有单次输出/总 Token/未缓存 Token/费用/超时/条目数上限；实际 usage 从整套
+  `campaign.limits` 扣除后再构造 Campaign，超预算或计费遥测缺失会在 Session 启动前失败；
+- 生成过程持久化不含描述、原始响应或凭据的 `role-plan.json`，每项记录 route/provenance/
+  可验证能力包，resume 直接恢复冻结路由计划而不重复调用模型；TSecBench 模板改用路由 ID、
+  描述和描述关键词兜底，不再依赖 `g-06` 风格题号前缀推断能力域；
+- 验证：本次影响面 fast gate 为 `93 passed`；受影响 suite/campaign/harness/challenge/
+  product-store/docs 回归为 `135 passed`；Ruff、`git diff --check` 通过；未执行新的 live run，
+  3.1.2 仍未整体收口。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
