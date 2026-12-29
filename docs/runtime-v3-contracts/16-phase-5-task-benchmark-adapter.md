@@ -44,14 +44,29 @@ field schemas.
 The evaluator is a platform port, isolated from ordinary target tools.
 Submission payloads are built from adapter-declared templates. Official
 accepted/pending/rejected/unknown mapping is explicit and independently scoped.
-Only accepted creates evaluator success; pending pauses; all other values cannot
-complete successfully.
+Evaluator requirement is determined by `OutcomeContract.kind`: ctf/benchmark
+outcomes require an evaluator, while a specialist domain `task_type` may carry
+one when its outcome is ctf/benchmark. Non-ctf/benchmark outcomes cannot declare
+an evaluator. Only accepted creates evaluator success, and only when the
+declared progress is complete; accepted partial submissions record confirmed
+results and continue the same Run; pending pauses; rejected, duplicate-only and
+unknown responses cannot complete successfully.
 
 HTTP status is not an official verdict by default. A missing status field remains
 `unknown` even for HTTP 200. A transport-only evaluator may accept an HTTP status
 only when its response contract explicitly sets
 `accept_http_status_when_status_missing: true`. Accepted, pending and rejected
 vocabularies must not overlap.
+
+Declarative response mapping may additionally name a bounded set of scalar
+receipt fields, a duplicate error-code vocabulary/HTTP status set, and optional
+completed/total progress paths. The adapter evaluates only those declared paths;
+it never executes expressions or reflects arbitrary response JSON. Completion
+is obtained from the declared progress counts and is attached to the typed
+evaluator receipt rather than inferred by the model. Accepted answers are kept
+only for officially accepted or officially confirmed duplicate submissions and
+become canonical evidence-bound findings; rejected candidate values remain
+hidden.
 
 Official evaluator feedback is projected to the next model turn through a
 model-visible DTO (`status`, `message`, `submission_id`, `score`) without internal

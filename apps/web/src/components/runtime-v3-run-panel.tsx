@@ -299,7 +299,14 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                     verdictCount: (verdictsByFinding.get(finding.finding_id) || finding.verdict_ids).length,
                     aliases: finding.aliases,
                     runId: summary.run_id,
-                    verifiedResult: findings.length === 1 ? verifiedResult : null,
+                    verifiedResult: finding.verified_result
+                      ? {
+                          value: finding.verified_result,
+                          source: finding.verified_result_source || "official_evaluator",
+                        }
+                      : findings.length === 1
+                        ? verifiedResult
+                        : null,
                   }}
                   onOpenEvidence={(id) => {
                     setActiveTab("evidence");

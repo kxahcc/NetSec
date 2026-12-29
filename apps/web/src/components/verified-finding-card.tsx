@@ -92,9 +92,9 @@ export function VerifiedFindingCard({
               className="verified-finding-summary"
               collapsible
             />
-          ) : (
+          ) : !finding.verifiedResult ? (
             <Text type="secondary">{L("runtimeV3.finding.noSummary")}</Text>
-          )}
+          ) : null}
         </div>
         <div className="verified-finding-side">
           <div className="verified-finding-meta">

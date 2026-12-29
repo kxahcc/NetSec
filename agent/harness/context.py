@@ -14,7 +14,6 @@ from netsec_runtime_v3_contracts import (
     ContextWorkboard,
     EvaluatorFeedback,
     ModelVisibleContext,
-    ModelVisibleEvaluatorFeedback,
     Observation,
     RunContextCompaction,
     SkillManifest,
@@ -24,6 +23,9 @@ from netsec_runtime_v3_contracts import (
 from agent.kernel.capability_policy import capabilities_after_preflight
 from agent.kernel.live_context import model_visible_live_context
 from agent.harness.prompt_composer import PromptComposer
+from agent.harness.evaluator_feedback_projection import (
+    project_model_visible_evaluator_feedback,
+)
 from agent.harness.model_route_context import model_route_manifest, model_route_manifest_json
 from agent.harness.runtime_guidance import append_operational_guidance
 from agent.runtime.coverage_context import (
@@ -807,15 +809,10 @@ class RuntimeV3ContextBuilder:
                     if str(item).strip()
                 ),
             )
-        evaluator_feedback = (
-            ModelVisibleEvaluatorFeedback(
-                status=latest_evaluator_feedback.status,
-                message=_redact(latest_evaluator_feedback.message[: self.summary_chars]),
-                submission_id=_redact(latest_evaluator_feedback.submission_id),
-                score=latest_evaluator_feedback.score,
-            )
-            if latest_evaluator_feedback is not None
-            else None
+        evaluator_feedback = project_model_visible_evaluator_feedback(
+            latest_evaluator_feedback,
+            redact=_redact,
+            summary_chars=self.summary_chars,
         )
         return ModelVisibleContext(
             run_id=run_id,

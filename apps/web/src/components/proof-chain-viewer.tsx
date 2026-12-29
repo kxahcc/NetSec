@@ -7,6 +7,7 @@ import type { ProofChainView } from "../types/product-v3";
 import { MarkdownExcerpt } from "./markdown-view";
 import { PagedItems } from "./paged-items";
 import { ReadableExcerpt } from "./readable-excerpt";
+import { VerifiedResultPanel } from "./verified-result-panel";
 import {
   formatRuntimeV3Bytes,
   runtimeV3MediaTypeLabel,
@@ -72,6 +73,15 @@ export function ProofChainViewer({
           <article className="proof-chain-summary-card">
             <div>
               <h4>{titleOf(chain)}</h4>
+              {chain.verified_result ? (
+                <VerifiedResultPanel
+                  result={{
+                    value: chain.verified_result,
+                    source: chain.verified_result_source || "official_evaluator",
+                  }}
+                  compact
+                />
+              ) : null}
               {chain.finding_summary && chain.finding_summary !== titleOf(chain) ? (
                 <MarkdownExcerpt
                   markdown={chain.finding_summary}
@@ -103,6 +113,14 @@ export function ProofChainViewer({
           <div className="proof-chain-detail">
             <section>
               <h3>{titleOf(selected)}</h3>
+              {selected.verified_result ? (
+                <VerifiedResultPanel
+                  result={{
+                    value: selected.verified_result,
+                    source: selected.verified_result_source || "official_evaluator",
+                  }}
+                />
+              ) : null}
               {selected.finding_summary && selected.finding_summary !== titleOf(selected) ? (
                 <MarkdownExcerpt
                   markdown={selected.finding_summary}

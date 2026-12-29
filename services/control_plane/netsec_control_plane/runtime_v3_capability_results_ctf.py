@@ -103,9 +103,44 @@ def _normalize_ctf(
         if raw_status not in {"accepted", "rejected", "pending", "unknown"}:
             raw_status = "unknown"
         score = payload.get("score")
+        receipt = payload.get("receipt")
+        receipt_mapping = receipt if isinstance(receipt, Mapping) else {}
+        disposition = _text(receipt_mapping.get("disposition"), 40).casefold()
+        accepted_answer = (
+            _text(receipt_mapping.get("accepted_answer"), 16000)
+            if raw_status == "accepted" and disposition in {"accepted", "duplicate"}
+            else ""
+        )
+        completion = _text(receipt_mapping.get("completion"), 40).casefold()
+        if completion not in {"complete", "partial", "none", "unknown"}:
+            completion = "unknown"
+        completed_count = receipt_mapping.get("completed_count")
+        total_count = receipt_mapping.get("total_count")
         delivery = CapabilityDelivery(
             kind="evaluator",
             status=raw_status,  # type: ignore[arg-type]
+            answer_present=bool(accepted_answer),
+            answer=accepted_answer,
+            answer_sha256=(
+                hashlib.sha256(accepted_answer.encode("utf-8")).hexdigest()
+                if accepted_answer
+                else ""
+            ),
+            completion=completion,  # type: ignore[arg-type]
+            completed_count=(
+                int(completed_count)
+                if isinstance(completed_count, int)
+                and not isinstance(completed_count, bool)
+                and completed_count >= 0
+                else None
+            ),
+            total_count=(
+                int(total_count)
+                if isinstance(total_count, int)
+                and not isinstance(total_count, bool)
+                and total_count >= 1
+                else None
+            ),
             submission_id=_text(payload.get("submission_id"), 512),
             score=float(score) if isinstance(score, (int, float)) else None,
         )

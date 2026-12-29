@@ -232,6 +232,20 @@ def _accepted_delivery(answer: str = ACCEPTED_FLAG) -> ProjectDeliveryOutcome:
     )
 
 
+def _verified_chain(index: int, value: str) -> ProofChainView:
+    finding_id = f"finding-official-{index}"
+    return ProofChainView(
+        finding_id=finding_id,
+        finding_title="",
+        finding_summary="",
+        verified_result=value,
+        verified_result_source="official_evaluator:tsecbench-official",
+        run_id=RUN_ID,
+        complete=True,
+        accepted_verdict_count=1,
+    )
+
+
 def test_build_report_documents_profiles_ctf_and_vulnerability_reports() -> None:
     ctf_detail = _run_detail(
         task_type="ctf",
@@ -349,6 +363,32 @@ def test_build_report_documents_profiles_ctf_and_vulnerability_reports() -> None
     assert "，" not in en
     _assert_no_internal_surface(en)
     _assert_no_internal_surface(zh)
+
+
+def test_partial_multi_flag_report_keeps_each_officially_confirmed_flag() -> None:
+    first_flag = "flag{confirmed_partial_1}"
+    second_flag = "flag{confirmed_partial_2}"
+    detail = _run_detail(
+        task_type="ctf",
+        objective="Solve a multi-flag challenge and retain partial confirmation.",
+        chains=(
+            _verified_chain(1, first_flag),
+            _verified_chain(2, second_flag),
+        ),
+    )
+
+    documents = {
+        document.language: document
+        for document in build_report_documents(detail)
+    }
+
+    for language in ("zh-CN", "en-US"):
+        markdown = documents[language].markdown
+        assert first_flag in markdown
+        assert second_flag in markdown
+        assert "finding-official-" not in markdown
+        assert "official_evaluator:tsecbench-official" not in markdown
+        _assert_no_internal_surface(markdown)
 
 
 def test_build_report_documents_hides_unverified_candidate_flags() -> None:

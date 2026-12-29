@@ -8,8 +8,9 @@ token、BASE_URL、VPN 和题目 endpoint 由评测平台创建任务后下发�
 - Runtime V3 已具备通用 headless CLI、portable 包、OpenAI-compatible Provider、
   durable `run`/competition session、预算冻结和可选 campaign director；
 - 仓库**没有** TSecBench 专用 Kernel/Workflow，也不应为单个 benchmark 增加硬编码分支；
-- 完整 TSecBench SP 放入任务目标或附件，由模型自主调用平台 HTTP API；平台只负责授权、
-  预算、工具、证据、报告、终态和可追溯性；
+- 完整 TSecBench SP 放入任务目标或附件，由模型自主调用平台 HTTP API 完成列表、启停与
+  对账；flag 必须通过平台 `submit_solution` 进入 Evaluator 回执链，平台再负责官方提交、
+  结构化结果、证据、报告、终态和可追溯性；
 - 目前没有真实 TSecBench token 与 VPN 凭据时，只能验证本地 manifest 与模拟服务；
   真实评测运行必须使用平台下发的凭据并单独记录 `live` 结果。
 
@@ -72,10 +73,15 @@ export BENCHMARK_TOKEN='<tsecbench-task-token>'
   例如 `BENCHMARK_TOKEN` 与 `BENCHMARK_BASE_URL`。Provider 的 API Key 不在此列；
 - `provider.environment`：保留 `supports_shell`、`supports_binary_execution` 与
   `supports_persistent_workspace`，使模型可用工具完成 HTTP/Python/shell 行动；
-- `task.task_type`：托管会话通常用 `general` + `open_ended`，因为权威分数来自 TSecBench 平台，
-  而不是本地虚构一个 `evaluator accepted`；
-- `extraction.mode: model_answer`：只表示 competition 会话完成；它不是 TSecBench 官方得分。
-  最终分数必须以平台 `/openapi/v1/challenges` 的回读为准；
+- `task.task_type`：基础模板保留兼容的 `general`；路由可保留 Web、密码学、逆向等专业
+  `task_type`，但必须继续使用 `outcome.kind: benchmark`、`evaluator_required: true` 与
+  `termination.mode: evaluator`，使专业 Role 与官方验收正交；
+- `task.evaluator`：声明式映射 TSecBench `/openapi/v1/challenges/submit`，包括
+  `correct` 接受/拒绝、`duplicate` 409、累计分数、已确认/总 flag 数以及显式回执字段；
+  `scope_targets` 和 URL 使用 `${ENV:BENCHMARK_BASE_URL}`，只在调用时解析；
+- `extraction.mode: official_evaluator`：只有平台 Evaluator 返回 accepted 且完成度满足
+  `correct_flag_count == total_flag_count` 才进入本地成功终态；最终榜单分数仍以结束后的
+  平台目录回读为准；
 - `sp.md`：作为附件交给模型。`task.yaml` 中的短提示要求模型先读附件，再把环境变量中的
   token 用于平台 API，且不得打印或写入报告。
 
@@ -147,8 +153,10 @@ docker run --rm --network host \
 ```
 
 `competition` 会把 `sp.md` 和其他附件复制到隔离 workspace，使用独立 SQLite、artifact 与
-Run。模型通过平台 API 自行读取题目列表、启动/关闭靶场、提交 flag、重试和对账；Runtime
-不会在 Kernel 中预置 TSecBench 专用步骤。
+Run。模型通过平台 API 自行读取题目列表、启动/关闭靶场、重试和对账；每发现一个 flag，
+必须调用 `submit_solution`，由平台向 TSecBench 提交并读取官方计数。直接 shell/Python
+调用 `/submit` 的终端输出不是官方回执，不会生成确认 Finding。Runtime 不会在 Kernel 中
+预置 TSecBench 专用步骤。
 
 如果长会话因费用或未缓存 Token 预算进入 `partial/budget_exhausted`，应继续同一个
 `session_id`，而不是删除 session 重开：
@@ -227,8 +235,12 @@ curl -fsS -H "BENCHMARK_TOKEN: ${BENCHMARK_TOKEN}" \
   "${BENCHMARK_BASE_URL}/openapi/v1/challenges"
 ```
 
-以平台返回的 `correct_flag_count`、`is_completed` 和总分为最终成绩。本地 `accepted` 只说明
-本轮 Run 的交付/执行终态，不能冒充 TSecBench 平台的题目得分。
+以平台返回的 `correct_flag_count`、`is_completed` 和总分为最终成绩。本地
+`competition_bundle.json` 的 `evaluator_attempts[].receipt`、`official_verdict.completion`、
+`official_verdict.confirmed_results` 与 `benchmark-result.json` 中每题 `confirmed_results`
+提供提交级官方证据；确认发现与双语报告按 Finding 展示每个已确认 flag。部分接受会保留
+Finding，但不会把整题写成 `evaluator_accepted`；目录回读与本地结果不一致时以目录为准并
+保留差异。
 
 ## 安全与清理
 

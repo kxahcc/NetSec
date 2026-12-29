@@ -62,6 +62,7 @@ def build_run_delivery_outcome(
     feedback: EvaluatorFeedback | None = None
     feedback_sequence = 0
     terminal_event: Any = None
+    confirmed_results: list[str] = []
     for event in events:
         if event.event_type is RunEventType.EVALUATOR_FEEDBACK:
             raw = event.payload.get("feedback")
@@ -73,6 +74,12 @@ def build_run_delivery_outcome(
                     pass
         elif event.event_type is RunEventType.RUN_FINISHED:
             terminal_event = event
+        elif event.event_type is RunEventType.OFFICIAL_RESULT_RECORDED:
+            raw_finding = event.payload.get("finding")
+            if isinstance(raw_finding, Mapping):
+                value = str(raw_finding.get("verified_result") or "").strip()
+                if value and value not in confirmed_results:
+                    confirmed_results.append(value)
     contract = delivery_contract_for_run(task, product_store)
     session_id = str(task.metadata.get("work_session_id") or "")
     session_kind = str(task.metadata.get("source_kind") or "")
@@ -108,6 +115,12 @@ def build_run_delivery_outcome(
             "unknown": "unknown",
             "unreachable": "unknown",
         }.get(feedback.status, "unknown")
+        if (
+            feedback.status == "accepted"
+            and feedback.receipt is not None
+            and feedback.receipt.completion != "complete"
+        ):
+            status = "pending"
     elif terminal_event is not None:
         if terminal_status == RunStatus.SUCCEEDED.value:
             status = "accepted"
@@ -138,6 +151,22 @@ def build_run_delivery_outcome(
             hashlib.sha256(raw_answer.encode("utf-8")).hexdigest()
             if raw_answer
             else ""
+        ),
+        confirmed_results=tuple(confirmed_results),
+        evaluator_completion=(
+            feedback.receipt.completion
+            if feedback is not None and feedback.receipt is not None
+            else ""
+        ),
+        completed_count=(
+            feedback.receipt.completed_count
+            if feedback is not None and feedback.receipt is not None
+            else None
+        ),
+        total_count=(
+            feedback.receipt.total_count
+            if feedback is not None and feedback.receipt is not None
+            else None
         ),
         submission_id=feedback.submission_id if feedback is not None else "",
         score=feedback.score if feedback is not None else None,

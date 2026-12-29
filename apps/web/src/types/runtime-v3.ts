@@ -369,11 +369,23 @@ export interface RuntimeV3Finding {
   finding_id: string;
   title: string;
   summary: string;
+  verified_result: string;
+  verified_result_source: string;
   evidence_ids: string[];
   verdict_ids: string[];
   aliases: string[];
   provenance_ids: string[];
   created_at: string;
+}
+
+export interface RuntimeV3EvaluatorReceipt {
+  evaluator_id: string;
+  disposition: "accepted" | "duplicate" | "rejected" | "pending" | "unknown" | "unreachable";
+  completion: "complete" | "partial" | "none" | "unknown";
+  accepted_answer: string;
+  completed_count: number | null;
+  total_count: number | null;
+  fields: Record<string, string | number | boolean | null>;
 }
 
 export interface RuntimeV3Artifact {
@@ -401,6 +413,7 @@ export interface RuntimeV3EvaluatorFeedback {
   message: string;
   submission_id: string;
   score: number | null;
+  receipt?: RuntimeV3EvaluatorReceipt | null;
   sequence: number;
   artifact_id: string;
   download_uri: string;

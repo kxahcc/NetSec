@@ -49,8 +49,18 @@ def append_operational_guidance(
         "factual summary. Use Markdown in findings, claims and verdicts when it makes "
         "the reasoning easier to read, and wrap mathematical formulas in `$...$` so "
         "the product renders them as equations. Report a result as verified only after "
-        "official acceptance."
+        "official acceptance reports that the submitted item is confirmed; treat the "
+        "whole task as complete only when the official receipt reports completion."
     )
+
+    if task.outcome_contract is not None and task.outcome_contract.evaluator_required:
+        add(
+            "Official evaluator submissions must use the platform submit_solution "
+            "action. Do not call an external submit endpoint through shell, Python or "
+            "raw HTTP, because terminal output is not an official receipt. Follow "
+            "partial/duplicate/completion feedback from the platform and continue "
+            "only the remaining work until an accepted+complete receipt is recorded."
+        )
 
     has_network_scope = bool(str(task.target or "").strip()) or bool(
         task_scope_values(task, "scope_targets", fallback="")

@@ -188,9 +188,14 @@ class RuntimeReportBuilder:
         lines.append(f"## {copy['findings']}")
         if findings:
             for finding in findings:
+                lines.append(f"### {finding.finding_id}")
+                if finding.verified_result:
+                    lines.append(
+                        f"- {'已验证结果' if language == 'zh-CN' else 'Verified result'}: "
+                        f"`{finding.verified_result[:16000]}`"
+                    )
                 lines.extend(
                     (
-                        f"### {finding.finding_id}",
                         _presentation(finding.summary, 1200),
                         f"{copy['evidence']}: " + ", ".join(finding.evidence_refs),
                         f"{copy['aliases']}: " + ", ".join(finding.aliases),

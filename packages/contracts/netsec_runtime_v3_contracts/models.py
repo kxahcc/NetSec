@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Iterable, Literal, Mapping
@@ -100,6 +102,7 @@ def default_allowed_actions(
     task_type: str,
     *,
     delegation_enabled: bool = False,
+    evaluator_required: bool = False,
 ) -> tuple[ActionKind, ...]:
     actions = [
         ActionKind.TOOL,
@@ -108,7 +111,7 @@ def default_allowed_actions(
     ]
     if delegation_enabled:
         actions.append(ActionKind.DELEGATE)
-    if task_type in {"benchmark", "ctf"}:
+    if evaluator_required or task_type in {"benchmark", "ctf"}:
         actions.append(ActionKind.SUBMIT_SOLUTION)
     actions.extend((ActionKind.FINISH, ActionKind.ASK))
     return tuple(actions)
@@ -252,6 +255,7 @@ class RunEventType(StrEnum):
     MUTATION_CLEANED = "mutation.cleaned"
     CLAIM_SUBMITTED = "claim.submitted"
     VERDICT_RECORDED = "verdict.recorded"
+    OFFICIAL_RESULT_RECORDED = "official_result.recorded"
     EVALUATOR_FEEDBACK = "evaluator.feedback"
     APPROVAL_REQUESTED = "approval.requested"
     APPROVAL_DECIDED = "approval.decided"
@@ -350,6 +354,8 @@ class Finding(V3Model):
     finding_id: str
     title: str = ""
     summary: str = ""
+    verified_result: str = ""
+    verified_result_source: str = ""
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     verdict_ids: tuple[str, ...] = Field(default_factory=tuple)
     aliases: tuple[str, ...] = Field(default_factory=tuple)
@@ -945,11 +951,18 @@ class TaskSpec(V3Model):
         if not isinstance(value, Mapping) or value.get("allowed_actions"):
             return value
         updated = dict(value)
+        outcome = updated.get("outcome_contract")
+        evaluator_required = bool(
+            outcome.get("evaluator_required")
+            if isinstance(outcome, Mapping)
+            else getattr(outcome, "evaluator_required", False)
+        )
         updated["allowed_actions"] = default_allowed_actions(
             str(updated.get("task_type") or "general"),
             delegation_enabled=_agent_profile_delegation_enabled(
                 updated.get("agent_profile")
             ),
+            evaluator_required=evaluator_required,
         )
         return updated
 
@@ -985,6 +998,19 @@ class SubmissionContract(V3Model):
     timeout_seconds: int = Field(default=30, ge=1, le=3600)
 
 
+class EvaluatorProgressContract(V3Model):
+    """Declarative count paths used to distinguish partial and complete success."""
+
+    completed_path: str = Field(min_length=1, max_length=500)
+    total_path: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_progress_paths(self) -> EvaluatorProgressContract:
+        if self.completed_path.strip() == self.total_path.strip():
+            raise ValueError("evaluator progress paths must be distinct")
+        return self
+
+
 class EvaluatorResponseContract(V3Model):
     status_path: str = "status"
     accepted_values: tuple[str, ...] = ("accepted",)
@@ -993,6 +1019,11 @@ class EvaluatorResponseContract(V3Model):
     message_path: str = "message"
     score_path: str = "score"
     submission_id_path: str = "submission_id"
+    error_code_path: str = ""
+    duplicate_values: tuple[str, ...] = Field(default_factory=tuple)
+    duplicate_http_statuses: tuple[int, ...] = Field(default_factory=tuple)
+    receipt_fields: dict[str, str] = Field(default_factory=dict)
+    progress: EvaluatorProgressContract | None = None
     accepted_http_statuses: tuple[int, ...] = (200,)
     accept_http_status_when_status_missing: bool = False
     body_decoder: Literal["auto", "json", "text"] = "auto"
@@ -1025,6 +1056,80 @@ class EvaluatorResponseContract(V3Model):
                         "evaluator status vocabularies overlap: "
                         f"{left}/{right}=" + ",".join(sorted(overlap))
                     )
+        if len(self.receipt_fields) > 32:
+            raise ValueError("evaluator receipt_fields may contain at most 32 entries")
+        for key, path in self.receipt_fields.items():
+            if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", str(key)):
+                raise ValueError(f"invalid evaluator receipt field name: {key!r}")
+            if not str(path).strip() or len(str(path)) > 500:
+                raise ValueError(f"invalid evaluator receipt path for {key!r}")
+        if any(
+            isinstance(item, bool) or item < 100 or item > 599
+            for item in self.duplicate_http_statuses
+        ):
+            raise ValueError("evaluator duplicate_http_statuses must be HTTP status codes")
+        if len(set(self.duplicate_http_statuses)) != len(self.duplicate_http_statuses):
+            raise ValueError("evaluator duplicate_http_statuses must be unique")
+        return self
+
+
+class EvaluatorReceipt(V3Model):
+    """Structured official response attached to one evaluator submission."""
+
+    evaluator_id: str = Field(min_length=1, max_length=160)
+    disposition: Literal[
+        "accepted", "duplicate", "rejected", "pending", "unknown", "unreachable"
+    ]
+    completion: Literal["complete", "partial", "none", "unknown"] = "unknown"
+    accepted_answer: str = Field(default="", max_length=16000)
+    completed_count: int | None = Field(default=None, ge=0, le=1_000_000)
+    total_count: int | None = Field(default=None, ge=1, le=1_000_000)
+    fields: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("fields")
+    @classmethod
+    def validate_fields(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(value) > 32:
+            raise ValueError("evaluator receipt may contain at most 32 fields")
+        normalized: dict[str, Any] = {}
+        for raw_key, item in value.items():
+            key = str(raw_key)
+            if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key):
+                raise ValueError(f"invalid evaluator receipt field name: {key!r}")
+            if item is None or isinstance(item, (bool, int)):
+                normalized[key] = item
+            elif isinstance(item, float):
+                if not math.isfinite(item):
+                    raise ValueError("evaluator receipt numeric fields must be finite")
+                normalized[key] = item
+            elif isinstance(item, str):
+                if len(item) > 1000:
+                    raise ValueError("evaluator receipt text field is too long")
+                normalized[key] = item
+            else:
+                raise ValueError("evaluator receipt fields must be scalar")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_receipt(self) -> EvaluatorReceipt:
+        if self.accepted_answer and self.disposition not in {"accepted", "duplicate"}:
+            raise ValueError(
+                "accepted_answer is only valid for accepted or duplicate receipts"
+            )
+        if (self.completed_count is None) != (self.total_count is None):
+            raise ValueError("evaluator receipt counts must be provided together")
+        if (
+            self.completed_count is not None
+            and self.total_count is not None
+            and self.completed_count > self.total_count
+        ):
+            raise ValueError("completed_count may not exceed total_count")
+        if self.completion == "complete" and self.disposition != "accepted":
+            raise ValueError("only an accepted receipt may be complete")
+        if self.completion == "partial" and (
+            self.completed_count is None or self.total_count is None
+        ):
+            raise ValueError("partial completion requires confirmed and total counts")
         return self
 
 
@@ -1246,9 +1351,12 @@ class TaskAdapterSpec(V3Model):
                 )
             if self.target_mode is AdapterTargetMode.NONE:
                 raise ValueError("ephemeral target lifecycle requires a target binding")
-            if self.task_type not in {"ctf", "benchmark"} or self.evaluator is None:
+            if (
+                self.outcome_contract.kind.value not in {"ctf", "benchmark"}
+                or self.evaluator is None
+            ):
                 raise ValueError(
-                    "ephemeral target lifecycle is reserved for evaluated ctf/benchmark adapters"
+                    "ephemeral target lifecycle is reserved for evaluated ctf/benchmark outcomes"
                 )
             if (
                 self.binding_mode == "self_contained"
@@ -1278,16 +1386,17 @@ class TaskAdapterSpec(V3Model):
             self.skills,
             allow_missing=self.metadata.get("hydrate_skills_from_registry") is True,
         )
-        requires_evaluator = self.task_type in {"ctf", "benchmark"}
+        outcome_evaluator = self.outcome_contract.kind.value in {"ctf", "benchmark"}
+        requires_evaluator = outcome_evaluator
         if requires_evaluator and self.evaluator is None:
-            raise ValueError("ctf/benchmark adapter requires evaluator authority")
+            raise ValueError("ctf/benchmark outcome requires evaluator authority")
         if not requires_evaluator and self.evaluator is not None:
             raise ValueError(
-                "evaluator authority is reserved for ctf/benchmark adapters"
+                "evaluator authority is reserved for ctf/benchmark outcomes"
             )
-        if self.outcome_contract.evaluator_required != requires_evaluator:
+        if self.outcome_contract.evaluator_required != (self.evaluator is not None):
             raise ValueError("adapter outcome evaluator requirement is inconsistent")
-        if requires_evaluator and self.termination.mode != "evaluator":
+        if self.evaluator is not None and self.termination.mode != "evaluator":
             raise ValueError("evaluator adapter requires evaluator termination")
         if (
             self.binding_mode == "task_manifest"
@@ -1414,6 +1523,7 @@ class EvaluatorFeedback(V3Model):
     message: str = ""
     submission_id: str = ""
     score: float | None = None
+    receipt: EvaluatorReceipt | None = None
     observation_id: str = ""
     raw_artifact: ArtifactRef | None = None
 
@@ -1423,6 +1533,12 @@ class ModelVisibleEvaluatorFeedback(V3Model):
     message: str = ""
     submission_id: str = ""
     score: float | None = None
+    completion: Literal["complete", "partial", "none", "unknown"] = "unknown"
+    disposition: Literal[
+        "accepted", "duplicate", "rejected", "pending", "unknown", "unreachable"
+    ] = "unknown"
+    completed_count: int | None = Field(default=None, ge=0)
+    total_count: int | None = Field(default=None, ge=1)
 
 
 class VerificationResult(V3Model):
@@ -1920,6 +2036,8 @@ class FindingView(V3Model):
     finding_id: str
     title: str = ""
     summary: str = ""
+    verified_result: str = ""
+    verified_result_source: str = ""
     evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
     verdict_ids: tuple[str, ...] = Field(default_factory=tuple)
     aliases: tuple[str, ...] = Field(default_factory=tuple)
@@ -1955,6 +2073,7 @@ class EvaluatorFeedbackView(V3Model):
     message: str = ""
     submission_id: str = ""
     score: float | None = None
+    receipt: EvaluatorReceipt | None = None
     sequence: int = Field(ge=1)
     artifact_id: str = ""
     download_uri: str = ""

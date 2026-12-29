@@ -68,8 +68,21 @@ Evaluator accepted/pending/rejected/unknown/unreachable attempts are canonical
 `evaluator.feedback` events and Observations. The latest attempt is projected to
 the next model Context as status/message/opaque submission id/score. Rejected and
 unknown feedback allow revision; `pending` pauses the resumable ChallengeSession;
-accepted is the only official success. Recovery with an unknown evaluator
+accepted with complete progress is the only official success. Recovery with an unknown evaluator
 submission outcome pauses instead of replaying the submission blindly.
+
+For multi-flag or count-based official evaluators, the feedback event also
+carries a structured receipt with disposition, completion, declared counts and
+only explicitly mapped scalar fields. An accepted partial submission produces a
+canonical evaluator evidence/Finding with its verified flag but does not
+terminate the Run. Duplicate accepted submissions are recorded as duplicate
+without inventing a second Finding or guessing completion when the error response
+has no counts. Only accepted and complete can produce `evaluator_accepted`.
+
+Confirmed flags/answers are exposed through the canonical Finding's
+`verified_result`; UI cards and bilingual reports consume that projection instead
+of hashes, raw terminal text or model-authored report prose. Candidate and
+rejected values remain outside verified-result projections.
 
 Every finalized or paused session writes a typed
 `netsec.runtime_v3_competition_bundle/1` JSON file at
@@ -79,7 +92,10 @@ Every finalized or paused session writes a typed
   attachment names;
 - session/Run status, terminal reason, extraction mode, bounded answer and
   top-level accepted flag;
-- latest official verdict and bounded evaluator attempt history;
+- latest official verdict and bounded evaluator attempt history, including each
+  attempt's structured receipt (disposition, completion, counts, explicitly
+  mapped scalar fields and accepted answer only when officially confirmed) and
+  the verdict's deduplicated confirmed results;
 - frozen Preset/Role/TargetContext/ContinuityMode/adapter/effective-profile hash;
 - root/child AgentInstance provenance, role/preset/status/terminal reason;
 - bounded trace metrics (turns, observations, evidence, capability/model calls,
@@ -177,8 +193,9 @@ model-owned and bounded by the frozen Role profile.
 Environment placeholders (`${ENV:NAME}`) are resolved only at HTTP call time
 for catalog/close URLs and headers. Resolved values, headers, credentials and
 unmapped catalog fields never enter generated manifests, snapshots, campaign
-results or suite results. A missing credential or invalid route fails before
-any session starts.
+results or suite results. A missing catalog/close credential or invalid route
+fails before any session starts; evaluator placeholders fail at that task's
+execution preflight before any external submission is attempted.
 
 Runtime completion and official benchmark completion are separate facts.
 Runtime `accepted`/session status comes from the normal competition result;
@@ -187,8 +204,8 @@ catalog reconciliation and only when the manifest names their field paths.
 Missing external fields remain unknown and are never inferred from a model
 answer. `netsec competition --benchmark suite.yaml` emits a
 `netsec.runtime_v3_benchmark_suite_result/1` document with per-challenge Role,
-session/Run identity, runtime status, bounded answer, configured official fields
-and cleanup status.
+session/Run identity, runtime status, bounded answer, confirmed official results,
+evaluator disposition/completion, configured official fields and cleanup status.
 
 When configured, the idempotent close hook runs after a task is permanently
 finalized by the campaign and once for already-terminal recovered tasks. It

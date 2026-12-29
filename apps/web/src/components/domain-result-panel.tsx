@@ -257,6 +257,22 @@ function DeliveryCard({ delivery }: { delivery: CapabilityResultDelivery }) {
               ? L("r3.common.notAvailable")
               : String(delivery.score),
           },
+          ...(delivery.completion ? [{
+            key: "completion",
+            label: L("g54c.result.delivery.completion"),
+            children: [
+              L(`runtimeV3.evaluatorCompletion.${delivery.completion}`),
+              delivery.completed_count !== null
+                && delivery.completed_count !== undefined
+                && delivery.total_count !== null
+                && delivery.total_count !== undefined
+                ? L("runtimeV3.evaluatorProgress", {
+                    completed: delivery.completed_count,
+                    total: delivery.total_count,
+                  })
+                : "",
+            ].filter(Boolean).join(" · "),
+          }] : []),
         ]}
       />
       {acceptedAnswer ? (

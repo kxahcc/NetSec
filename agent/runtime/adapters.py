@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from netsec_runtime_v3_contracts import (
     AgentAction,
     EvaluatorFeedback,
+    EvaluatorReceipt,
     Observation,
     TaskAdapterSpec,
     TaskSpec,
@@ -23,14 +24,16 @@ from agent.runtime.scope import ScopeEnvelope
 
 EvaluatorTransport = Callable[..., Mapping[str, Any]]
 _ENV_PLACEHOLDER = re.compile(r"\$\{ENV:([A-Za-z_][A-Za-z0-9_]*)\}")
+_TEMPLATE_PLACEHOLDER = re.compile(r"\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}")
 
 
 def _render_template(value: Any, replacements: Mapping[str, str]) -> Any:
     if isinstance(value, str):
-        rendered = value
-        for key, replacement in replacements.items():
-            rendered = rendered.replace("{{" + key + "}}", replacement)
-        return rendered
+        def replace(match: re.Match[str]) -> str:
+            key = match.group(1)
+            return replacements[key] if key in replacements else match.group(0)
+
+        return _TEMPLATE_PLACEHOLDER.sub(replace, value)
     if isinstance(value, Mapping):
         return {
             key: _render_template(item, replacements)
@@ -43,6 +46,65 @@ def _render_template(value: Any, replacements: Mapping[str, str]) -> Any:
     return value
 
 
+def _normalized_scalar(value: Any) -> Any:
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if value == value and abs(value) != float("inf") else None
+    if isinstance(value, str):
+        return value[:1000]
+    return None
+
+
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if 0 <= value <= 1_000_000 else None
+    if isinstance(value, float):
+        if value < 0 or value > 1_000_000 or not value.is_integer():
+            return None
+        return int(value)
+    if isinstance(value, str):
+        try:
+            parsed = int(value.strip())
+        except ValueError:
+            return None
+        return parsed if 0 <= parsed <= 1_000_000 else None
+    return None
+
+
+def _task_replacements(task: TaskSpec, *, solution: str) -> dict[str, str]:
+    challenge_id = str(
+        task.metadata.get("benchmark_challenge_id")
+        or task.metadata.get("challenge_id")
+        or task.task_id
+    )
+    replacements = {
+        "solution": solution,
+        "task_id": task.task_id,
+        "task_instance_id": str(
+            task.metadata.get("task_instance_id") or task.task_id
+        ),
+        "adapter_id": task.adapter_id,
+        "challenge_id": challenge_id,
+        "unique_code": challenge_id,
+    }
+    catalog_fields = task.metadata.get("benchmark_catalog_fields")
+    if isinstance(catalog_fields, Mapping):
+        for raw_key, raw_value in catalog_fields.items():
+            key = str(raw_key)
+            if (
+                not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", key)
+                or key in replacements
+            ):
+                continue
+            scalar = _normalized_scalar(raw_value)
+            if scalar is not None:
+                replacements[key] = str(scalar)[:1000]
+    return replacements
+
+
 def _resolve_env_templates(value: Any) -> Any:
     """Resolve operator-authored ${ENV:NAME} placeholders at evaluator call time."""
 
@@ -53,7 +115,7 @@ def _resolve_env_templates(value: Any) -> Any:
             resolved = os.environ.get(name)
             if not resolved:
                 raise ValueError(
-                    "required evaluator credential environment variable is missing: "
+                    "required evaluator environment variable is missing: "
                     + name
                 )
             return resolved
@@ -222,7 +284,30 @@ class AdapterEvaluator:
         if spec.evaluator is None:
             raise ValueError("adapter does not declare an evaluator")
         self.spec = spec
-        self.contract = spec.evaluator
+        contract = spec.evaluator
+        submission_url = str(
+            _resolve_env_templates(contract.submission.url)
+        )
+        scope_targets = tuple(
+            str(item)
+            for item in _resolve_env_templates(contract.scope_targets)
+        )
+        oracle = (
+            contract.oracle.model_copy(
+                update={"url": str(_resolve_env_templates(contract.oracle.url))}
+            )
+            if contract.oracle is not None
+            else None
+        )
+        self.contract = contract.model_copy(
+            update={
+                "submission": contract.submission.model_copy(
+                    update={"url": submission_url}
+                ),
+                "oracle": oracle,
+                "scope_targets": scope_targets,
+            }
+        )
         target = self.contract.submission.url
         scope = ScopeEnvelope(self.contract.scope_targets)
         authorization = scope.authorize(target)
@@ -239,6 +324,8 @@ class AdapterEvaluator:
 
         errors: list[str] = []
         fields = {
+            "submission.url": self.contract.submission.url,
+            "scope_targets": self.contract.scope_targets,
             "submission.headers": self.contract.submission.headers,
             "submission.body_template": self.contract.submission.body_template,
             "submission.raw_body": self.contract.submission.raw_body,
@@ -264,14 +351,7 @@ class AdapterEvaluator:
         observations: tuple[Observation, ...],
     ) -> EvaluatorFeedback:
         contract = self.contract
-        replacements = {
-            "solution": action.solution,
-            "task_id": task.task_id,
-            "task_instance_id": str(
-                task.metadata.get("task_instance_id") or task.task_id
-            ),
-            "adapter_id": task.adapter_id,
-        }
+        replacements = _task_replacements(task, solution=action.solution)
         try:
             headers_template = _resolve_env_templates(contract.submission.headers)
             body_template = (
@@ -343,18 +423,34 @@ class AdapterEvaluator:
             response.body,
             contract.response.body_decoder,
         )
+        if _is_duplicate_response(
+            decoded,
+            response_text,
+            response.headers,
+            contract.response,
+            http_status=response.status,
+        ):
+            return _feedback_from_response(
+                decoded,
+                response_text,
+                response.headers,
+                contract.response,
+                evaluator_id=contract.evaluator_id,
+                status="accepted",
+                disposition="duplicate",
+                fallback_message="official evaluator reported a duplicate accepted submission",
+                submitted_answer=action.solution,
+            )
         if response.status not in contract.response.accepted_http_statuses:
-            return EvaluatorFeedback(
+            return _feedback_from_response(
+                decoded,
+                response_text,
+                response.headers,
+                contract.response,
+                evaluator_id=contract.evaluator_id,
                 status="rejected",
-                message=str(
-                    _extract_value(
-                        decoded,
-                        response_text,
-                        response.headers,
-                        contract.response.message_path,
-                    )
-                    or f"proof delivery HTTP {response.status}"
-                ),
+                fallback_message=f"proof delivery HTTP {response.status}",
+                submitted_answer=action.solution,
             )
         if contract.oracle is None:
             normalized_status = _classify_verdict(
@@ -369,8 +465,10 @@ class AdapterEvaluator:
                 response_text,
                 response.headers,
                 contract.response,
+                evaluator_id=contract.evaluator_id,
                 status=normalized_status,
                 fallback_message=f"HTTP {response.status}",
+                submitted_answer=action.solution,
             )
         return self._poll_oracle(task=task)
 
@@ -378,13 +476,7 @@ class AdapterEvaluator:
         contract = self.contract
         oracle = contract.oracle
         assert oracle is not None
-        replacements = {
-            "task_id": task.task_id,
-            "task_instance_id": str(
-                task.metadata.get("task_instance_id") or task.task_id
-            ),
-            "adapter_id": task.adapter_id,
-        }
+        replacements = _task_replacements(task, solution="")
         try:
             oracle_headers = _resolve_env_templates(oracle.headers)
             oracle_body_template = _resolve_env_templates(oracle.body_template)
@@ -440,6 +532,7 @@ class AdapterEvaluator:
                 response_text,
                 response.headers,
                 oracle.response,
+                evaluator_id=contract.evaluator_id,
                 status=status,
                 fallback_message=f"official evaluator HTTP {response.status}",
             )
@@ -500,14 +593,81 @@ def _classify_verdict(
     return "unknown"
 
 
+def _is_duplicate_response(
+    decoded: Mapping[str, Any],
+    text: str,
+    headers: Mapping[str, Any],
+    response_contract: Any,
+    *,
+    http_status: int,
+) -> bool:
+    status_codes = tuple(response_contract.duplicate_http_statuses)
+    values = {
+        str(item).strip().casefold()
+        for item in response_contract.duplicate_values
+        if str(item).strip()
+    }
+    if not status_codes and not values:
+        return False
+    if status_codes and http_status not in status_codes:
+        return False
+    if not values:
+        return bool(status_codes and http_status in status_codes)
+    locator = response_contract.error_code_path or response_contract.status_path
+    raw_code = _extract_value(decoded, text, headers, locator)
+    return str(raw_code or "").strip().casefold() in values
+
+
+def _receipt_completion(
+    *,
+    status: str,
+    disposition: str,
+    response_contract: Any,
+    completed_count: int | None,
+    total_count: int | None,
+) -> str:
+    if disposition == "duplicate":
+        if (
+            completed_count is not None
+            and total_count is not None
+            and 0 < completed_count < total_count
+        ):
+            return "partial"
+        return "unknown"
+    if completed_count is not None and total_count is not None:
+        if status == "accepted" and disposition == "accepted":
+            if completed_count >= total_count:
+                return "complete"
+            if completed_count > 0:
+                return "partial"
+            return "none"
+        if status == "rejected":
+            if 0 < completed_count < total_count:
+                return "partial"
+            return "none"
+        if status == "pending":
+            return "partial" if 0 < completed_count < total_count else "unknown"
+        return "unknown"
+    if response_contract.progress is not None:
+        return "unknown"
+    if status == "accepted" and disposition == "accepted":
+        return "complete"
+    if status == "rejected":
+        return "none"
+    return "unknown"
+
+
 def _feedback_from_response(
     decoded: Mapping[str, Any],
     text: str,
     headers: Mapping[str, Any],
     response_contract: Any,
     *,
+    evaluator_id: str,
     status: str,
     fallback_message: str,
+    disposition: str = "",
+    submitted_answer: str = "",
 ) -> EvaluatorFeedback:
     raw_score = _extract_value(
         decoded,
@@ -517,19 +677,77 @@ def _feedback_from_response(
     )
     try:
         score = float(raw_score) if raw_score is not None else None
+        if score is not None and (score != score or abs(score) == float("inf")):
+            score = None
     except (TypeError, ValueError):
         score = None
+    normalized_disposition = disposition or status
+    completed_count: int | None = None
+    total_count: int | None = None
+    if response_contract.progress is not None:
+        raw_completed = _extract_value(
+            decoded,
+            text,
+            headers,
+            response_contract.progress.completed_path,
+        )
+        raw_total = _extract_value(
+            decoded,
+            text,
+            headers,
+            response_contract.progress.total_path,
+        )
+        parsed_completed = _positive_int(raw_completed)
+        parsed_total = _positive_int(raw_total)
+        if (
+            parsed_completed is not None
+            and parsed_total is not None
+            and parsed_total >= 1
+            and parsed_completed <= parsed_total
+        ):
+            completed_count = parsed_completed
+            total_count = parsed_total
+    completion = _receipt_completion(
+        status=status,
+        disposition=normalized_disposition,
+        response_contract=response_contract,
+        completed_count=completed_count,
+        total_count=total_count,
+    )
+    receipt_fields: dict[str, Any] = {}
+    for key, path in response_contract.receipt_fields.items():
+        value = _normalized_scalar(
+            _extract_value(decoded, text, headers, path)
+        )
+        if value is not None:
+            receipt_fields[key] = value
+    accepted_answer = (
+        submitted_answer[:16000]
+        if status == "accepted" and normalized_disposition in {"accepted", "duplicate"}
+        else ""
+    )
+    response_message = _extract_value(
+        decoded,
+        text,
+        headers,
+        response_contract.message_path,
+    )
+    message = str(response_message or fallback_message)
+    if not response_message and status == "accepted":
+        if normalized_disposition == "duplicate":
+            message = "official evaluator reported a duplicate accepted submission"
+        elif completion == "partial" and completed_count is not None and total_count is not None:
+            message = (
+                "official evaluator accepted the submission "
+                f"({completed_count}/{total_count})"
+            )
+        elif completion == "complete":
+            message = "official evaluator accepted the completed submission"
+        elif completion == "unknown":
+            message = "official evaluator accepted the submission; completion requires reconciliation"
     return EvaluatorFeedback(
         status=status,
-        message=str(
-            _extract_value(
-                decoded,
-                text,
-                headers,
-                response_contract.message_path,
-            )
-            or fallback_message
-        ),
+        message=message,
         submission_id=str(
             _extract_value(
                 decoded,
@@ -540,6 +758,15 @@ def _feedback_from_response(
             or ""
         ),
         score=score,
+        receipt=EvaluatorReceipt(
+            evaluator_id=evaluator_id,
+            disposition=normalized_disposition,  # type: ignore[arg-type]
+            completion=completion,  # type: ignore[arg-type]
+            accepted_answer=accepted_answer,
+            completed_count=completed_count,
+            total_count=total_count,
+            fields=receipt_fields,
+        ),
     )
 
 

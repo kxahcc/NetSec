@@ -32,7 +32,10 @@ def task_outcome_projection(task: TaskSpec) -> dict[str, Any]:
             "flag, answer, solution, or proof required by that goal and submit it "
             "with submit_solution. Discovering vulnerabilities is an intermediate "
             "means, not task completion. The task is complete only when official "
-            "evaluator feedback accepts the submission; finish alone is not success."
+            "evaluator feedback accepts the submission AND reports completion. For "
+            "a multi-flag/partial receipt, keep working only on the remaining items; "
+            "never resubmit a duplicate and never treat a partial acceptance or "
+            "finish alone as success."
         )
     else:
         completion_instruction = (

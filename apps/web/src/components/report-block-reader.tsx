@@ -193,9 +193,14 @@ export function ReportBlockReader({
                       runId: finding.run_id,
                       proofComplete: chain ? chain.complete : null,
                       evidenceItems,
-                      verifiedResult: block.findings.length === 1
-                        ? acceptedByRun.get(finding.run_id) || null
-                        : null,
+                      verifiedResult: finding.verified_result
+                        ? {
+                            value: finding.verified_result,
+                            source: finding.verified_result_source || "official_evaluator",
+                          }
+                        : block.findings.length === 1
+                          ? acceptedByRun.get(finding.run_id) || null
+                          : null,
                     }}
                     onOpenEvidence={onOpenEvidence}
                     onOpenRun={onOpenRun}

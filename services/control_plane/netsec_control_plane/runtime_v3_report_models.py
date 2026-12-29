@@ -98,6 +98,8 @@ class ProofChainView(ProductModel):
     finding_id: str
     finding_title: str = ""
     finding_summary: str = ""
+    verified_result: str = ""
+    verified_result_source: str = ""
     run_id: str
     complete: bool = False
     accepted_verdict_count: int = Field(default=0, ge=0)

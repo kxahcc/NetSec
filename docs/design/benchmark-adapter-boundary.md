@@ -43,6 +43,13 @@ Target scope and evaluator-control scope are separate authorities:
 - official evaluator acceptance is the only external success authority when
   `evaluator_required=true`.
 
+Evaluator authority is attached to the OutcomeContract rather than the domain
+task type. A specialist task such as web, cryptography or reverse engineering
+can retain its domain Role and task type while using `outcome.kind=benchmark`
+with a declarative official evaluator. The adapter maps only operator-declared
+response fields, progress counts and duplicate semantics; it does not embed a
+benchmark-specific parser in the Kernel or front end.
+
 Installed manifests are catalogued as `task-package:<package_name>` and resolve
 through the normal professional-task Composer. Admission freezes the effective
 adapter snapshot, profile id, manifest/instance id and package provenance into
@@ -57,6 +64,11 @@ preserved honestly and fed back to the Run without declaring success.
 
 Accepted submission evidence and supporting findings remain bound to the same
 canonical event chain and final report snapshot as every other Runtime V3 task.
+Count-based evaluators may confirm individual flags/answers before the whole
+challenge is complete. Each official acceptance becomes a platform-owned
+evidence-bound Finding with its verified result; partial acceptance continues the
+Run and cannot be relabelled as complete. Only explicit accepted+complete state
+ends a Run as `evaluator_accepted`.
 
 ## Non-regression boundary
 

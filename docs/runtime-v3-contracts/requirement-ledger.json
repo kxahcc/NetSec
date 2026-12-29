@@ -3764,6 +3764,32 @@
       "blocking": true,
       "notes": "G5.1A adds an offline cross-domain golden/fault manifest and gate covering multi-agent Web/Recon/OSINT replay, Crypto/RE/Web competition rejection-to-acceptance with unknown-role fault isolation, live assessment cleanup/readback with rollback failure injection, and existing sustained/cancel/recovery oracles. All 10 required nodes passed on clean commit 34933ef32 and on Kali; full release gate passed with unit 1271/2 skipped, guard 42, R1 320, golden/fault 19/19 and frontend contracts. No production Kernel/Harness/Policy/Judge/Evaluator/frontend workflow code was changed; real-model T5 live remains G5.4.",
       "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.1.2-OFFICIAL-EVALUATOR-RESULTS",
+      "phase": "3.1.2",
+      "owner": "runtime-kernel-competition-and-product",
+      "status": "verified",
+      "design_section": "docs/decisions/0001-official-evaluator-results.md; docs/design/v3.1.2-foundation-and-challenge-orchestration-design.md §5.4/§7; docs/runtime-v3-contracts/26-competition-harness.md",
+      "tests": [
+        "tests/unit/test_runtime_v3_official_evaluator_receipts.py",
+        "tests/unit/test_runtime_v3_task_adapters.py",
+        "tests/unit/test_runtime_v3_benchmark_suite.py",
+        "tests/unit/test_runtime_v3_competition_h51.py",
+        "tests/unit/test_runtime_v3_report_documents.py",
+        "tests/unit/test_runtime_v3_persisted_redaction.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "docs/decisions/0001-official-evaluator-results.md",
+        "docs/design/v3.1.2-foundation-and-challenge-orchestration-design.md",
+        "docs/runtime-v3-contracts/26-competition-harness.md",
+        "examples/headless/tsecbench/challenge.template.yaml",
+        "apps/web/src/components/evaluator-receipt-summary.tsx"
+      ],
+      "blocking": true,
+      "notes": "Declarative evaluator receipts now map per-submission disposition, partial/complete progress, duplicate semantics and explicitly bounded fields; only accepted+complete terminates, while accepted partial/duplicate confirmations become evidence-bound canonical findings with verified results. Specialist task types can use official benchmark evaluators because authority follows OutcomeContract. Frontend cards/traces and bilingual reports render confirmed results without exposing rejected candidates or secrets. Offline fast gate passed 1154 tests with 2 skipped, guard 48 passed, and the production frontend build passed. No live TSecBench run was started in this slice.",
+      "verification_scope": "kernel"
     }
   ]
 }

@@ -78,6 +78,11 @@ from agent.verification.evidence_redaction import redact_model_visible_value
 from agent.providers.provider import decode_model_action
 from agent.verification.reporting import RuntimeReportBuilder
 from agent.kernel.termination import RuntimeTerminationEvaluator
+from agent.kernel.official_evaluator_results import (
+    build_official_evaluator_observation,
+    emit_official_evaluator_result,
+    project_official_evaluator_outcome,
+)
 from agent.kernel.evidence_projection import (
     claim_evidence_refs as _claim_evidence_refs,
     judge_evidence_payload as _judge_evidence_payload,
@@ -1626,6 +1631,13 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     status="unreachable",
                     message=f"{type(exc).__name__}: {exc}",
                 )
+        official = project_official_evaluator_outcome(
+            latest_evaluator,
+            action,
+            run_id=run_id,
+            step=step,
+            fallback_evaluator_id=task.adapter_id,
+        )
         self._append_event(
             run_id,
             RunEventType.EVALUATOR_FEEDBACK,
@@ -1636,31 +1648,11 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             actor="evaluator",
             idempotency_key=f"evaluator:{run_id}:{step}",
         )
-        observation = Observation(
-            observation_id=f"obs-{run_id}-{step}-evaluator",
+        observation = build_official_evaluator_observation(
+            latest_evaluator,
+            official,
             run_id=run_id,
             step=step,
-            kind="evaluator",
-            status=(
-                "ok"
-                if latest_evaluator.status == "accepted"
-                else "pending"
-                if latest_evaluator.status == "pending"
-                else "error"
-            ),
-            error_code=(
-                ActionErrorCode.EVALUATOR_REJECTED
-                if latest_evaluator.status == "rejected"
-                else None
-            ),
-            source_capability="evaluator",
-            trust_level="operator",
-            summary=latest_evaluator.message,
-            payload={
-                "accepted": latest_evaluator.status == "accepted",
-                "submission_id": latest_evaluator.submission_id,
-                "score": latest_evaluator.score,
-            },
         )
         observations.append(observation)
         self._record_observation(
@@ -1671,9 +1663,17 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             observations=observations,
             latest_evaluator=latest_evaluator,
         )
+        emit_official_evaluator_result(
+            self.evidence_ledger,
+            official,
+            run_id=run_id,
+            step=step,
+            append_event=self._append_event,
+        )
         evaluator_decision = self.termination_evaluator.classify_evaluator(
             latest_evaluator.status,
             latest_evaluator.message,
+            completion=official.completion,
         )
         if evaluator_decision.status is not None:
             assert evaluator_decision.reason is not None

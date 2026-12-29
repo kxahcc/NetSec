@@ -14,7 +14,7 @@ from agent.runtime import (
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
 )
-from netsec_runtime_v3_contracts import RunEventType
+from netsec_runtime_v3_contracts import EvaluatorReceipt, RunEventType
 
 from .challenge_session import ChallengeSessionRecord
 
@@ -45,6 +45,7 @@ class CompetitionEvaluatorAttempt(_BundleModel):
     message: str = Field(default="", max_length=1000)
     submission_id: str = Field(default="", max_length=240)
     score: float | None = None
+    receipt: EvaluatorReceipt | None = None
 
 
 class CompetitionOfficialVerdict(_BundleModel):
@@ -53,6 +54,11 @@ class CompetitionOfficialVerdict(_BundleModel):
     submission_id: str = Field(default="", max_length=240)
     score: float | None = None
     accepted: bool = False
+    disposition: str = Field(default="", max_length=40)
+    completion: str = Field(default="", max_length=40)
+    completed_count: int | None = Field(default=None, ge=0)
+    total_count: int | None = Field(default=None, ge=1)
+    confirmed_results: tuple[str, ...] = ()
     attempt_count: int = Field(default=0, ge=0)
 
 
@@ -133,15 +139,31 @@ def _official_verdict(
     *,
     extraction_mode: str,
     run_reason: str,
+    confirmed_results: tuple[str, ...] = (),
 ) -> CompetitionOfficialVerdict | None:
     if attempts:
         latest = attempts[-1]
+        receipt = latest.receipt
+        accepted = (
+            latest.status == "accepted"
+            and receipt.disposition == "accepted"
+            and receipt.completion == "complete"
+            if receipt is not None
+            else latest.status == "accepted"
+        )
         return CompetitionOfficialVerdict(
             status=latest.status,
             message=latest.message,
             submission_id=latest.submission_id,
             score=latest.score,
-            accepted=latest.status == "accepted",
+            accepted=accepted,
+            disposition=receipt.disposition if receipt is not None else latest.status,
+            completion=receipt.completion if receipt is not None else "",
+            completed_count=(
+                receipt.completed_count if receipt is not None else None
+            ),
+            total_count=receipt.total_count if receipt is not None else None,
+            confirmed_results=confirmed_results,
             attempt_count=len(attempts),
         )
     if extraction_mode != "official_evaluator":
@@ -156,6 +178,8 @@ def _official_verdict(
     return CompetitionOfficialVerdict(
         status=fallback,
         accepted=fallback == "accepted",
+        completion="complete" if fallback == "accepted" else "unknown",
+        confirmed_results=confirmed_results,
     )
 
 
@@ -288,6 +312,7 @@ def build_competition_bundle(
                 message=_bounded(item.message, 1000),
                 submission_id=_bounded(item.submission_id, 240),
                 score=item.score,
+                receipt=item.receipt,
             )
             for item in view.evaluator_feedback[-_MAX_EVALUATOR_ATTEMPTS:]
         )
@@ -357,6 +382,15 @@ def build_competition_bundle(
             attempts,
             extraction_mode=extraction_mode,
             run_reason=run_reason,
+            confirmed_results=(
+                tuple(
+                    dict.fromkeys(
+                        item.verified_result
+                        for item in (view.findings if view is not None else ())
+                        if item.verified_result
+                    )
+                )
+            ),
         ),
         evaluator_attempts=attempts,
         selection=effective_selection,

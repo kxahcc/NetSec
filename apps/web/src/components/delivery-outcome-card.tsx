@@ -45,6 +45,9 @@ export function DeliveryOutcomeCard({
     && outcome.answer_present
     ? outcome.answer
     : "";
+  const latestReceipt = [...evaluatorFeedback]
+    .reverse()
+    .find((item) => item.receipt)?.receipt || null;
   return (
     <div className="v43-delivery-card">
       <div className="v43-delivery-head">
@@ -55,6 +58,17 @@ export function DeliveryOutcomeCard({
           <Tag color={outcomeTone(status)}>
             {statusLabel}
           </Tag>
+          {latestReceipt?.completed_count !== null
+            && latestReceipt?.completed_count !== undefined
+            && latestReceipt.total_count !== null
+            && latestReceipt.total_count !== undefined ? (
+              <Tag color="blue">
+                {L("runtimeV3.evaluatorProgress", {
+                  completed: latestReceipt.completed_count,
+                  total: latestReceipt.total_count,
+                })}
+              </Tag>
+            ) : null}
         </div>
         <Tag color={authority === "official_evaluator" ? "purple" : "default"}>
           {L(authority === "official_evaluator" ? "v43.reports.delivery.official" : "v43.reports.delivery.none")}

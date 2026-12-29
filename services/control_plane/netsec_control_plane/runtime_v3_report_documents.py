@@ -1082,6 +1082,11 @@ def _run_report_document(
     )
     outcome = model.delivery_outcome
     verified = _verified_outcome(outcome)
+    verified_findings = tuple(
+        chain
+        for chain in model.proof_chains
+        if str(getattr(chain, "verified_result", "") or "").strip()
+    )
     accepted_result = str(verified.answer) if verified is not None else ""
     deliverable_title = ""
     deliverable_body = ""
@@ -1133,18 +1138,32 @@ def _run_report_document(
         ),
         "",
     ]
-    if profile == "ctf_writeup" or verified is not None:
+    if profile == "ctf_writeup" or verified is not None or verified_findings:
         lines.extend((f"## {labels['verified_result']}", ""))
-        if verified is not None:
+        verified_values = list(
+            dict.fromkeys(
+                str(getattr(chain, "verified_result", "") or "").strip()
+                for chain in verified_findings
+                if str(getattr(chain, "verified_result", "") or "").strip()
+            )
+        )
+        if verified is not None and verified.answer not in verified_values:
+            verified_values.append(str(verified.answer))
+        if verified_values:
             if profile == "ctf_writeup":
                 result_label = "Flag / 已接受结果" if zh else "Flag / Accepted Result"
             else:
                 result_label = "已接受结果" if zh else "Accepted Result"
-            lines.extend((
-                f"> **{result_label}:** `{verified.answer}`",
-                ">",
-                f"> {labels['accepted']}{'。' if zh else '.'}",
-            ))
+            for index, value in enumerate(verified_values, start=1):
+                if len(verified_values) == 1:
+                    lines.append(f"> **{result_label}:** `{value}`")
+                else:
+                    lines.append(f"{index}. **{result_label} {index}:** `{value}`")
+            if len(verified_values) > 1:
+                lines.append("")
+            lines.append(
+                f"> {labels['accepted']}{'。' if zh else '.'}"
+            )
         else:
             lines.append(f"> {labels['no_result']}")
         lines.append("")
@@ -1471,6 +1490,15 @@ def _dossier_report_document(
                 "",
                 summary or ("未记录分析摘要。" if zh else "No analysis summary was recorded."),
                 "",
+            ))
+            verified_result = str(
+                getattr(finding, "verified_result", "") or ""
+            ).strip()
+            if verified_result:
+                lines.append(
+                    f"- **{'已验证结果' if zh else 'Verified result'}:** `{verified_result}`"
+                )
+            lines.extend((
                 f"- **{'来源任务' if zh else 'Source task'}:** {run_label}",
                 f"- **{'证据链' if zh else 'Evidence chain'}:** "
                 + (

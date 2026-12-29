@@ -54,6 +54,9 @@ class CompetitionRunResult:
     run_id: str = ""
     terminal_reason: str = ""
     official_status: str = ""
+    official_disposition: str = ""
+    official_completion: str = ""
+    confirmed_results: tuple[str, ...] = ()
     preset_id: str = ""
     role: str = ""
     official_score: float | None = None
@@ -138,6 +141,21 @@ def competition_result_from_bundle(
         official_status=(
             bundle.official_verdict.status if bundle.official_verdict else ""
         ),
+        official_disposition=(
+            bundle.official_verdict.disposition
+            if bundle.official_verdict
+            else ""
+        ),
+        official_completion=(
+            bundle.official_verdict.completion
+            if bundle.official_verdict
+            else ""
+        ),
+        confirmed_results=(
+            bundle.official_verdict.confirmed_results
+            if bundle.official_verdict
+            else ()
+        ),
         preset_id=bundle.selection.preset_id,
         role=bundle.selection.role,
         official_score=(
@@ -167,6 +185,9 @@ def competition_result_payload(result: CompetitionRunResult) -> dict[str, object
         "terminal_reason": result.terminal_reason,
         "accepted": result.accepted,
         "official_status": result.official_status,
+        "official_disposition": result.official_disposition,
+        "official_completion": result.official_completion,
+        "confirmed_results": list(result.confirmed_results),
         "official_score": result.official_score,
         "preset_id": result.preset_id,
         "role": result.role,

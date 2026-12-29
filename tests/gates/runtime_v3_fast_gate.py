@@ -44,6 +44,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/control_plane/netsec_control_plane/runtime_v3_analytics",
             "services/control_plane/netsec_control_plane/runtime_v3_assessment",
             "services/control_plane/netsec_control_plane/runtime_v3_product",
+            "services/control_plane/netsec_control_plane/runtime_v3_delivery_models.py",
             "services/control_plane/netsec_control_plane/runtime_v3_project",
             "services/control_plane/netsec_control_plane/runtime_v3_archive.py",
             "services/control_plane/netsec_control_plane/runtime_v3_report",

@@ -56,9 +56,11 @@ scripts/                     # product/operator entrypoints; not a test-gate dum
 The implementation is split so "where do I change the Harness?" has one answer:
 
 - **Kernel**: `agent/kernel/` - `kernel.py`, `action_contract.py`,
-  `termination.py`, `outcomes.py`, `execution_limits.py`, `live_context.py`.
+  `termination.py`, `outcomes.py`, `execution_limits.py`, `live_context.py`,
+  and `official_evaluator_results.py` (official receipt projection/Finding recording).
 - **Harness**: `agent/harness/` - context and compaction, prompts, memory,
-  delegation, agent instances, domain roles, harness registry and metrics.
+  delegation, agent instances, domain roles, evaluator feedback projection,
+  harness registry and metrics.
 - **Runtime state and coordination**: `agent/runtime/` - event store, artifacts,
   approvals, scope, session scope, operations, recovery, adapters, web sessions,
   `ToolRuntime`, the environment-aware `CapabilityRegistry` and provider contracts.

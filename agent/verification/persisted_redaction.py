@@ -196,6 +196,40 @@ def redact_event_for_persistence(
             and str(payload.get("reason") or "") == "evaluator_accepted"
         ):
             redacted["answer"] = str(payload.get("answer") or "")
+        if value == RunEventType.EVALUATOR_FEEDBACK.value:
+            original_feedback = payload.get("feedback")
+            redacted_feedback = redacted.get("feedback")
+            if isinstance(original_feedback, Mapping) and isinstance(
+                redacted_feedback, dict
+            ):
+                original_receipt = original_feedback.get("receipt")
+                redacted_receipt = redacted_feedback.get("receipt")
+                if isinstance(original_receipt, Mapping) and isinstance(
+                    redacted_receipt, dict
+                ):
+                    disposition = str(
+                        original_receipt.get("disposition") or ""
+                    )
+                    if (
+                        str(original_feedback.get("status") or "") == "accepted"
+                        and disposition in {"accepted", "duplicate"}
+                    ):
+                        accepted_answer = str(
+                            original_receipt.get("accepted_answer") or ""
+                        )[:16000]
+                        if accepted_answer:
+                            redacted_receipt["accepted_answer"] = accepted_answer
+        if value == RunEventType.OFFICIAL_RESULT_RECORDED.value:
+            original_finding = payload.get("finding")
+            redacted_finding = redacted.get("finding")
+            if isinstance(original_finding, Mapping) and isinstance(
+                redacted_finding, dict
+            ):
+                verified_result = str(
+                    original_finding.get("verified_result") or ""
+                )[:16000]
+                if verified_result:
+                    redacted_finding["verified_result"] = verified_result
     return redacted, redact_checkpoint_for_persistence(checkpoint)
 
 

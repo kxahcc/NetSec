@@ -151,6 +151,8 @@ def build_proof_chains(run_id: str, view: Any) -> tuple[ProofChainView, ...]:
                 finding_id=finding.finding_id,
                 finding_title=finding.title,
                 finding_summary=finding.summary,
+                verified_result=finding.verified_result,
+                verified_result_source=finding.verified_result_source,
                 run_id=run_id,
                 complete=bool(accepted_count > 0 and not ordered_missing),
                 accepted_verdict_count=accepted_count,

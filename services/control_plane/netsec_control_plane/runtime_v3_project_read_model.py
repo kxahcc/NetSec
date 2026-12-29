@@ -317,6 +317,8 @@ def build_project_read_model(
                     run_id=run_id,
                     title=finding.title,
                     summary=finding.summary,
+                    verified_result=finding.verified_result,
+                    verified_result_source=finding.verified_result_source,
                     evidence_ids=finding.evidence_ids,
                     artifact_ids=_artifact_ids_for_evidence(
                         evidence_by_id,

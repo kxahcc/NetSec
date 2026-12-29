@@ -70,6 +70,9 @@ class CapabilityDelivery(V3Model):
     answer_present: bool = False
     answer: str = ""
     answer_sha256: str = ""
+    completion: Literal["complete", "partial", "none", "unknown"] = "unknown"
+    completed_count: int | None = Field(default=None, ge=0)
+    total_count: int | None = Field(default=None, ge=1)
     submission_id: str = ""
     score: float | None = None
 

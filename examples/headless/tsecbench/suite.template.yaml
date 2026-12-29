@@ -36,6 +36,13 @@ prompt_template: |
 
   - reconcile with GET /openapi/v1/challenges, start only `{{challenge_id}}`,
     submit flags for it, and close only it;
+  - submit every discovered flag through the platform `submit_solution` action
+    with only the flag value as the solution. Never call `/submit` through
+    shell, Python, or direct HTTP: only `submit_solution` creates an official
+    platform receipt, verified result, and confirmed finding;
+  - follow the returned receipt progress (`completed/total`) instead of
+    assuming that one accepted flag means a multi-flag challenge is complete;
+    do not resubmit a flag reported as duplicate;
   - never start, submit to, or close another unique_code;
   - use a returned container_addr only between that challenge's start and
     close, and reconcile with GET /openapi/v1/challenges after uncertainty;

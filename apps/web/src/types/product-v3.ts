@@ -460,6 +460,9 @@ export interface CapabilityResultDelivery {
   answer_present: boolean;
   answer: string;
   answer_sha256: string;
+  completion: string;
+  completed_count: number | null;
+  total_count: number | null;
   submission_id: string;
   score: number | null;
 }
@@ -525,6 +528,8 @@ export interface ProductFinding {
   run_id: string;
   title: string;
   summary: string;
+  verified_result: string;
+  verified_result_source: string;
   evidence_ids: string[];
   artifact_ids: string[];
   verdict_ids: string[];
@@ -552,6 +557,10 @@ export interface ProductDeliveryOutcome {
   answer_present: boolean;
   answer: string;
   answer_sha256: string;
+  confirmed_results: string[];
+  evaluator_completion: string;
+  completed_count: number | null;
+  total_count: number | null;
   submission_id: string;
   score: number | null;
   evaluator_message: string;
@@ -1282,6 +1291,8 @@ export interface ProofChainView {
   finding_id: string;
   finding_title: string;
   finding_summary: string;
+  verified_result: string;
+  verified_result_source: string;
   run_id: string;
   complete: boolean;
   accepted_verdict_count: number;

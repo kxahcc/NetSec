@@ -1293,6 +1293,15 @@ Judge 可以是 LLM，也可以是确定性检查，但必须记录：
 
 accepted claim 必须有 target-bound evidence 和 unique canonical finding binding。
 
+Evaluator 的必需性归属 `OutcomeContract` 而不是领域 `task_type`：`outcome.kind` 为
+ctf/benchmark 时必须声明且只由平台 controlled Evaluator 判分，专业 Role 可以同时保留
+web/cryptography/reverse 等 task type；非 ctf/benchmark outcome 不得挂 Evaluator。
+提交级反馈与整题完成度必须分开：receipt 明确记录 disposition、completion、声明计数和
+官方接受值，只有 accepted 且 complete 才产生 `evaluator_accepted`。部分接受生成绑定官方
+证据的 canonical Finding 并继续同一 Run；duplicate 不制造重复 Finding，也不在缺少计数时
+猜测完成。已接受的 flag/answer 只在官方接受值的白名单字段中进入 UI 已验证结果和双语报告，
+拒绝候选、原始提交体与凭据仍按持久化安全规则隐藏。
+
 ### 12.9 Context 与 Memory Policy
 
 Context 分为：

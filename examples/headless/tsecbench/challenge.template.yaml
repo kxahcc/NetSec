@@ -23,11 +23,46 @@ task:
     - exec-whitebox
   outcome_contract:
     outcome_id: tsecbench-session-outcome
-    kind: open_ended
-    evaluator_required: false
+    kind: benchmark
+    evaluator_required: true
     partial_allowed: true
+  evaluator:
+    evaluator_id: tsecbench-official
+    submission:
+      url: "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges/submit"
+      method: POST
+      headers:
+        BENCHMARK_TOKEN: "${ENV:BENCHMARK_TOKEN}"
+      body_mode: template
+      body_template:
+        flag: "{{solution}}"
+        unique_code: "{{challenge_id}}"
+      timeout_seconds: 30
+    response:
+      status_path: correct
+      accepted_values: ["true"]
+      rejected_values: ["false"]
+      pending_values: []
+      message_path: message
+      score_path: cumulative_score
+      submission_id_path: ""
+      error_code_path: code
+      duplicate_values: ["duplicate"]
+      duplicate_http_statuses: [409]
+      receipt_fields:
+        correct: correct
+        awarded: awarded
+        cumulative_score: cumulative_score
+        correct_flag_count: correct_flag_count
+        total_flag_count: total_flag_count
+        matched_flag_index: matched_flag_index
+      progress:
+        completed_path: correct_flag_count
+        total_path: total_flag_count
+    scope_targets:
+      - "${ENV:BENCHMARK_BASE_URL}"
   termination:
-    mode: verifier
+    mode: evaluator
     partial_allowed: true
 
 provider:

@@ -6,6 +6,7 @@ import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { RuntimeV3Artifact, RuntimeV3EvaluatorFeedback } from "../types/runtime-v3";
 import { ArtifactPreviewDrawer } from "./artifact-preview-drawer";
+import { EvaluatorReceiptSummary } from "./evaluator-receipt-summary";
 import { runtimeV3EvaluatorStatusLabel, runtimeV3EvaluatorTone } from "./runtime-v3-format";
 
 const { Text } = Typography;
@@ -46,6 +47,7 @@ export function ProductEvaluatorTrace({
           <Tag color={tagColor(runtimeV3EvaluatorTone(item.status))}>{runtimeV3EvaluatorStatusLabel(L, item.status)}</Tag>
           <div className="r3-evaluator-copy">
             <Text strong>{L("r3.professional.evaluatorTitle")}</Text>
+            {item.receipt ? <EvaluatorReceiptSummary receipt={item.receipt} /> : null}
             {item.score !== null && item.score !== undefined ? (
               <Text type="secondary"> · {L("runtimeV3.run.evaluatorScore", { score: item.score })}</Text>
             ) : null}

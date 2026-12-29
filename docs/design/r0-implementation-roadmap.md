@@ -94,6 +94,13 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、�
 V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 [基础能力、挑战建模与并行编排设计](v3.1.2-foundation-and-challenge-orchestration-design.md)。
 
+| V3.1.2 当前切片 | 状态 | 退出范围 |
+| --- | --- | --- |
+| 挑战级目录展开、隔离会话与并行 Campaign | VERIFIED | 一题一 Session/Run、声明式专业 Role、共享预算、结果与清理边界 |
+| 有界模型辅助 Role 路由 | VERIFIED | 不透明题号可按声明路由分类，越界/遗漏回退确定性规则且用量计入总预算 |
+| 官方提交回执、canonical Finding 与结果展示 | VERIFIED | 多 flag 进度、重复/拒绝语义、已验证结果、双语报告与前端展示链闭合 |
+| 真实托管基线复测前校准 | PLANNED | 在明确授权的新 live 窗口中验证平台状态、并发、预算与结果对账；不得以离线门禁冒充 |
+
 ## V3 最终稳定收口（S1–S7）
 
 | 收口项 | 当前状态 | 当前退出范围 |

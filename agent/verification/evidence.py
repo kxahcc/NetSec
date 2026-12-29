@@ -300,6 +300,23 @@ class EvidenceLedger:
                     JudgeDecision.model_validate(raw_decision),
                     Verdict.model_validate(raw_verdict),
                 )
+            elif event.event_type == RunEventType.OFFICIAL_RESULT_RECORDED:
+                raw_claim = event.payload.get("claim")
+                raw_verdict = event.payload.get("verdict")
+                raw_finding = event.payload.get("finding")
+                if not (
+                    isinstance(raw_claim, dict)
+                    and isinstance(raw_verdict, dict)
+                    and isinstance(raw_finding, dict)
+                ):
+                    raise ValueError(
+                        "official_result.recorded is missing its durable result"
+                    )
+                self.restore_official_result(
+                    Claim.model_validate(raw_claim),
+                    Verdict.model_validate(raw_verdict),
+                    Finding.model_validate(raw_finding),
+                )
 
     def submit_claim(
         self,
@@ -387,6 +404,166 @@ class EvidenceLedger:
             if decision.status == "accepted":
                 self._merge_finding(claim, verdict)
         return verdict
+
+    def ingest_official_result(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        evaluator_id: str,
+        evidence_refs: tuple[str, ...],
+        verified_result: str,
+        disposition: str = "accepted",
+    ) -> tuple[Claim, Verdict, Finding]:
+        """Create a platform-owned finding from an official evaluator acceptance."""
+
+        value = str(verified_result or "")
+        if not value:
+            raise ValueError("official evaluator result requires an accepted value")
+        if not evidence_refs:
+            raise ValueError("official evaluator result requires evidence")
+        result_digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+        summary = (
+            "Official evaluator confirmed a previously accepted submission."
+            if disposition == "duplicate"
+            else "Official evaluator confirmed the submitted result."
+        )
+        claim_id = _digest(
+            f"{run_id}|{step}|{evaluator_id}|{result_digest}|"
+            + "|".join(sorted(evidence_refs)),
+            "claim",
+        )
+        finding_id = _digest(
+            f"official|{run_id}|{evaluator_id}|{result_digest}",
+            "finding",
+        )
+        verifier_id = f"official_evaluator:{evaluator_id}"[:240]
+        with self._lock:
+            missing = [item for item in evidence_refs if item not in self._evidence]
+            if missing:
+                raise ValueError(
+                    "official evaluator result references missing evidence: "
+                    + ",".join(missing)
+                )
+            if any(not self._evidence[item].target for item in evidence_refs):
+                raise ValueError("official evaluator evidence must be target-bound")
+            claim = Claim(
+                claim_id=claim_id,
+                run_id=run_id,
+                step=step,
+                summary=summary,
+                evidence_refs=evidence_refs,
+            )
+            verdict = Verdict(
+                verdict_id=_digest(
+                    f"{claim_id}|accepted|{finding_id}", "verdict"
+                ),
+                claim_id=claim_id,
+                canonical_finding_id=finding_id,
+                status="accepted",
+                evidence_refs=evidence_refs,
+                reason=summary,
+                verifier_id=verifier_id,
+            )
+            existing = self._findings.get(finding_id)
+            if existing is not None and existing.verified_result != value:
+                raise ValueError("official finding identity conflict")
+            evidence_ids = tuple(
+                dict.fromkeys(
+                    (
+                        *((existing.evidence_refs if existing else ())),
+                        *evidence_refs,
+                    )
+                )
+            )
+            verdict_ids = tuple(
+                dict.fromkeys(
+                    (
+                        *((existing.verdict_ids if existing else ())),
+                        verdict.verdict_id,
+                    )
+                )
+            )
+            aliases = tuple(
+                dict.fromkeys(
+                    (
+                        *((existing.aliases if existing else ())),
+                        claim.claim_id,
+                    )
+                )
+            )
+            provenance = tuple(
+                dict.fromkeys(
+                    (
+                        *((existing.provenance_ids if existing else ())),
+                        claim.claim_id,
+                        verdict.verdict_id,
+                        *evidence_refs,
+                    )
+                )
+            )
+            finding = Finding(
+                finding_id=finding_id,
+                title=existing.title if existing is not None else "",
+                summary=existing.summary if existing is not None else "",
+                verified_result=value,
+                verified_result_source=verifier_id,
+                evidence_refs=evidence_ids,
+                verdict_ids=verdict_ids,
+                aliases=aliases,
+                provenance_ids=provenance,
+                created_at=existing.created_at if existing is not None else claim.created_at,
+            )
+            self._claims[claim_id] = claim
+            self._verdicts[verdict.verdict_id] = verdict
+            self._findings[finding_id] = finding
+            for evidence_id in evidence_refs:
+                record = self._evidence[evidence_id]
+                self._evidence[evidence_id] = record.model_copy(
+                    update={
+                        "claim_refs": tuple(
+                            dict.fromkeys((*record.claim_refs, claim_id))
+                        )
+                    }
+                )
+            return claim, verdict, finding
+
+    def restore_official_result(
+        self,
+        claim: Claim,
+        verdict: Verdict,
+        finding: Finding,
+    ) -> None:
+        if not finding.verified_result.strip():
+            raise ValueError("official finding is missing its verified result")
+        if verdict.status != "accepted":
+            raise ValueError("official finding verdict must be accepted")
+        if finding.finding_id != verdict.canonical_finding_id:
+            raise ValueError("official finding identity does not match verdict")
+        if not set(verdict.evidence_refs).issubset(set(finding.evidence_refs)):
+            raise ValueError("official verdict evidence is missing from finding")
+        with self._lock:
+            missing = [item for item in claim.evidence_refs if item not in self._evidence]
+            if missing:
+                raise ValueError(
+                    "official result references missing evidence: "
+                    + ",".join(missing)
+                )
+            existing = self._findings.get(finding.finding_id)
+            if existing is not None and existing.verified_result != finding.verified_result:
+                raise ValueError("official finding replay conflict")
+            self._claims[claim.claim_id] = claim
+            self._verdicts[verdict.verdict_id] = verdict
+            self._findings[finding.finding_id] = finding
+            for evidence_id in claim.evidence_refs:
+                record = self._evidence[evidence_id]
+                self._evidence[evidence_id] = record.model_copy(
+                    update={
+                        "claim_refs": tuple(
+                            dict.fromkeys((*record.claim_refs, claim.claim_id))
+                        )
+                    }
+                )
 
     def restore_verdict(
         self,

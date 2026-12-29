@@ -214,6 +214,9 @@ class BenchmarkChallengeOutcome(_Frozen):
     runtime_accepted: bool = False
     runtime_exit_code: int = 20
     answer: str = ""
+    confirmed_results: tuple[str, ...] = ()
+    evaluator_disposition: str = ""
+    evaluator_completion: str = ""
     error: str = ""
     official_fields: dict[str, str | int | float | bool | None] = Field(
         default_factory=dict
@@ -1355,6 +1358,19 @@ class BenchmarkSuiteHarness:
                         int(task_result.exit_code) if task_result else 20
                     ),
                     answer=str(runtime_payload.get("answer") or ""),
+                    confirmed_results=tuple(
+                        str(item)
+                        for item in (
+                            runtime_payload.get("confirmed_results") or ()
+                        )
+                        if str(item)
+                    ),
+                    evaluator_disposition=str(
+                        runtime_payload.get("official_disposition") or ""
+                    ),
+                    evaluator_completion=str(
+                        runtime_payload.get("official_completion") or ""
+                    ),
                     error=str(
                         task_result.error if task_result else "missing result"
                     ),

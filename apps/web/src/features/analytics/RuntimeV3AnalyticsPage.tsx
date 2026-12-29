@@ -650,7 +650,9 @@ function FindingPreview({
         <div className="runtime-v3-analytics-findings">
           {findings.map((finding) => (
             <div className="runtime-v3-analytics-finding" key={finding.finding_id}>
-              <Text strong>{finding.title || L("runtimeV3.run.findingFallback")}</Text>
+              <Text strong>
+                {finding.verified_result || finding.title || L("runtimeV3.run.findingFallback")}
+              </Text>
               <Text type="secondary">
                 {L("runtimeV3.runs.evidenceCount", { count: finding.evidence_ids.length })}
               </Text>

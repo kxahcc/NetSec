@@ -104,8 +104,19 @@ class RuntimeTerminationEvaluator:
         self,
         status: str,
         message: str = "",
+        *,
+        completion: str = "complete",
     ) -> TerminationDecision:
         if status == "accepted":
+            if completion != "complete":
+                return TerminationDecision(
+                    feedback=message
+                    or (
+                        "The official evaluator accepted this submission, but "
+                        "the task is not complete yet; continue only with "
+                        "unresolved work."
+                    )
+                )
             return TerminationDecision(
                 status=RunStatus.SUCCEEDED,
                 reason=TerminationReason.EVALUATOR_ACCEPTED,

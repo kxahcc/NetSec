@@ -32,6 +32,7 @@ from .runtime_v3_product_resource_models import (
     ResourceSelection as ResourceSelection,
     ResourceSelectionMode as ResourceSelectionMode,
 )
+from .runtime_v3_delivery_models import ProjectDeliveryOutcome as ProjectDeliveryOutcome
 from .model_provider_types import ModelProviderRoute
 from .runtime_v3_work_session_models import (
     WORK_SESSION_RUN_LINK_SCHEMA_VERSION as WORK_SESSION_RUN_LINK_SCHEMA_VERSION,
@@ -411,6 +412,8 @@ class ProjectFinding(ProductModel):
     run_id: str
     title: str = ""
     summary: str = ""
+    verified_result: str = ""
+    verified_result_source: str = ""
     evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
     artifact_ids: tuple[str, ...] = Field(default_factory=tuple)
     verdict_ids: tuple[str, ...] = Field(default_factory=tuple)
@@ -427,25 +430,6 @@ class ProjectReportSummary(ProductModel):
     source_revision: int = Field(default=0, ge=0)
     source_sha256: str = ""
     content_sha256: str = ""
-
-
-class ProjectDeliveryOutcome(ProductModel):
-    run_id: str
-    work_session_id: str = ""
-    delivery_mode: str = ""
-    adapter_id: str = ""
-    status: Literal[
-        "accepted", "rejected", "pending", "unknown", "unverified"
-    ] = "unverified"
-    answer_present: bool = False
-    answer: str = ""
-    answer_sha256: str = ""
-    submission_id: str = ""
-    score: float | None = None
-    evaluator_message: str = ""
-    terminal_status: str = ""
-    terminal_reason: str = ""
-    sequence: int = Field(default=0, ge=0)
 
 
 class ProjectRunBrief(ProductModel):
