@@ -2517,6 +2517,30 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `135 passed, 1 skipped`；受影响文件 Ruff 与 `git diff --check` 通过。本小节未修改发布分支、标签、
   Actions 或正式服务进程。
 
+### 目标健康探针与 reset 失败封控
+
+状态：**平台侧动作边界探针、失败封控与恢复重试已实现，并通过真实 Docker 故障注入；LLM benchmark 复测留待下一轮**。
+
+- 提交 `3f6fac2b9` 为 `DockerEphemeralTargetManager` 增加不触碰目标端口的 `probe_health`，检查容器存在、
+  `Running`、Run 归属标签和当前 generation。`EphemeralTargetResetToolAdapter` 在每个非本地只读目标动作前
+  执行该检查；容器缺失、停止、归属或代次不匹配时，原动作不执行，先由平台以
+  `platform_health_probe` 触发 reset。模型脚本是否打印或吞掉连接错误不再决定平台是否发现目标失效；
+- 显式 reset 抛错不再成为无状态异常：适配器返回可持久化的 `target_reset/error` Observation，
+  `target_state=unhealthy`、`retry_required=true`，并封控后续目标动作。封控期间只有
+  `target.lifecycle.reset` 重试和 `READ_ONLY` 且 scope 为 `none/workspace` 的本地能力可继续；其余动作返回
+  `target_unavailable/blocked`，不会调用底层工具。reset 成功后恢复 ready，旧目标 mutation 照常 supersede；
+- 离线回归新增 `HeadlessRunner` 端到端场景：reset 首次失败 → `python.execute` 被阻断 → 本地
+  `workspace.read` 执行 → reset 重试成功 → 后续 `python.execute` 执行并最终结案。另测容器死亡时平台先自动
+  reset 再恢复动作，不把扫描脚本送入底层工具；
+- 远端 Kali 隔离检出 `3f6fac2b9` 的真实 Docker 故障注入证据：第 1 代初始健康；注入 reset 失败后得到
+  `target_reset/error`、`unhealthy`；`python.execute` 被 `target_unavailable/blocked` 拒绝；
+  `workspace.read` 成功；重试 reset 得到第 2 代；强制删除第 2 代容器后，平台探测
+  `target container is missing`，在原 `python.execute` 执行前自动重建第 3 代并跳过原动作；后续工具仅执行
+  `workspace.read → python.execute`，最终 `cleanup_verified=true`，容器与网络均无残留；
+- 最终验证：完整 `tests/unit` 为 `1886 passed, 6 skipped`；`tests/guard` 串行复跑为 `48 passed`；
+  恢复相关定向回归 `74 passed`；受影响 Python 文件 Ruff 与 `git diff --check` 通过。本轮未推送开发分支、
+  未移动标签、未触发 Actions，也未修改远端正式服务。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
