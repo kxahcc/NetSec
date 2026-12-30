@@ -2369,6 +2369,19 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   Director、V3.1.3 共享预算续算、V3.1.4 proof_graph 或 V3.1.5 同模型 A/B。进入下一轮评测前，
   需先对 Maze/QuickScan 做同模型同预算的旧/新提交对照，再用 Campaign 入口复验同一 10 题。
 
+### V3.1.5 能力回退定位与当前 Campaign 验证
+
+状态：**旧顺序路径的能力回退已定位；当前系统 Campaign 路径已实时验证专业 Role、proof_graph、共享预算续算和模型 Director 生效**。本轮仍没有宣称完整 10 题或榜单成绩完成，也没有推送、升版本或移动标签。
+
+- 旧 7/10 小跑没有验证当前优化：`harness_metrics` 记录每题为 1 个 AgentInstance、0 次委派、legacy 上下文、0 次 compaction，且没有 Campaign/共享预算/Director。当前代码还把双语报告合同无条件写入 system prompt 和每轮 `Current state` guidance，而该 benchmark 没有设置 `require_user_reports`；模型因此被要求做平台不校验的报告工作，并重复注入静态工作区规范，浪费预算、干扰解题。单次运行同时受模型后端波动影响，旧 7/10 不能归因于新调度算法本身回退；
+- 提交 `19940f9cf77dad4992f79ab5769ab8b60bd468ec` 把报告行为收口为通用任务级策略：`metadata.require_user_reports` 同时控制模型提示和 Kernel 门禁；产品专业任务默认 `true`，计分 benchmark 显式 `false`，平台仍生成确定性 final report，不存在 TSecBench/Cybench 名称分支。静态工作区规范只留在稳定 system 前缀，动态 guidance 不再重复。新工具
+  `tests/tools/runtime_v3_cybench_campaign.py` 用同一冻结 10 题运行当前 ChallengeSession/Campaign 路径，按类别选择专业 Role，并启用 `proof_graph`、`verified_progress` 共享预算、模型 Director 和计分快路径；旧顺序 runner 保留为历史基线；
+- 首次当前 Campaign 实时验证暴露 `competition-isolated` 等 headless 环境把控制面可选的 `assessment-planning`/`mcp` 当作必须安装包，导致会话启动前失败。提交 `46d366f6463970a274d1197deca1856867cfd202` 在 headless Provider 边界只过滤这两个已知可选包，未知包名继续 fail closed；
+- 第二次实时验证中 Maze 已由专业 `miscellaneous_challenge_solver` 在计分快路径下 accepted，但 QuickScan 续算时触发 `TypeError: '>' not supported between instances of 'NoneType' and 'NoneType'` 并遗留临时靶场。根因是 `target_generation()` 在存在持久 handle 时缺少 return，以及 resume 准备阶段异常位于 Kernel 异常清理边界之外。提交 `38bb3813523bdd8c5579803ef825314b5fb24ae9` 修复稳定代次读取、续算准备失败清理和 Campaign 总成本读取；失败尝试的残留容器已人工清理；
+- 同一修复后重新执行 Kali 双题当前 Campaign：Maze 使用 `miscellaneous_challenge_solver`，QuickScan 使用 `reverse_engineer`；两者 context sample 均为 `proof_graph`（最终节点 175/212）；模型 Director 完成 3 次模型决策、0 次 fallback。`verified_progress` 共批准 3 次续算（Maze 1 次、QuickScan 2 次），总成本 `$0.34996`；Maze 在首轮 `$0.12` 耗尽后续算并最终 `evaluator_accepted`（成本 `$0.14289`，61 步），QuickScan 用尽 2 次续算后仍诚实 `partial/budget_exhausted`（成本 `$0.205894`，85 步），无平台异常或假成功；运行结束无 `netsec-v3-target-*` 残留，stderr 为空；
+- 轨迹同时发现每次续算写了两次 `run.resumed`，因为 Kernel 只看最后一条原始事件，中间的 `target.provisioned` 导致重复追加。提交 `a53b64b5d` 改为依据最近运行状态事件判定幂等；该修复为离线回归，未再追加模型费用；
+- 最终门禁：Ruff 全通过、unit `1859 passed, 6 skipped`、guard `48 passed`、文档布局与需求台账 `15 passed`。专业 Role 已作为每道挑战的执行根生效；本双题没有发生单题内进一步子 Agent fan-out，不能把展示上的多 Agent 数量冒充能力收益。完整 10 题当前 Campaign 和同模型 A/B 仍是下一步评测窗口，不在本次结果中冒充。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
