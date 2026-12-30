@@ -80,7 +80,10 @@ class ResumeGuidanceMixin:
                 actor="platform",
                 idempotency_key="run-started",
             )
-        elif existing[-1].event_type != RunEventType.RUN_RESUMED:
+        elif (
+            latest_state_event is None
+            or latest_state_event.event_type is not RunEventType.RUN_RESUMED
+        ):
             resume_sequence = existing[-1].sequence if existing else 0
             resumed = self._append_event(
                 run_id,

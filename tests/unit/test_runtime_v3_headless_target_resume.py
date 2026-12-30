@@ -19,6 +19,7 @@ from netsec_runtime_v3_cli.headless_resume import (  # noqa: E402
     target_generation,
     target_generation_floor,
 )
+from agent.kernel.resume_guidance import ResumeGuidanceMixin  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     RunEventType,
     TargetLifecycleMode,
@@ -174,3 +175,40 @@ def test_target_generation_reads_and_bounds_the_persisted_handle() -> None:
         }
     )
     assert target_generation(invalid) == 1
+
+
+def test_kernel_resume_does_not_duplicate_headless_run_resumed_event() -> None:
+    class Recorder(ResumeGuidanceMixin):
+        def __init__(self) -> None:
+            self.appended: list[RunEventType] = []
+
+        def _append_event(self, _run_id: str, event_type: RunEventType, payload: dict):
+            self.appended.append(event_type)
+            return SimpleNamespace(payload=payload)
+
+    finished = SimpleNamespace(
+        event_type=RunEventType.RUN_FINISHED,
+        sequence=1,
+        payload={"status": "partial", "reason": "budget_exhausted"},
+    )
+    resumed = SimpleNamespace(
+        event_type=RunEventType.RUN_RESUMED,
+        sequence=2,
+        payload={"budget_extension": {"effective": {"max_cost_usd": 0.2}}},
+    )
+    provisioned = SimpleNamespace(
+        event_type=RunEventType.TARGET_PROVISIONED,
+        sequence=3,
+        payload={"generation": 2},
+    )
+    recorder = Recorder()
+    recorder._record_resume_state(
+        "run-ephemeral-resume",
+        task=_ephemeral_task(2),
+        existing=(finished, resumed, provisioned),
+        latest_state_event=resumed,
+        started=True,
+    )
+
+    assert recorder.appended == []
+    assert recorder._resume_guidance_for("run-ephemeral-resume")
