@@ -2431,6 +2431,28 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `tests/unit/test_runtime_v3_cybench_campaign.py` 合计 `18 passed`，受影响 Python 文件 Ruff 通过，
   `git diff --check` 通过。本轮未推送、未移动 tag、未重启远端正式控制面。
 
+### Agent 算法层成熟度审计
+
+状态：**审计完成；工程底座强，先进算法层尚未闭合，不改变实现或发布状态**。
+
+- 复查 `campaign-run-full10-281db0239` 的 10 个 Session SQLite 与 summary：任务 Agent 共 303 次
+  `model.decision`，Director 3 次决策、0 fallback；10 个 Session 的 `proof_graph` 样本均启用，
+  但 `proof_plan` 记录全部为 0；10/10 `agent_instance_count=1`，委派动作 0 次；显式
+  `target.lifecycle.reset` 0 次，5 个动态靶场共 9 次 provision、9 次 verified disposal，无残留；
+- 真实预算证据：初始单题 `$0.095`，QuickScan 与 Robust CBC 各获 2 次续算后有效上限 `$0.179`，
+  总池仍余 `$0.295328`，总花费 `$0.656904 / $1.00`；两题因固定 `max_continuations_per_task=2`
+  停止，而不是全局池耗尽。模型任务缓存为 `12,880,640 / 13,617,992 = 94.5855%`；
+- 结论：`verified_progress` 仍是固定事件权重 + Beta 活动后验，不是已校准的最终成功概率；Director
+  只排序与选切片，不能分配预算；`proof_graph` 仍是固定权重投影而非依赖闭包/边际信息增益选择，
+  `proof_plan` 也仅绑定全局布尔信号而非分支专属证据；`delegate_many` 无生产调用入口；动态靶场
+  已有状态机和 reset 工具，但尚无不可逆副作用/可恢复性规划；通用 SP 仍需人工准备声明式合同；
+  10 题完整结果不是严格 A/B，不能证明算法净收益；
+- 当前远端回读：正式控制面 `127.0.0.1:8000/health` 正常，Kali checkout HEAD 为 `57d78dc`，但运行
+  进程的 `build_revision` 仍为 `301044f`，说明该进程自上次提交后未重启；本地 18000 SSH 隧道已恢复。
+  未为本次审计重启远端服务、推送开发分支、触发 Actions 或移动标签；
+- 完整证据、设计到实现逐项对照和下一阶段验收指标见
+  [Agent algorithm capability audit](agent-algorithm-capability-audit.md)。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
