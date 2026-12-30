@@ -60,9 +60,9 @@ prompt_template: |
   - use an endpoint only while the matching generation in `target-state.json`
     is marked ready; after a reset or generation change, all older endpoints are
     invalid;
-  - when all flags for this challenge are confirmed completed, write concise
-    Chinese and English writeups under reports/ using matching semantic
-    filenames ending in `.zh-CN.md` and `.en-US.md`, then finish.
+  - when all flags for this challenge are confirmed completed, finish. This is
+    the scoring path; the platform records the final report without spending
+    model turns on workspace report files.
 
   Challenge description: {{description}}
   Catalog snapshot (informational; reconcile before acting):

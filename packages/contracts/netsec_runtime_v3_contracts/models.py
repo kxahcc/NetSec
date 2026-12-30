@@ -1941,6 +1941,7 @@ class ModelVisibleContext(V3Model):
     remaining_steps: int | None = Field(default=None, ge=0)
     objective: str
     response_language: Literal["auto", "zh-CN", "en-US"] = "auto"
+    requires_user_reports: bool = False
     target: str = ""
     target_lifecycle: Literal["persistent", "ephemeral"] = "persistent"
     task_type: str = "general"

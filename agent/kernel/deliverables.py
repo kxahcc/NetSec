@@ -46,6 +46,27 @@ def task_requires_user_reports(task_type: str, *, source_kind: str = "") -> bool
     )
 
 
+def report_delivery_required(task: TaskSpec) -> bool:
+    return bool(task.metadata.get("require_user_reports"))
+
+
+def apply_report_delivery_default(task: TaskSpec) -> TaskSpec:
+    if "require_user_reports" in task.metadata:
+        return task
+    if should_require_user_reports(task.task_type) or bool(
+        task.metadata.get("competition")
+    ):
+        return task.model_copy(
+            update={
+                "metadata": {
+                    **task.metadata,
+                    "require_user_reports": True,
+                }
+            }
+        )
+    return task
+
+
 def missing_report_languages(workspace_directory: WorkspaceDirectory) -> tuple[str, ...]:
     languages = ("zh-CN", "en-US")
     if not workspace_directory:
@@ -126,7 +147,7 @@ class ReportDeliveryMixin:
         observations: list[Observation],
         latest_evaluator: EvaluatorFeedback | None,
     ) -> bool:
-        if not bool(task.metadata.get("require_user_reports")):
+        if not report_delivery_required(task):
             return False
         missing = missing_report_languages(self.workspace_directory)
         if missing and self._deliverable_sync is not None:
@@ -164,7 +185,9 @@ __all__ = [
     "MAX_REPORT_FILES",
     "PROFESSIONAL_TASK_TYPES",
     "ReportDeliveryMixin",
+    "apply_report_delivery_default",
     "missing_report_languages",
+    "report_delivery_required",
     "report_delivery_feedback",
     "should_require_user_reports",
     "task_requires_user_reports",

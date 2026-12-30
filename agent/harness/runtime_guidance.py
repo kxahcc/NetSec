@@ -28,31 +28,6 @@ def append_operational_guidance(
         if message not in values:
             values.append(message)
 
-    add(
-        "Use the platform workspace layout: inputs/ holds platform-frozen project "
-        "materials, while task-package files remain at their declared workspace-root "
-        "relative paths; both are read-only inputs. work/ is for disposable scripts, "
-        "downloads and scratch files; artifacts/ is for durable referenced outputs "
-        "with lowercase kebab-case paths under artifacts/<domain>/<capability>/; "
-        "reports/ is for human-readable Markdown deliverables. Before submit_solution or finish for a "
-        "substantive task, produce equivalent reports/<semantic-kebab-name>.zh-CN.md "
-        "and reports/<semantic-kebab-name>.en-US.md with a domain-appropriate reader "
-        "structure: CTF write-ups (challenge, reasoning, derivation or exploit, "
-        "validation, limits), vulnerability assessments (summary, scope, method, "
-        "per-finding analysis, PoC, impact, risk, remediation, limits), technical "
-        "analyses (inputs, method, findings, conclusion, limits), or recon/OSINT "
-        "coverage (scope, sources, surface or relationships, next steps). Write for "
-        "readers with Markdown tables, fenced code and LaTeX math where useful. Do not "
-        "put platform entity IDs, hashes, workspace paths, evaluator configuration, "
-        "internal status enums, unbounded stdout, byte reprs or encoded blobs into "
-        "reports, claims or evidence summaries; cite the artifact and write a short "
-        "factual summary. Use Markdown in findings, claims and verdicts when it makes "
-        "the reasoning easier to read, and wrap mathematical formulas in `$...$` so "
-        "the product renders them as equations. Report a result as verified only after "
-        "official acceptance reports that the submitted item is confirmed; treat the "
-        "whole task as complete only when the official receipt reports completion."
-    )
-
     if task.outcome_contract is not None and task.outcome_contract.evaluator_required:
         add(
             "Official evaluator submissions must use the platform submit_solution "

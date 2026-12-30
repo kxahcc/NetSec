@@ -820,6 +820,7 @@ class RuntimeV3ContextBuilder:
             remaining_steps=remaining_steps,
             objective=task.objective,
             response_language=task.response_language,
+            requires_user_reports=bool(task.metadata.get("require_user_reports")),
             target=task.target,
             target_lifecycle=task.target_lifecycle.value,
             task_type=task.task_type,

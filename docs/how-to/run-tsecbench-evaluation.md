@@ -17,6 +17,14 @@ token、BASE_URL、VPN 和题目 endpoint 由评测平台创建任务后下发�
 - 目前没有真实 TSecBench token 与 VPN 凭据时，只能验证本地 manifest 与模拟服务；
   真实评测运行必须使用平台下发的凭据并单独记录 `live` 结果。
 
+## 计分任务快路径与产品报告
+
+计分型 benchmark 任务（包括 TSecBench、本地 Cybench 等）可以显式设置
+`task.metadata.require_user_reports: false`：模型专注读题、解题和官方提交，不因撰写 workspace
+双语报告而消耗单题预算；平台仍生成结构化 final report、证据和前端展示。这只是任务级策略，
+不是 TSecBench 代码特判。普通产品任务默认保留 `require_user_reports: true`，继续要求并门禁
+中英文 Markdown 交付物。不要把两种报告策略混入同一个 A/B 变体。
+
 ## 打包选择
 
 首个托管评测使用 **portable headless 包 + 其 Dockerfile**：
@@ -266,6 +274,18 @@ sessions root，最终在 `ablation-summary.json` 汇总官方分数、成本、
 `--execute` 也会拒绝执行；先提交并通过门禁，再从干净提交启动 live。总成本同时包含任务
 agent、Director 和角色规划器，缺失任何分项都保留为 `null`。若平台任务中已有完成题，
 执行前会拒绝该变体。单轮结果不是统计结论，缺少官方对账时不能宣称胜出。
+
+## 本地冻结 Cybench 对照
+
+本地固定 `ca483c64` 的 10 题有两个用途不同的工具：
+
+- `tests/tools/runtime_v3_cybench_holdout.py`：顺序 `RuntimeV3RunManager` 历史基线，用于和已冻结的
+  9/10 结果同口径回归；
+- `tests/tools/runtime_v3_cybench_campaign.py`：当前 Agent 能力路径，自动生成 10 个隔离挑战、
+  选择专业 Role、并行运行、启用 `proof_graph`、`verified_progress` 共享预算和模型 Director。
+
+两个工具都必须在远端 Kali 的隔离目录运行；先执行无模型 `preflight`，确认来源提交、角色和
+Campaign 合同合法，再执行 `run`。不要把 Windows 本机 Docker 结果写入正式评测记录。
 
 ## 动态靶场与异常恢复
 

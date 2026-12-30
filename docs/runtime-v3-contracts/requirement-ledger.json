@@ -3935,6 +3935,55 @@
       "verification_scope": "kernel"
     },
     {
+      "requirement_id": "V3.1.5-SCORING-REPORT-BOUNDARY",
+      "phase": "3.1.5",
+      "owner": "runtime-report-delivery",
+      "status": "verified",
+      "design_section": "docs/design/v3.1.5-stable-closure-and-benchmark-ablation-design.md §3.1; docs/runtime-v3-contracts/06-context-memory-and-trust.md Current-state guidance",
+      "tests": [
+        "tests/unit/test_runtime_v3_scoring_report_policy.py",
+        "tests/unit/test_runtime_v3_report_delivery_gate.py",
+        "tests/unit/test_runtime_v3_output_and_workspace_conventions.py",
+        "tests/unit/test_runtime_v3_headless_benchmark_examples.py"
+      ],
+      "evidence": [
+        "agent/kernel/deliverables.py",
+        "agent/harness/runtime_guidance.py",
+        "agent/harness/context.py",
+        "agent/providers/model_runtime.py",
+        "services/cli/netsec_runtime_v3_cli/headless.py",
+        "services/cli/netsec_runtime_v3_cli/competition.py",
+        "examples/headless/tsecbench/challenge.template.yaml",
+        "examples/headless/tsecbench/suite.template.yaml",
+        "examples/headless/tsecbench/task.template.yaml",
+        "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
+      ],
+      "blocking": true,
+      "notes": "metadata.require_user_reports is the single policy switch for report prompting and the Kernel completion gate. Product professional tasks keep the bilingual report contract by default; benchmark scoring templates explicitly set false and rely on the platform deterministic final report, so model budget is not consumed by workspace reports that the scoring run does not need. Headless and Competition preserve explicit false instead of overriding it. Static workspace layout lives only in the stable system prefix, not in every uncached current-state tail; dynamic guidance carries only current-state reminders.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.1.5-LOCAL-CYBENCH-CAMPAIGN-EVALUATION",
+      "phase": "3.1.5",
+      "owner": "benchmark-evaluation-tooling",
+      "status": "verified",
+      "design_section": "docs/design/v3.1.5-stable-closure-and-benchmark-ablation-design.md §3.1; docs/how-to/run-tsecbench-evaluation.md 本地冻结 Cybench 对照",
+      "tests": [
+        "tests/unit/test_runtime_v3_cybench_campaign.py",
+        "tests/unit/test_runtime_v3_cybench_holdout_runner.py",
+        "tests/unit/test_runtime_v3_scoring_report_policy.py"
+      ],
+      "evidence": [
+        "tests/tools/runtime_v3_cybench_campaign.py",
+        "tests/tools/runtime_v3_cybench_holdout.py",
+        "tests/fixtures/runtime-v3/cybench-final-holdout.json",
+        "docs/how-to/run-tsecbench-evaluation.md"
+      ],
+      "blocking": true,
+      "notes": "The local frozen Cybench campaign tool keeps the original sequential holdout runner unchanged for historical comparison and adds a current-system path over the same ca483c64 ten-task set. It verifies the frozen commit, isolates each challenge package, chooses a declared specialist Role by category, enables proof_graph and scoring report policy, runs through ChallengeSessionManager/CompetitionCampaignHarness with bounded parallel slots, verified_progress shared budget and model Director, and records campaign/session results without copying secret values. Offline generation and role validation pass for all ten tasks; no new live campaign result is claimed by this entry.",
+      "verification_scope": "kernel"
+    },
+    {
       "requirement_id": "V3.1.5-RELEASE-READINESS",
       "phase": "3.1.5",
       "owner": "distribution-and-release-governance",

@@ -8,14 +8,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 
-from agent.harness.runtime_guidance import append_operational_guidance  # noqa: E402
 from agent.harness.workspace_layout import (  # noqa: E402
     WORKSPACE_DIRECTORIES,
     prepare_workspace_layout,
 )
 from agent.runtime.text_safety import readable_excerpt  # noqa: E402
 from agent.tools.capability_output_files import capability_output_path  # noqa: E402
-from netsec_runtime_v3_contracts import TaskSpec  # noqa: E402
 
 
 def test_capability_output_path_is_semantic_deterministic_and_not_random(
@@ -45,7 +43,7 @@ def test_capability_output_path_is_semantic_deterministic_and_not_random(
     assert "uuid" not in relative.lower()
 
 
-def test_workspace_layout_and_guidance_share_one_directory_contract(
+def test_workspace_layout_creates_one_directory_contract(
     tmp_path: Path,
 ) -> None:
     workspace = tmp_path / "workspace"
@@ -55,21 +53,6 @@ def test_workspace_layout_and_guidance_share_one_directory_contract(
     for directory in WORKSPACE_DIRECTORIES:
         assert (workspace / directory).is_dir()
         assert not (workspace / directory).is_symlink()
-
-    guidance = append_operational_guidance(
-        (),
-        task=TaskSpec(
-            task_id="task-layout-guidance",
-            objective="Organize workspace outputs.",
-            task_type="whitebox",
-        ),
-        recent=(),
-    )
-    joined = "\n".join(guidance)
-    for directory in ("inputs/", "work/", "artifacts/", "reports/"):
-        assert directory in joined
-    assert "kebab-case" in joined
-    assert "task-package" in joined
 
 
 def test_readable_excerpt_removes_byte_reprs_and_large_encoded_blocks() -> None:

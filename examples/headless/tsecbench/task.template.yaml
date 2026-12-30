@@ -12,9 +12,8 @@ prompt: |
   only ready endpoints for the current generation. When the current generation
   is damaged or untrustworthy, request `target.lifecycle.reset`; the platform
   verifies disposal before starting and publishing the next generation. Work
-  autonomously and before finishing write concise Chinese and English reports
-  under `reports/` using matching semantic filenames ending in `.zh-CN.md` and
-  `.en-US.md`. Never include credentials in reports.
+  autonomously and finish as soon as the official evaluator confirms completion.
+  This is a bounded scoring session, not a report-authoring workflow.
 challenge_file: challenge.template.yaml
 attachments:
   - sp.md

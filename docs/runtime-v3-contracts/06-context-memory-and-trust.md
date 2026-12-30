@@ -54,6 +54,14 @@ prefix drift. Release validation must use provider-reported cache telemetry;
 providers that omit it remain `not_measured` and may not be reported as passing
 the live hit-rate gate.
 
+Static workspace conventions belong only to the stable system prefix rather than
+being repeated in every current-state tail. Bilingual user-report instructions
+and the corresponding completion gate are active only when the TaskSpec sets
+`metadata.require_user_reports: true`; scoring benchmark tasks may set `false`
+and rely on the platform's deterministic final report instead. The same flag
+controls the model prompt, dynamic guidance and Kernel gate, so a task is never
+asked to produce report files that the platform does not validate.
+
 Judge verification uses the same canonical observation payload projected to the
 model for each cited evidence record: target/status, structured fields and the
 bounded output excerpt, redacted and capped before the Judge prompt. A platform

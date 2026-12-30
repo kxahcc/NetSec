@@ -78,6 +78,7 @@ task:
   objective: Read the official benchmark brief and operate the TSecBench session autonomously.
   target_mode: none
   metadata:
+    require_user_reports: false
     context_selection_policy:
       mode: proof_graph
       max_evidence: 24
