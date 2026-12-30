@@ -435,6 +435,8 @@ class DockerEphemeralTargetManager:
         container_name = str(handle.get("container_name") or names[0])
         network_name = str(handle.get("network_name") or names[1])
         errors: list[str] = []
+        network_info: Mapping[str, Any] | None = None
+        run_network_preserved = False
         remove_container = self._safe_run([engine, "rm", "-f", container_name], 60.0)
         if remove_container.returncode != 0:
             errors.append(
@@ -464,16 +466,31 @@ class DockerEphemeralTargetManager:
                     f"network remove: {remove_network.stderr.strip()[:300]}"
                 )
             try:
-                network_absent = self._inspect_network(engine, network_name) is None
+                network_info = self._inspect_network(engine, network_name)
+                network_absent = network_info is None
             except Exception as exc:  # noqa: BLE001 - unreadable state is not absence
                 network_absent = False
                 errors.append(f"network verification: {type(exc).__name__}: {exc}")
+        if not preserve_network and container_absent and network_info is not None:
+            try:
+                self._verify_network(network_info, run_id=run_id)
+                run_network_preserved = True
+                errors = [
+                    item
+                    for item in errors
+                    if not item.startswith("network remove:")
+                ]
+            except Exception as exc:  # noqa: BLE001 - foreign network blocks cleanup
+                errors.append(
+                    f"network ownership verification: {type(exc).__name__}: {exc}"
+                )
         if not container_absent and errors:
             errors.append("container still present after disposal attempt")
-        if not preserve_network and not network_absent and errors:
+        if not preserve_network and not network_absent and not run_network_preserved:
             errors.append("network still present after disposal attempt")
         cleanup_verified = bool(
-            container_absent and (preserve_network or network_absent)
+            container_absent
+            and (preserve_network or network_absent or run_network_preserved)
         )
         return {
             "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
@@ -487,13 +504,18 @@ class DockerEphemeralTargetManager:
             "network_name": network_name,
             "container_absent": container_absent,
             "network_absent": network_absent,
-            "network_preserved": bool(preserve_network),
+            "network_preserved": bool(preserve_network or run_network_preserved),
+            "network_cleanup_deferred": bool(
+                run_network_preserved and not preserve_network
+            ),
             "cleanup_verified": cleanup_verified,
             "errors": errors,
             "summary": (
                 "platform disposed ephemeral target and verified container/network absence"
-                if cleanup_verified and not preserve_network
+                if cleanup_verified and network_absent
                 else "platform removed the ephemeral target container and retained its isolated network for reset"
+                if cleanup_verified and preserve_network
+                else "platform removed the ephemeral target container and deferred isolated network cleanup while Run-owned endpoints remain"
                 if cleanup_verified
                 else "platform target disposal could not be verified"
             ),

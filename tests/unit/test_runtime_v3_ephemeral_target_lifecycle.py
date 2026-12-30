@@ -45,6 +45,7 @@ class FakeDocker:
         self.calls: list[list[str]] = []
         self.networks: dict[str, dict[str, Any]] = {}
         self.containers: dict[str, dict[str, Any]] = {}
+        self.network_endpoints: dict[str, set[str]] = {}
         self.insecure_container = False
 
     def __call__(self, argv: list[str], _timeout: float) -> DockerCommandResult:
@@ -99,6 +100,12 @@ class FakeDocker:
             return DockerCommandResult(0, "network-id")
         if args[2] == "rm":
             name = args[-1]
+            if self.network_endpoints.get(name):
+                return DockerCommandResult(
+                    1,
+                    "",
+                    f"network {name} has active endpoints",
+                )
             self.networks.pop(name, None)
             return DockerCommandResult(0, name)
         raise AssertionError(f"unexpected network argv: {args}")
@@ -311,6 +318,65 @@ def test_ephemeral_target_reprovisions_only_after_verified_disposal() -> None:
     assert sorted(fake.networks) == [second.handle["network_name"]]
     labels = fake.containers[second.handle["container_name"]]["Config"]["Labels"]
     assert labels["netsec.v3.target_generation"] == "2"
+
+
+def test_ephemeral_target_defers_owned_network_cleanup_while_sandbox_remains() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    first = manager.materialize(
+        run_id="run-resume-sandbox",
+        task=_task(),
+        environment=_environment(),
+    )
+    assert first.handle is not None
+    network_name = first.handle["network_name"]
+    fake.network_endpoints[network_name] = {"run-sandbox"}
+
+    proof = manager.dispose(run_id="run-resume-sandbox", task=first.task)
+
+    assert proof is not None
+    assert proof["cleanup_verified"] is True
+    assert proof["container_absent"] is True
+    assert proof["network_absent"] is False
+    assert proof["network_preserved"] is True
+    assert proof["network_cleanup_deferred"] is True
+    assert proof["errors"] == []
+    assert network_name in fake.networks
+
+    resumed = manager.materialize(
+        run_id="run-resume-sandbox",
+        task=first.task,
+        environment=first.environment,
+        allow_reprovision=True,
+    )
+
+    assert resumed.provisioned is True
+    assert resumed.handle is not None
+    assert resumed.handle["generation"] == 2
+    assert resumed.handle["network_name"] == network_name
+    assert network_name in fake.networks
+
+
+def test_ephemeral_target_never_preserves_a_network_owned_by_another_run() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    first = manager.materialize(
+        run_id="run-owned-network",
+        task=_task(),
+        environment=_environment(),
+    )
+    assert first.handle is not None
+    network_name = first.handle["network_name"]
+    fake.network_endpoints[network_name] = {"foreign-sandbox"}
+    fake.networks[network_name]["Labels"]["netsec.v3.run_id"] = "another-run"
+
+    proof = manager.dispose(run_id="run-owned-network", task=first.task)
+
+    assert proof is not None
+    assert proof["cleanup_verified"] is False
+    assert proof["network_preserved"] is False
+    assert proof["network_cleanup_deferred"] is False
+    assert any("belongs to another Run" in error for error in proof["errors"])
 
 
 def test_ephemeral_target_adopts_newer_generation_after_interrupted_resume() -> None:
