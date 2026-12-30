@@ -108,7 +108,14 @@ def resume_budget_session(
             "only partial/budget_exhausted sessions can be resumed with more budget"
         )
     run_id = str(current.result.get("run_id") or "")
-    database = Path(current.isolation_root) / "state" / "runtime-v3.sqlite3"
+    local_database = Path(current.isolation_root) / "state" / "runtime-v3.sqlite3"
+    reported_database = str(current.result.get("database_path") or "").strip()
+    published_database = Path(reported_database).expanduser() if reported_database else None
+    database = (
+        published_database
+        if published_database is not None and published_database.is_file()
+        else local_database
+    )
     state = persisted_budget_state(database, run_id)
     snapshot = state.get("snapshot") if isinstance(state, Mapping) else None
     run_snapshot = snapshot.get("run") if isinstance(snapshot, Mapping) else None

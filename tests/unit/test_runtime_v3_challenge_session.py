@@ -575,3 +575,61 @@ def test_budget_continuation_resumes_same_run_and_preserves_workspace(
         for context in models[-1].contexts
         for entry in context.history
     )
+
+
+def test_budget_continuation_reads_published_runtime_database(tmp_path: Path) -> None:
+    source = _challenge(tmp_path / "budget-published.yaml", run_id="budget-published")
+    payload = yaml.safe_load(source.read_text(encoding="utf-8"))
+    payload["provider"] = {"type": "plugin"}
+    payload["scope_targets"] = ["https://benchmark.example.invalid"]
+    payload["publication"] = {
+        "enabled": True,
+        "runtime_home": str(tmp_path / "runtime-home"),
+        "project_id": "budget-published-project",
+        "project_title": "Budget Published Project",
+        "work_session_title": "Budget continuation",
+    }
+    payload["limits"]["max_cost_usd"] = 0.02
+    source.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    attempts = 0
+
+    def provider_builder(provider, *, task, secrets, mcp_tools):
+        nonlocal attempts
+        del provider, task, secrets, mcp_tools
+        attempts += 1
+        return ProviderBundle(
+            model=_BudgetedSessionModel(finish=attempts > 1),
+            tools=_NoSessionTools(),
+            verifier=ConstantVerifier("accepted"),
+            evidence_ledger=EvidenceLedger(),
+        )
+
+    manager = ChallengeSessionManager(
+        tmp_path / "published-sessions",
+        max_workers=1,
+        runner=HeadlessRunner(),
+        provider_builder=provider_builder,
+        recover_on_start=False,
+    )
+    try:
+        manager.submit(source, session_id="budget-published-session")
+        first = manager.wait("budget-published-session", timeout=20)
+        assert first.status == SessionStatus.PARTIAL
+        assert first.result["run_reason"] == "budget_exhausted"
+        published_database = Path(first.result["database_path"])
+        assert published_database.is_file()
+        assert not (
+            Path(first.isolation_root) / "state" / "runtime-v3.sqlite3"
+        ).exists()
+
+        manager.resume_for_budget(
+            "budget-published-session",
+            {"max_cost_usd": 0.05, "max_steps": 8},
+        )
+        resumed = manager.wait("budget-published-session", timeout=20)
+    finally:
+        manager.close()
+
+    assert resumed.status == SessionStatus.SUCCEEDED
+    assert resumed.result["run_id"] == first.result["run_id"]
+    assert Path(resumed.result["database_path"]) == published_database
