@@ -135,6 +135,7 @@ class ExternalTargetLifecycleSpec(_Frozen):
     )
     control_scope: tuple[str, ...] = Field(min_length=1)
     target_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
+    allowed_auxiliary_endpoints: tuple[str, ...] = Field(default_factory=tuple)
     status: ExternalTargetStatusSpec
     start: ExternalTargetStartSpec
     stop: ExternalTargetStopSpec
@@ -151,6 +152,16 @@ class ExternalTargetLifecycleSpec(_Frozen):
             raise ValueError("external target_key_field is not a safe metadata key")
         if any(not str(item).strip() for item in self.control_scope):
             raise ValueError("external target control_scope entries must be non-empty")
+        for endpoint in self.allowed_auxiliary_endpoints:
+            value = str(endpoint)
+            if (
+                not value.strip()
+                or len(value) > 1000
+                or any(character.isspace() for character in value)
+            ):
+                raise ValueError(
+                    "external target auxiliary endpoints must be bounded single-line values"
+                )
         for label, request in (
             ("status", self.status.request),
             ("start", self.start.request),

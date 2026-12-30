@@ -15,6 +15,7 @@ from netsec_runtime_v3_cli.headless_target_lifecycle import (  # noqa: E402
     verified_ephemeral_target_disposal,
     verified_external_target_disposal,
 )
+from netsec_runtime_v3_cli.headless_resume import target_generation_floor  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     RunEventType,
     TargetLifecycleMode,
@@ -133,3 +134,21 @@ def test_headless_resume_requires_latest_external_disposal_generation() -> None:
             ),
         )
     ) is False
+
+
+def test_headless_resume_recovers_monotonic_target_generation_floor() -> None:
+    events = (
+        _event(
+            RunEventType.TARGET_PROVISIONED,
+            {"handle": {"generation": 2}},
+        ),
+        _event(
+            RunEventType.TARGET_DISPOSED,
+            {"generation": 2, "cleanup_verified": True},
+        ),
+        _event(
+            RunEventType.TARGET_PROVISIONED,
+            {"handle": {"generation": 3}},
+        ),
+    )
+    assert target_generation_floor(events) == 3

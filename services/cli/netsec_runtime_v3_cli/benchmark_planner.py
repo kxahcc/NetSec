@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -488,8 +487,6 @@ def build_model_benchmark_role_planner(
     suite_id: str,
     aggregate_limits: Mapping[str, Any] | None = None,
 ) -> ModelBenchmarkRolePlanner:
-    for key, value in secrets.items():
-        os.environ.setdefault(str(key), str(value))
     provider_type = str(config.get("type") or "openai_compatible")
     provider_identity = str(
         config.get("provider_name")
@@ -513,6 +510,10 @@ def build_model_benchmark_role_planner(
         provider_identity=provider_identity,
         api_path=str(config.get("api_path") or "/chat/completions"),
         api_key_env=str(config.get("api_key_env") or ""),
+        api_key=(
+            str(secrets.get(str(config.get("api_key_env") or "")) or "")
+            or None
+        ),
         headers=(
             dict(config.get("headers") or {})
             if isinstance(config.get("headers"), Mapping)

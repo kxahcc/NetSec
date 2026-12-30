@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import os
 import re
 import sys
 import time
@@ -228,8 +227,6 @@ def _openai_compatible_bundle(
     mcp_tools: tuple[dict[str, Any], ...],
 ) -> ProviderBundle:
     del mcp_tools
-    for key, value in secrets.items():
-        os.environ.setdefault(str(key), str(value))
     from .portable_model import (
         PortableActionModel,
         PortableObjectiveVerifier,
@@ -255,6 +252,10 @@ def _openai_compatible_bundle(
         provider_identity=provider_identity,
         api_path=str(config.get("api_path") or "/chat/completions"),
         api_key_env=str(config.get("api_key_env") or ""),
+        api_key=(
+            str(secrets.get(str(config.get("api_key_env") or "")) or "")
+            or None
+        ),
         headers=(
             dict(config.get("headers") or {})
             if isinstance(config.get("headers"), Mapping)
@@ -290,7 +291,7 @@ def _openai_compatible_bundle(
     process_runner = headless_boundaries.configure_process_runner(
         process_runner,
         allowlist=config.get("_tool_env_allowlist", ()),
-        api_key_env=config.get("api_key_env"),
+        api_key_env=config.get("api_key_env"), env_values=secrets,
     )
     if task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
         boundary_reason = ephemeral_execution_boundary_reason(

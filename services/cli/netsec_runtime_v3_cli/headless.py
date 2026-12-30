@@ -76,6 +76,7 @@ from .headless_resume import (  # noqa: E402
     PreparedHeadlessResume,
     complete_headless_resume,
     prepare_headless_resume,
+    resume_minimum_target_generation,
 )
 from .headless_config import (  # noqa: E402
     ExecutionSelection,
@@ -381,6 +382,9 @@ class HeadlessRunner:
                     and prepared_resume.allow_target_reprovision
                 ),
                 secrets=challenge.secret_values,
+                minimum_target_generation=resume_minimum_target_generation(
+                    prepared_resume
+                ),
             )
         except Exception as exc:  # noqa: BLE001 - infrastructure boundary
             store.close()
@@ -452,7 +456,7 @@ class HeadlessRunner:
         evaluator = (
             bundle.evaluator
             if bundle.evaluator is not None
-            else AdapterEvaluator(config.task)
+            else AdapterEvaluator(config.task, environment=challenge.secret_values)
             if config.task.evaluator
             else None
         )

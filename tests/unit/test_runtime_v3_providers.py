@@ -105,6 +105,25 @@ def test_local_process_allows_only_explicit_task_environment_names(monkeypatch) 
     assert result.stdout.strip() == "benchmark-task-token||visible"
 
 
+def test_local_process_uses_explicit_env_values_without_mutating_process_env(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("BENCHMARK_TOKEN", raising=False)
+    result = LocalProcessRunner(
+        timeout_seconds=5,
+        env_allowlist=("BENCHMARK_TOKEN",),
+        env_values={"BENCHMARK_TOKEN": "file-only-token"},
+    ).run(
+        [
+            sys.executable,
+            "-c",
+            "import os; print(os.environ.get('BENCHMARK_TOKEN',''))",
+        ]
+    )
+    assert result.stdout.strip() == "file-only-token"
+    assert "BENCHMARK_TOKEN" not in os.environ
+
+
 def test_local_process_runner_honors_timeout() -> None:
     with pytest.raises(ToolTimeoutError):
         LocalProcessRunner(timeout_seconds=0.1).run(

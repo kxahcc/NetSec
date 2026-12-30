@@ -230,6 +230,54 @@ def test_shared_pool_requires_progress_released_allocation_and_bounded_grant() -
     assert pool.continuation_counts["second"] == 1
 
 
+def test_verified_progress_does_not_extend_unmanaged_max_steps_failure() -> None:
+    pool = CampaignBudgetPool(
+        policy=CompetitionBudgetPolicy(
+            mode="verified_progress",
+            max_continuations_per_task=2,
+            continuation_fraction=0.5,
+            max_task_multiplier=2.0,
+            min_progress_gain=1.0,
+        ),
+        campaign_limits={
+            "max_cost_usd": 0.20,
+            "max_total_tokens": 300_000,
+            "max_uncached_tokens": 150_000,
+            "max_tool_calls": 80,
+        },
+        task_caps={
+            "first": {
+                "max_cost_usd": 0.12,
+                "max_total_tokens": 200_000,
+                "max_uncached_tokens": 100_000,
+                "max_tool_calls": 40,
+            },
+            "second": {
+                "max_cost_usd": 0.12,
+                "max_total_tokens": 200_000,
+                "max_uncached_tokens": 100_000,
+                "max_tool_calls": 40,
+            },
+        },
+    )
+    pool.record_usage("second", _snapshot(0.10, total_tokens=50_000))
+
+    assert pool.structure_allows_extension(
+        "second",
+        exhausted_fields=(),
+    ) is False
+    assert pool.structure_allows_extension(
+        "second",
+        exhausted_fields=("max_cost_usd",),
+    ) is True
+    assert pool.extension_for(
+        "second",
+        active_entry_ids={"second"},
+        progress_gain=2.0,
+        exhausted_fields=(),
+    ) is None
+
+
 def test_campaign_auto_continues_progressing_budget_exhausted_task_on_same_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

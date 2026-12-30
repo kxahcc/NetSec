@@ -101,6 +101,7 @@ class LocalProcessRunner:
         timeout_seconds: float = 120,
         output_limit: int = 1_000_000,
         env_allowlist: Sequence[str] = (),
+        env_values: Mapping[str, str] | None = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.output_limit = output_limit
@@ -113,11 +114,15 @@ class LocalProcessRunner:
         )
         if any("=" in name or "\x00" in name for name in self.env_allowlist):
             raise ValueError("LocalProcessRunner env_allowlist contains an invalid name")
+        self.env_values = {
+            str(key): str(value)
+            for key, value in dict(env_values or {}).items()
+        }
 
     def _inherited_environment(self) -> dict[str, str]:
         environment = inherited_process_environment()
         for name in self.env_allowlist:
-            value = os.environ.get(name)
+            value = self.env_values.get(name, os.environ.get(name))
             if value is not None:
                 environment[name] = value
         return environment

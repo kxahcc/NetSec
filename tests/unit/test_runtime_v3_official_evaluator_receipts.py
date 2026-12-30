@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ from agent.runtime import (  # noqa: E402
     EvidenceLedger,
     RuntimeV3SQLiteStore,
 )
+from agent.runtime.adapters import AdapterEvaluator  # noqa: E402
 from agent.verification.viewmodel import RuntimeV3ViewModelProjector  # noqa: E402
 from netsec_runtime_v3_cli.benchmark_catalog import BenchmarkCatalogItem  # noqa: E402
 from netsec_runtime_v3_cli.benchmark_campaign import (  # noqa: E402
@@ -38,6 +40,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     AgentAction,
     EvaluatorContract,
     EvaluatorProgressContract,
+    EvaluatorReconciliationContract,
     EvaluatorReceipt,
     EvaluatorResponseContract,
     OutcomeContract,
@@ -301,6 +304,138 @@ def test_evaluator_receipt_maps_progress_duplicate_and_single_pass_templates(
     assert calls[-1]["url"].endswith("/openapi/v1/challenges/submit")
 
 
+def test_evaluator_uses_explicit_secrets_and_reconciles_ambiguous_submission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("BENCHMARK_BASE_URL", raising=False)
+    monkeypatch.delenv("BENCHMARK_TOKEN", raising=False)
+    calls: list[dict[str, Any]] = []
+    reconciled_progress = {"completed": 1, "complete": False}
+
+    def transport(method: str, url: str, **kwargs: Any):
+        calls.append({"method": method, "url": url, "headers": kwargs.get("headers")})
+        if method == "GET" and url.endswith("/openapi/v1/challenges"):
+            return {
+                "status": 200,
+                "headers": {"content-type": "application/json"},
+                "body": json.dumps(
+                    [
+                        {
+                            "unique_code": "g-06",
+                            "correct_flag_count": reconciled_progress["completed"],
+                            "total_flag_count": 2,
+                            "is_completed": reconciled_progress["complete"],
+                        }
+                    ]
+                ).encode("utf-8"),
+            }
+        if url.endswith("/challenges/submit"):
+            body = json.loads(kwargs["body"].decode("utf-8"))
+            if body["flag"] == "flag{duplicate}":
+                return {
+                    "status": 409,
+                    "headers": {},
+                    "body": json.dumps({"code": "duplicate", "message": "already solved"}).encode("utf-8"),
+                }
+            return {
+                "status": 503,
+                "headers": {},
+                "body": json.dumps({"code": "resource_unavailable", "message": "retry"}).encode("utf-8"),
+            }
+        raise AssertionError(f"unexpected evaluator request: {method} {url}")
+
+    reconcile = EvaluatorReconciliationContract(
+        url="${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges",
+        headers={"BENCHMARK_TOKEN": "${ENV:BENCHMARK_TOKEN}"},
+        key_path="unique_code",
+        key_template="{{challenge_id}}",
+        completion_path="is_completed",
+        progress=EvaluatorProgressContract(
+            completed_path="correct_flag_count",
+            total_path="total_flag_count",
+        ),
+        max_attempts=1,
+    )
+    evaluator_contract = _tsec_evaluator().model_copy(
+        update={"reconcile": reconcile}
+    )
+    spec = _spec().model_copy(update={"evaluator": evaluator_contract})
+    task = spec.compile_task(task_id="task-g-06-reconcile")
+    evaluator = AdapterEvaluator(
+        spec,
+        transport=transport,
+        environment={
+            "BENCHMARK_BASE_URL": "https://benchmark.file.test",
+            "BENCHMARK_TOKEN": "file-secret-token",
+        },
+    )
+
+    first = evaluator.submit(
+        task,
+        AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="flag{first}"),
+        (),
+    )
+    assert first.status == "accepted"
+    assert first.receipt is not None
+    assert first.receipt.disposition == "accepted"
+    assert first.receipt.completion == "partial"
+    assert first.receipt.accepted_answer == "flag{first}"
+    assert first.receipt.completed_count == 1
+    assert first.receipt.total_count == 2
+    assert "BENCHMARK_TOKEN" not in os.environ
+    assert all(
+        call["headers"].get("BENCHMARK_TOKEN") == "file-secret-token"
+        for call in calls
+    )
+
+    reconciled_progress.update({"completed": 2, "complete": True})
+    second = evaluator.submit(
+        task,
+        AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="flag{duplicate}"),
+        (),
+    )
+    assert second.status == "accepted"
+    assert second.receipt is not None
+    assert second.receipt.disposition == "accepted"
+    assert second.receipt.completion == "complete"
+    assert second.receipt.fields.get("was_duplicate") is True
+    assert second.receipt.accepted_answer == "flag{duplicate}"
+
+
+def test_evaluator_non_verdict_http_error_is_not_reported_as_rejected() -> None:
+    def transport(method: str, url: str, **kwargs: Any):
+        del kwargs
+        assert method == "POST"
+        assert url.endswith("/challenges/submit")
+        return {
+            "status": 503,
+            "headers": {},
+            "body": json.dumps(
+                {"code": "resource_unavailable", "message": "retry later"}
+            ).encode("utf-8"),
+        }
+
+    spec = _spec()
+    task = spec.compile_task(task_id="task-g-06-http-error")
+    evaluator = AdapterEvaluator(
+        spec,
+        transport=transport,
+        environment={
+            "BENCHMARK_BASE_URL": "https://benchmark.file.test",
+            "BENCHMARK_TOKEN": "file-secret-token",
+        },
+    )
+    feedback = evaluator.submit(
+        task,
+        AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="flag{retry}"),
+        (),
+    )
+    assert feedback.status == "unreachable"
+    assert feedback.receipt is not None
+    assert feedback.receipt.disposition == "unreachable"
+    assert feedback.receipt.completion == "unknown"
+
+
 def test_kernel_records_partial_official_findings_and_redacts_rejected_candidate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -456,6 +591,10 @@ def test_tsecbench_template_uses_platform_evaluator_with_specialist_routes(
         "total_path": "total_flag_count",
     }
     assert base_task["evaluator"]["response"]["duplicate_values"] == ["duplicate"]
+    assert (
+        base_task["evaluator"]["reconcile"]["completion_path"]
+        == "is_completed"
+    )
     assert base_task["evaluator"]["scope_targets"] == ["${ENV:BENCHMARK_BASE_URL}"]
     assert any(route.role == "web_security_analyst" for route in loaded.spec.role_routing.routes)
     assert loaded.task_template.spec.extraction.mode == "official_evaluator"

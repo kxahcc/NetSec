@@ -38,6 +38,7 @@ class PortableOpenAIProvider:
         provider_identity: str = "portable-openai-compatible",
         api_path: str = "/chat/completions",
         api_key_env: str = "",
+        api_key: str | None = None,
         headers: Mapping[str, str] | None = None,
         timeout_seconds: float = 120,
     ) -> None:
@@ -48,7 +49,13 @@ class PortableOpenAIProvider:
         self.provider_identity = provider_identity
         self.api_path = api_path if api_path.startswith("/") else "/" + api_path
         self.headers = dict(headers or {})
-        self.api_key = os.environ.get(api_key_env, "") if api_key_env else ""
+        self.api_key = (
+            str(api_key)
+            if api_key is not None
+            else os.environ.get(api_key_env, "")
+            if api_key_env
+            else ""
+        )
         self.timeout_seconds = float(timeout_seconds)
 
     def chat(self, messages: Sequence[Mapping[str, Any]], **kwargs: Any) -> Any:

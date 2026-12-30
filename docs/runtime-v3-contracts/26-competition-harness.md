@@ -71,6 +71,14 @@ unknown feedback allow revision; `pending` pauses the resumable ChallengeSession
 accepted with complete progress is the only official success. Recovery with an unknown evaluator
 submission outcome pauses instead of replaying the submission blindly.
 
+Only a response inside the declared accepted HTTP statuses and status mapping
+may be recorded as an official rejection. Transport failures, 5xx/503, auth
+errors and invalid control-state responses are `unreachable` or `unknown`, never
+`rejected`. An optional declarative `reconcile` list query is consulted after
+ambiguous, duplicate or incomplete responses; a newly observed official
+completion/progress may resolve the attempt to accepted, while duplicate
+completion reconciliation records `was_duplicate=true` in receipt fields.
+
 For multi-flag or count-based official evaluators, the feedback event also
 carries a structured receipt with disposition, completion, declared counts and
 only explicitly mapped scalar fields. An accepted partial submission produces a
@@ -164,7 +172,8 @@ starts:
 
 1. validates the manifest, safe relative template paths, template attachments,
    routing regexes and every routed Preset/Role/task-type combination against
-   the versioned Harness registry;
+   the versioned Harness registry, and rejects capability pack ids absent from
+   the installed Pack registry before catalog expansion;
 2. reads the catalog into a bounded, secret-free snapshot containing only the
    explicitly configured identity, title, description and mapped fields;
 3. derives one safe campaign entry ID per challenge and renders one isolated
@@ -191,7 +200,9 @@ boundaries apply unchanged. Delegation inside each challenge remains
 model-owned and bounded by the frozen Role profile.
 
 Environment placeholders (`${ENV:NAME}`) are resolved only at HTTP call time
-for catalog/close URLs and headers. Resolved values, headers, credentials and
+for catalog/close URLs and headers, using the task-level `secret_env` mapping
+first and process environment only as fallback. Secrets are not copied into
+`os.environ`; resolved values, headers, credentials and
 unmapped catalog fields never enter generated manifests, snapshots, campaign
 results or suite results. A missing catalog/close credential or invalid route
 fails before any session starts; evaluator placeholders fail at that task's
@@ -233,7 +244,11 @@ only after authoritative status confirms the prior target inactive. An accepted
 start is not ready until status confirms the matching key, ready state and
 in-scope endpoints. An accepted stop is verified only after status confirms
 inactive state; a stop response alone is insufficient proof. Invalid status,
-missing credentials, scope mismatch and ambiguous state fail closed.
+duplicate entries for one target key, missing credentials, scope mismatch and
+ambiguous state fail closed. A missing state file is never reinterpreted as a
+fresh generation during resume: durable disposition events set a generation
+floor, and the platform must both have verified disposal and still observe the
+old target inactive before starting `floor + 1`.
 
 The platform writes non-secret lifecycle state to
 `state/<run_id>.external-target.json` and the current generation/state/ready
@@ -253,7 +268,10 @@ paired `target.disposed`/`target.provisioned` events before returning a
 `target_reset` Observation containing the verified generation and endpoints.
 While the lifecycle is not ready, only local read-only capabilities that do not
 touch the target remain callable. Runtime-visible network arguments that directly
-reference an endpoint retired by an earlier generation are rejected. Delegated
+reference an endpoint retired by an earlier generation are rejected. Explicit
+IP destinations inside the authorized target network are also rejected unless
+they belong to the current generation or an operator-declared
+`allowed_auxiliary_endpoints` infrastructure exception. Delegated
 Observations produced while the lifecycle is ready carry
 `target_generation` in their payload so later evidence can be grouped without
 silently rebinding old provenance.

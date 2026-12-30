@@ -41,6 +41,19 @@ repeating the full pointer set in every prompt. The steady-state prompt-cache
 floor is 90%, covering the serialized native tool definitions plus append-only
 history; real provider validation is required for a release candidate.
 
+V3.1.4 proof-graph workboard fields belong only to the current-state tail. They
+must not modify the stable system/tool prefix or earlier history messages.
+Because the dynamic proof fields remain in each immutable state message, the
+proof-graph path has its own cache acceptance: a changing workboard across a
+real compaction boundary must keep the provider-wire steady-state hit rate at or
+above 90% in the steady windows on both sides without prefix drift outside the
+declared compaction transition. Initial warmup, a resume or budget extension that
+creates a new provider request chain, and the compaction transition itself are
+cold-prefix points and are excluded from the 90% window rather than treated as
+prefix drift. Release validation must use provider-reported cache telemetry;
+providers that omit it remain `not_measured` and may not be reported as passing
+the live hit-rate gate.
+
 Judge verification uses the same canonical observation payload projected to the
 model for each cited evidence record: target/status, structured fields and the
 bounded output excerpt, redacted and capped before the Judge prompt. A platform

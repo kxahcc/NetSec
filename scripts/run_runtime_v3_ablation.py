@@ -38,8 +38,6 @@ def _source_revision() -> str:
         or os.getenv("NETSEC_BUILD_REVISION")
         or ""
     ).strip()
-    if configured:
-        return configured
     try:
         completed = subprocess.run(
             ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
@@ -56,9 +54,11 @@ def _source_revision() -> str:
             timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
-        return ""
-    revision = completed.stdout.strip()
-    return f"{revision}-dirty" if status.stdout.strip() else revision
+        return configured
+    revision = configured or completed.stdout.strip()
+    if status.stdout.strip() and not revision.endswith("-dirty"):
+        return f"{revision}-dirty"
+    return revision
 
 
 def main(argv: list[str] | None = None) -> int:

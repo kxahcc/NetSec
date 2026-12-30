@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -230,7 +231,10 @@ def test_model_role_planner_truncates_untrusted_descriptions() -> None:
     assert payload["challenges"][0]["description"] == "A" * 24
 
 
-def test_build_model_role_planner_wires_provider_and_requires_pricing() -> None:
+def test_build_model_role_planner_wires_provider_and_requires_pricing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("NETSEC_TEST_PLANNER_KEY", raising=False)
     spec = BenchmarkRolePlannerSpec(
         max_output_tokens=512,
         max_total_tokens=10_000,
@@ -260,6 +264,8 @@ def test_build_model_role_planner_wires_provider_and_requires_pricing() -> None:
     assert isinstance(planner, ModelBenchmarkRolePlanner)
     assert planner.provider.base_url == "https://model.test/v1"
     assert planner.provider.timeout_seconds == 12.0
+    assert planner.provider.api_key == "not-a-real-key"
+    assert "NETSEC_TEST_PLANNER_KEY" not in os.environ
     assert planner.model_identity == "planner-model"
     assert planner.budget.max_cost_usd == 0.05
 

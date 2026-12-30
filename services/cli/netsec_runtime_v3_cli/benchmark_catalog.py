@@ -105,35 +105,54 @@ class BenchmarkCatalogSnapshot(_Frozen):
     items: tuple[BenchmarkCatalogItem, ...] = Field(default_factory=tuple)
 
 
-def resolve_environment_placeholders(value: Any) -> Any:
+def _env_value(name: str, environment: Mapping[str, str] | None) -> str:
+    value = (
+        environment.get(name)
+        if environment is not None
+        else None
+    ) or os.environ.get(name)
+    if not value:
+        raise ValueError(f"required environment variable is missing: {name}")
+    return value
+
+
+def resolve_environment_placeholders(
+    value: Any,
+    *,
+    environment: Mapping[str, str] | None = None,
+) -> Any:
     """Resolve operator-authored ${ENV:NAME} placeholders at call time."""
 
     if isinstance(value, str):
 
         def replace(match: re.Match[str]) -> str:
             name = match.group(1)
-            resolved = os.environ.get(name)
-            if not resolved:
-                raise ValueError(
-                    f"required environment variable is missing: {name}"
-                )
-            return resolved
+            return _env_value(name, environment)
 
         return _ENV_PLACEHOLDER.sub(replace, value)
     if isinstance(value, Mapping):
         return {
-            str(key): resolve_environment_placeholders(item)
+            str(key): resolve_environment_placeholders(
+                item,
+                environment=environment,
+            )
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [resolve_environment_placeholders(item) for item in value]
+        return [
+            resolve_environment_placeholders(item, environment=environment)
+            for item in value
+        ]
     if isinstance(value, tuple):
-        return tuple(resolve_environment_placeholders(item) for item in value)
+        return tuple(
+            resolve_environment_placeholders(item, environment=environment)
+            for item in value
+        )
     return value
 
 
 def _build_http_url(url: str, query: Mapping[str, str] | None = None) -> str:
-    resolved = str(resolve_environment_placeholders(url) or "").strip()
+    resolved = str(url or "").strip()
     parts = urlsplit(resolved)
     if parts.scheme not in {"http", "https"} or not parts.netloc:
         raise ValueError("HTTP endpoint requires an http or https URL")
@@ -162,6 +181,7 @@ def request_with_retries(
     json_body: Mapping[str, Any] | None = None,
     retry: HttpRetryPolicy | None = None,
     transport: Any | None = None,
+    environment: Mapping[str, str] | None = None,
 ) -> tuple[Any, int]:
     """Perform a bounded operator-configured HTTP request without loopback on errors."""
 
@@ -169,10 +189,14 @@ def request_with_retries(
     resolved_headers = {
         str(key): str(value)
         for key, value in resolve_environment_placeholders(
-            dict(headers or {})
+            dict(headers or {}),
+            environment=environment,
         ).items()
     }
-    final_url = _build_http_url(url, query)
+    resolved_url = str(
+        resolve_environment_placeholders(url, environment=environment) or ""
+    )
+    final_url = _build_http_url(resolved_url, query)
     body: bytes | None = None
     if json_body is not None:
         body = json.dumps(json_body, ensure_ascii=False).encode("utf-8")
@@ -313,6 +337,7 @@ def fetch_benchmark_catalog(
     base_dir: str | Path,
     *,
     transport: Any | None = None,
+    environment: Mapping[str, str] | None = None,
 ) -> tuple[BenchmarkCatalogItem, ...]:
     if spec.path:
         base = Path(base_dir).expanduser().resolve()
@@ -328,6 +353,7 @@ def fetch_benchmark_catalog(
         headers=spec.headers,
         retry=spec.retry,
         transport=transport,
+        environment=environment,
     )
     if not 200 <= int(response.status) < 300:
         raise ValueError(

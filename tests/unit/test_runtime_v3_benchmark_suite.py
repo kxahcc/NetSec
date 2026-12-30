@@ -1082,3 +1082,71 @@ def test_benchmark_catalog_boundaries_fail_closed(
         ).prepare(suite_path)
     assert len(calls) == 2
 
+
+def test_benchmark_http_catalog_uses_secret_file_without_process_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("BENCHMARK_BASE_URL", raising=False)
+    monkeypatch.delenv("BENCHMARK_TOKEN", raising=False)
+    task_path = _write_template_package(tmp_path)
+    challenge_path = task_path.parent / "challenge.yaml"
+    challenge = yaml.safe_load(challenge_path.read_text())
+    challenge["secret_env"] = ".env.benchmark"
+    challenge_path.write_text(
+        yaml.safe_dump(challenge, sort_keys=False),
+        encoding="utf-8",
+    )
+    (task_path.parent / ".env.benchmark").write_text(
+        "BENCHMARK_BASE_URL=https://benchmark.file.test\n"
+        "BENCHMARK_TOKEN=file-secret-token\n",
+        encoding="utf-8",
+    )
+    catalog = _catalog_spec("")
+    catalog.pop("path")
+    catalog.update(
+        {
+            "url": "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges",
+            "headers": {"BENCHMARK_TOKEN": "${ENV:BENCHMARK_TOKEN}"},
+            "retry": {"max_attempts": 1, "backoff_seconds": 0, "timeout_seconds": 5},
+        }
+    )
+    payload = _suite_payload(catalog=catalog, max_parallel=1)
+    payload["close_targets"] = None
+    suite_path = tmp_path / "suite.yaml"
+    suite_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    requests: list[tuple[str, str, dict[str, str]]] = []
+
+    def transport(method: str, url: str, *, headers, body, timeout):
+        del body, timeout
+        requests.append((method, url, dict(headers or {})))
+        return {
+            "status": 200,
+            "headers": {"content-type": "application/json"},
+            "body": json.dumps([_catalog_item("g-06")]).encode("utf-8"),
+        }
+
+    plan = BenchmarkSuiteHarness(
+        tmp_path / "sessions",
+        transport=transport,
+        recover_on_start=False,
+    ).prepare(suite_path)
+    assert [item.item.challenge_id for item in plan.challenges] == ["g-06"]
+    assert requests == [
+        (
+            "GET",
+            "https://benchmark.file.test/openapi/v1/challenges",
+            {"BENCHMARK_TOKEN": "file-secret-token"},
+        )
+    ]
+
+
+def test_benchmark_suite_rejects_unknown_capability_pack(tmp_path: Path) -> None:
+    _write_template_package(tmp_path)
+    payload = _suite_payload(catalog=_catalog_spec("catalog.json"), max_parallel=1)
+    payload["role_routing"]["routes"][0]["capability_packs"] = ["missing-pack"]
+    suite_path = tmp_path / "suite.yaml"
+    suite_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="unknown capability packs: missing-pack"):
+        load_benchmark_suite(suite_path)
+

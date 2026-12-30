@@ -27,12 +27,39 @@ class PreparedHeadlessResume:
     resume_events: tuple[Any, ...]
     persisted_task: TaskSpec
     allow_target_reprovision: bool
+    minimum_target_generation: int = 0
+
+
+def resume_minimum_target_generation(
+    prepared: PreparedHeadlessResume | None,
+) -> int:
+    return prepared.minimum_target_generation if prepared is not None else 0
 
 
 def target_generation(task: TaskSpec) -> int:
     raw = task.metadata.get("target_lifecycle_handle")
     if not isinstance(raw, Mapping):
         return 1
+
+
+def target_generation_floor(events: tuple[Any, ...]) -> int:
+    highest = 0
+    for event in events:
+        if event.event_type not in {
+            RunEventType.TARGET_PROVISIONED,
+            RunEventType.TARGET_DISPOSED,
+        }:
+            continue
+        payload = event.payload if isinstance(event.payload, Mapping) else {}
+        raw: Any = payload.get("generation")
+        if raw is None and isinstance(payload.get("handle"), Mapping):
+            raw = payload["handle"].get("generation")
+        try:
+            value = int(raw or 0)
+        except (TypeError, ValueError):
+            value = 0
+        highest = max(highest, value)
+    return highest
     try:
         return max(1, int(raw.get("generation") or 1))
     except (TypeError, ValueError):
@@ -108,6 +135,7 @@ def prepare_headless_resume(
             resume_events,
         )
         or verified_external_target_disposal(resume_events),
+        minimum_target_generation=target_generation_floor(resume_events),
     )
 
 

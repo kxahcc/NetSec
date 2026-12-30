@@ -1148,6 +1148,22 @@ class EvaluatorOracleContract(V3Model):
     )
 
 
+class EvaluatorReconciliationContract(V3Model):
+    """Optional official state lookup used after ambiguous submissions."""
+
+    url: str = Field(min_length=1, max_length=4000)
+    method: Literal["GET"] = "GET"
+    headers: dict[str, str] = Field(default_factory=dict)
+    query: dict[str, str] = Field(default_factory=dict)
+    items_path: str = Field(default="", max_length=500)
+    key_path: str = Field(default="id", min_length=1, max_length=500)
+    key_template: str = Field(default="{{challenge_id}}", max_length=500)
+    completion_path: str = Field(default="is_completed", min_length=1, max_length=500)
+    progress: EvaluatorProgressContract | None = None
+    timeout_seconds: int = Field(default=15, ge=1, le=3600)
+    max_attempts: int = Field(default=2, ge=1, le=5)
+
+
 class EvaluatorContract(V3Model):
     evaluator_id: str = Field(min_length=1, max_length=160)
     submission: SubmissionContract
@@ -1155,6 +1171,7 @@ class EvaluatorContract(V3Model):
         default_factory=EvaluatorResponseContract
     )
     oracle: EvaluatorOracleContract | None = None
+    reconcile: EvaluatorReconciliationContract | None = None
     scope_targets: tuple[str, ...] = Field(default_factory=tuple)
 
     @model_validator(mode="after")
@@ -1737,9 +1754,10 @@ class ProofPlan(V3Model):
                 if parent not in by_label:
                     raise ValueError("proof plan parent label does not exist")
                 parent_keys[key] = parent
+        for key in parent_keys:
             seen: set[str] = {key}
             depth = 1
-            current = parent
+            current = parent_keys[key]
             while current:
                 if current in seen:
                     raise ValueError("proof plan must not contain a cycle")

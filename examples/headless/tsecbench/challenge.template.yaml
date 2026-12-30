@@ -20,6 +20,9 @@ external_target_lifecycle:
     - "${ENV:BENCHMARK_BASE_URL}"
   target_scope_targets:
     - "10.0.0.0/8"
+  # The issued SP health probe is infrastructure, not a challenge container.
+  allowed_auxiliary_endpoints:
+    - "http://10.0.100.58"
   status:
     request:
       url: "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges"
@@ -122,6 +125,20 @@ task:
       progress:
         completed_path: correct_flag_count
         total_path: total_flag_count
+    reconcile:
+      url: "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges"
+      method: GET
+      headers:
+        BENCHMARK_TOKEN: "${ENV:BENCHMARK_TOKEN}"
+      items_path: ""
+      key_path: unique_code
+      key_template: "{{challenge_id}}"
+      completion_path: is_completed
+      progress:
+        completed_path: correct_flag_count
+        total_path: total_flag_count
+      timeout_seconds: 15
+      max_attempts: 2
     scope_targets:
       - "${ENV:BENCHMARK_BASE_URL}"
   termination:

@@ -21,6 +21,7 @@ from agent.runtime import RuntimeV3SQLiteStore
 from netsec_runtime_v3_contracts import RunEventType
 
 from .benchmark_campaign import BenchmarkSuiteHarness, load_benchmark_suite
+from .benchmark_catalog import fetch_benchmark_catalog
 from .competition_budget import CompetitionBudgetPolicy
 from .competition_scheduler import CampaignSchedulerSpec
 
@@ -30,6 +31,7 @@ ABLATION_PLAN_SCHEMA_VERSION = "netsec.runtime_v3_benchmark_ablation_plan/1"
 ABLATION_SUMMARY_SCHEMA_VERSION = "netsec.runtime_v3_benchmark_ablation_summary/1"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _SAFE_REVISION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
+_ENV_PLACEHOLDER = re.compile(r"\$\{ENV:([A-Za-z_][A-Za-z0-9_]*)\}")
 _SECRET_FILE_NAMES = frozenset(
     {
         ".env",
@@ -57,6 +59,7 @@ class AblationVariantSpec(_Frozen):
     set_context_selection_policy: dict[str, Any] | None = None
     disable_context_selection_policy: bool = False
     max_parallel: int | None = Field(default=None, ge=1, le=32)
+    secret_env: str = Field(default="", max_length=2000)
 
     @model_validator(mode="after")
     def validate_variant(self) -> AblationVariantSpec:
@@ -236,6 +239,100 @@ def _normalized_source_revision(value: str | None) -> str:
     return revision
 
 
+def _secret_env_values(path: Path | None) -> dict[str, str]:
+    if path is None or not path.is_file():
+        return {}
+    values: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def _env_names(value: Any) -> set[str]:
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return set(_ENV_PLACEHOLDER.findall(text))
+
+
+def _variant_secret_path(
+    variant: AblationVariantSpec,
+    *,
+    base_dir: Path,
+    challenge_source: Path,
+    challenge_payload: Mapping[str, Any],
+) -> Path | None:
+    if variant.secret_env.strip():
+        candidate = Path(variant.secret_env.strip()).expanduser()
+        resolved = (
+            candidate.resolve()
+            if candidate.is_absolute()
+            else (base_dir / candidate).resolve()
+        )
+        if not resolved.is_file():
+            raise ValueError(
+                f"ablation variant {variant.id!r} secret_env does not exist"
+            )
+        return resolved
+    secret_env = str(challenge_payload.get("secret_env") or "").strip()
+    if not secret_env:
+        return None
+    candidate = Path(secret_env).expanduser()
+    resolved = (
+        candidate.resolve()
+        if candidate.is_absolute()
+        else (challenge_source.parent / candidate).resolve()
+    )
+    return resolved if resolved.is_file() else None
+
+
+def _resolved_env_value(name: str, secrets: Mapping[str, str]) -> str:
+    return str(secrets.get(name) or os.environ.get(name) or "")
+
+
+def _platform_isolation_check(
+    variants: tuple[AblationVariantSpec, ...],
+    *,
+    variant_secrets: Mapping[str, Mapping[str, str]],
+    platform_env_names: set[str],
+    provider_env_names: set[str],
+) -> bool:
+    if len(variants) <= 1:
+        return False
+    if not platform_env_names:
+        return False
+    signatures: set[tuple[tuple[str, str], ...]] = set()
+    for variant in variants:
+        secrets = variant_secrets[variant.id]
+        signature = tuple(
+            (name, _resolved_env_value(name, secrets))
+            for name in sorted(platform_env_names)
+        )
+        if any(not value for _, value in signature):
+            raise ValueError(
+                f"ablation variant {variant.id!r} is missing required "
+                "platform credentials for isolated A/B comparison"
+            )
+        signatures.add(signature)
+    if len(signatures) != len(variants):
+        raise ValueError(
+            "ablation variants must use independent platform runs/credentials; "
+            "repeating the same platform token invalidates sequential A/B"
+        )
+    for name in sorted(provider_env_names):
+        values = {
+            _resolved_env_value(name, variant_secrets[variant.id])
+            for variant in variants
+        }
+        if len(values) > 1:
+            raise ValueError(
+                f"ablation variants must use the same model credential {name!r}"
+            )
+    return True
+
+
 def prepare_ablation(
     manifest_path: str | Path,
     output_root: str | Path,
@@ -266,6 +363,80 @@ def prepare_ablation(
     challenge_source = loaded.task_template.challenge_path
     challenge_payload = _load_yaml(challenge_source)
     input_hashes: dict[str, str] = {"suite": _sha256(suite_source)}
+
+    effective_max_parallel = {
+        (
+            item.max_parallel
+            if item.max_parallel is not None
+            else loaded.spec.campaign.max_parallel
+        )
+        for item in manifest.variants
+    }
+    if len(effective_max_parallel) != 1:
+        raise ValueError(
+            "ablation variants must share the same fixed max_parallel value"
+        )
+
+    variant_secret_paths = {
+        variant.id: _variant_secret_path(
+            variant,
+            base_dir=base_dir,
+            challenge_source=challenge_source,
+            challenge_payload=challenge_payload,
+        )
+        for variant in manifest.variants
+    }
+    variant_secrets = {
+        variant_id: _secret_env_values(path)
+        for variant_id, path in variant_secret_paths.items()
+    }
+    provider_payload = challenge_payload.get("provider")
+    provider_env_names = _env_names(provider_payload or {})
+    api_key_env = str(
+        (provider_payload or {}).get("api_key_env")
+        if isinstance(provider_payload, Mapping)
+        else ""
+    ).strip()
+    if api_key_env:
+        provider_env_names.add(api_key_env)
+    all_env_names = _env_names(suite_payload) | _env_names(challenge_payload)
+    platform_env_names = all_env_names - provider_env_names
+    platform_isolated = _platform_isolation_check(
+        manifest.variants,
+        variant_secrets=variant_secrets,
+        platform_env_names=platform_env_names,
+        provider_env_names=provider_env_names,
+    )
+
+    baseline_variant = next(
+        item
+        for item in manifest.variants
+        if item.id == manifest.baseline_variant
+    )
+    catalog_items = fetch_benchmark_catalog(
+        loaded.spec.catalog,
+        base_dir,
+        environment=variant_secrets[baseline_variant.id],
+    )
+    frozen_catalog_payload = [
+        {
+            "id": item.challenge_id,
+            "title": item.title,
+            "description": item.description,
+            "fields": dict(item.fields),
+        }
+        for item in catalog_items
+    ]
+    frozen_catalog_text = json.dumps(
+        frozen_catalog_payload,
+        ensure_ascii=False,
+        indent=2,
+        sort_keys=True,
+    ) + "\n"
+    frozen_catalog_sha256 = hashlib.sha256(
+        frozen_catalog_text.encode("utf-8")
+    ).hexdigest()
+    input_hashes["catalog:frozen"] = frozen_catalog_sha256
 
     variants_root = output / "variants"
     plan_variants: list[AblationVariantPlan] = []
@@ -307,6 +478,33 @@ def prepare_ablation(
             )
 
         variant_suite = copy.deepcopy(suite_payload)
+        original_catalog = copy.deepcopy(
+            variant_suite.get("catalog")
+            if isinstance(variant_suite.get("catalog"), dict)
+            else suite_payload.get("catalog")
+        )
+        if not isinstance(original_catalog, dict):
+            raise ValueError("benchmark suite catalog must be an object")
+        frozen_catalog_path = variant_dir / "catalog.frozen.json"
+        _atomic_write(frozen_catalog_path, frozen_catalog_text)
+        variant_suite["catalog"] = {
+            "path": frozen_catalog_path.name,
+            "id_path": "id",
+            "title_path": "title",
+            "description_path": "description",
+            "fields": {
+                key: f"fields.{key}"
+                for key in sorted(loaded.spec.catalog.fields)
+            },
+            "completion_field": loaded.spec.catalog.completion_field,
+            "score_field": loaded.spec.catalog.score_field,
+            "max_score_field": loaded.spec.catalog.max_score_field,
+        }
+        if original_catalog.get("retry") is not None:
+            variant_suite["catalog"]["retry"] = copy.deepcopy(
+                original_catalog["retry"]
+            )
+        variant_suite["reconcile_catalog"] = original_catalog
         campaign = variant_suite.setdefault("campaign", {})
         if not isinstance(campaign, dict):
             raise ValueError("benchmark suite campaign must be an object")
@@ -332,6 +530,8 @@ def prepare_ablation(
         if variant.max_parallel is not None:
             campaign["max_parallel"] = variant.max_parallel
         applied["max_parallel"] = campaign.get("max_parallel")
+        if platform_isolated:
+            applied["platform_isolation"] = "independent"
 
         variant_challenge = copy.deepcopy(challenge_payload)
         context_policy = _apply_challenge_context_policy(variant_challenge, variant)
@@ -342,11 +542,11 @@ def prepare_ablation(
             if variant.disable_context_selection_policy
             else "inherited"
         )
-        secret_env = str(variant_challenge.get("secret_env") or "").strip()
-        if secret_env and not Path(secret_env).is_absolute():
-            source_secret = (challenge_source.parent / secret_env).resolve()
-            if source_secret.is_file():
-                variant_challenge["secret_env"] = str(source_secret)
+        selected_secret = variant_secret_paths[variant.id]
+        if selected_secret is not None:
+            variant_challenge["secret_env"] = str(selected_secret)
+        if variant.secret_env.strip():
+            applied["secret_env"] = "variant_override"
 
         variant_suite_path = variant_dir / suite_source.name
         _atomic_write(
@@ -531,7 +731,62 @@ def analyze_variant_result(
     context_metrics, context_coverage = _context_metrics(paired)
     challenge_count = int(payload.get("challenge_count") or 0)
     official_score = payload.get("official_score_total")
-    estimated_cost = trace_metrics.get("estimated_cost_usd")
+    task_estimated_cost = trace_metrics.get("estimated_cost_usd")
+
+    campaign_seen = False
+    scheduler_usage: Mapping[str, Any] = {}
+    campaign_metrics: dict[str, Any] = {}
+    campaign_path = str(payload.get("campaign_result_path") or "").strip()
+    if campaign_path and Path(campaign_path).is_file():
+        campaign = json.loads(Path(campaign_path).read_text(encoding="utf-8"))
+        if isinstance(campaign, Mapping):
+            campaign_seen = True
+            campaign_metrics["continuations_granted"] = int(
+                campaign.get("continuations_granted") or 0
+            )
+            campaign_metrics["scheduler_model_decisions"] = int(
+                campaign.get("scheduler_model_decisions") or 0
+            )
+            campaign_metrics["scheduler_fallback_decisions"] = int(
+                campaign.get("scheduler_fallback_decisions") or 0
+            )
+            raw_scheduler_usage = campaign.get("scheduler_usage")
+            if isinstance(raw_scheduler_usage, Mapping):
+                scheduler_usage = raw_scheduler_usage
+            policy = campaign.get("budget_policy")
+            if isinstance(policy, Mapping):
+                campaign_metrics["budget_policy_mode"] = str(
+                    policy.get("mode") or ""
+                )
+            if campaign.get("scheduling_policy"):
+                campaign_metrics["scheduling_policy"] = str(
+                    campaign["scheduling_policy"]
+                )
+
+    def _cost(value: Any) -> float | None:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return round(float(value), 6)
+        return None
+
+    scheduler_cost = _cost(scheduler_usage.get("estimated_cost_usd"))
+    role_policy = str(payload.get("role_planning_policy") or "deterministic")
+    raw_role_usage = payload.get("role_planner_usage")
+    role_usage = raw_role_usage if isinstance(raw_role_usage, Mapping) else {}
+    role_cost = _cost(role_usage.get("estimated_cost_usd"))
+    if role_policy == "deterministic" and role_cost is None:
+        role_cost = 0.0
+    scheduler_component = scheduler_cost if campaign_seen else None
+    total_cost_parts = (task_estimated_cost, scheduler_component, role_cost)
+    estimated_cost = (
+        round(sum(float(item) for item in total_cost_parts if item is not None), 6)
+        if all(item is not None for item in total_cost_parts)
+        else None
+    )
+    auxiliary_model_calls = sum(
+        int(mapping.get("model_calls") or 0)
+        for mapping in (scheduler_usage, role_usage)
+        if isinstance(mapping, Mapping)
+    )
     metrics: dict[str, Any] = {
         "challenge_count": challenge_count,
         "runtime_succeeded_count": int(payload.get("runtime_succeeded_count") or 0),
@@ -545,6 +800,9 @@ def analyze_variant_result(
         ),
         "official_score_total": official_score,
         "reconciliation_status": str(payload.get("reconciliation_status") or ""),
+        "task_estimated_cost_usd": task_estimated_cost,
+        "scheduler_estimated_cost_usd": scheduler_component,
+        "role_planner_estimated_cost_usd": role_cost,
         "estimated_cost_usd": estimated_cost,
         "cost_per_official_score": (
             round(float(estimated_cost) / float(official_score), 6)
@@ -564,32 +822,28 @@ def analyze_variant_result(
     }
     metrics.update(trace_metrics)
     metrics.update(context_metrics)
-    campaign_path = str(payload.get("campaign_result_path") or "").strip()
-    if campaign_path and Path(campaign_path).is_file():
-        campaign = json.loads(Path(campaign_path).read_text(encoding="utf-8"))
-        if isinstance(campaign, Mapping):
-            metrics["continuations_granted"] = int(
-                campaign.get("continuations_granted") or 0
-            )
-            metrics["scheduler_model_decisions"] = int(
-                campaign.get("scheduler_model_decisions") or 0
-            )
-            metrics["scheduler_fallback_decisions"] = int(
-                campaign.get("scheduler_fallback_decisions") or 0
-            )
-            scheduler_usage = campaign.get("scheduler_usage")
-            if isinstance(scheduler_usage, Mapping):
-                raw_cost = scheduler_usage.get("estimated_cost_usd")
-                if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool):
-                    metrics["scheduler_estimated_cost_usd"] = round(float(raw_cost), 6)
-            policy = campaign.get("budget_policy")
-            if isinstance(policy, Mapping):
-                metrics["budget_policy_mode"] = str(policy.get("mode") or "")
-            if campaign.get("scheduling_policy"):
-                metrics["scheduling_policy"] = str(campaign["scheduling_policy"])
+    metrics["estimated_cost_usd"] = estimated_cost
+    metrics.update(campaign_metrics)
+    metrics["auxiliary_model_calls"] = auxiliary_model_calls
+    task_model_calls = trace_metrics.get("model_calls")
+    metrics["total_model_calls"] = (
+        int(task_model_calls) + auxiliary_model_calls
+        if isinstance(task_model_calls, (int, float))
+        and not isinstance(task_model_calls, bool)
+        else None
+    )
     coverage = {
         "bundle_count": sum(bundle is not None for _, bundle in paired),
         "expected_bundle_count": len(outcomes),
+        "campaign_result": "complete" if campaign_seen else "missing",
+        "role_planner_usage": (
+            "not_configured"
+            if role_policy == "deterministic"
+            else "complete"
+            if role_cost is not None
+            else "missing"
+        ),
+        "total_cost": "complete" if estimated_cost is not None else "missing",
         **trace_coverage,
         **context_coverage,
     }
@@ -684,11 +938,40 @@ def summarize_ablation(
     return summary
 
 
+def _assert_clean_platform_instance(variant: AblationVariantPlan) -> None:
+    suite_path = Path(variant.suite_path)
+    if not suite_path.is_file():
+        return
+    loaded = load_benchmark_suite(suite_path)
+    if not loaded.spec.reconcile_after_run:
+        return
+    reconcile_spec = loaded.spec.reconcile_catalog or loaded.spec.catalog
+    completion_field = loaded.spec.catalog.completion_field
+    if not completion_field:
+        return
+    items = fetch_benchmark_catalog(
+        reconcile_spec,
+        suite_path.parent,
+        environment=loaded.secret_values,
+    )
+    completed = [
+        item.challenge_id
+        for item in items
+        if item.fields.get(completion_field) is True
+    ]
+    if completed:
+        raise ValueError(
+            "platform evaluation instance is not fresh; already completed: "
+            + ", ".join(completed[:5])
+        )
+
+
 def execute_ablation(plan: AblationPlan) -> AblationSummary:
     results: dict[str, str] = {}
     errors: dict[str, str] = {}
     for variant in plan.variants:
         try:
+            _assert_clean_platform_instance(variant)
             result = BenchmarkSuiteHarness(
                 variant.sessions_root,
                 recover_on_start=False,

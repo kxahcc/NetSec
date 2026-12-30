@@ -226,7 +226,18 @@ V3.1.5 提供 `ablation.template.yaml` 和通用工具 `scripts/run_runtime_v3_a
 - `full`：`verified_progress` + `proof_graph` + 模板声明的模型 Director。
 
 先把模板复制到未跟踪运行目录并设置好同目录的 `suite.template.yaml`、`task.template.yaml`、
-`challenge.template.yaml`、`sp.md` 与平台凭据环境。先只生成并校验清单：
+`challenge.template.yaml`、`sp.md` 与平台凭据环境。因为同一 TSecBench token 的完成度会累计，
+受控 A/B 的每个变体必须使用一个独立、全新的评测任务凭据；请准备三个未跟踪文件，例如：
+
+```text
+.env.benchmark.legacy
+.env.benchmark.verified-progress
+.env.benchmark.full
+```
+
+这三个文件中的模型 key 必须相同，平台 token 必须不同；`ablation.template.yaml` 已通过
+`secret_env` 指向这些文件。目录只会在准备阶段抓取一次并冻结给三个变体；各自的原始目录
+合同只用于运行结束后的官方状态对账。先只生成并校验清单：
 
 ```bash
 python scripts/run_runtime_v3_ablation.py \
@@ -251,8 +262,10 @@ sessions root，最终在 `ablation-summary.json` 汇总官方分数、成本、
 冻结 `runtime_version` 与 `source_revision`，并记录输入 SHA-256。若某个变体发生异常，工具
 立即停止后续变体，保留已完成结果、将失败标为 `failed`、后续标为 `skipped`，命令以状态 10
 退出；此时只能作为失败记录排查，不能据此宣称 A/B 胜出。每轮 live 使用新的输出目录，不覆盖
-旧结果。工作区有未提交差异时修订号带 `-dirty`，`--execute` 会拒绝执行；先提交并通过门禁，
-再从干净提交启动 live。单轮结果不是统计结论，缺少官方对账时不能宣称胜出。
+旧结果。工作区有未提交差异时修订号带 `-dirty`，即使环境中已有 `NETSEC_BUILD_COMMIT`，
+`--execute` 也会拒绝执行；先提交并通过门禁，再从干净提交启动 live。总成本同时包含任务
+agent、Director 和角色规划器，缺失任何分项都保留为 `null`。若平台任务中已有完成题，
+执行前会拒绝该变体。单轮结果不是统计结论，缺少官方对账时不能宣称胜出。
 
 ## 动态靶场与异常恢复
 

@@ -409,6 +409,10 @@ class CampaignBudgetPool:
             for field in exhausted_fields
             if field in self.campaign_limits
         ]
+        if self.policy.mode == "verified_progress" and not required:
+            # A max-step or non-pool failure cannot be cured by granting more
+            # cost/token/tool budget. Wait for an operator extension instead.
+            return None
         committed = self._committed(active_entry_ids)
         available_by_field = {
             field: max(0.0, float(total) - committed[field])
@@ -500,6 +504,8 @@ class CampaignBudgetPool:
             for field in exhausted_fields
             if field in self.campaign_limits
         ]
+        if self.policy.mode == "verified_progress" and not required:
+            return False
         rooms: set[str] = set()
         for field in self.campaign_limits:
             declared = self.task_caps[entry_id][field]

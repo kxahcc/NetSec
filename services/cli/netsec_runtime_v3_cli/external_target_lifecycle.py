@@ -93,7 +93,7 @@ def _resolve_env(value: Any, secrets: Mapping[str, str]) -> Any:
     if isinstance(value, str):
         def replace(match: re.Match[str]) -> str:
             name = match.group(1)
-            resolved = os.environ.get(name) or secrets.get(name)
+            resolved = secrets.get(name) or os.environ.get(name)
             if not resolved:
                 raise ExternalTargetLifecycleError(
                     f"required external target environment variable is missing: {name}"
@@ -192,6 +192,7 @@ class ExternalHttpTargetManager:
         state_path: Path,
         target_scope_targets: Sequence[str],
         allow_reprovision: bool = False,
+        minimum_generation: int = 0,
     ) -> ExternalTargetMaterialization:
         target_key = str(task.metadata.get(self.spec.target_key_field) or "").strip()
         if not target_key:
@@ -207,8 +208,30 @@ class ExternalHttpTargetManager:
             target_key=target_key,
             control_sha=control_sha,
         )
+        if minimum_generation < 0:
+            raise ExternalTargetLifecycleError(
+                "external target minimum generation must not be negative"
+            )
         if previous is None:
-            generation = 1
+            if minimum_generation > 0:
+                if not allow_reprovision:
+                    raise ExternalTargetLifecycleError(
+                        "external target state is missing for a resumed Run "
+                        "without verified disposal"
+                    )
+                reconciled = self._reconcile_once(
+                    target_key,
+                    run_id=run_id,
+                    control_scope=control_scope,
+                )
+                if reconciled.state not in {"inactive", "missing"}:
+                    raise ExternalTargetLifecycleError(
+                        "external target state is missing but the platform "
+                        f"reports {reconciled.state}; refusing to start a new generation"
+                    )
+                generation = minimum_generation + 1
+            else:
+                generation = 1
             endpoints = self._start_and_wait(
                 target_key,
                 run_id=run_id,
@@ -216,6 +239,11 @@ class ExternalHttpTargetManager:
             )
             provisioned = True
         else:
+            if self._generation(previous) < minimum_generation:
+                raise ExternalTargetLifecycleError(
+                    "external target state generation is older than the "
+                    "persisted Run target generation"
+                )
             generation, endpoints, provisioned = self._resume_or_reuse(
                 previous,
                 target_key=target_key,
@@ -688,7 +716,7 @@ class ExternalHttpTargetManager:
                 http_status=response.status,
                 reason="external target status list exceeded the bound",
             )
-        matched: Mapping[str, Any] | None = None
+        matches: list[Mapping[str, Any]] = []
         for item in items:
             if not isinstance(item, Mapping):
                 continue
@@ -696,10 +724,16 @@ class ExternalHttpTargetManager:
                 str(_lookup_path(item, self.spec.status.key_path) or "").strip()
                 == target_key
             ):
-                matched = item
-                break
-        if matched is None:
+                matches.append(item)
+        if len(matches) > 1:
+            return _ReconcileResult(
+                state="unknown",
+                http_status=response.status,
+                reason="external target status returned duplicate entries for the target key",
+            )
+        if not matches:
             return _ReconcileResult(state="missing", http_status=response.status)
+        matched = matches[0]
         endpoints = _valid_endpoints(
             _lookup_path(matched, self.spec.status.endpoint_path),
             max_endpoints=self.spec.max_endpoints,

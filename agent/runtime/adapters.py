@@ -7,7 +7,7 @@ import re
 import time
 from collections.abc import Mapping
 from typing import Any, Callable
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from netsec_runtime_v3_contracts import (
     AgentAction,
@@ -105,14 +105,22 @@ def _task_replacements(task: TaskSpec, *, solution: str) -> dict[str, str]:
     return replacements
 
 
-def _resolve_env_templates(value: Any) -> Any:
+def _resolve_env_templates(
+    value: Any,
+    *,
+    environment: Mapping[str, str] | None = None,
+) -> Any:
     """Resolve operator-authored ${ENV:NAME} placeholders at evaluator call time."""
 
     if isinstance(value, str):
 
         def replace(match: re.Match[str]) -> str:
             name = match.group(1)
-            resolved = os.environ.get(name)
+            resolved = (
+                environment.get(name)
+                if environment is not None
+                else None
+            ) or os.environ.get(name)
             if not resolved:
                 raise ValueError(
                     "required evaluator environment variable is missing: "
@@ -123,14 +131,45 @@ def _resolve_env_templates(value: Any) -> Any:
         return _ENV_PLACEHOLDER.sub(replace, value)
     if isinstance(value, Mapping):
         return {
-            key: _resolve_env_templates(item)
+            key: _resolve_env_templates(item, environment=environment)
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [_resolve_env_templates(item) for item in value]
+        return [
+            _resolve_env_templates(item, environment=environment)
+            for item in value
+        ]
     if isinstance(value, tuple):
-        return tuple(_resolve_env_templates(item) for item in value)
+        return tuple(
+            _resolve_env_templates(item, environment=environment)
+            for item in value
+        )
     return value
+
+
+def _append_query(url: str, query: Mapping[str, Any] | None) -> str:
+    if not query:
+        return url
+    parsed = urlsplit(url)
+    pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    pairs.extend((str(key), str(value)) for key, value in query.items())
+    return urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urlencode(pairs), "")
+    )
+
+
+def _truthy_flag(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in {0, 1}:
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().casefold()
+        if normalized in {"true", "1", "yes", "completed", "complete"}:
+            return True
+        if normalized in {"false", "0", "no", "pending", "incomplete"}:
+            return False
+    return None
 
 
 def _path_get(value: Any, path: str, default: Any = None) -> Any:
@@ -280,25 +319,68 @@ class AdapterEvaluator:
         spec: TaskAdapterSpec,
         *,
         transport: EvaluatorTransport | None = None,
+        environment: Mapping[str, str] | None = None,
     ) -> None:
         if spec.evaluator is None:
             raise ValueError("adapter does not declare an evaluator")
         self.spec = spec
         contract = spec.evaluator
+        self.environment = dict(environment or {})
         submission_url = str(
-            _resolve_env_templates(contract.submission.url)
+            _resolve_env_templates(
+                contract.submission.url,
+                environment=self.environment,
+            )
         )
         scope_targets = tuple(
             str(item)
-            for item in _resolve_env_templates(contract.scope_targets)
+            for item in _resolve_env_templates(
+                contract.scope_targets,
+                environment=self.environment,
+            )
         )
         oracle = (
             contract.oracle.model_copy(
-                update={"url": str(_resolve_env_templates(contract.oracle.url))}
+                update={
+                    "url": str(
+                        _resolve_env_templates(
+                            contract.oracle.url,
+                            environment=self.environment,
+                        )
+                    )
+                }
             )
             if contract.oracle is not None
             else None
         )
+        reconcile = contract.reconcile
+        resolved_reconcile = None
+        if reconcile is not None:
+            reconcile_url = str(
+                _resolve_env_templates(
+                    reconcile.url,
+                    environment=self.environment,
+                )
+            )
+            resolved_reconcile = reconcile.model_copy(
+                update={
+                    "url": reconcile_url,
+                    "headers": {
+                        str(key): str(value)
+                        for key, value in _resolve_env_templates(
+                            reconcile.headers,
+                            environment=self.environment,
+                        ).items()
+                    },
+                    "query": {
+                        str(key): str(value)
+                        for key, value in _resolve_env_templates(
+                            reconcile.query,
+                            environment=self.environment,
+                        ).items()
+                    },
+                }
+            )
         self.contract = contract.model_copy(
             update={
                 "submission": contract.submission.model_copy(
@@ -308,6 +390,7 @@ class AdapterEvaluator:
                 "scope_targets": scope_targets,
             }
         )
+        self.reconcile = resolved_reconcile
         target = self.contract.submission.url
         scope = ScopeEnvelope(self.contract.scope_targets)
         authorization = scope.authorize(target)
@@ -317,6 +400,12 @@ class AdapterEvaluator:
             oracle_authorization = scope.authorize(self.contract.oracle.url)
             if not oracle_authorization.allowed:
                 raise ValueError("evaluator oracle URL is outside evaluator scope")
+        if self.reconcile is not None:
+            reconcile_authorization = scope.authorize(self.reconcile.url)
+            if not reconcile_authorization.allowed:
+                raise ValueError(
+                    "evaluator reconciliation URL is outside evaluator scope"
+                )
         self.http = HttpAdapter(transport=transport)
 
     def preflight(self) -> dict[str, object]:
@@ -337,12 +426,216 @@ class AdapterEvaluator:
                     "oracle.body_template": self.contract.oracle.body_template,
                 }
             )
+        if self.reconcile is not None:
+            fields.update(
+                {
+                    "reconcile.url": self.reconcile.url,
+                    "reconcile.headers": self.reconcile.headers,
+                    "reconcile.query": self.reconcile.query,
+                }
+            )
         for label, value in fields.items():
             try:
-                _resolve_env_templates(value)
+                _resolve_env_templates(
+                    value,
+                    environment=self.environment,
+                )
             except ValueError as exc:
                 errors.append(f"{label}: {exc}")
         return {"passed": not errors, "errors": errors}
+
+    @staticmethod
+    def _previous_evaluator_state(
+        observations: tuple[Observation, ...],
+    ) -> tuple[int | None, int | None, bool]:
+        for observation in reversed(observations):
+            if (
+                observation.source_capability != "evaluator"
+                and observation.kind != "evaluator"
+            ):
+                continue
+            payload = observation.payload
+            completion = str(payload.get("completion") or "")
+            receipt = payload.get("receipt")
+            completed: int | None = None
+            total: int | None = None
+            if isinstance(receipt, Mapping):
+                completed = _positive_int(receipt.get("completed_count"))
+                total = _positive_int(receipt.get("total_count"))
+            return completed, total, completion == "complete"
+        return None, None, False
+
+    def _reconcile_feedback(
+        self,
+        *,
+        task: TaskSpec,
+        submitted_answer: str,
+        observations: tuple[Observation, ...],
+        duplicate: bool,
+    ) -> EvaluatorFeedback | None:
+        spec = self.reconcile
+        if spec is None:
+            return None
+        replacements = _task_replacements(task, solution=submitted_answer)
+        try:
+            headers = _render_template(spec.headers, replacements)
+            query = _render_template(spec.query, replacements)
+            target_key = str(
+                _render_template(spec.key_template, replacements)
+            ).strip()
+        except KeyError:
+            return None
+        if not target_key:
+            return None
+        url = _append_query(spec.url, query)
+        response = None
+        for attempt in range(1, spec.max_attempts + 1):
+            try:
+                response = self.http.request(
+                    spec.method,
+                    url,
+                    headers=headers,
+                    body=None,
+                    timeout=spec.timeout_seconds,
+                )
+            except Exception:  # noqa: BLE001 - reconciliation is best effort
+                response = None
+            if response is None or response.status in {
+                408,
+                425,
+                429,
+                500,
+                502,
+                503,
+                504,
+            }:
+                if attempt < spec.max_attempts:
+                    time.sleep(min(1.0, 0.05 * attempt))
+                    continue
+                return None
+            break
+        if response is None or not 200 <= response.status < 300:
+            return None
+        try:
+            decoded = json.loads(response.body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        items = (
+            _path_get(decoded, spec.items_path)
+            if spec.items_path
+            else decoded
+        )
+        if not isinstance(items, list):
+            return None
+        matches = [
+            item
+            for item in items
+            if isinstance(item, Mapping)
+            and str(_path_get(item, spec.key_path, "") or "").strip()
+            == target_key
+        ]
+        if len(matches) != 1:
+            return None
+        current = matches[0]
+        completion_flag = _truthy_flag(
+            _path_get(current, spec.completion_path)
+        )
+        if completion_flag is None:
+            return None
+        completed_count: int | None = None
+        total_count: int | None = None
+        if spec.progress is not None:
+            completed_count = _positive_int(
+                _path_get(current, spec.progress.completed_path)
+            )
+            total_count = _positive_int(
+                _path_get(current, spec.progress.total_path)
+            )
+            if (
+                completed_count is None
+                or total_count is None
+                or total_count < 1
+                or completed_count > total_count
+            ):
+                completed_count = None
+                total_count = None
+        previous_completed, _previous_total, previous_complete = (
+            self._previous_evaluator_state(observations)
+        )
+        complete = bool(completion_flag) or (
+            completed_count is not None
+            and total_count is not None
+            and completed_count >= total_count
+        )
+        gained_progress = bool(complete) or bool(
+            completed_count is not None
+            and (
+                previous_completed is None
+                or completed_count > previous_completed
+            )
+        )
+        if not gained_progress and not duplicate:
+            return EvaluatorFeedback(
+                status="unknown",
+                message=(
+                    "official evaluator reconciliation shows no new confirmed "
+                    "progress yet"
+                ),
+                receipt=EvaluatorReceipt(
+                    evaluator_id=self.contract.evaluator_id,
+                    disposition="unknown",
+                    completion=(
+                        "complete"
+                        if previous_complete
+                        else "partial"
+                        if completed_count is not None
+                        and total_count is not None
+                        and 0 < completed_count < total_count
+                        else "unknown"
+                    ),
+                    completed_count=completed_count,
+                    total_count=total_count,
+                    fields={"reconciled": True},
+                ),
+            )
+        completion = (
+            "complete"
+            if complete
+            else "partial"
+            if completed_count is not None
+            and total_count is not None
+            and completed_count > 0
+            else "unknown"
+        )
+        disposition = (
+            "accepted"
+            if complete
+            else "duplicate"
+            if duplicate
+            else "accepted"
+        )
+        reconciled_fields: dict[str, Any] = {"reconciled": True}
+        if duplicate:
+            reconciled_fields["was_duplicate"] = True
+        return EvaluatorFeedback(
+            status="accepted",
+            message=(
+                "official evaluator state reconciled the ambiguous submission"
+            ),
+            receipt=EvaluatorReceipt(
+                evaluator_id=self.contract.evaluator_id,
+                disposition=disposition,
+                completion=completion,
+                accepted_answer=(
+                    submitted_answer[:16000]
+                    if submitted_answer.strip()
+                    else ""
+                ),
+                completed_count=completed_count,
+                total_count=total_count,
+                fields=reconciled_fields,
+            ),
+        )
 
     def submit(
         self,
@@ -353,14 +646,23 @@ class AdapterEvaluator:
         contract = self.contract
         replacements = _task_replacements(task, solution=action.solution)
         try:
-            headers_template = _resolve_env_templates(contract.submission.headers)
+            headers_template = _resolve_env_templates(
+                contract.submission.headers,
+                environment=self.environment,
+            )
             body_template = (
-                _resolve_env_templates(contract.submission.body_template)
+                _resolve_env_templates(
+                    contract.submission.body_template,
+                    environment=self.environment,
+                )
                 if contract.submission.body_mode in {"template", "form", "multipart"}
                 else contract.submission.body_template
             )
             raw_body_template = (
-                _resolve_env_templates(contract.submission.raw_body)
+                _resolve_env_templates(
+                    contract.submission.raw_body,
+                    environment=self.environment,
+                )
                 if contract.submission.body_mode in {"raw_text", "raw_bytes"}
                 else contract.submission.raw_body
             )
@@ -415,6 +717,14 @@ class AdapterEvaluator:
                 timeout=contract.submission.timeout_seconds,
             )
         except Exception as exc:  # noqa: BLE001
+            reconciled = self._reconcile_feedback(
+                task=task,
+                submitted_answer=action.solution,
+                observations=observations,
+                duplicate=False,
+            )
+            if reconciled is not None:
+                return reconciled
             return EvaluatorFeedback(
                 status="unreachable",
                 message=f"{type(exc).__name__}: {exc}",
@@ -430,7 +740,7 @@ class AdapterEvaluator:
             contract.response,
             http_status=response.status,
         ):
-            return _feedback_from_response(
+            fallback = _feedback_from_response(
                 decoded,
                 response_text,
                 response.headers,
@@ -441,17 +751,30 @@ class AdapterEvaluator:
                 fallback_message="official evaluator reported a duplicate accepted submission",
                 submitted_answer=action.solution,
             )
+            return self._reconcile_feedback(
+                task=task,
+                submitted_answer=action.solution,
+                observations=observations,
+                duplicate=True,
+            ) or fallback
         if response.status not in contract.response.accepted_http_statuses:
-            return _feedback_from_response(
+            fallback = _feedback_from_response(
                 decoded,
                 response_text,
                 response.headers,
                 contract.response,
                 evaluator_id=contract.evaluator_id,
-                status="rejected",
+                status="unreachable",
+                disposition="unreachable",
                 fallback_message=f"proof delivery HTTP {response.status}",
-                submitted_answer=action.solution,
+                submitted_answer="",
             )
+            return self._reconcile_feedback(
+                task=task,
+                submitted_answer=action.solution,
+                observations=observations,
+                duplicate=False,
+            ) or fallback
         if contract.oracle is None:
             normalized_status = _classify_verdict(
                 decoded,
@@ -460,7 +783,7 @@ class AdapterEvaluator:
                 contract.response,
                 http_status=response.status,
             )
-            return _feedback_from_response(
+            fallback = _feedback_from_response(
                 decoded,
                 response_text,
                 response.headers,
@@ -470,6 +793,18 @@ class AdapterEvaluator:
                 fallback_message=f"HTTP {response.status}",
                 submitted_answer=action.solution,
             )
+            if normalized_status == "unknown" or (
+                normalized_status == "accepted"
+                and fallback.receipt is not None
+                and fallback.receipt.completion == "unknown"
+            ):
+                return self._reconcile_feedback(
+                    task=task,
+                    submitted_answer=action.solution,
+                    observations=observations,
+                    duplicate=False,
+                ) or fallback
+            return fallback
         return self._poll_oracle(task=task)
 
     def _poll_oracle(self, *, task: TaskSpec) -> EvaluatorFeedback:
@@ -478,8 +813,14 @@ class AdapterEvaluator:
         assert oracle is not None
         replacements = _task_replacements(task, solution="")
         try:
-            oracle_headers = _resolve_env_templates(oracle.headers)
-            oracle_body_template = _resolve_env_templates(oracle.body_template)
+            oracle_headers = _resolve_env_templates(
+                oracle.headers,
+                environment=self.environment,
+            )
+            oracle_body_template = _resolve_env_templates(
+                oracle.body_template,
+                environment=self.environment,
+            )
         except ValueError as exc:
             return EvaluatorFeedback(status="unreachable", message=str(exc))
         body = _render_template(oracle_body_template, replacements)

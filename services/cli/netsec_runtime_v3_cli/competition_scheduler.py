@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -170,6 +169,12 @@ class ProgressRoundRobinScheduler:
             "model_decisions": 0,
             "fallback_decisions": 0,
         }
+
+    def restore_usage(self, usage: Mapping[str, Any]) -> None:
+        self._waves = max(
+            self._waves,
+            int(usage.get("scheduler_waves") or usage.get("waves") or 0),
+        )
 
 
 def _provider_task_fits_scheduler(config: Mapping[str, Any]) -> bool:
@@ -610,6 +615,21 @@ class ModelCampaignScheduler:
             },
         }
 
+    def restore_usage(self, usage: Mapping[str, Any]) -> None:
+        self._waves = max(0, int(usage.get("scheduler_waves") or 0))
+        self._model_calls = max(0, int(usage.get("model_calls") or 0))
+        self._model_decisions = max(0, int(usage.get("model_decisions") or 0))
+        self._fallback_decisions = max(
+            0, int(usage.get("fallback_decisions") or 0)
+        )
+        self._total_tokens = max(0, int(usage.get("total_tokens") or 0))
+        self._uncached_tokens = max(
+            0, int(usage.get("uncached_tokens") or 0)
+        )
+        raw_cost = usage.get("estimated_cost_usd")
+        if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool):
+            self._cost_usd = round(max(0.0, float(raw_cost)), 6)
+
 
 def build_model_campaign_scheduler(
     *,
@@ -621,8 +641,6 @@ def build_model_campaign_scheduler(
     max_parallel: int,
     require_cost_pricing: bool = False,
 ) -> ModelCampaignScheduler:
-    for key, value in secrets.items():
-        os.environ.setdefault(str(key), str(value))
     provider_type = str(config.get("type") or "openai_compatible")
     provider_identity = str(
         config.get("provider_name")
@@ -646,6 +664,10 @@ def build_model_campaign_scheduler(
         provider_identity=provider_identity,
         api_path=str(config.get("api_path") or "/chat/completions"),
         api_key_env=str(config.get("api_key_env") or ""),
+        api_key=(
+            str(secrets.get(str(config.get("api_key_env") or "")) or "")
+            or None
+        ),
         headers=(
             dict(config.get("headers") or {})
             if isinstance(config.get("headers"), Mapping)

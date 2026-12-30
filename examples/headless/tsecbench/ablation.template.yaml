@@ -1,5 +1,7 @@
-# Controlled V3.1.2-V3.1.4 A/B comparison. Copy beside suite.template.yaml,
-# prepare the variants first, then add --execute only in an authorized live window.
+# Controlled V3.1.2-V3.1.4 A/B comparison. Copy beside suite.template.yaml.
+# Each variant needs a fresh platform task token in its own gitignored secret_env
+# file while sharing the same model credential; never reuse one task token.
+# Prepare first, then add --execute only in an authorized live window.
 schema_version: netsec.runtime_v3_benchmark_ablation/1
 ablation_id: tsecbench-v31
 suite: suite.template.yaml
@@ -7,6 +9,7 @@ baseline_variant: legacy
 variants:
   - id: legacy
     description: Legacy context, adaptive shared budget, no model director.
+    secret_env: .env.benchmark.legacy
     set_budget_policy:
       mode: adaptive_shared
       max_continuations_per_task: 2
@@ -18,6 +21,7 @@ variants:
 
   - id: verified-progress
     description: Verified-progress budget with legacy context and no director.
+    secret_env: .env.benchmark.verified-progress
     set_budget_policy:
       mode: verified_progress
       max_continuations_per_task: 2
@@ -29,6 +33,7 @@ variants:
 
   - id: full
     description: Verified-progress budget, proof-graph context and suite model director.
+    secret_env: .env.benchmark.full
     set_budget_policy:
       mode: verified_progress
       max_continuations_per_task: 2

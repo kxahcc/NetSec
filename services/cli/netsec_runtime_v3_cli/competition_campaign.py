@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -444,6 +444,52 @@ def _scheduler_reserve(
     }
 
 
+def _prior_scheduler_state(
+    path: Path,
+) -> tuple[int, int, int, dict[str, Any]]:
+    waves = 0
+    model_decisions = 0
+    fallback_decisions = 0
+    usage: dict[str, Any] = {}
+    if not path.is_file():
+        return waves, model_decisions, fallback_decisions, usage
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return waves, model_decisions, fallback_decisions, usage
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(payload, Mapping):
+            continue
+        waves += 1
+        source = str(payload.get("source") or "")
+        if source == "model":
+            model_decisions += 1
+        elif source == "fallback":
+            fallback_decisions += 1
+        raw_usage = payload.get("usage")
+        if isinstance(raw_usage, Mapping):
+            usage = dict(raw_usage)
+    waves = max(
+        waves,
+        int(usage.get("scheduler_waves") or usage.get("waves") or 0),
+    )
+    model_decisions = max(
+        model_decisions,
+        int(usage.get("model_decisions") or 0),
+    )
+    fallback_decisions = max(
+        fallback_decisions,
+        int(usage.get("fallback_decisions") or 0),
+    )
+    return waves, model_decisions, fallback_decisions, usage
+
+
 def _validate_scheduler_budget(
     spec: CompetitionCampaignSpec,
     tasks: tuple[LoadedCompetitionCampaignTask, ...],
@@ -611,7 +657,34 @@ class CompetitionCampaignHarness:
         resume: bool = False,
     ) -> CompetitionCampaignResult:
         spec = campaign.spec
+        decision_log_path = (
+            self.sessions.root / f"{spec.campaign_id}.scheduler-decisions.jsonl"
+        )
+        if resume:
+            (
+                prior_scheduler_waves,
+                prior_scheduler_model_decisions,
+                prior_scheduler_fallback_decisions,
+                prior_scheduler_usage,
+            ) = _prior_scheduler_state(decision_log_path)
+        else:
+            (
+                prior_scheduler_waves,
+                prior_scheduler_model_decisions,
+                prior_scheduler_fallback_decisions,
+                prior_scheduler_usage,
+            ) = (0, 0, 0, {})
         scheduler = self._scheduler_for(campaign)
+        restore_scheduler_usage = getattr(scheduler, "restore_usage", None)
+        if callable(restore_scheduler_usage):
+            restore_scheduler_usage(
+                {
+                    **prior_scheduler_usage,
+                    "scheduler_waves": prior_scheduler_waves,
+                    "model_decisions": prior_scheduler_model_decisions,
+                    "fallback_decisions": prior_scheduler_fallback_decisions,
+                }
+            )
         scheduler_policy = str(
             getattr(scheduler, "policy", "evidence_progress_round_robin")
         )
@@ -687,10 +760,7 @@ class CompetitionCampaignHarness:
             if spec.scheduler is not None
             else 0.05
         )
-        decision_log_path = (
-            self.sessions.root / f"{spec.campaign_id}.scheduler-decisions.jsonl"
-        )
-        decision_sequence = self._existing_log_lines(decision_log_path)
+        decision_sequence = prior_scheduler_waves
 
         def error_result(
             item: LoadedCompetitionCampaignTask,
@@ -802,9 +872,9 @@ class CompetitionCampaignHarness:
         ] = []
         continuations_granted = 0
         requeued_count = 0
-        scheduler_waves = 0
-        scheduler_model_decisions = 0
-        scheduler_fallback_decisions = 0
+        scheduler_waves = prior_scheduler_waves
+        scheduler_model_decisions = prior_scheduler_model_decisions
+        scheduler_fallback_decisions = prior_scheduler_fallback_decisions
         deadline_stopped = False
 
         def sync_progress_state(entry_id: str) -> None:
@@ -929,6 +999,10 @@ class CompetitionCampaignHarness:
                 budget_pool.continuation_counts[item.entry_id] = max(
                     budget_pool.continuation_counts[item.entry_id],
                     extension_count,
+                )
+                continuations_granted = max(
+                    continuations_granted,
+                    sum(budget_pool.continuation_counts.values()),
                 )
                 current_limits[item.entry_id] = budget_pool.apply_to_limits(
                     item.entry_id,
@@ -1418,17 +1492,23 @@ class CompetitionCampaignHarness:
                             }
                             for summary in summaries
                         ],
-                        "usage": decision.usage,
+                        "usage": dict(scheduler.usage()),
                     },
                 )
 
-                for offset in range(0, len(ready), spec.max_parallel):
-                    if deadline is not None and time.monotonic() >= deadline:
-                        deadline_stopped = True
-                        break
-                    batch = ready[offset : offset + spec.max_parallel]
-                    futures = []
-                    for item in batch:
+                pending_slices: dict[Any, LoadedCompetitionCampaignTask] = {}
+                next_ready_index = 0
+                while next_ready_index < len(ready) or pending_slices:
+                    while (
+                        len(pending_slices) < spec.max_parallel
+                        and next_ready_index < len(ready)
+                        and (
+                            deadline is None
+                            or time.monotonic() < deadline
+                        )
+                    ):
+                        item = ready[next_ready_index]
+                        next_ready_index += 1
                         attempts[item.entry_id] += 1
                         session_exists = (
                             self.sessions.root
@@ -1443,19 +1523,27 @@ class CompetitionCampaignHarness:
                             )
                             else None
                         )
-                        futures.append(
-                            (
-                                item,
-                                executor.submit(
-                                    run_slice,
-                                    item,
-                                    attempts[item.entry_id],
-                                    wave_slice_seconds,
-                                    execution_limits,
-                                ),
-                            )
+                        future_slice = executor.submit(
+                            run_slice,
+                            item,
+                            attempts[item.entry_id],
+                            wave_slice_seconds,
+                            execution_limits,
                         )
-                    for item, future in futures:
+                        pending_slices[future_slice] = item
+                    if deadline is not None and time.monotonic() >= deadline:
+                        deadline_stopped = True
+                    if not pending_slices:
+                        break
+                    completed_slices, _ = wait(
+                        tuple(pending_slices),
+                        return_when=FIRST_COMPLETED,
+                    )
+                    completed_set = set(completed_slices)
+                    for future in tuple(pending_slices):
+                        if future not in completed_set:
+                            continue
+                        item = pending_slices.pop(future)
                         try:
                             outcome, slice_triggered, elapsed = future.result()
                         except Exception as exc:  # noqa: BLE001 - campaign boundary
@@ -1637,7 +1725,7 @@ class CompetitionCampaignHarness:
                         )
                         next_ready[item.entry_id] = now + delay
                         requeued_count += 1
-                    if deadline_stopped:
+                    if deadline_stopped and not pending_slices:
                         break
                 if deadline_stopped:
                     break

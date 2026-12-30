@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
@@ -35,6 +38,10 @@ from .headless_config import ExternalTargetLifecycleSpec
 
 
 TARGET_LIFECYCLE_RESET_CAPABILITY_ID = "target.lifecycle.reset"
+_IPV4_ENDPOINT = re.compile(
+    r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?![\w.])"
+)
+_IPV6_ENDPOINT = re.compile(r"\[([0-9A-Fa-f:]{2,})\](?::\d{1,5})?")
 TARGET_LIFECYCLE_RESET_CAPABILITY = CapabilityDescriptor(
     capability_id=TARGET_LIFECYCLE_RESET_CAPABILITY_ID,
     domains=("platform", "target_lifecycle", "recovery"),
@@ -157,6 +164,7 @@ class HeadlessTargetContext:
     external_state_path: Path | None = None
     external_workspace: Path | None = None
     external_target_scope_targets: tuple[str, ...] = ()
+    external_auxiliary_endpoints: tuple[str, ...] = ()
 
     @property
     def provisioned(self) -> bool:
@@ -294,6 +302,7 @@ class ExternalTargetResetToolAdapter:
         state_path: Path,
         workspace: Path,
         target_scope_targets: Sequence[str],
+        auxiliary_endpoints: Sequence[str] = (),
         event_store: Any,
         run_id: str,
         root_agent_instance_id: str,
@@ -305,6 +314,7 @@ class ExternalTargetResetToolAdapter:
         self._state_path = state_path
         self._workspace = workspace
         self._target_scope_targets = tuple(target_scope_targets)
+        self._auxiliary_endpoints = tuple(auxiliary_endpoints)
         self._event_store = event_store
         self._run_id = run_id
         self._root_agent_instance_id = root_agent_instance_id
@@ -418,7 +428,7 @@ class ExternalTargetResetToolAdapter:
                     "continuing target actions"
                 )
             return
-        if capability is None or not self._retired_endpoints:
+        if capability is None:
             return
         network_arguments = {
             "address",
@@ -461,6 +471,64 @@ class ExternalTargetResetToolAdapter:
                 "tool arguments reference an endpoint retired by a previous "
                 "external target generation"
             )
+
+        def network_strings(value: Any, *, active: bool = False):
+            if isinstance(value, Mapping):
+                for key, item in value.items():
+                    yield from network_strings(
+                        item,
+                        active=(
+                            active
+                            or str(key).strip().casefold() in network_arguments
+                        ),
+                    )
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    yield from network_strings(item, active=active)
+            elif active and value is not None:
+                yield str(value)
+
+        target_networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for raw in self._target_scope_targets:
+            try:
+                target_networks.append(ipaddress.ip_network(str(raw), strict=False))
+            except ValueError:
+                continue
+        if not target_networks:
+            return
+
+        allowed_hosts: set[str] = set()
+        for raw in (*self._endpoints, *self._auxiliary_endpoints):
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            parsed = urlsplit(text if "://" in text else "//" + text)
+            if parsed.hostname:
+                allowed_hosts.add(parsed.hostname.casefold())
+        for text in network_strings(action.arguments):
+            addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+            for match in _IPV4_ENDPOINT.finditer(text):
+                host_text = match.group(0).split(":", 1)[0]
+                try:
+                    addresses.append(ipaddress.ip_address(host_text))
+                except ValueError:
+                    continue
+            for match in _IPV6_ENDPOINT.finditer(text):
+                try:
+                    addresses.append(ipaddress.ip_address(match.group(1)))
+                except ValueError:
+                    continue
+            for address in addresses:
+                if not any(address in network for network in target_networks):
+                    continue
+                if str(address) in allowed_hosts:
+                    continue
+                if address.is_loopback or address.is_link_local:
+                    continue
+                raise ExternalTargetLifecycleError(
+                    "tool arguments reference an in-scope target endpoint outside "
+                    "the current external generation"
+                )
 
     def _tag_observation(self, observation: Any) -> Any:
         if self._state != "ready" or not hasattr(observation, "model_copy"):
@@ -616,6 +684,7 @@ def attach_external_target_reset_adapter(
             state_path=target_context.external_state_path,
             workspace=target_context.external_workspace,
             target_scope_targets=target_context.external_target_scope_targets,
+            auxiliary_endpoints=target_context.external_auxiliary_endpoints,
             event_store=event_store,
             run_id=run_id,
             root_agent_instance_id=task.agent_instance_id,
@@ -637,6 +706,7 @@ def prepare_headless_target(
     external_state_path: Path | None = None,
     secrets: Mapping[str, str] | None = None,
     target_scope_targets: Sequence[str] = (),
+    minimum_target_generation: int = 0,
 ) -> HeadlessTargetContext:
     target_manager = manager or DockerEphemeralTargetManager()
     provider_config = dict(provider)
@@ -660,6 +730,7 @@ def prepare_headless_target(
             state_path=state_path,
             target_scope_targets=target_scope_targets,
             allow_reprovision=allow_reprovision,
+            minimum_generation=minimum_target_generation,
         )
         target_key = str(
             task.metadata.get(external_lifecycle.target_key_field) or ""
@@ -673,6 +744,9 @@ def prepare_headless_target(
             external_state_path=state_path,
             external_workspace=workspace,
             external_target_scope_targets=tuple(target_scope_targets),
+            external_auxiliary_endpoints=tuple(
+                external_lifecycle.allowed_auxiliary_endpoints
+            ),
         )
     if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
         return HeadlessTargetContext(
@@ -722,6 +796,7 @@ def prepare_runner_headless_target(
     external_manager: Any,
     allow_reprovision: bool,
     secrets: Mapping[str, str],
+    minimum_target_generation: int = 0,
 ) -> HeadlessTargetContext:
     return prepare_headless_target(
         task=task,
@@ -737,4 +812,5 @@ def prepare_runner_headless_target(
         ),
         secrets=secrets,
         target_scope_targets=config.scope_targets,
+        minimum_target_generation=minimum_target_generation,
     )

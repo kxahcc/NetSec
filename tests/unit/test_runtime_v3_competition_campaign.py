@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -236,6 +237,90 @@ def test_campaign_isolates_one_failed_task_and_continues_others(tmp_path: Path) 
     assert saved["schema_version"] == "netsec.runtime_v3_competition_campaign_result/1"
     assert saved["result_path"] == result.result_path
     assert saved["results"][1]["accepted"] is True
+
+
+def test_campaign_refills_parallel_slots_without_waiting_for_slow_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for entry_id in ("slow", "fast", "third"):
+        _write_task(
+            tmp_path,
+            entry_id,
+            adapter_id=f"{entry_id}-adapter",
+        )
+    campaign_path = tmp_path / "campaign.yaml"
+    campaign_path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "netsec.runtime_v3_competition_campaign/1",
+                "campaign_id": "slot-refill",
+                "max_parallel": 2,
+                "wall_time_seconds": 30,
+                "time_slice_seconds": 10,
+                "pending_retry_seconds": 0.01,
+                "tasks": [
+                    {"id": "slow", "task": "slow/task.yaml"},
+                    {"id": "fast", "task": "fast/task.yaml"},
+                    {"id": "third", "task": "third/task.yaml"},
+                ],
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    third_started = threading.Event()
+    refilled_before_slow_finished: list[bool] = []
+
+    def fake_run(
+        self,
+        task_path,
+        *,
+        session_id="",
+        resume=False,
+        limit_overrides=None,
+    ):
+        del self, task_path, resume, limit_overrides
+        entry_id = session_id.rsplit("-", 1)[-1]
+        if entry_id == "slow":
+            refilled_before_slow_finished.append(
+                third_started.wait(timeout=2.0)
+            )
+        elif entry_id == "third":
+            third_started.set()
+        return CompetitionRunResult(
+            challenge_id=f"{entry_id}-challenge",
+            session_id=session_id,
+            status="succeeded",
+            accepted=True,
+            answer=f"FLAG{{{entry_id}}}",
+            exit_code=0,
+            target="",
+            database_path="",
+            result_path="",
+            report_path="",
+            artifact_paths=(),
+            attachment_paths=(),
+            run_id=f"{entry_id}-run",
+            terminal_reason="evaluator_accepted",
+        )
+
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign.CompetitionHarness.run",
+        fake_run,
+    )
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=2,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path)
+    finally:
+        manager.close()
+
+    assert result.accepted_count == 3
+    assert refilled_before_slow_finished == [True]
 
 
 def test_campaign_task_finalized_observer_cannot_change_result(

@@ -163,6 +163,7 @@ class BenchmarkSuiteSpec(_Frozen):
     ] = BENCHMARK_SUITE_SCHEMA_VERSION
     suite_id: str = Field(min_length=1, max_length=64)
     catalog: BenchmarkCatalogSpec
+    reconcile_catalog: BenchmarkCatalogSpec | None = None
     task_template: str = Field(min_length=1, max_length=4000)
     session_title_template: str = Field(default="{{title}}", max_length=4000)
     prompt_template: str = Field(min_length=1, max_length=30000)
@@ -380,6 +381,32 @@ def _validate_routes(suite: LoadedBenchmarkSuite) -> None:
             role=role,
             task_type=task_type,
             adapter_id=adapter_id,
+        )
+    from agent.tools.domain_packs import build_domain_pack_registry
+
+    pack_registry = build_domain_pack_registry(
+        workspace=suite.manifest_path.parent,
+    )
+    installed_packs = set(pack_registry.installed_pack_ids)
+    declared_packs = [
+        *(
+            str(item)
+            for item in (base_task.get("capability_packs") or ())
+        ),
+        *routing.default_capability_packs,
+        *(
+            pack
+            for route in routing.routes
+            for pack in route.capability_packs
+        ),
+    ]
+    unknown_packs = sorted(
+        {item for item in declared_packs if item and item not in installed_packs}
+    )
+    if unknown_packs:
+        raise ValueError(
+            "benchmark suite declares unknown capability packs: "
+            + ", ".join(unknown_packs)
         )
     allowed_match_fields = {
         "id",
@@ -848,6 +875,7 @@ def _plan_benchmark_suite(
             suite.spec.catalog,
             suite.manifest_path.parent,
             transport=transport,
+            environment=suite.secret_values,
         )
         _write_snapshot(snapshot_path, items)
     if len(items) > 256:
@@ -1207,6 +1235,7 @@ class BenchmarkSuiteHarness:
                 query=query,
                 retry=close_spec.retry,
                 transport=self.transport,
+                environment=suite.secret_values,
             )
         except Exception as exc:  # noqa: BLE001 - cleanup is recorded honestly
             return {
@@ -1274,7 +1303,8 @@ class BenchmarkSuiteHarness:
                 if (
                     challenge is None
                     or task_result.entry_id in cleanup_records
-                    or task_result.status == "skipped"
+                    or task_result.status
+                    in {"skipped", "paused", "queued", "running"}
                 ):
                     continue
                 cleanup_records[task_result.entry_id] = self._close_target(
@@ -1287,10 +1317,15 @@ class BenchmarkSuiteHarness:
         reconciled_by_id: dict[str, BenchmarkCatalogItem] = {}
         if plan.suite.spec.reconcile_after_run:
             try:
+                reconcile_spec = (
+                    plan.suite.spec.reconcile_catalog
+                    or plan.suite.spec.catalog
+                )
                 refreshed = fetch_benchmark_catalog(
-                    plan.suite.spec.catalog,
+                    reconcile_spec,
                     plan.suite.manifest_path.parent,
                     transport=self.transport,
+                    environment=plan.suite.secret_values,
                 )
             except Exception as exc:  # noqa: BLE001 - retain runtime truth
                 reconciliation_status = "failed"

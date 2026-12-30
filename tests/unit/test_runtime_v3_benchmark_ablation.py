@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 from datetime import datetime, timezone
@@ -239,6 +240,116 @@ def test_prepare_ablation_applies_only_whitelisted_overrides_and_never_copies_se
     assert Path(full_challenge["secret_env"]).is_file()
 
 
+def test_prepare_ablation_freezes_one_catalog_and_enforces_one_parallelism(
+    tmp_path: Path,
+) -> None:
+    suite_path = _write_suite_fixture(tmp_path)
+    manifest_path = suite_path.parent / "ablation.yaml"
+    manifest_path.write_text(
+        yaml.safe_dump(_manifest(suite_path), sort_keys=False),
+        encoding="utf-8",
+    )
+
+    plan = prepare_ablation(manifest_path, tmp_path / "frozen-output")
+    legacy_suite = yaml.safe_load(Path(plan.variants[0].suite_path).read_text())
+    legacy_dir = Path(plan.variants[0].suite_path).parent
+    assert legacy_suite["catalog"]["path"] == "catalog.frozen.json"
+    assert "url" not in legacy_suite["catalog"]
+    assert legacy_suite["reconcile_catalog"]["path"] == "catalog.json"
+    frozen = json.loads((legacy_dir / "catalog.frozen.json").read_text())
+    assert [item["id"] for item in frozen] == ["fixture-1"]
+    assert "do-not-copy-secret" not in json.dumps(frozen)
+    assert legacy_suite["campaign"]["max_parallel"] == 1
+
+    mismatched = _manifest(suite_path)
+    mismatched["variants"][0]["max_parallel"] = 1
+    mismatched["variants"][1]["max_parallel"] = 2
+    mismatch_path = suite_path.parent / "mismatch.yaml"
+    mismatch_path.write_text(
+        yaml.safe_dump(mismatched, sort_keys=False),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="same fixed max_parallel"):
+        prepare_ablation(mismatch_path, tmp_path / "mismatch-output")
+
+
+def test_prepare_ablation_requires_independent_platform_runs_and_same_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("MODEL_KEY", "PLATFORM_HOST", "PLATFORM_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    suite_path = _write_suite_fixture(tmp_path)
+    challenge_path = suite_path.parent / "fixture" / "challenge.yaml"
+    challenge = yaml.safe_load(challenge_path.read_text())
+    challenge["secret_env"] = "../.env.platform.base"
+    challenge["provider"]["api_key_env"] = "MODEL_KEY"
+    challenge_path.write_text(
+        yaml.safe_dump(challenge, sort_keys=False),
+        encoding="utf-8",
+    )
+    suite = yaml.safe_load(suite_path.read_text())
+    suite["close_targets"] = {
+        "url": "https://${ENV:PLATFORM_HOST}/close",
+        "method": "POST",
+        "headers": {"X-Key": "${ENV:PLATFORM_TOKEN}"},
+    }
+    suite_path.write_text(
+        yaml.safe_dump(suite, sort_keys=False),
+        encoding="utf-8",
+    )
+    (suite_path.parent / ".env.platform.base").write_text(
+        "MODEL_KEY=model-secret\nPLATFORM_HOST=benchmark.test\nPLATFORM_TOKEN=base-token\n",
+        encoding="utf-8",
+    )
+    (suite_path.parent / ".env.platform.full").write_text(
+        "MODEL_KEY=model-secret\nPLATFORM_HOST=benchmark.test\nPLATFORM_TOKEN=full-token\n",
+        encoding="utf-8",
+    )
+    payload = _manifest(suite_path)
+    payload["variants"][1]["secret_env"] = ".env.platform.full"
+    manifest_path = suite_path.parent / "platform.yaml"
+    manifest_path.write_text(
+        yaml.safe_dump(payload, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    plan = prepare_ablation(manifest_path, tmp_path / "platform-output")
+    assert plan.variants[1].applied_overrides["platform_isolation"] == "independent"
+    full_challenge = yaml.safe_load(
+        (Path(plan.variants[1].suite_path).parent / "fixture" / "challenge.yaml").read_text()
+    )
+    assert full_challenge["secret_env"] == str(
+        (suite_path.parent / ".env.platform.full").resolve()
+    )
+    for path in (Path(plan.plan_path), Path(plan.variants[0].suite_path)):
+        text = path.read_text(encoding="utf-8")
+        assert "base-token" not in text
+        assert "model-secret" not in text
+
+    (suite_path.parent / ".env.platform.same").write_text(
+        "MODEL_KEY=model-secret\nPLATFORM_HOST=benchmark.test\nPLATFORM_TOKEN=base-token\n",
+        encoding="utf-8",
+    )
+    same = _manifest(suite_path)
+    same["variants"][1]["secret_env"] = ".env.platform.same"
+    same_path = suite_path.parent / "same-platform.yaml"
+    same_path.write_text(yaml.safe_dump(same, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="independent platform runs"):
+        prepare_ablation(same_path, tmp_path / "same-platform-output")
+
+    (suite_path.parent / ".env.platform.badmodel").write_text(
+        "MODEL_KEY=other-model-key\nPLATFORM_HOST=benchmark.test\nPLATFORM_TOKEN=isolated-token\n",
+        encoding="utf-8",
+    )
+    bad_model = _manifest(suite_path)
+    bad_model["variants"][1]["secret_env"] = ".env.platform.badmodel"
+    bad_path = suite_path.parent / "bad-model.yaml"
+    bad_path.write_text(yaml.safe_dump(bad_model, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="same model credential"):
+        prepare_ablation(bad_path, tmp_path / "bad-model-output")
+
+
 def test_ablation_manifest_rejects_conflicting_and_unknown_switches(
     tmp_path: Path,
 ) -> None:
@@ -353,7 +464,10 @@ def _synthetic_variant(
                 "continuations_granted": 2 if proof_graph else 0,
                 "scheduler_model_decisions": 2 if proof_graph else 0,
                 "scheduler_fallback_decisions": 0,
-                "scheduler_usage": {"estimated_cost_usd": 0.01 if proof_graph else 0.0},
+                "scheduler_usage": {
+                    "model_calls": 2 if proof_graph else 0,
+                    "estimated_cost_usd": 0.01 if proof_graph else 0.0,
+                },
                 "budget_policy": {
                     "mode": "verified_progress" if proof_graph else "adaptive_shared"
                 },
@@ -381,6 +495,11 @@ def _synthetic_variant(
                 "official_completed_max_score_total": 100.0,
                 "official_score_total": score,
                 "reconciliation_status": "ok",
+                "role_planning_policy": "model_assisted",
+                "role_planner_usage": {
+                    "model_calls": 1,
+                    "estimated_cost_usd": 0.02,
+                },
                 "campaign_result_path": str(campaign_path),
                 "results": [
                     {
@@ -452,7 +571,13 @@ def test_summarize_ablation_compares_official_cost_and_proof_graph_metrics(
     full = by_id["full"]
     assert legacy.metrics["official_score_total"] == 50.0
     assert full.metrics["official_score_total"] == 100.0
-    assert full.metrics["cost_per_official_score"] == 0.0025
+    assert full.metrics["task_estimated_cost_usd"] == 0.25
+    assert full.metrics["scheduler_estimated_cost_usd"] == 0.01
+    assert full.metrics["role_planner_estimated_cost_usd"] == 0.02
+    assert full.metrics["estimated_cost_usd"] == 0.28
+    assert full.metrics["cost_per_official_score"] == 0.0028
+    assert full.metrics["auxiliary_model_calls"] == 3
+    assert full.metrics["total_model_calls"] == 5
     assert full.metrics["cache_hit_rate"] == 0.8
     assert full.metrics["continuations_granted"] == 2
     assert full.metrics["scheduler_model_decisions"] == 2
@@ -462,7 +587,7 @@ def test_summarize_ablation_compares_official_cost_and_proof_graph_metrics(
     assert full.metrics["avg_proof_branch_count"] == 3.0
     assert full.metrics["avg_proof_frontier_count"] == 2.0
     assert full.deltas_vs_baseline["official_score_total"] == 50.0
-    assert full.deltas_vs_baseline["estimated_cost_usd"] == -0.15
+    assert full.deltas_vs_baseline["estimated_cost_usd"] == -0.14
     assert full.deltas_vs_baseline["cache_hit_rate"] == 0.2
     assert Path(summary.summary_path).is_file()
 
@@ -692,4 +817,42 @@ def test_tsecbench_ablation_template_is_valid_and_points_to_suite() -> None:
         "verified-progress",
         "full",
     ]
+    assert all(item.secret_env for item in manifest.variants)
     assert (template.parent / manifest.suite).is_file()
+
+
+def test_ablation_source_revision_marks_dirty_even_when_commit_is_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script_path = ROOT / "scripts" / "run_runtime_v3_ablation.py"
+    spec = importlib.util.spec_from_file_location("run_runtime_v3_ablation", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setenv("NETSEC_BUILD_COMMIT", "abc1234")
+
+    outputs = iter(
+        [
+            SimpleNamespace(stdout="a" * 40 + "\n"),
+            SimpleNamespace(stdout=" M changed.py\n"),
+        ]
+    )
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda *args, **kwargs: next(outputs),
+    )
+    assert module._source_revision() == "abc1234-dirty"
+
+    outputs = iter(
+        [
+            SimpleNamespace(stdout="a" * 40 + "\n"),
+            SimpleNamespace(stdout=""),
+        ]
+    )
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda *args, **kwargs: next(outputs),
+    )
+    assert module._source_revision() == "abc1234"

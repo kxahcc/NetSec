@@ -225,6 +225,20 @@ def test_proof_plan_contract_rejects_invalid_or_model_satisfied_trees(
         ProofPlan.model_validate({"revision": 1, "nodes": nodes})
 
 
+def test_proof_plan_depth_limit_is_independent_of_node_order() -> None:
+    depth = 14
+    names = [f"n{index}" for index in range(depth)]
+    nodes = [
+        {
+            "label": names[index],
+            "parent": names[index - 1] if index else "",
+        }
+        for index in range(depth - 1, -1, -1)
+    ]
+    with pytest.raises(ValidationError, match="depth must not exceed six"):
+        ProofPlan.model_validate({"revision": 1, "nodes": nodes})
+
+
 def test_proof_plan_evaluates_and_or_frontier_only_from_platform_facts() -> None:
     builder = RuntimeV3ContextBuilder(
         recent_observation_limit=6,

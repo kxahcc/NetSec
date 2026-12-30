@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "cli"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
-from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
+from agent.runtime import RuntimeV3SQLiteStore, ScopeEnvelope  # noqa: E402
 from netsec_runtime_v3_cli.external_target_lifecycle import (  # noqa: E402
     ExternalHttpTargetManager,
     ExternalTargetLifecycleError,
@@ -52,6 +52,7 @@ class FakeExternalPlatform:
         self.always_fail_stop = False
         self.start_endpoints: tuple[str, ...] = ("10.0.0.5:8080",)
         self.start_endpoints_sequence: list[tuple[str, ...]] = []
+        self.duplicate_status_items = False
 
     def _allocate_start_endpoints(self) -> tuple[str, ...]:
         if self.start_endpoints_sequence:
@@ -70,15 +71,14 @@ class FakeExternalPlatform:
         assert dict(kwargs.get("headers") or {}).get("X-Test-Token") == "external-secret-token"
         path = urlsplit(url).path
         if method == "GET" and path.endswith("/challenges"):
+            item = {
+                "unique_code": "g-06",
+                "container_status": self.status,
+                "container_addr": list(self.endpoints),
+            }
             return self._response(
                 200,
-                [
-                    {
-                        "unique_code": "g-06",
-                        "container_status": self.status,
-                        "container_addr": list(self.endpoints),
-                    }
-                ],
+                [item, dict(item)] if self.duplicate_status_items else [item],
             )
         if method == "POST" and path.endswith("/challenges/start"):
             if self.start_ambiguous_once:
@@ -133,6 +133,7 @@ def _lifecycle_config(**overrides: Any) -> dict[str, Any]:
         "target_key_field": "benchmark_challenge_id",
         "control_scope": ["https://control.test"],
         "target_scope_targets": ["10.0.0.0/8"],
+        "allowed_auxiliary_endpoints": ["http://10.0.100.58"],
         "status": {
             "request": {
                 "url": "https://control.test/openapi/v1/challenges",
@@ -488,6 +489,68 @@ def test_external_target_missing_control_secret_fails_before_transport(
     assert platform.calls == []
 
 
+def test_external_target_missing_state_on_resume_is_fail_closed_and_monotonic(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EXTERNAL_TARGET_TOKEN", "external-secret-token")
+    platform = FakeExternalPlatform()
+    manager = _manager(tmp_path, platform)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    state_path = tmp_path / "state" / "missing-resume-state.json"
+
+    with pytest.raises(ExternalTargetLifecycleError, match="state is missing"):
+        manager.materialize(
+            task=_task(tmp_path),
+            run_id="run-missing-state",
+            workspace=workspace,
+            state_path=state_path,
+            target_scope_targets=("10.0.0.0/8",),
+            allow_reprovision=False,
+            minimum_generation=3,
+        )
+    assert platform.calls == []
+
+    materialized = manager.materialize(
+        task=_task(tmp_path),
+        run_id="run-missing-state",
+        workspace=workspace,
+        state_path=state_path,
+        target_scope_targets=("10.0.0.0/8",),
+        allow_reprovision=True,
+        minimum_generation=3,
+    )
+    assert materialized.generation == 4
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["generation"] == 4
+    assert sum(
+        item["method"] == "POST"
+        and urlsplit(str(item["url"])).path.endswith("/start")
+        for item in platform.calls
+    ) == 1
+
+
+def test_external_target_rejects_duplicate_status_entries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EXTERNAL_TARGET_TOKEN", "external-secret-token")
+    platform = FakeExternalPlatform()
+    platform.status = "available"
+    platform.endpoints = ("10.0.0.5:8080",)
+    platform.duplicate_status_items = True
+    manager = _manager(tmp_path, platform)
+
+    reconciled = manager._reconcile_once(
+        "g-06",
+        run_id="run-duplicate-status",
+        control_scope=ScopeEnvelope(("https://control.test",)),
+    )
+    assert reconciled.state == "unknown"
+    assert "duplicate entries" in reconciled.reason
+
+
 def test_external_target_without_reset_contract_hides_and_rejects_reset(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -639,6 +702,34 @@ class ReuseRetiredThenUseCurrentModel:
                 kind=ActionKind.TOOL,
                 tool_id="http.request",
                 arguments={"url": "http://10.0.0.6:8080/"},
+            )
+        return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+
+class UseForeignThenCurrentModel:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def decide(self, context, capabilities):
+        del context, capabilities
+        self.calls += 1
+        if self.calls == 1:
+            return AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="http.request",
+                arguments={"url": "http://10.0.0.9:8080/"},
+            )
+        if self.calls == 2:
+            return AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="http.request",
+                arguments={"url": "http://10.0.0.5:8080/"},
+            )
+        if self.calls == 3:
+            return AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="http.request",
+                arguments={"url": "http://10.0.100.58/"},
             )
         return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
 
@@ -912,6 +1003,71 @@ def test_headless_external_target_retires_old_endpoint_and_tags_new_evidence(
     assert newest_tool_observation.payload["observation"]["payload"][
         "target_generation"
     ] == 2
+
+
+def test_headless_external_target_rejects_foreign_active_target_endpoint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EXTERNAL_TARGET_TOKEN", "external-secret-token")
+    platform = FakeExternalPlatform()
+    challenge = _external_runner_challenge(
+        tmp_path,
+        run_id="headless-external-foreign-endpoint",
+        lifecycle=_lifecycle_config(),
+    )
+    assert challenge.config.external_target_lifecycle is not None
+    manager = _manager(
+        tmp_path,
+        platform,
+        config=challenge.config.external_target_lifecycle.model_dump(mode="json"),
+    )
+    tools = RecordingNetworkTools()
+    capability = CapabilityDescriptor(
+        capability_id="http.request",
+        domains=("network", "web"),
+        description="Fixture network request.",
+        input_schema={
+            "type": "object",
+            "properties": {"url": {"type": "string", "required": True}},
+            "additionalProperties": False,
+        },
+        scope_type="network",
+        effect_class=EffectClass.READ_ONLY,
+        risk="low",
+    )
+
+    result = HeadlessRunner().run(
+        challenge,
+        provider_builder=lambda config, **kwargs: ProviderBundle(
+            model=UseForeignThenCurrentModel(),
+            tools=tools,
+            capabilities=(capability,),
+            verifier=AcceptedVerifier(),
+        ),
+        external_target_manager=manager,
+    )
+
+    assert result.status is RunStatus.SUCCEEDED
+    assert tools.calls == [
+        {"url": "http://10.0.0.5:8080/"},
+        {"url": "http://10.0.100.58/"},
+    ]
+    store = RuntimeV3SQLiteStore(Path(result.database_path))
+    try:
+        events = store.events(result.run_id)
+    finally:
+        store.close()
+    failed = [
+        event
+        for event in events
+        if event.event_type is RunEventType.TOOL_FAILED
+        and event.payload.get("capability_id") == "http.request"
+    ]
+    assert len(failed) == 1
+    assert "outside the current external generation" in str(
+        failed[0].payload.get("summary") or ""
+    )
 
 
 def test_benchmark_suite_generated_challenge_runs_with_external_lifecycle(

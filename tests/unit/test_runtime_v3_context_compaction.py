@@ -990,6 +990,7 @@ class _PrefixCacheProvider:
         self.previous_payload: dict[str, Any] | None = None
         self.rates: list[tuple[int, int]] = []
         self.messages: list[list[dict[str, Any]]] = []
+        self.payloads: list[dict[str, Any]] = []
         self.turn = 0
 
     @staticmethod
@@ -1033,6 +1034,7 @@ class _PrefixCacheProvider:
         cached_tokens = min(prompt_tokens, common_chars // 4)
         self.rates.append((prompt_tokens, cached_tokens))
         self.messages.append(messages)
+        self.payloads.append(payload)
         self.previous_payload = payload
 
         tool_call = {
@@ -1169,6 +1171,231 @@ def test_provider_native_replay_keeps_stable_prefix_and_steady_cache_above_ninet
             "cache_hit_rate": cache_hit_rate,
             "rates": provider.rates[compaction_turn:],
         }
+
+
+def test_proof_graph_workboard_preserves_prefix_and_steady_cache_floor() -> None:
+    task = _task(
+        objective="Exercise proof-graph working memory without rewriting cache prefix.",
+        metadata={
+            "context_compaction": {
+                "trigger_entries": 80,
+                "retain_entries": 8,
+            },
+            "context_selection_policy": {
+                "mode": "proof_graph",
+                "max_evidence": 24,
+                "max_observations": 12,
+                "recent_tail": 6,
+                "max_facts": 8,
+                "max_checks": 5,
+            },
+        },
+    ).model_copy(
+        update={
+            "outcome_contract": OutcomeContract(
+                outcome_id="proof-cache-outcome",
+                kind=OutcomeKind.OBJECTIVE,
+                evaluator_required=False,
+                required_evidence_kinds=(
+                    "impact_proof",
+                    "cleanup_proof",
+                ),
+            )
+        }
+    )
+    capabilities = (
+        CapabilityDescriptor(
+            capability_id="fixture.tool",
+            domains=("general",),
+            description=("Stable native fixture tool. " + ("catalog detail " * 160))[
+                :1400
+            ],
+            input_schema={
+                "index": {"type": "integer", "description": "fixture index"},
+                "note": {"type": "string", "description": "fixture note"},
+            },
+        ),
+    )
+    provider = _PrefixCacheProvider(capability_id="fixture.tool")
+    model = ProviderNativeModelCall(
+        provider,
+        provider_identity="fixture",
+        model_identity="fixture-flash",
+    )
+    builder = RuntimeV3ContextBuilder()
+    transcript: list[dict[str, Any]] = []
+    compaction: RunContextCompaction | None = None
+    previous_generation = 0
+    compaction_turns: list[int] = []
+    proof_artifact = _artifact("proof-impact", summary="Verified impact detail")
+    impact_evidence = EvidenceRef(
+        evidence_id="ev-proof-impact",
+        observation_id="obs-proof-impact",
+        artifact=proof_artifact,
+        target="https://target.test",
+        kind="impact_proof",
+        summary="Impact is directly observed on the authorized target.",
+    )
+    impact_observation = Observation(
+        observation_id="obs-proof-impact",
+        run_id="run-cache",
+        step=0,
+        kind="tool",
+        status="ok",
+        source_capability="fixture.tool",
+        trust_level="capability",
+        summary="Impact proof collected.",
+        target="https://target.test",
+        evidence_refs=(impact_evidence,),
+        payload={"output_excerpt": "impact confirmed"},
+    )
+    verdict_observation = Observation(
+        observation_id="obs-proof-verdict",
+        run_id="run-cache",
+        step=1,
+        kind="verdict",
+        status="ok",
+        source_capability="judge",
+        trust_level="platform",
+        summary="Accepted finding: the observed behavior proves the objective.",
+        target="https://target.test",
+        evidence_refs=(impact_evidence,),
+        payload={"canonical_finding_id": "finding-proof-impact"},
+    )
+
+    for turn in range(70):
+        observations = [
+            _observation(
+                index,
+                summary=("evidence " + str(index) + " " + "detail " * 80)[:700],
+                payload={
+                    "output_excerpt": (
+                        "result " + str(index) + " " + "data " * 80
+                    )[:520]
+                },
+            )
+            for index in range(turn)
+        ]
+        if turn >= 1:
+            observations = [
+                impact_observation,
+                *( [verdict_observation] if turn >= 2 else [] ),
+                *observations,
+            ]
+        proposed = plan_context_compaction(
+            task=task,
+            run_id="run-cache",
+            transcript=tuple(transcript),
+            previous=compaction,
+            last_prompt_tokens=int(model.last_usage.get("prompt_tokens") or 0),
+            observations=tuple(observations),
+            latest_evaluator=None,
+        )
+        new_compaction = False
+        if proposed is not None:
+            compaction = proposed
+            if proposed.generation > previous_generation:
+                compaction_turns.append(turn)
+                previous_generation = proposed.generation
+                new_compaction = True
+        context = builder.build(
+            run_id="run-cache",
+            step=turn,
+            task=task,
+            observations=tuple(observations),
+            capabilities=capabilities,
+            transcript=tuple(transcript),
+            context_compaction=compaction,
+        )
+        assert context.workboard.proof_selection_mode == "proof_graph"
+        if turn >= 2:
+            assert context.workboard.open_requirements
+            assert context.workboard.verified_facts
+            assert context.workboard.next_evidence_checks
+            assert context.workboard.proof_frontier
+        previous_messages = provider.messages[-1] if provider.messages else None
+        action = model(context, capabilities)
+        assert action["kind"] == ActionKind.TOOL.value
+        current_messages = provider.messages[-1]
+        if previous_messages is not None and not new_compaction:
+            assert current_messages[: len(previous_messages)] == previous_messages
+        observation = _observation(
+            turn,
+            summary=("evidence " + str(turn) + " " + "detail " * 80)[:700],
+            payload={
+                "output_excerpt": (
+                    "result " + str(turn) + " " + "data " * 80
+                )[:520]
+            },
+        )
+        transcript.extend(_pair(turn, observation=observation))
+        if turn == 1:
+            plan_action = AgentAction(
+                kind=ActionKind.REFLECT,
+                reflection="Build a bounded proof-obligation plan.",
+                arguments={
+                    "proof_plan": {
+                        "revision": 1,
+                        "nodes": [
+                            {"label": "Prove objective", "operator": "and"},
+                            {
+                                "label": "Impact evidence",
+                                "parent": "Prove objective",
+                                "verification_signal": "evidence:impact_proof",
+                            },
+                            {
+                                "label": "Cleanup obligation",
+                                "parent": "Prove objective",
+                                "verification_signal": "evidence:cleanup_proof",
+                            },
+                        ],
+                    }
+                },
+            )
+            transcript.extend(
+                [
+                    {
+                        "_id": "action-cache-proof-plan",
+                        "entry_type": "action",
+                        "turn": 1,
+                        "action": plan_action.model_dump(mode="json"),
+                    },
+                    {
+                        "_id": "obs-cache-proof-plan",
+                        "entry_type": "observation",
+                        "turn": 1,
+                        "kind": "reflection",
+                        "status": "ok",
+                        "summary": "Bounded proof plan recorded.",
+                    },
+                ]
+            )
+
+    assert all(
+        payload.get("tools") == provider.payloads[0].get("tools")
+        for payload in provider.payloads
+    )
+    assert compaction_turns
+    assert all(messages[0] == provider.messages[0][0] for messages in provider.messages)
+    excluded = {
+        index
+        for turn in compaction_turns
+        for index in range(max(0, turn - 2), min(len(provider.rates), turn + 3))
+    }
+    steady = [
+        rate
+        for index, rate in enumerate(provider.rates)
+        if index >= 5 and index not in excluded
+    ]
+    assert len(steady) >= 20
+    cache_hit_rate = sum(cached for _prompt, cached in steady) / sum(
+        prompt for prompt, _cached in steady
+    )
+    assert cache_hit_rate >= 0.90, {
+        "cache_hit_rate": cache_hit_rate,
+        "compaction_turns": compaction_turns,
+        "rates": provider.rates,
+    }
 
 
 def test_sqlite_store_keeps_compaction_event_and_checkpoint_atomic(

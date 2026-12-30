@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -117,7 +118,6 @@ def test_model_scheduler_orders_wave_with_platform_clamps_and_sanitized_input() 
     assert scheduler.usage()["model_calls"] == 1
     assert scheduler.usage()["total_tokens"] == 150
     assert scheduler.usage()["estimated_cost_usd"] == 0.001
-
     messages = provider.calls[0][0]
     assert messages[0]["role"] == "system"
     payload = json.loads(str(messages[1]["content"]))
@@ -129,6 +129,38 @@ def test_model_scheduler_orders_wave_with_platform_clamps_and_sanitized_input() 
     assert payload["tasks"][0]["normalized_cost_since_grant"] == 0.25
     assert payload["tasks"][0]["priority_index"] == 2.0
     assert "secret" not in json.dumps(payload).casefold()
+
+
+def test_restored_scheduler_usage_enforces_budget_across_resume() -> None:
+    provider = FakeProvider([])
+    scheduler = _scheduler(provider, max_decisions=2)
+    scheduler.restore_usage(
+        {
+            "scheduler_waves": 1,
+            "model_calls": 2,
+            "model_decisions": 2,
+            "fallback_decisions": 0,
+            "total_tokens": 300,
+            "uncached_tokens": 300,
+            "estimated_cost_usd": 0.002,
+        }
+    )
+
+    decision = scheduler.decide(
+        [_summary("first", score=1.0)],
+        default_slice_seconds=300.0,
+        min_slice_seconds=30.0,
+        remaining_wall_seconds=600.0,
+    )
+
+    assert decision.source == "fallback"
+    assert provider.calls == []
+    usage = scheduler.usage()
+    assert usage["scheduler_waves"] == 2
+    assert usage["model_calls"] == 2
+    assert usage["fallback_decisions"] == 1
+    assert usage["total_tokens"] == 300
+    assert usage["estimated_cost_usd"] == 0.002
 
 
 def test_model_scheduler_invalid_output_falls_back_without_breaking_campaign() -> None:
@@ -221,7 +253,10 @@ def test_scheduler_budget_plan_uses_conservative_finite_caps_and_pricing() -> No
         )
 
 
-def test_build_model_scheduler_wires_provider_and_finite_budget() -> None:
+def test_build_model_scheduler_wires_provider_and_finite_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("NETSEC_TEST_SCHEDULER_KEY", raising=False)
     spec = CampaignSchedulerSpec(
         max_decisions=2,
         max_output_tokens=256,
@@ -251,6 +286,8 @@ def test_build_model_scheduler_wires_provider_and_finite_budget() -> None:
     assert isinstance(scheduler, ModelCampaignScheduler)
     assert scheduler.provider.base_url == "https://model.test/v1"
     assert scheduler.provider.timeout_seconds == 12.0
+    assert scheduler.provider.api_key == "not-a-real-key"
+    assert "NETSEC_TEST_SCHEDULER_KEY" not in os.environ
     assert scheduler.budget.max_decisions == 2
     assert scheduler.budget.max_cost_usd is not None
     assert scheduler.budget.max_cost_usd > 0
