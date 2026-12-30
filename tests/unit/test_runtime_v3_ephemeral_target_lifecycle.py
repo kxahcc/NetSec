@@ -21,9 +21,13 @@ from netsec_execution_service.target_lifecycle import (  # noqa: E402
     TargetLifecycleError,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionErrorCode,
+    CapabilityDescriptor,
+    EffectClass,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     ManagedTargetSpec,
+    Observation,
     OutcomeContract,
     OutcomeKind,
     TargetLifecycleMode,
@@ -48,6 +52,7 @@ class FakeDocker:
         self.network_endpoints: dict[str, set[str]] = {}
         self._next_ip = 5
         self.insecure_container = False
+        self.fail_next_run = ""
 
     def __call__(self, argv: list[str], _timeout: float) -> DockerCommandResult:
         args = [str(item) for item in argv]
@@ -112,6 +117,10 @@ class FakeDocker:
         raise AssertionError(f"unexpected network argv: {args}")
 
     def _run(self, args: list[str]) -> DockerCommandResult:
+        if self.fail_next_run:
+            message = self.fail_next_run
+            self.fail_next_run = ""
+            return DockerCommandResult(1, "", message)
         name = args[args.index("--name") + 1]
         network = args[args.index("--network") + 1]
         if "--ip" in args:
@@ -208,6 +217,80 @@ def _manager(fake: FakeDocker) -> DockerEphemeralTargetManager:
         which=lambda _engine: "/usr/bin/docker",
         clock=lambda: FIXED_NOW,
         sleeper=lambda _seconds: None,
+    )
+
+
+class _RecordingEventStore:
+    def __init__(self) -> None:
+        self.records: list[Any] = []
+
+    def append_event(
+        self,
+        run_id,
+        event_type,
+        payload,
+        *,
+        actor="",
+        idempotency_key="",
+    ):
+        record = SimpleNamespace(
+            run_id=run_id,
+            event_type=event_type,
+            payload=payload,
+            actor=actor,
+            idempotency_key=idempotency_key,
+        )
+        self.records.append(record)
+        return record
+
+    def events(self, run_id):
+        return tuple(item for item in self.records if item.run_id == run_id)
+
+
+class _RecordingTools:
+    def __init__(self, capabilities: tuple[CapabilityDescriptor, ...]) -> None:
+        self._capabilities = capabilities
+        self.calls: list[tuple[str, str]] = []
+
+    def capabilities_for_task(self, _task):
+        return self._capabilities
+
+    def execute(self, run_id, step, action, current_task):
+        self.calls.append((action.tool_id, current_task.target))
+        return Observation(
+            observation_id=f"obs-{run_id}-{step}-recorded",
+            run_id=run_id,
+            step=step,
+            kind="tool_result",
+            status="ok",
+            source_capability=action.tool_id,
+            trust_level="capability",
+            target=current_task.target,
+            summary="executed",
+            payload={"executed": True},
+        )
+
+
+def _adapter_capabilities() -> tuple[CapabilityDescriptor, ...]:
+    return (
+        CapabilityDescriptor(
+            capability_id="python.execute",
+            domains=("python", "exec"),
+            description="Execute a Python snippet.",
+            input_schema={"type": "object", "properties": {"script": {"type": "string"}}},
+            scope_type="none",
+            effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+            risk="high",
+        ),
+        CapabilityDescriptor(
+            capability_id="artifact.read",
+            domains=("workspace",),
+            description="Read a local artifact.",
+            input_schema={"type": "object", "properties": {"artifact_id": {"type": "string"}}},
+            scope_type="workspace",
+            effect_class=EffectClass.READ_ONLY,
+            risk="low",
+        ),
     )
 
 
@@ -572,6 +655,138 @@ def test_ephemeral_reset_adapter_reprovisions_fresh_generation_for_root() -> Non
         RunEventType.TARGET_PROVISIONED,
     ]
     assert sum(1 for call in fake.calls if call[1] == "run") == 2
+
+
+def test_ephemeral_reset_failure_blocks_target_actions_until_retry() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    task = _task().model_copy(update={"agent_instance_id": "root-ephemeral"})
+    materialized = manager.materialize(
+        run_id="run-adapter-reset-failure",
+        task=task,
+        environment=_environment(),
+    )
+    tools = _RecordingTools(_adapter_capabilities())
+    store = _RecordingEventStore()
+    adapter = EphemeralTargetResetToolAdapter(
+        tools,
+        manager=manager,
+        materialization=materialized,
+        event_store=store,
+        run_id="run-adapter-reset-failure",
+        root_agent_instance_id="root-ephemeral",
+    )
+    fake.fail_next_run = "simulated target startup failure"
+
+    failed = adapter.execute(
+        "run-adapter-reset-failure",
+        1,
+        SimpleNamespace(tool_id="target.lifecycle.reset", arguments={}),
+        task,
+    )
+
+    assert failed.kind == "target_reset"
+    assert failed.status == "error"
+    assert failed.error_code is ActionErrorCode.TRANSPORT_ERROR
+    assert failed.payload["target_state"] == "unhealthy"
+    assert failed.payload["cleanup_verified"] is False
+    assert "blocked until target.lifecycle.reset succeeds" in failed.summary
+
+    blocked = adapter.execute(
+        "run-adapter-reset-failure",
+        2,
+        SimpleNamespace(tool_id="python.execute", arguments={"script": "scan"}),
+        task,
+    )
+
+    assert blocked.kind == "target_unavailable"
+    assert blocked.status == "blocked"
+    assert blocked.payload["required_action"] == "target.lifecycle.reset"
+    assert blocked.payload["blocked_capability"] == "python.execute"
+    assert tools.calls == []
+
+    local = adapter.execute(
+        "run-adapter-reset-failure",
+        3,
+        SimpleNamespace(tool_id="artifact.read", arguments={"artifact_id": "a1"}),
+        task,
+    )
+
+    assert local.status == "ok"
+    assert tools.calls == [("artifact.read", materialized.task.target)]
+
+    retried = adapter.execute(
+        "run-adapter-reset-failure",
+        4,
+        SimpleNamespace(tool_id="target.lifecycle.reset", arguments={}),
+        task,
+    )
+
+    assert retried.kind == "target_reset"
+    assert retried.status == "ok"
+    assert retried.payload["generation"] == 2
+    assert retried.payload["cleanup_verified"] is True
+
+    resumed_action = adapter.execute(
+        "run-adapter-reset-failure",
+        5,
+        SimpleNamespace(tool_id="python.execute", arguments={"script": "solve"}),
+        task,
+    )
+
+    assert resumed_action.status == "ok"
+    assert tools.calls[-1] == ("python.execute", retried.target)
+
+
+def test_ephemeral_dead_container_is_repaired_before_target_action() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    task = _task().model_copy(update={"agent_instance_id": "root-ephemeral"})
+    materialized = manager.materialize(
+        run_id="run-health-probe",
+        task=task,
+        environment=_environment(),
+    )
+    tools = _RecordingTools(_adapter_capabilities())
+    adapter = EphemeralTargetResetToolAdapter(
+        tools,
+        manager=manager,
+        materialization=materialized,
+        event_store=_RecordingEventStore(),
+        run_id="run-health-probe",
+        root_agent_instance_id="root-ephemeral",
+    )
+    fake.containers[materialized.handle["container_name"]]["State"]["Running"] = False
+    stopped = manager.probe_health(run_id="run-health-probe", task=materialized.task)
+    assert stopped["healthy"] is False
+    assert stopped["running"] is False
+    assert stopped["reason"] == "target container is not running"
+    fake.containers.clear()
+
+    repaired = adapter.execute(
+        "run-health-probe",
+        1,
+        SimpleNamespace(tool_id="python.execute", arguments={"script": "scan"}),
+        task,
+    )
+
+    assert repaired.kind == "target_reset"
+    assert repaired.status == "ok"
+    assert repaired.payload["trigger"] == "platform_health_probe"
+    assert repaired.payload["health_probe"]["healthy"] is False
+    assert "missing" in repaired.payload["health_probe"]["reason"]
+    assert repaired.payload["generation"] == 2
+    assert tools.calls == []
+
+    executed = adapter.execute(
+        "run-health-probe",
+        2,
+        SimpleNamespace(tool_id="python.execute", arguments={"script": "solve"}),
+        task,
+    )
+
+    assert executed.status == "ok"
+    assert tools.calls == [("python.execute", repaired.target)]
 
 
 def test_ephemeral_reset_recovers_when_target_container_is_already_gone() -> None:

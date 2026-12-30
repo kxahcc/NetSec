@@ -527,6 +527,105 @@ class DockerEphemeralTargetManager:
             "at": self._clock().isoformat(),
         }
 
+    def probe_health(self, *, run_id: str, task: TaskSpec) -> dict[str, Any]:
+        """Inspect the current isolated container without touching its port."""
+
+        if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
+            return {
+                "healthy": True,
+                "reason": "target is not platform-ephemeral",
+                "container_present": False,
+                "running": False,
+                "generation": 0,
+            }
+        raw_handle = task.metadata.get("target_lifecycle_handle")
+        handle = dict(raw_handle) if isinstance(raw_handle, Mapping) else {}
+        cached = self._latest_handles.get(run_id)
+        if isinstance(cached, Mapping):
+            try:
+                if self._handle_generation(cached) >= self._handle_generation(handle):
+                    handle = dict(cached)
+            except TargetLifecycleError:
+                pass
+        if not handle:
+            return {
+                "healthy": False,
+                "reason": "target lifecycle handle is missing",
+                "container_present": False,
+                "running": False,
+                "generation": 0,
+            }
+        try:
+            generation = self._handle_generation(handle)
+        except TargetLifecycleError as exc:
+            return {
+                "healthy": False,
+                "reason": str(exc),
+                "container_present": False,
+                "running": False,
+                "generation": 0,
+            }
+        names = self._names(run_id, task.adapter_id)
+        engine = str(handle.get("engine") or "docker")
+        container_name = str(handle.get("container_name") or names[0])
+        try:
+            info = self._inspect_container(engine, container_name)
+        except Exception as exc:  # noqa: BLE001 - unreadable state is unhealthy
+            return {
+                "healthy": False,
+                "reason": f"target health inspection failed: {type(exc).__name__}: {exc}",
+                "container_present": False,
+                "running": False,
+                "generation": generation,
+            }
+        if info is None:
+            return {
+                "healthy": False,
+                "reason": "target container is missing",
+                "container_present": False,
+                "running": False,
+                "generation": generation,
+            }
+        labels = self._labels(info)
+        if labels.get("netsec.v3.run_id") != run_id:
+            return {
+                "healthy": False,
+                "reason": "target container belongs to another Run",
+                "container_present": True,
+                "running": False,
+                "generation": generation,
+            }
+        try:
+            container_generation = self._container_generation(info)
+        except TargetLifecycleError as exc:
+            return {
+                "healthy": False,
+                "reason": str(exc),
+                "container_present": True,
+                "running": False,
+                "generation": generation,
+            }
+        if container_generation != generation:
+            return {
+                "healthy": False,
+                "reason": (
+                    "target container generation does not match the active "
+                    f"handle ({container_generation} != {generation})"
+                ),
+                "container_present": True,
+                "running": False,
+                "generation": generation,
+            }
+        state = info.get("State") if isinstance(info.get("State"), Mapping) else {}
+        running = state.get("Running") is True
+        return {
+            "healthy": running,
+            "reason": "target container is running" if running else "target container is not running",
+            "container_present": True,
+            "running": running,
+            "generation": generation,
+        }
+
     def _names(self, run_id: str, adapter_id: str) -> tuple[str, str]:
         digest = hashlib.sha256(
             f"{run_id}|{adapter_id}".encode("utf-8")

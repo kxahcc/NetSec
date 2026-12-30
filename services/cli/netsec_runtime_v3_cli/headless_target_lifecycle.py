@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from netsec_runtime_v3_contracts import (
+    ActionErrorCode,
     CapabilityDescriptor,
     CapabilityProviderKind,
     EffectClass,
@@ -106,6 +107,16 @@ def _supersede_target_mutations(tools: Any, targets: Sequence[str]) -> None:
         if callable(clear):
             clear(tuple(targets))
             return
+
+
+def _is_local_read_only_capability(
+    capability: CapabilityDescriptor | None,
+) -> bool:
+    return bool(
+        capability is not None
+        and capability.effect_class is EffectClass.READ_ONLY
+        and capability.scope_type in {"none", "workspace"}
+    )
 
 
 def verified_ephemeral_target_disposal(
@@ -452,11 +463,7 @@ class ExternalTargetResetToolAdapter:
     ) -> None:
         capability = self._capability_for(action.tool_id, task)
         if self._state != "ready":
-            local_read_only = bool(
-                capability is not None
-                and capability.effect_class is EffectClass.READ_ONLY
-                and capability.scope_type in {"none", "workspace"}
-            )
+            local_read_only = _is_local_read_only_capability(capability)
             if not local_read_only:
                 raise ExternalTargetLifecycleError(
                     "external target is not verified ready (state="
@@ -621,10 +628,7 @@ class ExternalTargetResetToolAdapter:
         capability = self._capability_for(action.tool_id, task)
         if capability is None:
             return None
-        local_read_only = bool(
-            capability.effect_class is EffectClass.READ_ONLY
-            and capability.scope_type in {"none", "workspace"}
-        )
+        local_read_only = _is_local_read_only_capability(capability)
         if local_read_only:
             return None
         observations = _recent_run_observations(self._event_store, self._run_id)
@@ -795,6 +799,7 @@ class EphemeralTargetResetToolAdapter:
         handle = materialization.handle or {}
         self._generation = max(1, int(handle.get("generation") or 1))
         self._retired_targets: set[str] = set()
+        self._target_state = "ready"
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._tools, name)
@@ -849,16 +854,72 @@ class EphemeralTargetResetToolAdapter:
         capability = self._capability_for(action.tool_id, task)
         if capability is None:
             return None
-        local_read_only = bool(
-            capability.effect_class is EffectClass.READ_ONLY
-            and capability.scope_type in {"none", "workspace"}
-        )
+        local_read_only = _is_local_read_only_capability(capability)
         if local_read_only:
             return None
         return assess_target_recovery(
             _recent_run_observations(self._event_store, self._run_id),
             reset_available=True,
             current_generation=self._generation,
+        )
+
+    def _platform_health(self) -> dict[str, Any]:
+        checker = getattr(self._manager, "probe_health", None)
+        if not callable(checker):
+            return {"healthy": True, "reason": "health probe unavailable"}
+        try:
+            result = checker(run_id=self._run_id, task=self._task)
+        except Exception as exc:  # noqa: BLE001 - probe failure is not health
+            return {
+                "healthy": False,
+                "reason": f"target health probe failed: {type(exc).__name__}: {exc}",
+                "container_present": False,
+                "running": False,
+                "generation": self._generation,
+            }
+        if not isinstance(result, Mapping):
+            return {
+                "healthy": False,
+                "reason": "target health probe returned no typed result",
+                "container_present": False,
+                "running": False,
+                "generation": self._generation,
+            }
+        return dict(result)
+
+    def _blocked_target_observation(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        action: Any,
+        reason: str,
+    ) -> Observation:
+        return Observation(
+            observation_id=f"obs-{run_id}-{step}-ephemeral-target-unavailable",
+            run_id=run_id,
+            step=step,
+            kind="target_unavailable",
+            status="blocked",
+            error_code=ActionErrorCode.POLICY_BLOCKED,
+            retryable=False,
+            side_effect_possible=False,
+            source_capability=str(action.tool_id or ""),
+            trust_level="platform",
+            target=str(self._task.target or ""),
+            summary=(
+                "The platform-owned ephemeral target is not usable after a failed "
+                "reset. Target-affecting actions are blocked; retry "
+                "target.lifecycle.reset or use only local read-only actions. "
+                f"Reason: {reason}"
+            )[:4000],
+            payload={
+                "target_generation": self._generation,
+                "target_state": "unhealthy",
+                "required_action": TARGET_LIFECYCLE_RESET_CAPABILITY_ID,
+                "blocked_capability": str(action.tool_id or ""),
+                "reason": str(reason)[:500],
+            },
         )
 
     @staticmethod
@@ -894,6 +955,28 @@ class EphemeralTargetResetToolAdapter:
                 assessment=None,
                 supplied_arguments=dict(action.arguments or {}),
             )
+        capability = self._capability_for(action.tool_id, task)
+        local_read_only = _is_local_read_only_capability(capability)
+        if not local_read_only:
+            if self._target_state != "ready":
+                return self._blocked_target_observation(
+                    run_id=run_id,
+                    step=step,
+                    action=action,
+                    reason="reset has not yet produced a verified healthy generation",
+                )
+            health = self._platform_health()
+            if health.get("healthy") is not True:
+                self._target_state = "unhealthy"
+                return self._execute_reset(
+                    run_id=run_id,
+                    step=step,
+                    task=task,
+                    trigger="platform_health_probe",
+                    assessment=None,
+                    deferred_action=str(action.tool_id or ""),
+                    health_probe=health,
+                )
         assessment = self._auto_recovery_assessment(action, task)
         if assessment is not None and assessment.recommendation == "reset":
             return self._execute_reset(
@@ -926,6 +1009,7 @@ class EphemeralTargetResetToolAdapter:
         assessment: TargetRecoveryAssessment | None,
         supplied_arguments: Mapping[str, Any] | None = None,
         deferred_action: str = "",
+        health_probe: Mapping[str, Any] | None = None,
     ) -> Observation:
         if (
             self._root_agent_instance_id
@@ -938,11 +1022,50 @@ class EphemeralTargetResetToolAdapter:
             raise RuntimeError("target.lifecycle.reset does not accept arguments")
         previous_target = str(self._task.target or "")
         previous_generation = self._generation
-        reset_result = self._manager.reset(
-            run_id=run_id,
-            task=self._task,
-            environment=self._environment,
-        )
+        try:
+            reset_result = self._manager.reset(
+                run_id=run_id,
+                task=self._task,
+                environment=self._environment,
+            )
+        except Exception as exc:  # noqa: BLE001 - reset failure must stay durable
+            self._target_state = "reset_failed"
+            return Observation(
+                observation_id=f"obs-{run_id}-{step}-ephemeral-target-reset-failed",
+                run_id=run_id,
+                step=step,
+                kind="target_reset",
+                status="error",
+                error_code=ActionErrorCode.TRANSPORT_ERROR,
+                retryable=True,
+                side_effect_possible=True,
+                source_capability=TARGET_LIFECYCLE_RESET_CAPABILITY_ID,
+                trust_level="platform",
+                target=str(self._task.target or ""),
+                summary=(
+                    f"Target reset failed for generation {previous_generation}; "
+                    "no new target generation is confirmed healthy. Target-affecting "
+                    "actions are blocked until target.lifecycle.reset succeeds; only "
+                    "local read-only actions remain available. "
+                    f"Error: {type(exc).__name__}: {exc}"
+                )[:4000],
+                payload={
+                    "lifecycle": "ephemeral",
+                    "previous_generation": previous_generation,
+                    "generation": previous_generation,
+                    "previous_target": previous_target,
+                    "cleanup_verified": False,
+                    "target_state": "unhealthy",
+                    "retry_required": True,
+                    "trigger": trigger,
+                    "deferred_action": deferred_action,
+                    "health_probe": dict(health_probe or {}),
+                    "recovery_assessment": (
+                        assessment.as_dict() if assessment is not None else {}
+                    ),
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                },
+            )
         materialized = reset_result.materialization
         _supersede_target_mutations(self._tools, (previous_target,))
         cleanup = dict(reset_result.cleanup_proof)
@@ -953,6 +1076,7 @@ class EphemeralTargetResetToolAdapter:
         )
         self._task = materialized.task
         self._environment = materialized.environment
+        self._target_state = "ready"
         new_target = str(self._task.target or "")
         if previous_target and previous_target != new_target:
             self._retired_targets.add(previous_target)
@@ -1014,6 +1138,7 @@ class EphemeralTargetResetToolAdapter:
                 "recovery_assessment": (
                     assessment.as_dict() if assessment is not None else {}
                 ),
+                "health_probe": dict(health_probe or {}),
             },
         )
 

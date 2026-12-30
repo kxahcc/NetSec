@@ -25,14 +25,20 @@ from netsec_runtime_v3_cli.headless import (  # noqa: E402
 )
 from netsec_runtime_v3_cli.headless_providers import build_provider_bundle  # noqa: E402
 from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
-from netsec_execution_service import TargetMaterialization  # noqa: E402
+from netsec_execution_service import (  # noqa: E402
+    TargetMaterialization,
+    TargetResetResult,
+)
 from agent.runtime import RuntimeV3ViewModelProjector  # noqa: E402
 from agent.kernel.errors import ProviderUnavailableError  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
+    CapabilityDescriptor,
+    EffectClass,
     ModelVisibleContext,
     EvaluatorFeedback,
+    Observation,
     RunEventType,
     RunStatus,
     TaskSpec,
@@ -349,6 +355,309 @@ def test_headless_ephemeral_target_is_materialized_and_disposed_around_isolated_
     ) < types.index(RunEventType.RUN_FINISHED)
     assert events[-1].payload["target_lifecycle_cleanup"]["cleanup_verified"] is True
     store.close()
+
+
+def test_headless_runner_contains_ephemeral_reset_failure_until_retry(
+    tmp_path: Path,
+) -> None:
+    import yaml
+
+    class LifecycleDouble:
+        def __init__(self) -> None:
+            self.reset_calls = 0
+            self.probe_calls = 0
+            self.disposed: list[int] = []
+            self.current_task: TaskSpec | None = None
+            self.environment = None
+
+        def _materialize(
+            self,
+            *,
+            task: TaskSpec,
+            target: str,
+            generation: int,
+        ) -> TargetMaterialization:
+            handle = {
+                "schema_version": "netsec.runtime_v3_target_handle/1",
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "run_id": "headless-reset-containment",
+                "target": target,
+                "container_name": "netsec-v3-target-reset-containment",
+                "network_name": "netsec-v3-net-reset-containment",
+                "generation": generation,
+            }
+            updated = task.model_copy(
+                update={
+                    "target": target,
+                    "metadata": {
+                        **task.metadata,
+                        "scope_targets": [target],
+                        "target_lifecycle_handle": handle,
+                    },
+                }
+            )
+            self.current_task = updated
+            return TargetMaterialization(
+                task=updated,
+                environment=self.environment,
+                handle=handle,
+                provisioned=True,
+            )
+
+        def materialize(self, *, run_id, task, environment):
+            del run_id
+            self.environment = environment
+            return self._materialize(
+                task=task,
+                target="http://172.30.0.5:8080",
+                generation=1,
+            )
+
+        def probe_health(self, *, run_id, task):
+            del run_id, task
+            self.probe_calls += 1
+            generation = int(
+                (self.current_task.metadata.get("target_lifecycle_handle") or {}).get(
+                    "generation"
+                )
+                or 1
+            )
+            return {
+                "healthy": True,
+                "reason": "test target is running",
+                "container_present": True,
+                "running": True,
+                "generation": generation,
+            }
+
+        def reset(self, *, run_id, task, environment):
+            del run_id
+            self.environment = environment
+            self.reset_calls += 1
+            if self.reset_calls == 1:
+                raise RuntimeError("simulated target start failure")
+            previous = int(
+                (task.metadata.get("target_lifecycle_handle") or {}).get(
+                    "generation"
+                )
+                or 1
+            )
+            materialized = self._materialize(
+                task=task,
+                target="http://172.30.0.6:8080",
+                generation=previous + 1,
+            )
+            return TargetResetResult(
+                materialization=materialized,
+                cleanup_proof={
+                    "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+                    "lifecycle": "ephemeral",
+                    "owner": "platform",
+                    "generation": previous,
+                    "cleanup_verified": True,
+                    "container_absent": True,
+                    "network_absent": True,
+                    "errors": [],
+                },
+            )
+
+        def dispose(self, *, run_id, task):
+            del task
+            generation = int(
+                (self.current_task.metadata.get("target_lifecycle_handle") or {}).get(
+                    "generation"
+                )
+                or 1
+            )
+            self.disposed.append(generation)
+            return {
+                "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "run_id": run_id,
+                "generation": generation,
+                "cleanup_verified": True,
+                "container_absent": True,
+                "network_absent": True,
+                "errors": [],
+            }
+
+    class RecordingTools:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def capabilities_for_task(self, _task):
+            return (
+                CapabilityDescriptor(
+                    capability_id="python.execute",
+                    domains=("python", "exec"),
+                    description="Execute Python.",
+                    input_schema={
+                        "type": "object",
+                        "properties": {"script": {"type": "string"}},
+                        "required": ["script"],
+                    },
+                    scope_type="none",
+                    effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+                    risk="high",
+                ),
+                CapabilityDescriptor(
+                    capability_id="workspace.read",
+                    domains=("workspace",),
+                    description="Read a local workspace file.",
+                    input_schema={
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}},
+                        "required": ["path"],
+                    },
+                    scope_type="workspace",
+                    effect_class=EffectClass.READ_ONLY,
+                    risk="low",
+                ),
+            )
+
+        def execute(self, run_id, step, action, task):
+            self.calls.append(action.tool_id)
+            return Observation(
+                observation_id=f"obs-{run_id}-{step}-recording-tool",
+                run_id=run_id,
+                step=step,
+                kind="tool_result",
+                status="ok",
+                source_capability=action.tool_id,
+                trust_level="capability",
+                target=task.target,
+                summary="executed",
+            )
+
+    class AcceptingEvaluator:
+        def submit(self, task, action, observations):
+            del task, action, observations
+            return EvaluatorFeedback(status="accepted", message="accepted")
+
+    payload = {
+        "schema_version": "netsec.runtime_v3_headless/1",
+        "run_id": "headless-reset-containment",
+        "task": {
+            "adapter_id": "headless-reset-containment",
+            "task_type": "ctf",
+            "objective": "Contain a failed ephemeral target reset.",
+            "target_lifecycle": "ephemeral",
+            "managed_target": {
+                "image": "netsec/example-target:test",
+                "container_port": 8080,
+            },
+            "environment_id": "runtime-v3-isolated-container",
+            "outcome_contract": {
+                "outcome_id": "outcome-headless-reset-containment",
+                "kind": "ctf",
+                "evaluator_required": True,
+                "cleanup_required": False,
+            },
+            "evaluator": {
+                "evaluator_id": "headless-reset-containment-evaluator",
+                "submission": {
+                    "url": "https://oracle.test/submit",
+                    "body_template": {"flag": "{{solution}}"},
+                },
+                "response": {},
+                "scope_targets": ["https://oracle.test"],
+            },
+            "termination": {"mode": "evaluator", "partial_allowed": True},
+        },
+        "provider": {
+            "type": "openai_compatible",
+            "environment_profile": "competition-isolated",
+        },
+        "paths": {
+            "database": "state/runtime.sqlite3",
+            "artifacts": "artifacts",
+            "workspace": "workspace",
+        },
+        "limits": {"max_steps": 8, "wall_time_seconds": 30},
+    }
+    challenge_path = tmp_path / "reset-containment.yaml"
+    challenge_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    challenge = load_challenge(challenge_path)
+    lifecycle = LifecycleDouble()
+    tools = RecordingTools()
+    model = QueueModel(
+        [
+            AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="target.lifecycle.reset",
+                arguments={},
+            ),
+            AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="python.execute",
+                arguments={"script": "scan target"},
+            ),
+            AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="workspace.read",
+                arguments={"path": "notes.txt"},
+            ),
+            AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="target.lifecycle.reset",
+                arguments={},
+            ),
+            AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="python.execute",
+                arguments={"script": "solve target"},
+            ),
+            AgentAction(
+                kind=ActionKind.SUBMIT_SOLUTION,
+                solution="flag{headless}",
+            ),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+        ]
+    )
+    _seed_bilingual_reports(tmp_path)
+
+    result = HeadlessRunner().run(
+        challenge,
+        provider_builder=lambda config, **kwargs: ProviderBundle(
+            model=model,
+            tools=tools,
+            verifier=AcceptedVerifier(),
+            evaluator=AcceptingEvaluator(),
+        ),
+        ephemeral_target_manager=lifecycle,
+    )
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert lifecycle.reset_calls == 2
+    assert lifecycle.probe_calls == 1
+    assert lifecycle.disposed == [2]
+    assert tools.calls == ["workspace.read", "python.execute"]
+    from agent.runtime import RuntimeV3SQLiteStore
+
+    store = RuntimeV3SQLiteStore(Path(result.database_path))
+    try:
+        observations = [
+            event.payload["observation"]
+            for event in store.events(result.run_id)
+            if event.event_type is RunEventType.OBSERVATION_RECORDED
+        ]
+    finally:
+        store.close()
+    reset_errors = [
+        item
+        for item in observations
+        if item.get("kind") == "target_reset" and item.get("status") == "error"
+    ]
+    assert len(reset_errors) == 1
+    assert reset_errors[0]["payload"]["target_state"] == "unhealthy"
+    blocked = [
+        item for item in observations if item.get("kind") == "target_unavailable"
+    ]
+    assert len(blocked) == 1
+    assert blocked[0]["source_capability"] == "python.execute"
+    assert blocked[0]["payload"]["required_action"] == "target.lifecycle.reset"
 
 
 def test_headless_resume_failure_disposes_newly_provisioned_target(
