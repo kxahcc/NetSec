@@ -1167,6 +1167,8 @@ def prepare_headless_target(
     }
     if allow_reprovision:
         materialize_kwargs["allow_reprovision"] = True
+    if minimum_target_generation > 0:
+        materialize_kwargs["minimum_generation"] = int(minimum_target_generation)
     materialization = target_manager.materialize(
         **materialize_kwargs,
     )

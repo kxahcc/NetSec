@@ -101,23 +101,22 @@ class RuntimeV3TargetLifecycle:
         environment: ExecutionEnvironmentSpec,
         *,
         allow_reprovision: bool = False,
+        minimum_generation: int = 0,
     ) -> tuple[TaskSpec, bool]:
         if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
             return task, False
         try:
+            kwargs: dict[str, Any] = {}
             if allow_reprovision:
-                materialized = self.manager.materialize(
-                    run_id=run_id,
-                    task=task,
-                    environment=environment,
-                    allow_reprovision=True,
-                )
-            else:
-                materialized = self.manager.materialize(
-                    run_id=run_id,
-                    task=task,
-                    environment=environment,
-                )
+                kwargs["allow_reprovision"] = True
+            if minimum_generation > 0:
+                kwargs["minimum_generation"] = int(minimum_generation)
+            materialized = self.manager.materialize(
+                run_id=run_id,
+                task=task,
+                environment=environment,
+                **kwargs,
+            )
         except ValueError:
             raise
         except Exception as exc:

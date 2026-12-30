@@ -361,6 +361,7 @@ def test_headless_resume_failure_disposes_newly_provisioned_target(
         def __init__(self) -> None:
             self.calls = 0
             self.disposed: list[tuple[str, int]] = []
+            self.minimum_generations: list[int] = []
 
         def materialize(
             self,
@@ -369,8 +370,10 @@ def test_headless_resume_failure_disposes_newly_provisioned_target(
             task: TaskSpec,
             environment,
             allow_reprovision: bool = False,
+            minimum_generation: int = 0,
         ):
             del allow_reprovision
+            self.minimum_generations.append(minimum_generation)
             self.calls += 1
             target = f"http://172.30.0.{7 + self.calls}:8080"
             handle = {
@@ -491,6 +494,7 @@ def test_headless_resume_failure_disposes_newly_provisioned_target(
             resume=True,
         )
     assert lifecycle.calls == 2
+    assert lifecycle.minimum_generations == [0, 1]
     assert lifecycle.disposed == [
         ("headless-resume-cleanup", 1),
         ("headless-resume-cleanup", 2),

@@ -325,6 +325,60 @@ def test_ephemeral_target_reprovisions_only_after_verified_disposal() -> None:
     assert labels["netsec.v3.target_generation"] == "2"
 
 
+def test_ephemeral_target_reprovision_respects_generation_floor_after_reset() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    first = manager.materialize(
+        run_id="run-reset-floor",
+        task=_task(),
+        environment=_environment(),
+    )
+    reset = manager.reset(
+        run_id="run-reset-floor",
+        task=first.task,
+        environment=first.environment,
+    )
+    assert reset.materialization.handle["generation"] == 2
+    disposed = manager.dispose(
+        run_id="run-reset-floor",
+        task=reset.materialization.task,
+    )
+    assert disposed is not None and disposed["cleanup_verified"] is True
+
+    resumed = manager.materialize(
+        run_id="run-reset-floor",
+        task=first.task,
+        environment=first.environment,
+        allow_reprovision=True,
+        minimum_generation=2,
+    )
+
+    assert resumed.provisioned is True
+    assert resumed.handle is not None
+    assert resumed.handle["generation"] == 3
+    labels = fake.containers[resumed.handle["container_name"]]["Config"]["Labels"]
+    assert labels["netsec.v3.target_generation"] == "3"
+
+
+def test_ephemeral_target_rejects_container_below_resume_generation_floor() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    first = manager.materialize(
+        run_id="run-stale-floor",
+        task=_task(),
+        environment=_environment(),
+    )
+
+    with pytest.raises(TargetLifecycleError, match="moved backwards"):
+        manager.materialize(
+            run_id="run-stale-floor",
+            task=first.task,
+            environment=first.environment,
+            allow_reprovision=True,
+            minimum_generation=2,
+        )
+
+
 def test_ephemeral_target_defers_owned_network_cleanup_while_sandbox_remains() -> None:
     fake = FakeDocker()
     manager = _manager(fake)

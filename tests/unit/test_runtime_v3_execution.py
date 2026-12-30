@@ -1955,6 +1955,7 @@ def test_budget_resume_reprovisions_verified_ephemeral_target_same_run(
     class ReprovisioningTargets:
         def __init__(self) -> None:
             self.allow_values: list[bool] = []
+            self.minimum_generations: list[int] = []
 
         def materialize(
             self,
@@ -1963,8 +1964,10 @@ def test_budget_resume_reprovisions_verified_ephemeral_target_same_run(
             task: TaskSpec,
             environment: ExecutionEnvironmentSpec,
             allow_reprovision: bool = False,
+            minimum_generation: int = 0,
         ) -> TargetMaterialization:
             self.allow_values.append(allow_reprovision)
+            self.minimum_generations.append(minimum_generation)
             handle = target_handle(new_target, 2)
             updated = task.model_copy(
                 update={
@@ -2019,6 +2022,7 @@ def test_budget_resume_reprovisions_verified_ephemeral_target_same_run(
     assert summary.status == RunStatus.RUNNING
     assert started == ["run-budget-resume-target"]
     assert targets.allow_values == [True]
+    assert targets.minimum_generations == [1]
     rebound = store.task("run-budget-resume-target")
     assert rebound.target == new_target
     assert rebound.metadata["scope_targets"] == [new_target]

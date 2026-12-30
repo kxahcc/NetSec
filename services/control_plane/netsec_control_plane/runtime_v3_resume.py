@@ -28,6 +28,25 @@ def _task_target_generation(task: TaskSpec) -> int:
         return 1
 
 
+def _target_generation_floor(store: Any, run_id: str) -> int:
+    highest = 0
+    for event in store.events(run_id):
+        if event.event_type not in {
+            RunEventType.TARGET_PROVISIONED,
+            RunEventType.TARGET_DISPOSED,
+        }:
+            continue
+        payload = event.payload if isinstance(event.payload, Mapping) else {}
+        raw: Any = payload.get("generation")
+        if raw is None and isinstance(payload.get("handle"), Mapping):
+            raw = payload["handle"].get("generation")
+        try:
+            highest = max(highest, int(raw or 0))
+        except (TypeError, ValueError):
+            continue
+    return highest
+
+
 def _verified_ephemeral_target_disposal(
     store: Any,
     run_id: str,
@@ -186,12 +205,14 @@ def execute_resume_transition(
             run_id,
             task,
         )
+        generation_floor = _target_generation_floor(store, run_id)
         try:
             prepared_task, _ = target_lifecycle.materialize(
                 run_id,
                 task,
                 environment_factory(),
                 allow_reprovision=allow_reprovision,
+                minimum_generation=generation_floor,
             )
         except Exception as exc:
             if orphaned_running:

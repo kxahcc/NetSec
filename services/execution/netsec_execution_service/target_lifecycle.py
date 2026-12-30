@@ -142,6 +142,7 @@ class DockerEphemeralTargetManager:
         task: TaskSpec,
         environment: ExecutionEnvironmentSpec,
         allow_reprovision: bool = False,
+        minimum_generation: int = 0,
     ) -> TargetMaterialization:
         if task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
             return TargetMaterialization(task=task, environment=environment)
@@ -176,6 +177,7 @@ class DockerEphemeralTargetManager:
             ).encode("utf-8")
         ).hexdigest()
         names = self._names(run_id, task.adapter_id)
+        generation_floor = max(0, int(minimum_generation))
         existing_handle = task.metadata.get("target_lifecycle_handle")
         if isinstance(existing_handle, Mapping):
             handle = dict(existing_handle)
@@ -195,7 +197,7 @@ class DockerEphemeralTargetManager:
                         "previous ephemeral target cleanup is not verified; "
                         "resume is unsafe"
                     )
-                next_generation = stored_generation + 1
+                next_generation = max(stored_generation, generation_floor) + 1
                 handle = self._provision(
                     engine=engine,
                     spec=spec,
@@ -220,7 +222,7 @@ class DockerEphemeralTargetManager:
                     provisioned=True,
                 )
             container_generation = self._container_generation(info)
-            if container_generation < stored_generation:
+            if container_generation < max(stored_generation, generation_floor):
                 raise TargetLifecycleError(
                     "ephemeral target generation moved backwards; resume is unsafe"
                 )
@@ -302,6 +304,7 @@ class DockerEphemeralTargetManager:
             run_id=run_id,
             names=names,
             signature=signature,
+            minimum_generation=generation_floor,
         )
         if recovered is not None:
             handle = recovered
@@ -315,6 +318,11 @@ class DockerEphemeralTargetManager:
                 handle=handle,
                 provisioned=False,
             )
+        if generation_floor > 0 and not allow_reprovision:
+            raise TargetLifecycleError(
+                "prior ephemeral target generation requires verified reprovision; "
+                "resume is unsafe"
+            )
         handle = self._provision(
             engine=engine,
             spec=spec,
@@ -322,7 +330,7 @@ class DockerEphemeralTargetManager:
             task=task,
             names=names,
             signature=signature,
-            generation=1,
+            generation=max(1, generation_floor + 1),
         )
         updated_environment = self._environment_with_network(environment, names[1])
         return TargetMaterialization(
@@ -637,6 +645,7 @@ class DockerEphemeralTargetManager:
         run_id: str,
         names: tuple[str, str],
         signature: str,
+        minimum_generation: int = 0,
     ) -> dict[str, Any] | None:
         container_name, network_name = names
         info = self._inspect_container(engine, container_name)
@@ -657,6 +666,12 @@ class DockerEphemeralTargetManager:
         labels = self._labels(info)
         if labels.get("netsec.v3.target_lifecycle") != "ephemeral":
             raise TargetLifecycleError("existing container is not platform-ephemeral")
+        container_generation = self._container_generation(info)
+        if container_generation < max(1, minimum_generation):
+            raise TargetLifecycleError(
+                "existing ephemeral target generation is below the resume floor; "
+                "resume is unsafe"
+            )
         handle = self._container_handle(
             info,
             engine=engine,
@@ -665,7 +680,7 @@ class DockerEphemeralTargetManager:
             adapter_id=str(labels.get("netsec.v3.adapter_id") or ""),
             names=names,
             signature=signature,
-            generation=self._container_generation(info),
+            generation=container_generation,
             recovered=True,
         )
         if not self._wait_healthy(engine, handle, spec=spec):
