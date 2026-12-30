@@ -15,7 +15,10 @@ from netsec_runtime_v3_cli.headless_target_lifecycle import (  # noqa: E402
     verified_ephemeral_target_disposal,
     verified_external_target_disposal,
 )
-from netsec_runtime_v3_cli.headless_resume import target_generation_floor  # noqa: E402
+from netsec_runtime_v3_cli.headless_resume import (  # noqa: E402
+    target_generation,
+    target_generation_floor,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     RunEventType,
     TargetLifecycleMode,
@@ -152,3 +155,22 @@ def test_headless_resume_recovers_monotonic_target_generation_floor() -> None:
         ),
     )
     assert target_generation_floor(events) == 3
+
+
+def test_target_generation_reads_and_bounds_the_persisted_handle() -> None:
+    assert target_generation(_ephemeral_task(2)) == 2
+    missing = TaskSpec(
+        task_id="task-no-handle",
+        objective="Recover without a persisted handle.",
+        task_type="benchmark",
+        target_lifecycle=TargetLifecycleMode.EPHEMERAL,
+    )
+    assert target_generation(missing) == 1
+    invalid = _ephemeral_task(2).model_copy(
+        update={
+            "metadata": {
+                "target_lifecycle_handle": {"generation": "not-a-number"}
+            }
+        }
+    )
+    assert target_generation(invalid) == 1

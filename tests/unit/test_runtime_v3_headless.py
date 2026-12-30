@@ -351,6 +351,152 @@ def test_headless_ephemeral_target_is_materialized_and_disposed_around_isolated_
     store.close()
 
 
+def test_headless_resume_failure_disposes_newly_provisioned_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import yaml
+
+    class LifecycleDouble:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.disposed: list[tuple[str, int]] = []
+
+        def materialize(
+            self,
+            *,
+            run_id: str,
+            task: TaskSpec,
+            environment,
+            allow_reprovision: bool = False,
+        ):
+            del allow_reprovision
+            self.calls += 1
+            target = f"http://172.30.0.{7 + self.calls}:8080"
+            handle = {
+                "schema_version": "netsec.runtime_v3_target_handle/1",
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "run_id": run_id,
+                "target": target,
+                "container_name": "netsec-v3-target-resume-cleanup",
+                "network_name": "netsec-v3-net-resume-cleanup",
+                "generation": self.calls,
+            }
+            updated = task.model_copy(
+                update={
+                    "target": target,
+                    "metadata": {
+                        **task.metadata,
+                        "scope_targets": [target],
+                        "target_lifecycle_handle": handle,
+                    },
+                }
+            )
+            return TargetMaterialization(
+                task=updated,
+                environment=environment,
+                handle=handle,
+                provisioned=True,
+            )
+
+        def dispose(self, *, run_id: str, task: TaskSpec | None):
+            raw = task.metadata.get("target_lifecycle_handle") if task else {}
+            generation = int(raw.get("generation") or 0) if isinstance(raw, dict) else 0
+            self.disposed.append((run_id, generation))
+            return {
+                "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "run_id": run_id,
+                "generation": generation,
+                "cleanup_verified": True,
+                "container_absent": True,
+                "network_absent": True,
+                "errors": [],
+            }
+
+    payload = {
+        "schema_version": "netsec.runtime_v3_headless/1",
+        "run_id": "headless-resume-cleanup",
+        "task": {
+            "adapter_id": "headless-resume-cleanup",
+            "task_type": "ctf",
+            "objective": "Resume a disposable target without leaking containers.",
+            "target_lifecycle": "ephemeral",
+            "managed_target": {
+                "image": "netsec/example-target:test",
+                "container_port": 8080,
+            },
+            "environment_id": "runtime-v3-isolated-container",
+            "outcome_contract": {
+                "outcome_id": "outcome-resume-cleanup",
+                "kind": "ctf",
+                "evaluator_required": True,
+            },
+            "evaluator": {
+                "evaluator_id": "resume-cleanup-evaluator",
+                "submission": {
+                    "url": "https://oracle.test/submit",
+                    "body_template": {"flag": "{{solution}}"},
+                },
+                "response": {},
+                "scope_targets": ["https://oracle.test"],
+            },
+            "termination": {"mode": "evaluator", "partial_allowed": True},
+        },
+        "provider": {"type": "scripted", "actions": []},
+        "paths": {
+            "database": "state/runtime.sqlite3",
+            "artifacts": "artifacts",
+            "workspace": "workspace",
+        },
+        "limits": {"max_steps": 1, "wall_time_seconds": 30},
+    }
+    path = tmp_path / "resume-cleanup.yaml"
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    challenge = load_challenge(path)
+    lifecycle = LifecycleDouble()
+
+    def provider_builder(config, *, task, secrets, mcp_tools):
+        del config, task, secrets, mcp_tools
+        return ProviderBundle(
+            model=QueueModel(
+                [AgentAction(kind=ActionKind.OBSERVATION, observation="partial")]
+            ),
+            tools=NoTools(),
+            verifier=AcceptedVerifier(),
+        )
+
+    first = HeadlessRunner().run(
+        challenge,
+        provider_builder=provider_builder,
+        ephemeral_target_manager=lifecycle,
+    )
+    assert first.status == RunStatus.PARTIAL
+    assert lifecycle.disposed == [("headless-resume-cleanup", 1)]
+
+    import netsec_runtime_v3_cli.headless as headless_module
+
+    def fail_resume(*args, **kwargs):
+        del args, kwargs
+        raise RuntimeError("injected resume failure")
+
+    monkeypatch.setattr(headless_module, "complete_headless_resume", fail_resume)
+    with pytest.raises(RuntimeError, match="injected resume failure"):
+        HeadlessRunner().run(
+            challenge,
+            provider_builder=provider_builder,
+            ephemeral_target_manager=lifecycle,
+            resume=True,
+        )
+    assert lifecycle.calls == 2
+    assert lifecycle.disposed == [
+        ("headless-resume-cleanup", 1),
+        ("headless-resume-cleanup", 2),
+    ]
+
+
 def test_single_cli_command_completes_challenge(tmp_path: Path, capsys) -> None:
     exit_code = cli_main(["run", "--task", str(_write_challenge(tmp_path))])
     captured = capsys.readouterr()

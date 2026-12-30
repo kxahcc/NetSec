@@ -40,6 +40,10 @@ def target_generation(task: TaskSpec) -> int:
     raw = task.metadata.get("target_lifecycle_handle")
     if not isinstance(raw, Mapping):
         return 1
+    try:
+        return max(1, int(raw.get("generation") or 1))
+    except (TypeError, ValueError):
+        return 1
 
 
 def target_generation_floor(events: tuple[Any, ...]) -> int:
@@ -60,10 +64,6 @@ def target_generation_floor(events: tuple[Any, ...]) -> int:
             value = 0
         highest = max(highest, value)
     return highest
-    try:
-        return max(1, int(raw.get("generation") or 1))
-    except (TypeError, ValueError):
-        return 1
 
 
 def _with_persisted_target(task: TaskSpec, persisted: TaskSpec) -> TaskSpec:

@@ -580,6 +580,9 @@ class HeadlessRunner:
                     publication_state.work_session_id if publication_state else ""
                 ),
             )
+        except Exception:
+            target_context.dispose_unfinished(config.run_id, materialized_task)
+            raise
         finally:
             if "result" in locals() and result.status != RunStatus.PAUSED:
                 clear_control(challenge, "pause")

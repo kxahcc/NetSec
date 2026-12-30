@@ -310,7 +310,7 @@ def _total_cost(result: Any) -> float | None:
     for raw in usage.values():
         if not isinstance(raw, Mapping):
             return None
-        value = raw.get("estimated_cost_usd")
+        value = raw.get("max_cost_usd", raw.get("estimated_cost_usd"))
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             return None
         costs.append(float(value))
