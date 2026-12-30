@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable
 
-from agent.runtime import build_domain_pack_registry
+from agent.runtime import OPTIONAL_RUNTIME_PACK_IDS, build_domain_pack_registry
 from netsec_execution_service import (
     OperatorEnvironmentProfilePayload,
     OperatorEnvironmentProfileUpdate,
@@ -34,9 +34,6 @@ DEFAULT_DOCKER_PACKS = (
     "assessment-planning",
 )
 DEFAULT_MCP_PACKS = ("mcp", "assessment-planning")
-OPTIONAL_RUNTIME_PACK_IDS = frozenset({"mcp", "assessment-planning"})
-
-
 def _values(raw: Iterable[str] | None) -> tuple[str, ...]:
     values: list[str] = []
     for item in raw or ():

@@ -61,6 +61,7 @@ from netsec_execution_service import (  # noqa: E402
 )
 from .portable_pricing import portable_cost_estimator  # noqa: E402
 from . import headless_boundaries  # noqa: E402
+from .headless_pack_policy import headless_allowed_pack_ids  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -310,11 +311,7 @@ def _openai_compatible_bundle(
             policy=policy,
             process_runner=process_runner,
         ),
-        allowed_pack_ids=(
-            tuple(str(item) for item in environment.limits.get("allowed_packs", ()))
-            if isinstance(environment.limits.get("allowed_packs"), (list, tuple))
-            else None
-        ),
+        allowed_pack_ids=headless_allowed_pack_ids(environment),
         workspace_runtime_local=workspace_runtime_is_local(environment),
         remote_python_binary=remote_python_runtime_binary(environment),
     )

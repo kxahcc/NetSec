@@ -292,6 +292,9 @@ PROFESSIONAL_TOOL_CATALOG = (
 )
 
 
+OPTIONAL_RUNTIME_PACK_IDS = frozenset({"mcp", "assessment-planning"})
+
+
 def _browser_handler(driver=None):
     if driver is None:
         return None

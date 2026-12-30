@@ -46,7 +46,11 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "NullMemoryPort",
         "SQLiteMemoryPort",
     ),
-    "agent.tools.domain_packs": ("McpToolAdapter", "build_domain_pack_registry"),
+    "agent.tools.domain_packs": (
+        "McpToolAdapter",
+        "OPTIONAL_RUNTIME_PACK_IDS",
+        "build_domain_pack_registry",
+    ),
     "agent.harness.domain_agents": (
         "DomainAgentSurface",
         "RuntimeV3DomainAgentRegistry",
