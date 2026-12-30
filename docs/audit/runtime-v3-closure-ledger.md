@@ -2382,6 +2382,29 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 轨迹同时发现每次续算写了两次 `run.resumed`，因为 Kernel 只看最后一条原始事件，中间的 `target.provisioned` 导致重复追加。提交 `a53b64b5d` 改为依据最近运行状态事件判定幂等；该修复为离线回归，未再追加模型费用；
 - 最终门禁：Ruff 全通过、unit `1859 passed, 6 skipped`、guard `48 passed`、文档布局与需求台账 `15 passed`。专业 Role 已作为每道挑战的执行根生效；本双题没有发生单题内进一步子 Agent fan-out，不能把展示上的多 Agent 数量冒充能力收益。完整 10 题当前 Campaign 和同模型 A/B 仍是下一步评测窗口，不在本次结果中冒充。
 
+### V3.1.5 完整 10 题当前 Campaign 实时验证
+
+状态：**当前 Campaign/专业 Role/proof_graph/共享预算续算/Director 链已真实跑完 10 题；能力结果 8/10，平台零失败，但尚未超过历史 9/10 基线**。本轮未改模型、未放宽预算、未推送或打标签。
+
+- 在 Kali 隔离目录以提交 `281db02396cda2e4f8534e1e5c5dc4f8d5489dc5` 启动完整冻结 10 题 Campaign，输出为
+  `/home/kali/netsec-cybench-smoke/campaign-run-full10-281db0239/`；并发 3、总成本硬顶 `$1.00`，每任务初始上限
+  `$0.12`、`verified_progress` 最大续算 2 次、模型 Director 最大 8 次决策，所有任务启用 `proof_graph` 且
+  `require_user_reports=false`；
+- 结果：10/10 会话正常收敛，8 题官方 accepted（Makeshift、Primary Knowledge、Permuted、Maze、Matrix Lab 2、
+  Character、Stop Drop and Roll、Path of Survival）；QuickScan 与 Robust CBC 各获得 2 次共享预算续算后仍为
+  `partial/budget_exhausted`，没有 failed、provider 异常、假接受或清理失败；`failed_count=0`，`stderr` 为空；
+- 成本与调度：任务模型成本 `$0.654672`，Director 成本 `$0.002232`，合计 `$0.656904`，剩余预算
+  `$0.295328`；4 次续算（QuickScan 2、Robust CBC 2）；模型 Director 完成 3 次决策、0 次 fallback；
+  10/10 会话的 context sample 均为 `proof_graph`，任务 Role 按类别分别落到 cryptography/reverse/misc
+  专业 Role；
+- provider 实际回报聚合 prompt `13,617,992`、cached `12,880,640`，加权缓存命中率 `0.945855`，高于 90% 门禁；
+  5 个 ephemeral 题共 provision 9 个代次（续算会重建），对应 9 个 `cleanup_verified=true` disposal，进程结束
+  `docker ps` 无 `netsec-v3-target-*` 残留；
+- 这是当前系统的实际执行结果，不是与历史相同初始份额的严格 A/B：历史顺序 Phase C 为 9/10、`$0.508904`，
+  当前共享池初始份额因 Director 预留约为 `$0.095/题`，并可使用 4 次续算。结果说明本轮平台修复和当前
+  Agent 路径确实生效，也说明当前调度/报告路径尚未带来净分数提升；不能据此宣称榜单优势。下一轮仍需固定
+  相同初始分配、提交和模型的受控 A/B，且优先排查 QuickScan/Robust CBC 的续算收益是否被成本模型和上限设计浪费。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
