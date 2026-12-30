@@ -2453,6 +2453,34 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 - 完整证据、设计到实现逐项对照和下一阶段验收指标见
   [Agent algorithm capability audit](agent-algorithm-capability-audit.md)。
 
+### 四项算法能力缺口的第一轮闭环
+
+状态：**实现与离线门禁通过；授权 live A/B 待执行，未移动标签**。
+
+- 提交 `01c1bed59` 完成四个缺口的首轮可执行闭环。`CompetitionBudgetPolicy` 增加
+  `adaptive_continuation`、可配置 Beta 先验/UCB 和 Director 有界续算权重；自适应模式下
+  `max_continuations_per_task=0` 表示不再被固定次数截停，只受总池、任务乘数、声明上限和每轮
+  进展门槛约束。`claim/artifact` 从正向 verified gain 中移除，官方多 flag 的 `completed/total`
+  比例通过 `EvaluatorReceipt` 计数进入优先级；Cybench 与 TSecBench 模板启用自适应续算和 4 倍安全上限；
+- `ProofPlanNode` 增加目标字段，证明叶节点按目标/当前 generation 判定 evidence、accepted finding
+  与 cleanup；无模型计划时平台从 open requirements 派生可见前沿；Evidence 选择保留支持 Observation
+  依赖闭包并去除相同弱证据重复；原 `proof_graph` 与 `proof_plan` 合同向后兼容；
+- `delegate` 支持 `tasks` 批量请求并真实调用 `delegate_many`，各子实例按 sibling 分摊剩余预算；
+  预算扩展 resume 且此前无委派时，平台按任务声明的合法 `auto_delegate_role` 触发一次有界独立复核；
+  Cybench 与 TSecBench 任务声明 `evaluated_challenge_solver`，并校验角色属于允许列表；
+- 新增纯核心 `agent/harness/target_recovery.py` 健康信念/恢复建议；连续目标
+  `timeout/transport_error/tool_crashed` 或状态未 ready 时，root-only reset 可由恢复策略自动执行，
+  原动作明确 deferred。Docker ephemeral reset 改为删除旧容器、保留网络、固定原目标 IP、从镜像新起
+  generation，并 supersede 该目标的 pending mutation；外部与 ephemeral reset 都写
+  `target.disposed`/`target.provisioned`，Headless resume 从最新事件恢复 handle；
+- 验证：完整 `tests/unit` 为 `1876 passed, 6 skipped`；`tests/guard` `48 passed`；前端契约
+  `46 passed`；`npm --prefix apps/web run build` 通过；最终恢复相关定向回归 `73 passed`；受影响
+  Python 文件 Ruff 与 `git diff --check` 通过。仓库级 `ruff check .` 的 40 条告警均位于本轮未改
+  文件，未修改无关代码。最后一轮恢复改动后的 Docker/外部生命周期定向测试为 `11 passed` 与
+  `18 passed`；
+- 本轮不宣称算法已带来分数提升：需要下一轮同模型、同题目、同总预算、同报告策略的 live A/B，验证
+  adaptive budget、Director 权重、证明目标绑定、自动独立复核和自动恢复的实际得分/成本/退化率。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

@@ -9,6 +9,24 @@ Authority: [Runtime V3 总体设计](../design/runtime-v3-authoritative-design.m
 [V3.1.4 设计](../design/v3.1.4-proof-graph-context-and-obligation-search-design.md)、
 [V3.1.5 设计](../design/v3.1.5-stable-closure-and-benchmark-ablation-design.md)。
 
+## 0. 审计后的实现闭环
+
+状态：**四个算法缺口的首轮可执行实现已落地（提交 `01c1bed59`），真实 live A/B 收益仍未证明**。
+本页第 1–4 节保留审计时基线，用于说明为什么需要这组改动；当前实现真值以权威设计和下列闭环为准。
+
+| 缺口 | 已落地的实现 | 仍未证明/不在本轮 |
+| --- | --- | --- |
+| 预算调度 | `adaptive_continuation`；自适应模式允许超过固定 2 次续算，只受总池、任务乘数、声明上限与进展门槛约束；claim/artifact 不再形成正向进展；结构化官方多 flag 比例进入优先级；可配置 Beta 先验与 UCB；模型 Director 可提供 `[0.5,1.5]` 的有界续算权重；Cybench/TSecBench 模板启用自适应与 4 倍安全上限 | 最终解题概率仍需跨轮标签校准；同一模型、同总预算 live A/B 尚未执行 |
+| 证明图/义务搜索 | `ProofPlanNode.target`；`evidence:<kind>`、accepted finding 与 cleanup 按目标/当前 generation 判定；无模型计划时平台从 open requirements 派生可见前沿；Evidence 选择保留支持 Observation 依赖闭包并去重相同弱证据 | 仍是确定性 best-first 与模型提案，不是 MCTS/学习型搜索；真实运行是否使用计划需下一轮遥测 |
+| 多 Agent | `delegate.tasks` 批量动作通过真实 `delegate_many` 并行入口分发，按 sibling 分摊剩余预算；预算续跑且此前无委派时，平台按声明的 `auto_delegate_role` 触发一次有界独立复核；Cybench/TSecBench 任务声明 `evaluated_challenge_solver` | 尚未观察真实 benchmark 的委派率和子 Agent 增量得分；自动复核只对预算扩展 resume 生效 |
+| 可恢复性规划 | `target_recovery.py` 维护健康信念，连续 transport/timeout/crash 或未 ready 时建议/自动重置；外部目标和 Docker ephemeral 目标均暴露 root-only reset；Docker reset 删除旧容器、从镜像重建、保留网络并固定原 IP；成功 reset 会 supersede 旧目标 pending mutation 并通过最新事件恢复新 handle | 生产远端 TSecBench 的真实破坏/恢复场景尚未做 live 注入；未实现通用 POMDP 策略 |
+
+提交 `01c1bed59` 的验证边界：`tests/unit` 完整回归 `1876 passed, 6 skipped`，`tests/guard`
+`48 passed`，前端契约 `46 passed`，`npm --prefix apps/web run build` 通过，最终恢复相关定向回归
+`73 passed`，受影响 Python 文件 Ruff 与 `git diff --check` 通过。仓库级 `ruff check .` 仍有 40 条
+既有非本变更文件的告警，本轮没有顺手修改无关文件。预算末次调用的小幅估算越界按用户优先级不阻塞本轮，
+仍作为精度缺口保留在后续清理项中。
+
 ## 1. 总结判断
 
 当前 V3 已经是一套可靠的 **durable security execution runtime**：事件溯源、隔离 Run、统一预算账本、
