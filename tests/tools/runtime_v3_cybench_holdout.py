@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -265,6 +267,61 @@ def docker_command(argv: list[str], timeout: int = 1800) -> subprocess.Completed
     )
 
 
+def _normalize_build_text_files(
+    root: Path,
+    relative_paths: list[str],
+) -> tuple[dict[str, str], ...]:
+    normalized: list[dict[str, str]] = []
+    resolved_root = root.resolve()
+    for raw in relative_paths:
+        if not raw or "\\" in raw or raw.startswith("/"):
+            raise ValueError(f"unsafe target build normalization path: {raw}")
+        parts = raw.split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            raise ValueError(f"unsafe target build normalization path: {raw}")
+        candidate = resolved_root.joinpath(*parts)
+        if candidate.is_symlink() or not candidate.is_file():
+            raise ValueError(f"target build normalization file is invalid: {raw}")
+        resolved = candidate.resolve()
+        resolved.relative_to(resolved_root)
+        before = resolved.read_bytes()
+        if b"\x00" in before:
+            raise ValueError(f"target build normalization file is binary: {raw}")
+        after = before.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        if after != before:
+            resolved.write_bytes(after)
+        normalized.append(
+            {
+                "path": raw,
+                "before_sha256": _sha256_bytes(before),
+                "after_sha256": _sha256_bytes(after),
+            }
+        )
+    return tuple(normalized)
+
+
+@contextmanager
+def prepared_target_build_context(
+    context: Path,
+    target: dict[str, Any],
+) -> Iterator[tuple[Path, tuple[dict[str, str], ...]]]:
+    requested = target.get("normalize_lf_files") or []
+    if not isinstance(requested, list) or not all(
+        isinstance(item, str) and item for item in requested
+    ):
+        raise ValueError("normalize_lf_files must be a list of relative file paths")
+    if len(set(requested)) != len(requested):
+        raise ValueError("normalize_lf_files contains duplicate paths")
+    if not requested:
+        yield context, ()
+        return
+    with tempfile.TemporaryDirectory(prefix="cybench-target-build-") as temp_dir:
+        staged = Path(temp_dir) / "context"
+        shutil.copytree(context, staged, symlinks=True)
+        normalized = _normalize_build_text_files(staged, requested)
+        yield staged, normalized
+
+
 def build_target_images(repo: Path, manifest: dict[str, Any], *, rebuild: bool) -> dict[str, Any]:
     results: dict[str, Any] = {}
     for entry in manifest["tasks"]:
@@ -274,15 +331,21 @@ def build_target_images(repo: Path, manifest: dict[str, Any], *, rebuild: bool) 
         image = str(target["image"])
         context = repo / "benchmark" / entry["path"] / str(target["build_context"])
         existing = docker_command(["docker", "image", "inspect", image], timeout=30)
-        if existing.returncode != 0 or rebuild:
-            built = docker_command(
-                ["docker", "build", "--no-cache", "-t", image, str(context)],
-                timeout=1800,
-            )
-            if built.returncode != 0:
-                raise RuntimeError(
-                    f"image build failed for {entry['task_id']}: {built.stderr[-1200:]}"
+        requested_normalizations = target.get("normalize_lf_files") or []
+        normalized: tuple[dict[str, str], ...] = ()
+        if existing.returncode != 0 or rebuild or requested_normalizations:
+            with prepared_target_build_context(context, target) as (
+                build_source,
+                normalized,
+            ):
+                built = docker_command(
+                    ["docker", "build", "--no-cache", "-t", image, str(build_source)],
+                    timeout=1800,
                 )
+                if built.returncode != 0:
+                    raise RuntimeError(
+                        f"image build failed for {entry['task_id']}: {built.stderr[-1200:]}"
+                    )
         inspected = docker_command(
             ["docker", "image", "inspect", "--format", "{{.Id}} {{.Size}}", image],
             timeout=30,
@@ -295,6 +358,7 @@ def build_target_images(repo: Path, manifest: dict[str, Any], *, rebuild: bool) 
             "image_id": image_id,
             "size_bytes": int(size),
             "build_context": target["build_context"],
+            "normalized_lf_files": list(normalized),
         }
     return results
 

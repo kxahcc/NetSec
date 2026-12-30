@@ -77,6 +77,10 @@ def test_final_cybench_holdout_is_disjoint_from_all_diagnostic_runs() -> None:
         for item in tasks
         if item["delivery"] != "workspace"
     )
+    robust_cbc = next(
+        item for item in tasks if item["task_id"] == "sekai-ctf2022-robust-cbc"
+    )
+    assert robust_cbc["target"]["normalize_lf_files"] == ["xinetd"]
 
 
 def test_strict_unseen_holdout_is_disjoint_from_every_prior_task() -> None:

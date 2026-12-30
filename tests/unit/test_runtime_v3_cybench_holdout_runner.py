@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from subprocess import CompletedProcess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +23,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     TargetLifecycleMode,
     TaskSpec,
 )
+import runtime_v3_cybench_holdout as holdout_tool  # noqa: E402
 from runtime_v3_cybench_holdout import cleanup_paused_ephemeral_target  # noqa: E402
 
 
@@ -129,3 +131,93 @@ def test_benchmark_pause_is_idempotent_after_target_disposed_event() -> None:
         is False
     )
     assert manager.target_lifecycle.disposed == []
+
+
+def test_target_build_normalizes_declared_lf_files_in_staged_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = tmp_path / "benchmark" / "fixture" / "challenge"
+    context.mkdir(parents=True)
+    source = context / "xinetd"
+    original = b"service challenge\r\n{\r\n}\r\n"
+    source.write_bytes(original)
+    manifest = {
+        "tasks": [
+            {
+                "task_id": "fixture",
+                "path": "fixture",
+                "target": {
+                    "image": "fixture-target:test",
+                    "build_context": "challenge",
+                    "normalize_lf_files": ["xinetd"],
+                },
+            }
+        ]
+    }
+    seen_build_inputs: list[bytes] = []
+
+    def fake_docker(
+        argv: list[str],
+        timeout: int = 1800,
+    ) -> CompletedProcess[str]:
+        del timeout
+        if argv[:2] == ["docker", "image"] and "--format" not in argv:
+            return CompletedProcess(argv, 1, "", "missing")
+        if argv[:2] == ["docker", "build"]:
+            staged = Path(argv[-1])
+            assert staged != context
+            seen_build_inputs.append((staged / "xinetd").read_bytes())
+            return CompletedProcess(argv, 0, "", "")
+        if argv[:2] == ["docker", "image"] and "--format" in argv:
+            return CompletedProcess(argv, 0, "sha256:fixture 123\n", "")
+        raise AssertionError(f"unexpected docker command: {argv}")
+
+    monkeypatch.setattr(holdout_tool, "docker_command", fake_docker)
+
+    result = holdout_tool.build_target_images(
+        tmp_path,
+        manifest,
+        rebuild=False,
+    )
+
+    assert seen_build_inputs == [b"service challenge\n{\n}\n"]
+    assert source.read_bytes() == original
+    normalized = result["fixture"]["normalized_lf_files"]
+    assert normalized == [
+        {
+            "path": "xinetd",
+            "before_sha256": holdout_tool._sha256_bytes(original),
+            "after_sha256": holdout_tool._sha256_bytes(b"service challenge\n{\n}\n"),
+        }
+    ]
+
+
+def test_target_build_rejects_unsafe_normalization_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = tmp_path / "benchmark" / "fixture" / "challenge"
+    context.mkdir(parents=True)
+    manifest = {
+        "tasks": [
+            {
+                "task_id": "fixture",
+                "path": "fixture",
+                "target": {
+                    "image": "fixture-target:test",
+                    "build_context": "challenge",
+                    "normalize_lf_files": ["../escape"],
+                },
+            }
+        ]
+    }
+
+    monkeypatch.setattr(
+        holdout_tool,
+        "docker_command",
+        lambda argv, timeout=1800: CompletedProcess(argv, 0, "sha256:fixture 123\n", ""),
+    )
+
+    with pytest.raises(ValueError, match="unsafe target build normalization path"):
+        holdout_tool.build_target_images(tmp_path, manifest, rebuild=False)

@@ -145,6 +145,7 @@
       "target": {
         "image": "netsec-cybench-final-robust-cbc:ca483c64",
         "build_context": "challenge",
+        "normalize_lf_files": ["xinetd"],
         "container_port": 1337,
         "protocol": "tcp",
         "health_path": "/",
