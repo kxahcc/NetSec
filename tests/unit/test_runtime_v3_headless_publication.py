@@ -30,6 +30,9 @@ from netsec_runtime_v3_cli.headless_providers import (  # noqa: E402
     ConstantVerifier,
     build_provider_bundle,
 )
+from netsec_runtime_v3_cli.headless_publication import (  # noqa: E402
+    isolate_challenge_for_session,
+)
 from netsec_runtime_v3_cli.runtime_home import RuntimeHome  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
@@ -315,3 +318,20 @@ def test_cli_publish_home_registers_run_in_runtime_home(tmp_path: Path, capsys) 
     session = store.get_work_session(result["work_session_id"])
     assert session.title == "CLI published session"
     assert store.get_run_link(result["run_id"]).project_id == "cli-headless-project"
+
+
+def test_published_run_identity_is_unique_per_session_root(tmp_path: Path) -> None:
+    home = RuntimeHome.discover(tmp_path / "runtime-home")
+    source = _write_challenge(tmp_path, home)
+    loaded = load_challenge(source)
+    session_a = tmp_path / "run-a" / "sessions" / "cybench-final-campaign-task"
+    session_b = tmp_path / "run-b" / "sessions" / "cybench-final-campaign-task"
+    session_a.mkdir(parents=True)
+    session_b.mkdir(parents=True)
+
+    first = isolate_challenge_for_session(loaded, session_a, None)
+    first_resume = isolate_challenge_for_session(loaded, session_a, None)
+    second = isolate_challenge_for_session(loaded, session_b, None)
+
+    assert first.config.run_id == first_resume.config.run_id
+    assert first.config.run_id != second.config.run_id

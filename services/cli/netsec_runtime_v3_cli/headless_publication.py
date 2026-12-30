@@ -117,7 +117,9 @@ def isolate_challenge_for_session(
                     )
                 }
             )
-        digest = hashlib.sha256(session_dir.name.encode("utf-8")).hexdigest()[:8]
+        digest = hashlib.sha256(
+            str(session_dir.expanduser().resolve()).encode("utf-8")
+        ).hexdigest()[:8]
         config = config.model_copy(
             update={"run_id": f"{config.run_id[:191]}-{digest}"}
         )

@@ -2480,6 +2480,9 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `18 passed`；
 - 本轮不宣称算法已带来分数提升：需要下一轮同模型、同题目、同总预算、同报告策略的 live A/B，验证
   adaptive budget、Director 权重、证明目标绑定、自动独立复核和自动恢复的实际得分/成本/退化率。
+- 后续真实托管 smoke 又暴露并修复了发布路径组合缺陷：预算续跑现在从 `current.result.database_path`
+  读取发布数据库（提交 `4835125d8`），且 Session 隔离 run-id 摘要改为基于完整 session root，
+  避免不同输出目录/项目复用同一 Run ID；对应 fail-first 回归分别通过 `11 passed` 与 `6 passed`。
 
 ## 当前仓库约束
 
