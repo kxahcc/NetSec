@@ -16,6 +16,7 @@ from netsec_runtime_v3_cli.headless_target_lifecycle import (  # noqa: E402
     verified_external_target_disposal,
 )
 from netsec_runtime_v3_cli.headless_resume import (  # noqa: E402
+    latest_ephemeral_target_handle,
     target_generation,
     target_generation_floor,
 )
@@ -156,6 +157,41 @@ def test_headless_resume_recovers_monotonic_target_generation_floor() -> None:
         ),
     )
     assert target_generation_floor(events) == 3
+
+
+def test_headless_resume_recovers_latest_ephemeral_handle_after_in_run_reset() -> None:
+    events = (
+        _event(
+            RunEventType.TARGET_PROVISIONED,
+            {
+                "handle": {
+                    "lifecycle": "ephemeral",
+                    "generation": 1,
+                    "target": "http://172.30.0.5:8080",
+                }
+            },
+        ),
+        _event(
+            RunEventType.TARGET_DISPOSED,
+            {"generation": 1, "cleanup_verified": True},
+        ),
+        _event(
+            RunEventType.TARGET_PROVISIONED,
+            {
+                "handle": {
+                    "lifecycle": "ephemeral",
+                    "generation": 2,
+                    "target": "http://172.30.0.5:8080",
+                }
+            },
+        ),
+    )
+    handle = latest_ephemeral_target_handle(events)
+    assert handle is not None
+    assert handle["generation"] == 2
+    assert latest_ephemeral_target_handle(
+        events + (_event(RunEventType.TARGET_DISPOSED, {"generation": 2}),)
+    ) is None
 
 
 def test_target_generation_reads_and_bounds_the_persisted_handle() -> None:

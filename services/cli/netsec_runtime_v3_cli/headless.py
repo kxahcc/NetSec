@@ -59,7 +59,7 @@ from .headless_providers import (  # noqa: E402
     build_provider_bundle,
 )
 from .headless_target_lifecycle import (  # noqa: E402
-    attach_external_target_reset_adapter,
+    attach_target_reset_adapter,
     prepare_runner_headless_target,
 )
 from .headless_controls import (  # noqa: E402
@@ -434,7 +434,7 @@ class HeadlessRunner:
             target_context.cleanup_unused(config.run_id, task)
             store.close()
             raise
-        bundle = attach_external_target_reset_adapter(
+        bundle = attach_target_reset_adapter(
             bundle,
             target_context=target_context,
             event_store=store,

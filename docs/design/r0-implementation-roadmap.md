@@ -96,16 +96,16 @@ V3.1.3 的设计、失败模式、非目标和离线验收见
 
 | V3.1.3 当前切片 | 状态 | 退出范围 |
 | --- | --- | --- |
-| 可验证进展驱动的共享预算续算 | VERIFIED（离线） | 事件游标、官方结果强信号、归一化成本、Beta 后验、有限 `verified_progress` 续算、恢复状态和模型不可越权；fast gate 通过 |
-| 外部动态靶场生命周期与恢复 | VERIFIED（离线） | 声明式 status/start/stop、幂等/对账边界、单调代次、清理证明与可选 reset；平台拥有外部状态，root-only `target.lifecycle.reset` 先证明清理再启动下一代，拒绝退役端点；已接入 Headless Runner 与 benchmark suite 生成 challenge，真实托管 live 仍留给 3.1.5 |
+| 可验证进展驱动的共享预算续算 | VERIFIED（离线） | 事件游标、官方结果/多 flag 进度强信号、归一化成本、可配置 Beta 先验与 UCB、自适应续算、Director 有界权重、恢复状态和模型不可越权；claim/artifact 不再单独构成续算进展；fast gate 通过 |
+| 外部动态靶场生命周期与恢复 | VERIFIED（离线） | 声明式 status/start/stop、幂等/对账、单调代次、清理证明、root-only reset、重复失败健康信念、自动恢复建议与有界 reset；Docker ephemeral reset 真正删除并重建容器/固定地址，外部与 ephemeral 均接入 Headless Runner；真实托管 live 仍留给 3.1.5 |
 
 V3.1.4 的设计、失败模式和非目标见
 [证明图上下文与证明义务搜索设计](v3.1.4-proof-graph-context-and-obligation-search-design.md)。
 
 | V3.1.4 当前切片 | 状态 | 退出范围 |
 | --- | --- | --- |
-| 3.1.4-A 证明图工作记忆与义务投影 | VERIFIED（离线） | durable 图投影、官方/证据/覆盖/清理义务、legacy 默认与 `proof_graph` 显式开启、自然语言 workboard、内部 ID 排除、上下文样本计数与确定性 bounded 选择 |
-| 3.1.4-B 证明义务树与验证前沿 | VERIFIED（离线） | 模型通过 `reflect.proof_plan` 提出有界 AND/OR 义务树；平台只用 durable 证据、accepted finding、官方完成或 cleanup 状态判定叶节点，按可验证性、priority/focus、深度输出有界前沿；resume 从 Reflect action 重建；不宣称 MCTS、学习型策略或真实得分收益 |
+| 3.1.4-A 证明图工作记忆与义务投影 | VERIFIED（离线） | durable 图投影、官方/证据/覆盖/清理义务、legacy 默认与 `proof_graph` 显式开启、自然语言 workboard、内部 ID 排除、依赖闭包支持的 Evidence/Observation 选择、无模型计划时平台派生义务前沿 |
+| 3.1.4-B 证明义务树与验证前沿 | VERIFIED（离线） | 模型通过 `reflect.proof_plan` 提出有界 AND/OR 义务树；叶节点可按 `target` 绑定当前代次证据、accepted finding 与 cleanup，平台接受/拒绝不再只看全局布尔值；按可验证性、priority/focus、深度输出有界前沿；resume 从 Reflect action 重建；不宣称 MCTS、学习型策略或真实得分收益 |
 
 V3.1.5 的收口、分发与受控 A/B 口径见
 [稳定收口与 Benchmark A/B 设计](v3.1.5-stable-closure-and-benchmark-ablation-design.md)。
@@ -123,6 +123,7 @@ V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 | --- | --- | --- |
 | 挑战级目录展开、隔离会话与并行 Campaign | VERIFIED | 一题一 Session/Run、声明式专业 Role、共享预算、结果与清理边界 |
 | 有界模型辅助 Role 路由 | VERIFIED | 不透明题号可按声明路由分类，越界/遗漏回退确定性规则且用量计入总预算 |
+| 挑战内批量/续跑多 Agent 委派 | VERIFIED（离线） | 单次 `delegate` 支持多目标任务并走 `delegate_many` 并行入口；预算续算且此前无委派时，按任务声明的合法角色触发一次有界独立复核；不把离线验证冒充真实分数收益 |
 | 官方提交回执、canonical Finding 与结果展示 | VERIFIED | 多 flag 进度、重复/拒绝语义、已验证结果、双语报告与前端展示链闭合 |
 | 真实托管基线复测前校准 | PLANNED | 在明确授权的新 live 窗口中验证平台状态、并发、预算与结果对账；不得以离线门禁冒充 |
 

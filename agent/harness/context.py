@@ -24,6 +24,10 @@ from agent.kernel.capability_policy import capabilities_after_preflight
 from agent.kernel.live_context import model_visible_live_context
 from agent.harness.prompt_composer import PromptComposer
 from agent.harness.proof_graph import build_proof_context
+from agent.harness.runtime_context_guidance import (
+    pending_mutation_guidance,
+    target_recovery_guidance,
+)
 from agent.harness.evaluator_feedback_projection import (
     project_model_visible_evaluator_feedback,
 )
@@ -766,40 +770,16 @@ class RuntimeV3ContextBuilder:
                     "and reserve the final step for finish."
                 ),
             )
-        if pending_mutation_ids:
-            pending_ids = {str(item) for item in pending_mutation_ids}
-            pending_targets: list[str] = []
-            for observation in observations:
-                payload = (
-                    observation.payload
-                    if isinstance(observation.payload, Mapping)
-                    else {}
-                )
-                markers = {
-                    str(payload.get("mutation_id") or ""),
-                    str(payload.get("cleanup_for") or ""),
-                }
-                if (
-                    markers & pending_ids
-                    and observation.target
-                    and str(observation.target) not in pending_targets
-                ):
-                    pending_targets.append(str(observation.target)[:320])
-            capability_guidance = (
-                *capability_guidance,
-                (
-                    "A previous action may have changed target state. Assess the "
-                    "current state, perform an ordinary compensating action on the "
-                    "same target to restore the target if needed, then perform a "
-                    "fresh read-only readback to confirm the result."
-                ),
-                *(
-                    "Pending mutation readback must be a fresh read-only "
-                    f"observation of exactly this target: {target}. A different "
-                    "path, query or URL does not close the mutation."
-                    for target in pending_targets[:4]
-                ),
-            )
+        capability_guidance = (
+            *capability_guidance,
+            *pending_mutation_guidance(observations, pending_mutation_ids),
+            *target_recovery_guidance(
+                task=task,
+                observations=observations,
+                capabilities=capabilities,
+                pending_mutation_ids=pending_mutation_ids,
+            ),
+        )
         if runtime_guidance:
             capability_guidance = (
                 *capability_guidance,

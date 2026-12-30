@@ -4,6 +4,7 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "execution"))
+sys.path.insert(0, str(ROOT / "services" / "cli"))
 
 from netsec_execution_service.target_lifecycle import (  # noqa: E402
     DockerCommandResult,
@@ -26,6 +28,10 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     OutcomeKind,
     TargetLifecycleMode,
     TaskSpec,
+    RunEventType,
+)
+from netsec_runtime_v3_cli.headless_target_lifecycle import (  # noqa: E402
+    EphemeralTargetResetToolAdapter,
 )
 
 
@@ -100,6 +106,11 @@ class FakeDocker:
     def _run(self, args: list[str]) -> DockerCommandResult:
         name = args[args.index("--name") + 1]
         network = args[args.index("--network") + 1]
+        pinned_ip = (
+            args[args.index("--ip") + 1]
+            if "--ip" in args
+            else "172.30.0.5"
+        )
         labels: dict[str, str] = {}
         for index, item in enumerate(args):
             if item == "--label" and index + 1 < len(args):
@@ -126,7 +137,7 @@ class FakeDocker:
             },
             "Mounts": [{"Type": "tmpfs", "Destination": "/tmp"}],
             "NetworkSettings": {
-                "Networks": {network: {"IPAddress": "172.30.0.5"}}
+                "Networks": {network: {"IPAddress": pinned_ip}}
             },
         }
         return DockerCommandResult(0, "container-id")
@@ -345,13 +356,119 @@ def test_ephemeral_target_reset_and_cleanup_proof_are_explicit() -> None:
         environment=_environment(),
     )
 
-    proof = manager.reset(
+    reset = manager.reset(
         run_id="run-reset",
         task=materialized.task,
         environment=materialized.environment,
     )
-    assert proof["reset_verified"] is True
-    assert any(call[1] == "restart" for call in fake.calls)
+    assert reset.cleanup_proof["cleanup_verified"] is True
+    assert reset.cleanup_proof["network_preserved"] is True
+    assert reset.materialization.provisioned is True
+    assert reset.materialization.handle is not None
+    assert reset.materialization.handle["generation"] == 2
+    assert sum(1 for call in fake.calls if call[1] == "run") == 2
+    assert not any(call[1] == "restart" for call in fake.calls)
+    assert any("--ip" in call and "172.30.0.5" in call for call in fake.calls)
+    assert not any(
+        call[1] == "network" and call[2] == "rm"
+        for call in fake.calls
+    )
+
+
+def test_ephemeral_reset_adapter_reprovisions_fresh_generation_for_root() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    task = _task().model_copy(update={"agent_instance_id": "root-ephemeral"})
+    materialized = manager.materialize(
+        run_id="run-adapter-reset",
+        task=task,
+        environment=_environment(),
+    )
+
+    class EventStore:
+        def __init__(self) -> None:
+            self.records: list[Any] = []
+
+        def append_event(
+            self,
+            run_id,
+            event_type,
+            payload,
+            *,
+            actor="",
+            idempotency_key="",
+        ):
+            record = SimpleNamespace(
+                run_id=run_id,
+                event_type=event_type,
+                payload=payload,
+                actor=actor,
+                idempotency_key=idempotency_key,
+            )
+            self.records.append(record)
+            return record
+
+        def events(self, run_id):
+            return tuple(item for item in self.records if item.run_id == run_id)
+
+    class UnderlyingTools:
+        def execute(self, run_id, step, action, current_task):
+            raise AssertionError("reset must not reach underlying target tools")
+
+    store = EventStore()
+    adapter = EphemeralTargetResetToolAdapter(
+        UnderlyingTools(),
+        manager=manager,
+        materialization=materialized,
+        event_store=store,
+        run_id="run-adapter-reset",
+        root_agent_instance_id="root-ephemeral",
+    )
+    reset_capability = {
+        item.capability_id for item in adapter.capabilities_for_task(task)
+    }
+    assert "target.lifecycle.reset" in reset_capability
+
+    observation = adapter.execute(
+        "run-adapter-reset",
+        1,
+        SimpleNamespace(tool_id="target.lifecycle.reset", arguments={}),
+        task,
+    )
+
+    assert observation.kind == "target_reset"
+    assert observation.status == "ok"
+    assert observation.payload["generation"] == 2
+    assert observation.payload["cleanup_verified"] is True
+    assert [item.event_type for item in store.records] == [
+        RunEventType.TARGET_DISPOSED,
+        RunEventType.TARGET_PROVISIONED,
+    ]
+    assert sum(1 for call in fake.calls if call[1] == "run") == 2
+
+
+def test_ephemeral_reset_recovers_when_target_container_is_already_gone() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    materialized = manager.materialize(
+        run_id="run-reset-missing",
+        task=_task(),
+        environment=_environment(),
+    )
+    fake.containers.clear()
+
+    reset = manager.reset(
+        run_id="run-reset-missing",
+        task=materialized.task,
+        environment=materialized.environment,
+    )
+
+    assert reset.cleanup_proof["cleanup_verified"] is True
+    assert reset.materialization.handle is not None
+    assert reset.materialization.handle["generation"] == 2
+    assert fake.containers[reset.materialization.handle["container_name"]]["State"][
+        "Running"
+    ] is True
 
 
 def test_ephemeral_target_rejects_unverified_isolation_or_caller_target() -> None:

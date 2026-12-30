@@ -30,6 +30,47 @@ from agent.kernel.control_tool_registry import (
 from agent.providers.llm.reasoning import normalize_reasoning_effort
 
 
+def _delegate_request_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
+    allowed = {
+        "role",
+        "objective",
+        "context",
+        "preset",
+        "reasoning_effort",
+        "model_route_id",
+        "max_steps",
+        "max_tokens",
+        "max_cost_usd",
+    }
+    unexpected = sorted(str(key) for key in raw if str(key) not in allowed)
+    if unexpected:
+        raise ModelProtocolError(
+            "unknown delegate task arguments: " + ",".join(unexpected)
+        )
+    raw_effort = str(raw.get("reasoning_effort") or "")
+    try:
+        normalized_effort = normalize_reasoning_effort(raw_effort)
+    except ValueError as exc:
+        raise ModelProtocolError(str(exc)) from exc
+    return {
+        "role": str(raw.get("role") or ""),
+        "objective": str(raw.get("objective") or ""),
+        "context": str(raw.get("context") or ""),
+        "preset_id": str(raw.get("preset") or ""),
+        "reasoning_effort": normalized_effort,
+        "model_route_id": str(raw.get("model_route_id") or ""),
+        "max_steps": int(raw.get("max_steps") or 0) if raw.get("max_steps") else None,
+        "max_tokens": (
+            int(raw["max_tokens"]) if raw.get("max_tokens") is not None else None
+        ),
+        "max_cost_usd": (
+            float(raw["max_cost_usd"])
+            if raw.get("max_cost_usd") is not None
+            else None
+        ),
+    }
+
+
 @dataclass(frozen=True)
 class ProviderToolInvocation:
     name: str
@@ -82,23 +123,37 @@ class NativeToolCatalog:
                     "proof_plan": proof_plan.model_dump(mode="json")
                 }
         elif kind == ActionKind.DELEGATE:
-            raw_effort = str(arguments.get("reasoning_effort") or "")
-            try:
-                normalized_effort = normalize_reasoning_effort(raw_effort)
-            except ValueError as exc:
-                raise ModelProtocolError(str(exc)) from exc
-            action = {
-                "kind": kind.value,
-                "role": str(arguments.get("role") or ""),
-                "objective": str(arguments.get("objective") or ""),
-                "context": str(arguments.get("context") or ""),
-                "preset_id": str(arguments.get("preset") or ""),
-                "reasoning_effort": normalized_effort,
-                "model_route_id": str(arguments.get("model_route_id") or ""),
-                "max_steps": int(arguments.get("max_steps") or 0),
-                "max_tokens": int(arguments["max_tokens"]) if arguments.get("max_tokens") is not None else None,
-                "max_cost_usd": float(arguments["max_cost_usd"]) if arguments.get("max_cost_usd") is not None else None,
-            }
+            raw_tasks = arguments.get("tasks")
+            if raw_tasks is not None:
+                if not isinstance(raw_tasks, Sequence) or isinstance(
+                    raw_tasks, (str, bytes)
+                ) or not raw_tasks:
+                    raise ModelProtocolError(
+                        "delegate tasks must be a non-empty array"
+                    )
+                if len(raw_tasks) > 8:
+                    raise ModelProtocolError(
+                        "delegate tasks may contain at most 8 requests"
+                    )
+                requests: list[dict[str, Any]] = []
+                for raw in raw_tasks:
+                    if not isinstance(raw, Mapping):
+                        raise ModelProtocolError(
+                            "each delegate task must be an object"
+                        )
+                    requests.append(_delegate_request_payload(raw))
+                action = {
+                    "kind": kind.value,
+                    "delegations": requests,
+                }
+            else:
+                request_payload = _delegate_request_payload(arguments)
+                if request_payload.get("max_steps") is None:
+                    request_payload["max_steps"] = 0
+                action = {
+                    "kind": kind.value,
+                    **request_payload,
+                }
         elif kind == ActionKind.SUBMIT_SOLUTION:
             action = {
                 "kind": kind.value,
@@ -157,6 +212,39 @@ class NativeToolCatalog:
                     arguments["proof_plan"] = dict(raw_arguments["proof_plan"])
                 return str(spec["name"]), arguments
             if kind == ActionKind.DELEGATE.value:
+                raw_delegations = action.get("delegations")
+                if isinstance(raw_delegations, Sequence) and not isinstance(
+                    raw_delegations, (str, bytes)
+                ) and raw_delegations:
+                    tasks: list[dict[str, Any]] = []
+                    for item in raw_delegations:
+                        if not isinstance(item, Mapping):
+                            continue
+                        task_arguments = {
+                            "role": str(item.get("role") or ""),
+                            "objective": str(item.get("objective") or ""),
+                            "context": str(item.get("context") or ""),
+                        }
+                        if str(item.get("preset_id") or "").strip():
+                            task_arguments["preset"] = str(item.get("preset_id") or "")
+                        if str(item.get("reasoning_effort") or "").strip():
+                            task_arguments["reasoning_effort"] = str(
+                                item.get("reasoning_effort") or ""
+                            )
+                        if str(item.get("model_route_id") or "").strip():
+                            task_arguments["model_route_id"] = str(
+                                item.get("model_route_id") or ""
+                            )
+                        if int(item.get("max_steps") or 0) > 0:
+                            task_arguments["max_steps"] = int(item.get("max_steps") or 0)
+                        if item.get("max_tokens") is not None:
+                            task_arguments["max_tokens"] = int(item["max_tokens"])
+                        if item.get("max_cost_usd") is not None:
+                            task_arguments["max_cost_usd"] = float(
+                                item["max_cost_usd"]
+                            )
+                        tasks.append(task_arguments)
+                    return str(spec["name"]), {"tasks": tasks}
                 arguments = {
                     "role": str(action.get("role") or ""),
                     "objective": str(action.get("objective") or ""),

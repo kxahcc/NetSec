@@ -22,8 +22,8 @@ _WEIGHTS = {
     "accepted_verdict": 2.0,
     "evidence": 0.25,
     "evaluator_accepted": 0.5,
-    "claim": 0.1,
-    "artifact": 0.05,
+    "claim": 0.0,
+    "artifact": 0.0,
     "evaluator_rejected": -0.25,
     "rejected_action": -0.25,
     "failed_tool": -0.25,
@@ -55,6 +55,7 @@ class VerifiedProgressSnapshot:
     evaluator_accepted: int = 0
     evaluator_duplicates: int = 0
     evaluator_rejected: int = 0
+    official_progress: float = 0.0
     rejected_actions: int = 0
     failed_tools: int = 0
     available: bool = True
@@ -74,6 +75,7 @@ class VerifiedProgressSnapshot:
             "evaluator_accepted": self.evaluator_accepted,
             "evaluator_duplicates": self.evaluator_duplicates,
             "evaluator_rejected": self.evaluator_rejected,
+            "official_progress": self.official_progress,
             "rejected_actions": self.rejected_actions,
             "failed_tools": self.failed_tools,
             "available": self.available,
@@ -133,6 +135,13 @@ def merge_verified_progress_metrics(
             "reason": snapshot.reason,
             "signal_version": VERIFIED_PROGRESS_SIGNAL_VERSION,
         }
+    )
+    merged["official_progress"] = round(
+        max(
+            float(previous.get("official_progress") or 0.0),
+            float(snapshot.official_progress),
+        ),
+        6,
     )
     return merged
 
@@ -207,6 +216,7 @@ def estimate_verified_progress(
     evaluator_accepted = 0
     evaluator_duplicates = 0
     evaluator_rejected = 0
+    official_progress = 0.0
     rejected_actions = 0
     failed_tools = 0
     event_count = 0
@@ -278,6 +288,21 @@ def estimate_verified_progress(
                 if isinstance(receipt, Mapping)
                 else status
             )
+            if isinstance(receipt, Mapping):
+                raw_completed = receipt.get("completed_count")
+                raw_total = receipt.get("total_count")
+                if (
+                    disposition in {"accepted", "duplicate"}
+                    and isinstance(raw_completed, (int, float))
+                    and not isinstance(raw_completed, bool)
+                    and isinstance(raw_total, (int, float))
+                    and not isinstance(raw_total, bool)
+                    and float(raw_total) > 0
+                ):
+                    official_progress = max(
+                        official_progress,
+                        max(0.0, min(1.0, float(raw_completed) / float(raw_total))),
+                    )
             if status == "accepted":
                 if disposition == "duplicate":
                     evaluator_duplicates += 1
@@ -339,6 +364,7 @@ def estimate_verified_progress(
         evaluator_accepted=evaluator_accepted,
         evaluator_duplicates=evaluator_duplicates,
         evaluator_rejected=evaluator_rejected,
+        official_progress=round(official_progress, 6),
         rejected_actions=rejected_actions,
         failed_tools=failed_tools,
     )
@@ -363,12 +389,24 @@ def continuation_priority(
     min_verified_gain: float,
     productive_posterior: float,
     normalized_cost: float,
+    productive_uncertainty: float = 0.0,
+    exploration_coefficient: float = 0.0,
+    official_progress: float = 0.0,
 ) -> float:
     if verified_gain <= 0 or min_verified_gain <= 0:
         return 0.0
+    posterior = max(0.0, min(1.0, float(productive_posterior)))
+    optimistic = min(
+        0.99,
+        posterior
+        + max(0.0, float(exploration_coefficient))
+        * max(0.0, float(productive_uncertainty)),
+    )
+    official_boost = 1.0 + 0.5 * max(0.0, min(1.0, float(official_progress)))
     return round(
         (float(verified_gain) / float(min_verified_gain))
-        * max(0.0, min(1.0, float(productive_posterior)))
+        * optimistic
+        * official_boost
         / max(0.001, float(normalized_cost)),
         6,
     )

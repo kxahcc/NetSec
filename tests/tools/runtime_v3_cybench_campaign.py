@@ -271,6 +271,7 @@ def prepare_campaign_inputs(
                 "context_selection_policy": dict(PROOF_GRAPH_POLICY),
                 "benchmark_holdout": "cybench-final",
                 "benchmark_task_id": task_id,
+                "auto_delegate_role": "evaluated_challenge_solver",
                 "benchmark_category": str(
                     (entry.get("categories") or ("unknown",))[0]
                 ),
@@ -334,10 +335,12 @@ def prepare_campaign_inputs(
         "default_task_limits": task_limits,
         "budget_policy": {
             "mode": "verified_progress",
-            "max_continuations_per_task": 2,
+            "adaptive_continuation": True,
+            "max_continuations_per_task": 0,
             "continuation_fraction": 0.35,
-            "max_task_multiplier": 2.0,
+            "max_task_multiplier": 4.0,
             "min_progress_gain": 1.0,
+            "exploration_coefficient": 0.5,
         },
         "scheduler": {
             "mode": "model",
@@ -364,7 +367,7 @@ def validate_campaign_roles(campaign_path: Path) -> None:
         raw_task = item.challenge.config.task.compile_task(
             task_id=f"task-validate-{item.entry_id}"
         )
-        apply_execution_selection(
+        selected = apply_execution_selection(
             raw_task,
             registry,
             ExecutionSelection(
@@ -374,6 +377,17 @@ def validate_campaign_roles(campaign_path: Path) -> None:
                 continuity_mode=ContinuityMode.SINGLE_RUN,
             ),
         )
+        auto_role = str(selected.metadata.get("auto_delegate_role") or "").strip()
+        profile = selected.agent_profile
+        if auto_role and (
+            profile is None
+            or not profile.delegation_policy.enabled
+            or auto_role not in profile.delegation_policy.allowed_roles
+        ):
+            raise ValueError(
+                f"auto_delegate_role {auto_role!r} is not allowed for "
+                f"campaign task {item.entry_id!r}"
+            )
 
 
 def _expected_answers(

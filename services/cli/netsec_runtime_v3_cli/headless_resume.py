@@ -66,6 +66,26 @@ def target_generation_floor(events: tuple[Any, ...]) -> int:
     return highest
 
 
+def latest_ephemeral_target_handle(
+    events: tuple[Any, ...],
+) -> dict[str, Any] | None:
+    latest: dict[str, Any] | None = None
+    for event in events:
+        if event.event_type is RunEventType.TARGET_DISPOSED:
+            latest = None
+            continue
+        if event.event_type is not RunEventType.TARGET_PROVISIONED:
+            continue
+        payload = event.payload if isinstance(event.payload, Mapping) else {}
+        handle = payload.get("handle")
+        if (
+            isinstance(handle, Mapping)
+            and handle.get("lifecycle") == TargetLifecycleMode.EPHEMERAL.value
+        ):
+            latest = dict(handle)
+    return latest
+
+
 def _with_persisted_target(task: TaskSpec, persisted: TaskSpec) -> TaskSpec:
     metadata = dict(task.metadata)
     platform_keys = (
@@ -126,6 +146,22 @@ def prepare_headless_resume(
     except (KeyError, ValueError, OSError, sqlite3.Error):
         raise ValueError(f"cannot resume missing headless run: {run_id}") from None
     prepared_task = _with_persisted_target(task, persisted_task)
+    if prepared_task.target_lifecycle is TargetLifecycleMode.EPHEMERAL:
+        latest_handle = latest_ephemeral_target_handle(resume_events)
+        if latest_handle is not None:
+            metadata = dict(prepared_task.metadata)
+            metadata["target_lifecycle_handle"] = latest_handle
+            latest_target = str(latest_handle.get("target") or "")
+            if latest_target:
+                prepared_task = prepared_task.model_copy(
+                    update={
+                        "target": latest_target,
+                        "metadata": {
+                            **metadata,
+                            "scope_targets": [latest_target],
+                        },
+                    }
+                )
     return PreparedHeadlessResume(
         task=prepared_task,
         resume_events=resume_events,

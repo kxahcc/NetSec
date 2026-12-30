@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib import error as urllib_error
 from urllib import request as urllib_request
+from urllib.parse import urlsplit
 
 from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentSpec,
@@ -37,6 +38,14 @@ class TargetMaterialization:
     environment: ExecutionEnvironmentSpec
     handle: dict[str, Any] | None = None
     provisioned: bool = False
+
+
+@dataclass(frozen=True)
+class TargetResetResult:
+    """Verified fresh-container reset and its container cleanup proof."""
+
+    materialization: TargetMaterialization
+    cleanup_proof: dict[str, Any]
 
 
 DockerCommandRunner = Callable[[Sequence[str], float], DockerCommandResult]
@@ -125,6 +134,7 @@ class DockerEphemeralTargetManager:
         self._sleep = sleeper
         self._which = which
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._latest_handles: dict[str, dict[str, Any]] = {}
 
     def materialize(
         self,
@@ -329,40 +339,97 @@ class DockerEphemeralTargetManager:
         run_id: str,
         task: TaskSpec,
         environment: ExecutionEnvironmentSpec,
-    ) -> dict[str, Any]:
-        materialized = self.materialize(
-            run_id=run_id,
-            task=task,
-            environment=environment,
-        )
-        handle = materialized.handle
-        if handle is None:
-            raise TargetLifecycleError("task has no ephemeral target to reset")
-        engine = str(handle["engine"])
-        result = self._run(
-            [engine, "restart", str(handle["container_name"])],
-            60.0,
-        )
-        if result.returncode != 0:
-            raise TargetLifecycleError(
-                f"target reset failed: {result.stderr.strip()[:400]}"
-            )
+    ) -> TargetResetResult:
         spec = ManagedTargetSpec.model_validate(task.metadata["managed_target"])
-        if not self._wait_healthy(engine, handle, spec=spec):
-            raise TargetLifecycleError("target did not become healthy after reset")
-        return {
-            "schema_version": "netsec.runtime_v3_target_reset/1",
-            "run_id": run_id,
-            "container_name": handle["container_name"],
-            "reset_verified": True,
-            "at": self._clock().isoformat(),
-        }
+        names = self._names(run_id, task.adapter_id)
+        signature = hashlib.sha256(
+            _canonical(
+                {
+                    "run_id": run_id,
+                    "adapter_id": task.adapter_id,
+                    "target_spec": spec.model_dump(mode="json"),
+                }
+            ).encode("utf-8")
+        ).hexdigest()
+        base_task = task
+        base_environment = environment
+        raw_handle = task.metadata.get("target_lifecycle_handle")
+        if isinstance(raw_handle, Mapping):
+            handle = dict(raw_handle)
+            self._verify_handle(handle, signature=signature, names=names)
+            cached = self._latest_handles.get(run_id)
+            if isinstance(cached, Mapping) and self._handle_generation(
+                cached
+            ) > self._handle_generation(handle):
+                handle = dict(cached)
+        else:
+            materialized = self.materialize(
+                run_id=run_id,
+                task=task,
+                environment=environment,
+            )
+            handle = dict(materialized.handle or {})
+            if not handle:
+                raise TargetLifecycleError("task has no ephemeral target to reset")
+            base_task = materialized.task
+            base_environment = materialized.environment
+        engine = str(handle.get("engine") or spec.runtime)
+        pinned_ip = self._host_from_target(str(handle.get("target") or ""))
+        proof = self.dispose(
+            run_id=run_id,
+            task=base_task,
+            preserve_network=True,
+        )
+        if not isinstance(proof, Mapping) or proof.get("cleanup_verified") is not True:
+            raise TargetLifecycleError(
+                "ephemeral target reset blocked: old container cleanup is unverified"
+            )
+        next_generation = self._handle_generation(handle) + 1
+        fresh_handle = self._provision(
+            engine=engine,
+            spec=spec,
+            run_id=run_id,
+            task=base_task,
+            names=names,
+            signature=signature,
+            generation=next_generation,
+            pinned_ip=pinned_ip,
+        )
+        updated_environment = self._environment_with_network(
+            base_environment,
+            names[1],
+        )
+        fresh_task = self._task_with_handle(
+            base_task,
+            fresh_handle,
+            updated_environment,
+        )
+        return TargetResetResult(
+            materialization=TargetMaterialization(
+                task=fresh_task,
+                environment=updated_environment,
+                handle=fresh_handle,
+                provisioned=True,
+            ),
+            cleanup_proof=dict(proof),
+        )
 
-    def dispose(self, *, run_id: str, task: TaskSpec | None) -> dict[str, Any] | None:
+    def dispose(
+        self,
+        *,
+        run_id: str,
+        task: TaskSpec | None,
+        preserve_network: bool = False,
+    ) -> dict[str, Any] | None:
         if task is None or task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL:
             return None
         raw_handle = task.metadata.get("target_lifecycle_handle")
         handle = dict(raw_handle) if isinstance(raw_handle, Mapping) else {}
+        cached = self._latest_handles.get(run_id)
+        if isinstance(cached, Mapping) and self._handle_generation(
+            cached
+        ) >= self._handle_generation(handle):
+            handle = dict(cached)
         names = self._names(run_id, task.adapter_id)
         engine = str(handle.get("engine") or "docker")
         container_name = str(handle.get("container_name") or names[0])
@@ -378,18 +445,36 @@ class DockerEphemeralTargetManager:
         except Exception as exc:  # noqa: BLE001 - unreadable state is not absence
             container_absent = False
             errors.append(f"container verification: {type(exc).__name__}: {exc}")
-        remove_network = self._safe_run([engine, "network", "rm", network_name], 60.0)
-        if remove_network.returncode != 0:
-            errors.append(f"network remove: {remove_network.stderr.strip()[:300]}")
-        try:
-            network_absent = self._inspect_network(engine, network_name) is None
-        except Exception as exc:  # noqa: BLE001 - unreadable state is not absence
+        if preserve_network:
+            try:
+                network_present = self._inspect_network(engine, network_name) is not None
+            except Exception as exc:  # noqa: BLE001 - unreadable state is not verified
+                network_present = False
+                errors.append(f"network verification: {type(exc).__name__}: {exc}")
+            if not network_present:
+                errors.append("preserved internal network is unavailable for reset")
             network_absent = False
-            errors.append(f"network verification: {type(exc).__name__}: {exc}")
+        else:
+            remove_network = self._safe_run(
+                [engine, "network", "rm", network_name],
+                60.0,
+            )
+            if remove_network.returncode != 0:
+                errors.append(
+                    f"network remove: {remove_network.stderr.strip()[:300]}"
+                )
+            try:
+                network_absent = self._inspect_network(engine, network_name) is None
+            except Exception as exc:  # noqa: BLE001 - unreadable state is not absence
+                network_absent = False
+                errors.append(f"network verification: {type(exc).__name__}: {exc}")
         if not container_absent and errors:
             errors.append("container still present after disposal attempt")
-        if not network_absent and errors:
+        if not preserve_network and not network_absent and errors:
             errors.append("network still present after disposal attempt")
+        cleanup_verified = bool(
+            container_absent and (preserve_network or network_absent)
+        )
         return {
             "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
             "lifecycle": TargetLifecycleMode.EPHEMERAL.value,
@@ -402,11 +487,14 @@ class DockerEphemeralTargetManager:
             "network_name": network_name,
             "container_absent": container_absent,
             "network_absent": network_absent,
-            "cleanup_verified": container_absent and network_absent,
+            "network_preserved": bool(preserve_network),
+            "cleanup_verified": cleanup_verified,
             "errors": errors,
             "summary": (
                 "platform disposed ephemeral target and verified container/network absence"
-                if container_absent and network_absent
+                if cleanup_verified and not preserve_network
+                else "platform removed the ephemeral target container and retained its isolated network for reset"
+                if cleanup_verified
                 else "platform target disposal could not be verified"
             ),
             "at": self._clock().isoformat(),
@@ -428,6 +516,7 @@ class DockerEphemeralTargetManager:
         names: tuple[str, str],
         signature: str,
         generation: int,
+        pinned_ip: str = "",
     ) -> dict[str, Any]:
         container_name, network_name = names
         if self._inspect_container(engine, container_name) is not None:
@@ -458,9 +547,10 @@ class DockerEphemeralTargetManager:
             f"netsec.v3.target_generation={generation}",
             "--network",
             network_name,
-            "--cap-drop",
-            "ALL",
         ]
+        if pinned_ip.strip():
+            command.extend(("--ip", pinned_ip.strip()))
+        command.extend(("--cap-drop", "ALL"))
         for cap in spec.cap_add:
             command.extend(("--cap-add", cap))
         command.extend(
@@ -517,10 +607,27 @@ class DockerEphemeralTargetManager:
             )
             if not self._wait_healthy(engine, handle, spec=spec):
                 raise TargetLifecycleError("isolated target did not become healthy")
+            self._latest_handles[run_id] = dict(handle)
             return handle
         except Exception:
             self._cleanup_names(engine, container_name, network_name)
             raise
+
+    @staticmethod
+    def _host_from_target(target: str) -> str:
+        text = str(target or "").strip()
+        if not text:
+            return ""
+        parsed = urlsplit(text if "://" in text else "//" + text)
+        host = str(parsed.hostname or "").strip()
+        if not host:
+            return ""
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        try:
+            socket.inet_pton(family, host)
+        except OSError:
+            return ""
+        return host
 
     def _recover_existing(
         self,

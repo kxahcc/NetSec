@@ -38,6 +38,7 @@ class CompetitionBudgetPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     mode: Literal["adaptive_shared", "verified_progress"] = "adaptive_shared"
+    adaptive_continuation: bool = False
     max_continuations_per_task: int = Field(default=2, ge=0, le=10)
     continuation_fraction: float = Field(
         default=0.5,
@@ -55,6 +56,30 @@ class CompetitionBudgetPolicy(BaseModel):
         default=1.0,
         ge=0.0,
         le=1000.0,
+        allow_inf_nan=False,
+    )
+    min_expected_value_per_cost: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=1000000.0,
+        allow_inf_nan=False,
+    )
+    exploration_coefficient: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=2.0,
+        allow_inf_nan=False,
+    )
+    productive_prior_alpha: float = Field(
+        default=1.0,
+        gt=0.0,
+        le=100.0,
+        allow_inf_nan=False,
+    )
+    productive_prior_beta: float = Field(
+        default=1.0,
+        gt=0.0,
+        le=100.0,
         allow_inf_nan=False,
     )
 
@@ -303,7 +328,25 @@ class CampaignBudgetPool:
     def posterior_productive(self, entry_id: str) -> float:
         observed = int(self.slice_observations.get(entry_id, 0))
         productive = int(self.productive_slices.get(entry_id, 0))
-        return (productive + 1.0) / (observed + 2.0)
+        alpha = float(self.policy.productive_prior_alpha) + productive
+        beta = float(self.policy.productive_prior_beta) + max(0, observed - productive)
+        return alpha / max(alpha + beta, 1e-9)
+
+    def posterior_uncertainty(self, entry_id: str) -> float:
+        observed = int(self.slice_observations.get(entry_id, 0))
+        productive = int(self.productive_slices.get(entry_id, 0))
+        alpha = float(self.policy.productive_prior_alpha) + productive
+        beta = float(self.policy.productive_prior_beta) + max(0, observed - productive)
+        total = max(alpha + beta, 1e-9)
+        probability = alpha / total
+        return math.sqrt(max(0.0, probability * (1.0 - probability) / (total + 1.0)))
+
+    def continuation_limit_reached(self, entry_id: str) -> bool:
+        count = int(self.continuation_counts.get(entry_id, 0))
+        limit = int(self.policy.max_continuations_per_task)
+        if self.policy.adaptive_continuation:
+            return limit > 0 and count >= limit
+        return limit <= 0 or count >= limit
 
     def record_slice_outcome(self, entry_id: str, *, productive: bool) -> None:
         if entry_id not in self.task_caps:
@@ -389,19 +432,20 @@ class CampaignBudgetPool:
         priority_index: float = 0.0,
         productive_posterior: float | None = None,
         normalized_cost: float | None = None,
+        extension_weight: float = 1.0,
     ) -> dict[str, Any] | None:
         """Return a bounded platform-authored extension without mutating state."""
 
         if entry_id not in self.task_caps or entry_id not in active_entry_ids:
             return None
-        if self.policy.max_continuations_per_task <= 0:
-            return None
-        if (
-            self.continuation_counts[entry_id]
-            >= self.policy.max_continuations_per_task
-        ):
+        if self.continuation_limit_reached(entry_id):
             return None
         if progress_gain + 1e-9 < self.policy.min_progress_gain:
+            return None
+        if (
+            self.policy.adaptive_continuation
+            and float(priority_index) + 1e-9 < float(self.policy.min_expected_value_per_cost)
+        ):
             return None
 
         required = [
@@ -436,9 +480,14 @@ class CampaignBudgetPool:
                 field,
                 reference * self.policy.max_task_multiplier,
             )
+            weight = (
+                max(0.5, min(1.5, float(extension_weight)))
+                if self.policy.adaptive_continuation
+                else 1.0
+            )
             requested = _floor_units(
                 field,
-                reference * self.policy.continuation_fraction,
+                reference * self.policy.continuation_fraction * weight,
             )
             current = float(self.allocations[entry_id][field])
             room = max(0.0, float(max_allowed) - current)
@@ -473,6 +522,12 @@ class CampaignBudgetPool:
             "productive_posterior": round(posterior, 6),
             "normalized_cost": round(cost, 6),
             "priority_index": round(max(0.0, float(priority_index)), 6),
+            "extension_weight": round(
+                max(0.5, min(1.5, float(extension_weight)))
+                if self.policy.adaptive_continuation
+                else 1.0,
+                6,
+            ),
             "progress_signal_version": (
                 VERIFIED_PROGRESS_SIGNAL_VERSION
                 if self.policy.mode == "verified_progress"
@@ -493,11 +548,7 @@ class CampaignBudgetPool:
 
         if entry_id not in self.task_caps:
             return False
-        if (
-            self.policy.max_continuations_per_task <= 0
-            or self.continuation_counts[entry_id]
-            >= self.policy.max_continuations_per_task
-        ):
+        if self.continuation_limit_reached(entry_id):
             return False
         required = [
             field
@@ -561,6 +612,7 @@ class CampaignBudgetPool:
     def snapshot(self, active_entry_ids: set[str]) -> dict[str, Any]:
         return {
             "mode": self.policy.mode,
+            "adaptive_continuation": self.policy.adaptive_continuation,
             "limits": dict(self.campaign_limits),
             "scheduler_reserve": dict(self.scheduler_reserve),
             "allocations": {
@@ -580,6 +632,10 @@ class CampaignBudgetPool:
             "productive_slices": dict(self.productive_slices),
             "productive_posteriors": {
                 entry_id: round(self.posterior_productive(entry_id), 6)
+                for entry_id in self.task_caps
+            },
+            "productive_uncertainties": {
+                entry_id: round(self.posterior_uncertainty(entry_id), 6)
                 for entry_id in self.task_caps
             },
             "remaining": self.remaining(active_entry_ids),

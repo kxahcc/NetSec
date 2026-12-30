@@ -318,12 +318,15 @@ class InProcessDelegationPort:
         lease: RunLease | None = None,
         control_check: Callable[[str, int], str | None] | None = None,
         max_workers: int = 4,
+        budgets: Sequence[DelegationBudget] | None = None,
     ) -> tuple[DelegationResult, ...]:
         """Run bounded AgentInstances concurrently and merge their receipts in order."""
 
         requests = tuple(requests)
         if not requests:
             return ()
+        if budgets is not None and len(budgets) != len(requests):
+            raise ValueError("delegation budgets must match request count")
         worker_limit = max(1, min(int(max_workers), len(requests)))
         parent_profile = task.agent_profile
         if worker_limit == 1:
@@ -334,7 +337,7 @@ class InProcessDelegationPort:
                     run_id=run_id,
                     step=step + index,
                     depth=depth,
-                    budget=budget,
+                    budget=budgets[index] if budgets is not None else budget,
                     observations=observations,
                     event_store=event_store,
                     lease=lease,
@@ -351,7 +354,7 @@ class InProcessDelegationPort:
                     run_id=run_id,
                     step=step + index,
                     depth=depth,
-                    budget=budget,
+                    budget=budgets[index] if budgets is not None else budget,
                     observations=observations,
                     event_store=event_store,
                     lease=lease,

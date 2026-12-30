@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Condition, RLock
 from typing import Any
+from urllib.parse import urlsplit
 
 from netsec_runtime_v3_contracts import (
     AgentAction,
@@ -1390,6 +1391,33 @@ class ToolRuntime:
                 )
             )
 
+    def supersede_target_mutations(self, targets: Sequence[str]) -> int:
+        """Drop cleanup-pending mutations for targets invalidated by a reset."""
+
+        def endpoint_key(value: str) -> tuple[str, int | None]:
+            text = str(value or "").strip()
+            if not text:
+                return ("", None)
+            parsed = urlsplit(text if "://" in text else "//" + text)
+            try:
+                port = parsed.port
+            except ValueError:
+                port = None
+            return ((parsed.hostname or "").casefold(), port)
+
+        retired = {endpoint_key(item) for item in targets if endpoint_key(item)[0]}
+        if not retired:
+            return 0
+        removed = 0
+        with self._state_lock:
+            for mutation_id, mutation in tuple(self._mutations.items()):
+                if mutation.state != "cleanup_pending":
+                    continue
+                if endpoint_key(mutation.target) in retired:
+                    self._mutations.pop(mutation_id, None)
+                    removed += 1
+        return removed
+
     def _verify_mutation_cleanup(
         self,
         *,
@@ -1897,6 +1925,9 @@ class ToolRuntimeAdapter:
 
     def pending_mutations(self) -> tuple[MutationRecord, ...]:
         return self.runtime.pending_mutations()
+
+    def supersede_target_mutations(self, targets: Sequence[str]) -> int:
+        return self.runtime.supersede_target_mutations(targets)
 
     def preflight_for_task(self, task: TaskSpec):
         return self.runtime.preflight(task)

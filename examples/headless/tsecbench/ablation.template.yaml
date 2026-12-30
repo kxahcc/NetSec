@@ -36,10 +36,12 @@ variants:
     secret_env: .env.benchmark.full
     set_budget_policy:
       mode: verified_progress
-      max_continuations_per_task: 2
+      adaptive_continuation: true
+      max_continuations_per_task: 0
       continuation_fraction: 0.35
-      max_task_multiplier: 2.0
+      max_task_multiplier: 4.0
       min_progress_gain: 1.0
+      exploration_coefficient: 0.5
     set_context_selection_policy:
       mode: proof_graph
       max_evidence: 24

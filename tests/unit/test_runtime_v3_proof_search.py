@@ -471,3 +471,146 @@ def test_model_current_state_includes_bounded_proof_frontier_without_internal_id
         if item["function"]["name"] == "reflect"
     )
     assert "proof_plan" in reflect_tool["function"]["parameters"]["properties"]
+
+
+def test_proof_plan_evidence_signal_is_bound_to_node_target() -> None:
+    builder = RuntimeV3ContextBuilder(
+        recent_observation_limit=6,
+        evidence_pointer_limit=4,
+    )
+    plan = {
+        "revision": 1,
+        "nodes": [
+            {"label": "Root", "parent": ""},
+            {
+                "label": "Collect branch A evidence",
+                "parent": "Root",
+                "target": "http://a.test",
+                "verification_signal": "evidence:http_response",
+            },
+        ],
+    }
+    wrong_evidence = EvidenceRef(
+        evidence_id="evidence-b",
+        observation_id="obs-b",
+        kind="http_response",
+        summary="HTTP response from branch B",
+        target="http://b.test",
+    )
+    wrong_observation = Observation(
+        observation_id="obs-b",
+        run_id="run-proof-search",
+        step=0,
+        kind="tool_result",
+        status="ok",
+        source_capability="fixture.read",
+        trust_level="capability",
+        summary="response from B",
+        target="http://b.test",
+        evidence_refs=(wrong_evidence,),
+    )
+    transcript = _plan_transcript(plan)
+
+    before = builder.build(
+        run_id="run-proof-search",
+        step=2,
+        task=_task(),
+        observations=(wrong_observation,),
+        capabilities=(),
+        transcript=transcript,
+    )
+    assert any(
+        item.label == "Collect branch A evidence"
+        for item in before.workboard.proof_frontier
+    )
+
+    correct_evidence = wrong_evidence.model_copy(
+        update={"evidence_id": "evidence-a", "observation_id": "obs-a", "target": "http://a.test"}
+    )
+    correct_observation = wrong_observation.model_copy(
+        update={
+            "observation_id": "obs-a",
+            "step": 1,
+            "target": "http://a.test",
+            "evidence_refs": (correct_evidence,),
+        }
+    )
+    after = builder.build(
+        run_id="run-proof-search",
+        step=3,
+        task=_task(),
+        observations=(wrong_observation, correct_observation),
+        capabilities=(),
+        transcript=transcript,
+    )
+    assert not any(
+        item.label == "Collect branch A evidence"
+        for item in after.workboard.proof_frontier
+    )
+
+
+def test_platform_derives_obligation_frontier_without_model_plan() -> None:
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-proof-search",
+        step=1,
+        task=_task(),
+        observations=(_observation(0, summary="no evidence yet"),),
+        capabilities=(),
+    )
+
+    assert context.workboard.proof_frontier
+    assert any(
+        "Required evidence" in item.label or "evidence" in item.label.casefold()
+        for item in context.workboard.proof_frontier
+    )
+    assert any(
+        "submit a bounded AND/OR proof_plan" in item
+        for item in context.guidance
+    )
+
+
+def test_proof_graph_selection_keeps_supporting_observation_for_evidence() -> None:
+    policy = {
+        "mode": "proof_graph",
+        "max_evidence": 1,
+        "max_observations": 2,
+        "recent_tail": 1,
+        "max_facts": 2,
+        "max_checks": 2,
+    }
+    task = _task().model_copy(
+        update={"metadata": {"context_selection_policy": policy}}
+    )
+    evidence = EvidenceRef(
+        evidence_id="evidence-early",
+        observation_id="obs-proof-search-0",
+        kind="official_evaluator_result",
+        summary="official confirmed evidence",
+        target="http://target.test",
+    )
+    observations = (
+        _observation(
+            0,
+            kind="evaluator",
+            summary="official result",
+            evidence=(evidence,),
+        ),
+        *[
+            _observation(index, summary=f"noise {index}")
+            for index in range(1, 6)
+        ],
+    )
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-proof-search",
+        step=7,
+        task=task,
+        observations=observations,
+        capabilities=(),
+    )
+
+    summaries = [item["summary"] for item in context.latest_observations]
+    assert "official result" in summaries
+    assert any(
+        item.get("summary") == "official confirmed evidence"
+        for item in context.evidence_pointers
+    )

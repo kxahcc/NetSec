@@ -4,10 +4,11 @@ import { useMemo, useState } from "react";
 import { PagedItems } from "../../components/paged-items";
 import { ResizeHandle, useResizablePanel } from "../../components/resizable-panel";
 import { runtimeV3StatusLabel, runtimeV3StatusTone, runtimeV3ToneColor } from "../../components/runtime-v3-format";
-import { SessionListToolbar, sortWorkSessions, type SessionSort } from "../../components/session-list-toolbar";
+import { SessionListToolbar, type SessionSort } from "../../components/session-list-toolbar";
 import { useI18n } from "../../i18n";
 import type { ProductView, WorkSessionRecord } from "../../types/product-v3";
 import { AgentChatSessionCard } from "./AgentChatSessionCard";
+import { filterAgentChatSessions } from "./agent-chat-session-filter";
 import { sessionTitle } from "./agent-chat-support";
 
 export function AgentChatSessionList({
@@ -32,23 +33,10 @@ export function AgentChatSessionList({
     () => new Map(projects.map((project) => [project.project_id, project.title || project.project_id])),
     [projects],
   );
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    const matching = sessions
-      .filter((session) => !projectId || session.project_id === projectId)
-      .filter((session) => {
-        if (!needle) return true;
-        const haystack = `${sessionTitle(session, L)} ${projectTitles.get(session.project_id) || ""}`
-          .toLocaleLowerCase();
-        return haystack.includes(needle);
-      });
-    return sortWorkSessions(
-      matching,
-      sort,
-      (session) => sessionTitle(session, L),
-      (session) => projectTitles.get(session.project_id) || "",
-    );
-  }, [L, projectId, projectTitles, query, sessions, sort]);
+  const filtered = useMemo(
+    () => filterAgentChatSessions({ sessions, projects, projectId, query, sort, L }),
+    [L, projectId, projects, query, sessions, sort],
+  );
   return (
     <section
       className="panel r3-agent-sessions r3-resizable-panel"

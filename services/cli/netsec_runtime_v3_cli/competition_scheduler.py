@@ -93,6 +93,18 @@ class CampaignTaskSummary(_Frozen):
         le=1.0,
         allow_inf_nan=False,
     )
+    productive_uncertainty: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+    )
+    official_progress: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+    )
     normalized_cost_since_grant: float = Field(
         default=0.0,
         ge=0.0,
@@ -116,6 +128,7 @@ class CampaignSchedulerDecision(_Frozen):
         "progress_round_robin"
     )
     rejected_order_entries: tuple[str, ...] = Field(default_factory=tuple)
+    continuation_weights: dict[str, float] = Field(default_factory=dict)
     warning: str = Field(default="", max_length=500)
     usage: dict[str, Any] = Field(default_factory=dict)
 
@@ -458,17 +471,20 @@ class ModelCampaignScheduler:
                     "multi-task competition campaign. You never solve the tasks, "
                     "call tools, change scope, permissions, models, executors or "
                     "budgets. The platform, not you, decides whether an eligible "
-                    "budget-continuation candidate receives an extension. Decide "
-                    "only the order of the next fair wave and one shared slice "
-                    "duration. Return only JSON with keys order, "
-                    "slice_seconds and reason. Include every eligible task ID "
+                    "budget-continuation candidate receives an extension and "
+                    "enforces every aggregate/task ceiling. Decide the order of "
+                    "the next fair wave, one shared slice duration, and optional "
+                    "bounded continuation weights. Return only JSON with keys "
+                    "order, slice_seconds, continuation_weights and reason. "
+                    "Include every eligible task ID "
                     "exactly once. Prefer tasks with verified evidence progress, "
                     "official evaluator feedback, or cheap decisive verification; "
                     "temporarily deprioritize repeatedly rejected or stalled tasks "
-                    "but never omit them. Among tasks marked continuation_eligible, "
-                    "you may rank those with durable progress and higher "
-                    "progress_since_last_grant first, but you cannot grant or "
-                    "increase any budget. verified_progress_gain, productive_posterior, "
+                    "but never omit them. For continuation_eligible tasks, you may "
+                    "return continuation_weights mapping task IDs to numbers in "
+                    "[0.5, 1.5] to size the next bounded increment. You cannot grant "
+                    "or increase any final budget. verified_progress_gain, "
+                    "productive_posterior, productive_uncertainty, official_progress, "
                     "normalized_cost_since_grant and priority_index are platform-owned "
                     "advisory facts; never alter or invent them. Tasks with "
                     "progress_signal_available=false must not be treated as proven "
@@ -578,11 +594,40 @@ class ModelCampaignScheduler:
             default_slice_seconds=default_slice_seconds,
             min_slice_seconds=min_slice_seconds,
         )
+        continuation_weights: dict[str, float] = {}
+        weight_warning = ""
+        raw_weights = decoded.get("continuation_weights")
+        if isinstance(raw_weights, Mapping):
+            for raw_key, raw_value in raw_weights.items():
+                weight_key = str(raw_key)
+                if weight_key not in eligible:
+                    if weight_key not in rejected:
+                        rejected.append(weight_key)
+                    continue
+                if isinstance(raw_value, bool):
+                    weight_warning = "scheduler ignored non-numeric continuation weight"
+                    continue
+                try:
+                    parsed_weight = float(raw_value)
+                except (TypeError, ValueError, OverflowError):
+                    weight_warning = "scheduler ignored non-numeric continuation weight"
+                    continue
+                if not math.isfinite(parsed_weight):
+                    weight_warning = "scheduler ignored non-finite continuation weight"
+                    continue
+                clamped_weight = min(1.5, max(0.5, parsed_weight))
+                if abs(clamped_weight - parsed_weight) > 1e-9:
+                    weight_warning = "scheduler continuation weight clamped to 0.5..1.5"
+                continuation_weights[weight_key] = round(clamped_weight, 6)
+        elif raw_weights is not None:
+            weight_warning = "scheduler ignored non-object continuation_weights"
         warning = ""
         if rejected:
             warning = "scheduler ignored unknown or duplicate task ids"
         elif clamped:
             warning = "scheduler slice clamped to platform bounds"
+        if weight_warning:
+            warning = f"{warning}; {weight_warning}" if warning else weight_warning
         self._model_decisions += 1
         return CampaignSchedulerDecision(
             order=tuple(selected),
@@ -590,6 +635,7 @@ class ModelCampaignScheduler:
             reason=str(decoded.get("reason") or "")[:1000],
             source="model",
             rejected_order_entries=tuple(rejected),
+            continuation_weights=continuation_weights,
             warning=warning,
             usage=self.usage(),
         )

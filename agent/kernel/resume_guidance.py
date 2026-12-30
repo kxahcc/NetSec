@@ -57,6 +57,16 @@ class ResumeGuidanceMixin:
         values = getattr(self, "_resume_guidance", {})
         return str(values.get(run_id, "")) if isinstance(values, Mapping) else ""
 
+    def _budget_extension_resume_for(self, run_id: str) -> bool:
+        values = getattr(self, "_budget_extension_resumes", {})
+        return bool(values.get(run_id, False)) if isinstance(values, Mapping) else False
+
+    def _consume_budget_extension_resume(self, run_id: str) -> bool:
+        values = getattr(self, "_budget_extension_resumes", None)
+        if not isinstance(values, dict):
+            return False
+        return bool(values.pop(run_id, False))
+
     def _record_resume_state(
         self,
         run_id: str,
@@ -104,6 +114,12 @@ class ResumeGuidanceMixin:
                 values = {}
                 setattr(self, "_resume_guidance", values)
             values[run_id] = resume_guidance_from_payload(resume_payload)
+            if isinstance(resume_payload.get("budget_extension"), Mapping):
+                extension_resumes = getattr(self, "_budget_extension_resumes", None)
+                if not isinstance(extension_resumes, dict):
+                    extension_resumes = {}
+                    setattr(self, "_budget_extension_resumes", extension_resumes)
+                extension_resumes[run_id] = True
 
 
 __all__ = [

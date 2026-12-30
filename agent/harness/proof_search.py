@@ -5,12 +5,22 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from netsec_runtime_v3_contracts import ProofBranchView, ProofPlan
 
 
 Redact = Callable[[str], str]
+
+
+@dataclass(frozen=True)
+class ProofEvidenceFact:
+    """One public, target-scoped evidence fact used to verify plan leaves."""
+
+    kind: str
+    target: str = ""
+    generation: int = 0
 
 _INTERNAL_REFERENCE = re.compile(
     r"\b(?:obs|observation|evidence|ev|claim|verdict|finding|artifact)"
@@ -23,6 +33,10 @@ def _public_label(value: str, redact: Redact) -> str:
     text = redact(str(value or "").strip())
     text = _INTERNAL_REFERENCE.sub("internal reference", text)
     return re.sub(r"\s+", " ", text).strip()[:160]
+
+
+def normalize_proof_target(value: str) -> str:
+    return re.sub(r"\s+", " ", str(value or "").strip()).casefold().rstrip("/")
 
 
 def latest_proof_plan(
@@ -67,8 +81,14 @@ def _signal_status(
     official_complete: bool,
     cleanup_verified: bool,
     evidence_kinds_ok: set[str],
+    target: str = "",
+    accepted_targets: set[str] | None = None,
+    pending_targets: set[str] | None = None,
+    evidence_facts: Sequence[ProofEvidenceFact] = (),
+    current_generation: int = 0,
 ) -> tuple[bool, str]:
     normalized = signal.strip()
+    normalized_target = normalize_proof_target(target)
     if not normalized:
         return (
             False,
@@ -76,8 +96,13 @@ def _signal_status(
             "evidence signal.",
         )
     if normalized == "accepted_finding":
+        matched = (
+            normalized_target in (accepted_targets or set())
+            if normalized_target
+            else accepted_finding
+        )
         return (
-            accepted_finding,
+            matched,
             "Obtain an accepted evidence-bound finding for this proof branch.",
         )
     if normalized == "official_complete":
@@ -86,14 +111,44 @@ def _signal_status(
             "Satisfy the official evaluator completion requirement for this branch.",
         )
     if normalized == "cleanup_verified":
+        matched = (
+            normalized_target not in (pending_targets or set())
+            and (cleanup_verified or bool(pending_targets))
+            if normalized_target
+            else cleanup_verified
+        )
         return (
-            cleanup_verified,
+            matched,
             "Restore pending target state and verify cleanup for this proof branch.",
         )
     if normalized.casefold().startswith("evidence:"):
         kind = normalized.split(":", 1)[1].strip()
+        matched = False
+        if normalized_target:
+            matched = any(
+                fact.kind.casefold() == kind.casefold()
+                and normalize_proof_target(fact.target) == normalized_target
+                and (
+                    current_generation <= 0
+                    or fact.generation <= 0
+                    or fact.generation == current_generation
+                )
+                for fact in evidence_facts
+            )
+        elif evidence_facts:
+            matched = any(
+                fact.kind.casefold() == kind.casefold()
+                and (
+                    current_generation <= 0
+                    or fact.generation <= 0
+                    or fact.generation == current_generation
+                )
+                for fact in evidence_facts
+            )
+        else:
+            matched = kind.casefold() in evidence_kinds_ok
         return (
-            kind.casefold() in evidence_kinds_ok,
+            matched,
             f"Collect verified {kind} evidence for this proof branch.",
         )
     return False, "Replace this branch signal with a platform-verifiable signal."
@@ -108,6 +163,10 @@ def evaluate_proof_plan(
     evidence_kinds_ok: set[str],
     max_checks: int,
     redact: Redact,
+    accepted_targets: set[str] | None = None,
+    pending_targets: set[str] | None = None,
+    evidence_facts: Sequence[ProofEvidenceFact] = (),
+    current_generation: int = 0,
 ) -> tuple[tuple[ProofBranchView, ...], int, int, bool]:
     if plan is None:
         return (), 0, 0, False
@@ -139,6 +198,11 @@ def evaluate_proof_plan(
                 official_complete=official_complete,
                 cleanup_verified=cleanup_verified,
                 evidence_kinds_ok=evidence_kinds_ok,
+                target=node.target,
+                accepted_targets=accepted_targets,
+                pending_targets=pending_targets,
+                evidence_facts=evidence_facts,
+                current_generation=current_generation,
             )
             status[key] = ok
             checks[key] = "" if ok else check
@@ -218,6 +282,8 @@ def evaluate_proof_plan(
 
 
 __all__ = [
+    "ProofEvidenceFact",
     "evaluate_proof_plan",
     "latest_proof_plan",
+    "normalize_proof_target",
 ]

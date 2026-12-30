@@ -79,6 +79,7 @@ task:
   target_mode: none
   metadata:
     require_user_reports: false
+    auto_delegate_role: evaluated_challenge_solver
     context_selection_policy:
       mode: proof_graph
       max_evidence: 24

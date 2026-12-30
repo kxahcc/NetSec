@@ -63,6 +63,7 @@ _CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
                                 "properties": {
                                     "label": {"type": "string"},
                                     "parent": {"type": "string"},
+                                    "target": {"type": "string"},
                                     "operator": {"type": "string", "enum": ["and", "or"]},
                                     "verification_signal": {"type": "string"},
                                     "priority": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -129,8 +130,40 @@ _CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
                     "minimum": 0,
                     "description": "Optional child cost cap within parent remainder.",
                 },
+                "tasks": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "description": (
+                        "Optional batch of independent specialist requests. "
+                        "Each item has the same fields as a single delegate call "
+                        "except nested tasks."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "role": {"type": "string"},
+                            "objective": {"type": "string"},
+                            "context": {"type": "string"},
+                            "preset": {"type": "string"},
+                            "reasoning_effort": {
+                                "type": "string",
+                                "enum": list(REASONING_EFFORT_LEVELS),
+                            },
+                            "model_route_id": {"type": "string"},
+                            "max_steps": {"type": "integer", "minimum": 1, "maximum": 256},
+                            "max_tokens": {"type": "integer", "minimum": 1, "maximum": 2000000},
+                            "max_cost_usd": {"type": "number", "minimum": 0},
+                        },
+                        "required": ["role", "objective"],
+                        "additionalProperties": False,
+                    },
+                },
             },
-            "required": ["role", "objective"],
+            "anyOf": [
+                {"required": ["role", "objective"]},
+                {"required": ["tasks"]},
+            ],
             "additionalProperties": False,
         },
     },

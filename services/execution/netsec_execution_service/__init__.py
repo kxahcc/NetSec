@@ -50,6 +50,7 @@ from .target_lifecycle import (
     DockerEphemeralTargetManager,
     TargetLifecycleError,
     TargetMaterialization,
+    TargetResetResult,
 )
 
 __all__ = [
@@ -92,4 +93,5 @@ __all__ = [
     "DockerEphemeralTargetManager",
     "TargetLifecycleError",
     "TargetMaterialization",
+    "TargetResetResult",
 ]

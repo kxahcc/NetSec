@@ -9,10 +9,8 @@ from netsec_runtime_v3_contracts import (
     ActionKind,
     AgentStep,
     AgentAction,
-    ArtifactRef,
     CapabilityDescriptor,
     CapabilityPreflightItem,
-    DelegationResult,
     EffectClass,
     EvidenceRef,
     EvaluatorFeedback,
@@ -98,7 +96,6 @@ from agent.kernel.execution_budget import (
     record_model_context_usage,
     record_budget_model_usage,
 )
-from agent.kernel.delegation_launch import build_delegation_launch
 from agent.kernel.deliverables import ReportDeliveryMixin, WorkspaceDirectory
 from agent.kernel.lifecycle_state import effective_mutation_state, mutation_state
 from agent.kernel.terminal_lifecycle import (
@@ -2078,214 +2075,39 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
         action: AgentAction,
         observations: list[Observation],
         latest_evaluator: EvaluatorFeedback | None,
+        origin: str = "model",
     ) -> None:
-        profile = task.agent_profile
-        if profile is None or not profile.delegation_policy.enabled:
-            self._record_delegation_block(
-                run_id=run_id,
-                step=step,
-                observations=observations,
-                latest_evaluator=latest_evaluator,
-                summary="delegation is not enabled by the agent profile",
-            )
-            return
-        policy = profile.delegation_policy
-        if action.role not in policy.allowed_roles:
-            self._record_delegation_block(
-                run_id=run_id,
-                step=step,
-                observations=observations,
-                latest_evaluator=latest_evaluator,
-                summary=(
-                    f"delegation role {action.role!r} is not allowed by the "
-                    "agent profile"
-                ),
-            )
-            return
-        if (
-            action.preset_id
-            and action.preset_id not in policy.allowed_presets
-        ):
-            self._record_delegation_block(
-                run_id=run_id,
-                step=step,
-                observations=observations,
-                latest_evaluator=latest_evaluator,
-                summary=(
-                    f"delegation preset {action.preset_id!r} is not allowed by "
-                    "the agent profile"
-                ),
-            )
-            return
-        depth = int(task.delegation_depth)
-        if depth >= policy.max_depth:
-            self._record_delegation_block(
-                run_id=run_id,
-                step=step,
-                observations=observations,
-                latest_evaluator=latest_evaluator,
-                summary=(
-                    f"delegation depth {depth} reached profile max_depth "
-                    f"{policy.max_depth}"
-                ),
-            )
-            return
-        attempts = sum(
-            1
-            for item in observations
-            if item.payload.get("delegation_attempt") is True
-        )
-        if attempts >= policy.max_delegations:
-            self._record_delegation_block(
-                run_id=run_id,
-                step=step,
-                observations=observations,
-                latest_evaluator=latest_evaluator,
-                summary=(
-                    f"delegation budget exhausted: {attempts} of "
-                    f"{policy.max_delegations} attempts used"
-                ),
-            )
-            return
-        if self.delegation_port is None:
-            self._record_delegation_block(
-                run_id=run_id,
-                step=step,
-                observations=observations,
-                latest_evaluator=latest_evaluator,
-                summary=(
-                    "no delegation provider is available in this execution "
-                    "environment; continue with the currently available tools"
-                ),
-                kind="delegation_unavailable",
-            )
-            return
+        from agent.kernel.delegation_dispatch import handle_delegation_action
 
-        request, budget = build_delegation_launch(
-            action=action,
+        handle_delegation_action(
+            self,
             task=task,
             run_id=run_id,
             step=step,
-            max_steps=self.max_steps,
-            policy=policy,
-            execution_budget=self.execution_budget,
+            action=action,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+            origin=origin,
         )
-        try:
-            raw = self.delegation_port.delegate(
-                request=request,
-                task=task,
-                run_id=run_id,
-                step=step,
-                depth=depth + 1,
-                budget=budget,
-                observations=tuple(observations),
-                event_store=self.event_store,
-                lease=self.lease,
-                control_check=self.control_check,
-            )
-            result = (
-                raw
-                if isinstance(raw, DelegationResult)
-                else DelegationResult.model_validate(raw)
-            )
-        except Exception as exc:  # noqa: BLE001 - delegation failure is recoverable
-            observation = Observation(
-                observation_id=f"obs-{run_id}-{step}-delegation-error",
-                run_id=run_id,
-                step=step,
-                kind="delegation_error",
-                status="error",
-                error_code=ActionErrorCode.PROVIDER_ERROR,
-                source_capability="delegation",
-                trust_level="platform",
-                summary=f"{type(exc).__name__}: {exc}",
-                payload={
-                    "delegation_attempt": True,
-                    "delegation_role": action.role,
-                    "delegation_depth": depth + 1,
-                    "delegation_preset": action.preset_id,
-                },
-            )
-        else:
-            summary = result.summary
-            if result.key_findings:
-                summary += "\nKey findings:\n" + "\n".join(
-                    f"- {item}" for item in result.key_findings
-                )
-            if result.blocking_reason:
-                summary += "\nBlocked: " + result.blocking_reason
-            if result.unresolved_gaps:
-                summary += "\nUnresolved gaps:\n" + "\n".join(
-                    f"- {item}" for item in result.unresolved_gaps
-                )
-            shared_evidence_refs: list[EvidenceRef] = []
-            shared_artifact_refs: list[ArtifactRef] = []
-            if self.evidence_ledger is not None:
-                for evidence_id in result.evidence_refs:
-                    try:
-                        record = self.evidence_ledger.evidence(evidence_id)
-                    except KeyError:
-                        continue
-                    shared_evidence_refs.append(
-                        EvidenceRef(
-                            evidence_id=record.evidence_id,
-                            observation_id=record.observation_id,
-                            artifact=record.artifact,
-                            target=record.target,
-                            kind=record.kind,
-                            summary=record.summary,
-                            observed_at=record.observed_at,
-                        )
-                    )
-                    if record.artifact is not None:
-                        shared_artifact_refs.append(record.artifact)
-            observation = Observation(
-                observation_id=f"obs-{run_id}-{step}-delegation-result",
-                run_id=run_id,
-                step=step,
-                kind="delegation_result",
-                status=(
-                    "ok"
-                    if result.status in {"completed", "partial"}
-                    else "blocked"
-                    if result.status in {"blocked", "unavailable", "cancelled"}
-                    else "error"
-                ),
-                source_capability="delegation",
-                trust_level="platform",
-                summary=summary[:4000],
-                evidence_refs=tuple(shared_evidence_refs),
-                artifact_refs=tuple(
-                    {
-                        item.artifact_id: item for item in shared_artifact_refs
-                    }.values()
-                ),
-                payload={
-                    "delegation_attempt": True,
-                    "delegation_status": result.status,
-                    "delegation_role": action.role,
-                    "delegation_depth": depth + 1,
-                    "agent_instance_id": result.agent_instance_id,
-                    "parent_agent_instance_id": result.parent_agent_instance_id,
-                    "preset_id": result.preset_id or action.preset_id,
-                    "effective_profile_hash": result.effective_profile_hash,
-                    "evidence_refs": list(result.evidence_refs[:32]),
-                    "artifact_refs": list(result.artifact_refs[:32]),
-                    "unresolved_gaps": list(result.unresolved_gaps[:16]),
-                    "blocking_reason": result.blocking_reason,
-                    "parent_budget_remaining_steps": result.parent_budget_remaining_steps,
-                    "steps_used": result.steps_used,
-                    "prompt_tokens": result.prompt_tokens,
-                    "completion_tokens": result.completion_tokens,
-                    "model_identity": result.model_identity,
-                },
-            )
-        observations.append(observation)
-        self._record_observation(
-            run_id,
-            step,
-            observation,
-            next_step=step + 1,
+
+    def _maybe_auto_delegate_on_budget_resume(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> bool:
+        from agent.kernel.delegation_dispatch import (
+            maybe_auto_delegate_on_budget_resume,
+        )
+
+        return maybe_auto_delegate_on_budget_resume(
+            self,
+            task=task,
+            run_id=run_id,
+            step=step,
             observations=observations,
             latest_evaluator=latest_evaluator,
         )
@@ -3205,6 +3027,15 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     latest_evaluator=latest_evaluator,
                 )
 
+        if self._maybe_auto_delegate_on_budget_resume(
+            task=task,
+            run_id=run_id,
+            step=start_step,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        ):
+            start_step += 1
+
         consecutive_protocol_failures = 0
         consecutive_provider_failures = 0
         for step in range(start_step, self.max_steps):
@@ -3325,7 +3156,11 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     "kind": "delegation",
                     "step": step,
                     "action_id": action_id,
-                    "role": action.role,
+                    "role": (
+                        action.role
+                        or ",".join(item.role for item in action.delegations)[:160]
+                    ),
+                    "request_count": max(1, len(action.delegations)),
                     "action": redact_action(action),
                 }
             self._append_event(

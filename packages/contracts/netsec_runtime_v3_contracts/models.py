@@ -1706,6 +1706,7 @@ class ProofPlanNode(V3Model):
 
     label: str = Field(min_length=1, max_length=160)
     parent: str = Field(default="", max_length=160)
+    target: str = Field(default="", max_length=240)
     operator: Literal["and", "or"] = "and"
     verification_signal: str = Field(default="", max_length=160)
     priority: int = Field(default=50, ge=0, le=100)
@@ -1796,6 +1797,10 @@ class AgentAction(V3Model):
     max_steps: int = Field(default=0, ge=0, le=256)
     max_tokens: int | None = Field(default=None, ge=1, le=MAX_AGENT_TOKEN_BUDGET)
     max_cost_usd: float | None = Field(default=None, ge=0.0)
+    delegations: tuple[DelegationRequest, ...] = Field(
+        default_factory=tuple,
+        max_length=8,
+    )
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     solution: str = ""
     finish_reason: str = ""
@@ -1809,10 +1814,11 @@ class AgentAction(V3Model):
             raise ValueError("observation action requires observation")
         if self.kind == ActionKind.REFLECT and not self.reflection:
             raise ValueError("reflect action requires reflection")
-        if self.kind == ActionKind.DELEGATE and not self.role:
-            raise ValueError("delegate action requires role")
-        if self.kind == ActionKind.DELEGATE and not self.objective:
-            raise ValueError("delegate action requires objective")
+        if self.kind == ActionKind.DELEGATE and not self.delegations:
+            if not self.role:
+                raise ValueError("delegate action requires role")
+            if not self.objective:
+                raise ValueError("delegate action requires objective")
         if self.kind == ActionKind.SUBMIT_SOLUTION and not self.solution:
             raise ValueError("submit_solution action requires solution")
         if self.kind == ActionKind.FINISH and not self.finish_reason:

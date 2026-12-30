@@ -772,7 +772,7 @@ def test_campaign_verified_progress_prioritizes_higher_verified_gain_when_pool_i
     assert result.continuations_granted == 1, result.continuations
     assert result.continuations[0].entry_id == "first"
     assert result.continuations[0].progress_gain == 6.0
-    assert result.continuations[0].priority_index == pytest.approx(12.0)
+    assert result.continuations[0].priority_index == pytest.approx(14.12132)
     by_entry = {item.entry_id: item for item in result.results}
     assert by_entry["first"].status == "succeeded"
     assert by_entry["first"].continuation_count == 1
@@ -861,3 +861,84 @@ def test_persisted_budget_state_reports_tightest_projected_limit(
     assert state is not None
     assert state["exhausted_fields"] == ("max_total_tokens",)
     assert state["max_steps"] == 5
+
+
+def test_adaptive_continuation_uses_budget_and_multiplier_without_fixed_count_cap() -> None:
+    pool = CampaignBudgetPool(
+        policy=CompetitionBudgetPolicy(
+            mode="verified_progress",
+            adaptive_continuation=True,
+            max_continuations_per_task=0,
+            continuation_fraction=0.25,
+            max_task_multiplier=2.0,
+            min_progress_gain=1.0,
+            exploration_coefficient=0.0,
+        ),
+        campaign_limits={
+            "max_cost_usd": 1.0,
+            "max_total_tokens": 2_000_000,
+            "max_uncached_tokens": 1_000_000,
+            "max_tool_calls": 1_000,
+        },
+        task_caps={
+            "first": {
+                "max_cost_usd": 0.20,
+                "max_total_tokens": 400_000,
+                "max_uncached_tokens": 200_000,
+                "max_tool_calls": 200,
+            },
+            "second": {
+                "max_cost_usd": 0.20,
+                "max_total_tokens": 400_000,
+                "max_uncached_tokens": 200_000,
+                "max_tool_calls": 200,
+            },
+        },
+    )
+    for _ in range(4):
+        extension = pool.extension_for(
+            "first",
+            active_entry_ids={"first", "second"},
+            progress_gain=2.0,
+            exhausted_fields=("max_cost_usd",),
+            priority_index=4.0,
+        )
+        assert extension is not None
+        pool.apply_extension(extension, active_entry_ids={"first", "second"})
+
+    assert pool.continuation_counts["first"] == 4
+    assert pool.allocations["first"]["max_cost_usd"] == 0.4
+    assert pool.extension_for(
+        "first",
+        active_entry_ids={"first", "second"},
+        progress_gain=2.0,
+        exhausted_fields=("max_cost_usd",),
+        priority_index=4.0,
+    ) is None
+
+
+def test_adaptive_continuation_accepts_bounded_model_weight() -> None:
+    pool = CampaignBudgetPool(
+        policy=CompetitionBudgetPolicy(
+            mode="verified_progress",
+            adaptive_continuation=True,
+            max_continuations_per_task=0,
+            continuation_fraction=0.25,
+            max_task_multiplier=2.0,
+            min_progress_gain=1.0,
+        ),
+        campaign_limits={"max_cost_usd": 1.0},
+        task_caps={"first": {"max_cost_usd": 0.20}},
+    )
+    extension = pool.extension_for(
+        "first",
+        active_entry_ids={"first"},
+        progress_gain=2.0,
+        exhausted_fields=("max_cost_usd",),
+        priority_index=4.0,
+        extension_weight=1.5,
+    )
+
+    assert extension is not None
+    assert extension["extension_weight"] == 1.5
+    assert extension["granted"]["max_cost_usd"] == 0.075

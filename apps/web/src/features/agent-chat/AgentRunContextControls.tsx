@@ -58,7 +58,7 @@ export function AgentRunContextControls({
         </span>
         <span className="r3-agent-run-context-chevron" aria-hidden="true">⌄</span>
       </summary>
-      <div className="r3-agent-run-context-body">
+      <div className="r3-agent-run-context-content">
         <div className="r3-agent-run-context-copy">
           <Text type="secondary">{L("r3.agent.runContextHint")}</Text>
         </div>

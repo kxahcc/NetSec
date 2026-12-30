@@ -229,7 +229,7 @@
   transform: rotate(180deg);
 }
 
-.r3-agent-run-context-body {
+.r3-agent-run-context-content {
   display: grid;
   gap: 0.55rem;
   max-height: min(46vh, 520px);
@@ -605,7 +605,7 @@ pre {
     padding: 0.52rem 0.62rem;
   }
 
-  .r3-agent-run-context-body {
+  .r3-agent-run-context-content {
     gap: 0.4rem;
     padding: 0.52rem 0.62rem 0.62rem;
   }

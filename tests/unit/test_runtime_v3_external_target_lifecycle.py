@@ -27,6 +27,7 @@ from netsec_runtime_v3_cli.headless_target_lifecycle import (  # noqa: E402
     verified_external_target_disposal,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionErrorCode,
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
@@ -755,6 +756,45 @@ class RecordingNetworkTools:
         )
 
 
+class TimeoutNetworkTools:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def execute(self, run_id, step, action, task):
+        del task
+        self.calls.append(dict(action.arguments))
+        return Observation(
+            observation_id=f"obs-{run_id}-{step}-timeout",
+            run_id=run_id,
+            step=step,
+            kind="tool_result",
+            status="error",
+            error_code=ActionErrorCode.TIMEOUT,
+            retryable=True,
+            source_capability=action.tool_id,
+            trust_level="capability",
+            summary="target request timed out",
+            target=str(action.arguments.get("url") or ""),
+        )
+
+
+class TimeoutThenFinishModel:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.capability_ids: set[str] = set()
+
+    def decide(self, context, capabilities):
+        self.calls += 1
+        self.capability_ids = {item.capability_id for item in capabilities}
+        if self.calls <= 3:
+            return AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="http.request",
+                arguments={"url": "http://10.0.0.5:8080/"},
+            )
+        return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+
 def _external_runner_challenge(
     tmp_path: Path,
     *,
@@ -877,6 +917,71 @@ def test_headless_run_can_reset_platform_managed_target_generation(
     )
     assert final_state["state"] == "stopped"
     assert final_state["endpoints"] == []
+
+
+def test_external_target_auto_resets_after_repeated_timeouts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EXTERNAL_TARGET_TOKEN", "external-secret-token")
+    platform = FakeExternalPlatform()
+    challenge = _external_runner_challenge(
+        tmp_path,
+        run_id="headless-external-auto-reset",
+        lifecycle=_lifecycle_config(),
+    )
+    assert challenge.config.external_target_lifecycle is not None
+    manager = _manager(
+        tmp_path,
+        platform,
+        config=challenge.config.external_target_lifecycle.model_dump(mode="json"),
+    )
+    model = TimeoutThenFinishModel()
+    tools = TimeoutNetworkTools()
+    capability = CapabilityDescriptor(
+        capability_id="http.request",
+        domains=("network", "web"),
+        description="Fixture network request.",
+        input_schema={
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "additionalProperties": False,
+        },
+        scope_type="network",
+        effect_class=EffectClass.READ_ONLY,
+        risk="low",
+    )
+
+    result = HeadlessRunner().run(
+        challenge,
+        provider_builder=lambda config, **kwargs: ProviderBundle(
+            model=model,
+            tools=tools,
+            capabilities=(capability,),
+            verifier=AcceptedVerifier(),
+        ),
+        external_target_manager=manager,
+    )
+
+    assert result.status is RunStatus.SUCCEEDED
+    assert "target.lifecycle.reset" in model.capability_ids
+    assert len(tools.calls) == 2
+    store = RuntimeV3SQLiteStore(Path(result.database_path))
+    try:
+        events = store.events(result.run_id)
+    finally:
+        store.close()
+    resets = [
+        event
+        for event in events
+        if event.event_type is RunEventType.OBSERVATION_RECORDED
+        and event.payload.get("observation", {}).get("kind") == "target_reset"
+    ]
+    assert len(resets) == 1
+    payload = resets[0].payload["observation"]["payload"]
+    assert payload["trigger"] == "recovery_policy"
+    assert payload["generation"] == 2
+    assert payload["recovery_assessment"]["consecutive_failures"] == 2
 
 
 def test_headless_target_reset_failure_does_not_bind_a_new_generation(

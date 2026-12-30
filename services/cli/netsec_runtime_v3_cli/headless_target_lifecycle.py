@@ -28,6 +28,7 @@ from netsec_execution_service import (
     load_runtime_v3_environment_by_id,
     resolve_execution_environment,
 )
+from agent.harness.target_recovery import TargetRecoveryAssessment, assess_target_recovery
 
 from .external_target_lifecycle import (
     ExternalHttpTargetManager,
@@ -46,9 +47,9 @@ TARGET_LIFECYCLE_RESET_CAPABILITY = CapabilityDescriptor(
     capability_id=TARGET_LIFECYCLE_RESET_CAPABILITY_ID,
     domains=("platform", "target_lifecycle", "recovery"),
     description=(
-        "Reset the current platform-managed external target generation. The "
-        "platform first verifies disposal of the current generation, then starts "
-        "and verifies a new generation whose endpoints replace all old endpoints."
+        "Reset the current platform-managed dynamic target generation. The "
+        "platform first verifies cleanup of the current generation, then starts "
+        "and verifies a fresh generation whose endpoints replace all old endpoints."
     ),
     input_schema={
         "type": "object",
@@ -70,6 +71,41 @@ TARGET_LIFECYCLE_RESET_CAPABILITY = CapabilityDescriptor(
         "replaces_target_generation": True,
     },
 )
+
+
+def _recent_run_observations(
+    event_store: Any,
+    run_id: str,
+    *,
+    limit: int = 24,
+) -> tuple[Observation, ...]:
+    try:
+        events = event_store.events(run_id)
+    except Exception:  # noqa: BLE001 - unreadable history cannot justify reset
+        return ()
+    observations: list[Observation] = []
+    for event in reversed(events):
+        if event.event_type is not RunEventType.OBSERVATION_RECORDED:
+            continue
+        raw = event.payload.get("observation")
+        if not isinstance(raw, Mapping):
+            continue
+        try:
+            observations.append(Observation.model_validate(raw))
+        except Exception:  # noqa: BLE001 - ignore malformed historical projection
+            continue
+        if len(observations) >= max(1, int(limit)):
+            break
+    observations.reverse()
+    return tuple(observations)
+
+
+def _supersede_target_mutations(tools: Any, targets: Sequence[str]) -> None:
+    for candidate in (tools, getattr(tools, "runtime", None)):
+        clear = getattr(candidate, "supersede_target_mutations", None)
+        if callable(clear):
+            clear(tuple(targets))
+            return
 
 
 def verified_ephemeral_target_disposal(
@@ -544,10 +580,71 @@ class ExternalTargetResetToolAdapter:
         action: Any,
         task: TaskSpec,
     ) -> Observation:
-        if action.tool_id != TARGET_LIFECYCLE_RESET_CAPABILITY_ID:
-            self._assert_target_action_allowed(action, task)
-            observation = self._tools.execute(run_id, step, action, task)
-            return self._tag_observation(observation)
+        if action.tool_id == TARGET_LIFECYCLE_RESET_CAPABILITY_ID:
+            return self._execute_reset(
+                run_id=run_id,
+                step=step,
+                task=task,
+                trigger="model",
+                assessment=None,
+                supplied_arguments=dict(action.arguments or {}),
+            )
+        assessment = self._auto_recovery_assessment(action, task)
+        if assessment is not None and (
+            self._state != "ready" or assessment.recommendation == "reset"
+        ):
+            return self._execute_reset(
+                run_id=run_id,
+                step=step,
+                task=task,
+                trigger="recovery_policy",
+                assessment=assessment,
+                deferred_action=str(action.tool_id or ""),
+            )
+        self._assert_target_action_allowed(action, task)
+        observation = self._tools.execute(run_id, step, action, task)
+        return self._tag_observation(observation)
+
+    def _auto_recovery_assessment(
+        self,
+        action: Any,
+        task: TaskSpec,
+    ) -> TargetRecoveryAssessment | None:
+        if (
+            not self._manager.supports_reset
+            or (
+                self._root_agent_instance_id
+                and task.agent_instance_id != self._root_agent_instance_id
+            )
+        ):
+            return None
+        capability = self._capability_for(action.tool_id, task)
+        if capability is None:
+            return None
+        local_read_only = bool(
+            capability.effect_class is EffectClass.READ_ONLY
+            and capability.scope_type in {"none", "workspace"}
+        )
+        if local_read_only:
+            return None
+        observations = _recent_run_observations(self._event_store, self._run_id)
+        return assess_target_recovery(
+            observations,
+            reset_available=True,
+            current_generation=self._generation,
+        )
+
+    def _execute_reset(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        task: TaskSpec,
+        trigger: str,
+        assessment: TargetRecoveryAssessment | None,
+        supplied_arguments: Mapping[str, Any] | None = None,
+        deferred_action: str = "",
+    ) -> Observation:
         if (
             self._root_agent_instance_id
             and task.agent_instance_id != self._root_agent_instance_id
@@ -555,7 +652,7 @@ class ExternalTargetResetToolAdapter:
             raise ExternalTargetLifecycleError(
                 "only the root agent instance may reset the platform target"
             )
-        if action.arguments:
+        if supplied_arguments:
             raise ExternalTargetLifecycleError(
                 "target.lifecycle.reset does not accept arguments"
             )
@@ -590,6 +687,7 @@ class ExternalTargetResetToolAdapter:
             raise ExternalTargetLifecycleError(
                 "external target reset blocked: disposal is unverified"
             )
+        _supersede_target_mutations(self._tools, tuple(previous_endpoints))
         self._state = "stopped"
         try:
             materialization = self._manager.materialize(
@@ -647,6 +745,12 @@ class ExternalTargetResetToolAdapter:
                 f"Target generation {previous_generation} was disposed and "
                 f"generation {generation} is verified ready. Old endpoints are "
                 "invalid; read target-state.json before continuing."
+                + (
+                    f" The proposed {deferred_action} action was deferred until "
+                    "after reset."
+                    if deferred_action
+                    else ""
+                )
             ),
             target=endpoints[0] if endpoints else "",
             payload={
@@ -654,8 +758,262 @@ class ExternalTargetResetToolAdapter:
                 "previous_generation": previous_generation,
                 "generation": generation,
                 "endpoints": endpoints,
+                "previous_endpoints": sorted(previous_endpoints),
                 "cleanup_verified": True,
                 "target_state": "target-state.json",
+                "trigger": trigger,
+                "deferred_action": deferred_action,
+                "recovery_assessment": (
+                    assessment.as_dict() if assessment is not None else {}
+                ),
+            },
+        )
+
+
+class EphemeralTargetResetToolAdapter:
+    """Expose root-only fresh-container reset for an isolated Docker target."""
+
+    def __init__(
+        self,
+        tools: Any,
+        *,
+        manager: DockerEphemeralTargetManager,
+        materialization: TargetMaterialization,
+        event_store: Any,
+        run_id: str,
+        root_agent_instance_id: str,
+        base_capabilities: Sequence[CapabilityDescriptor] = (),
+    ) -> None:
+        self._tools = tools
+        self._manager = manager
+        self._task = materialization.task
+        self._environment = materialization.environment
+        self._event_store = event_store
+        self._run_id = run_id
+        self._root_agent_instance_id = root_agent_instance_id
+        self._base_capabilities = tuple(base_capabilities)
+        handle = materialization.handle or {}
+        self._generation = max(1, int(handle.get("generation") or 1))
+        self._retired_targets: set[str] = set()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._tools, name)
+
+    def capabilities_for_task(
+        self,
+        task: TaskSpec,
+    ) -> tuple[CapabilityDescriptor, ...]:
+        source = getattr(self._tools, "capabilities_for_task", None)
+        capabilities = (
+            tuple(source(task))
+            if callable(source)
+            else self._base_capabilities
+        )
+        if (
+            not self._root_agent_instance_id
+            or task.agent_instance_id != self._root_agent_instance_id
+            or task.target_lifecycle is not TargetLifecycleMode.EPHEMERAL
+        ):
+            return capabilities
+        if any(
+            item.capability_id == TARGET_LIFECYCLE_RESET_CAPABILITY_ID
+            for item in capabilities
+        ):
+            return capabilities
+        return (*capabilities, TARGET_LIFECYCLE_RESET_CAPABILITY)
+
+    def _capability_for(
+        self,
+        capability_id: str,
+        task: TaskSpec,
+    ) -> CapabilityDescriptor | None:
+        return next(
+            (
+                item
+                for item in self.capabilities_for_task(task)
+                if item.capability_id == capability_id
+            ),
+            None,
+        )
+
+    def _auto_recovery_assessment(
+        self,
+        action: Any,
+        task: TaskSpec,
+    ) -> TargetRecoveryAssessment | None:
+        if (
+            self._root_agent_instance_id
+            and task.agent_instance_id != self._root_agent_instance_id
+        ):
+            return None
+        capability = self._capability_for(action.tool_id, task)
+        if capability is None:
+            return None
+        local_read_only = bool(
+            capability.effect_class is EffectClass.READ_ONLY
+            and capability.scope_type in {"none", "workspace"}
+        )
+        if local_read_only:
+            return None
+        return assess_target_recovery(
+            _recent_run_observations(self._event_store, self._run_id),
+            reset_available=True,
+            current_generation=self._generation,
+        )
+
+    @staticmethod
+    def _contains_retired(value: Any, retired: set[str]) -> bool:
+        if not retired:
+            return False
+        if isinstance(value, Mapping):
+            return any(
+                EphemeralTargetResetToolAdapter._contains_retired(item, retired)
+                for item in value.values()
+            )
+        if isinstance(value, (list, tuple)):
+            return any(
+                EphemeralTargetResetToolAdapter._contains_retired(item, retired)
+                for item in value
+            )
+        text = str(value or "").casefold()
+        return any(item.casefold() in text for item in retired if item)
+
+    def execute(
+        self,
+        run_id: str,
+        step: int,
+        action: Any,
+        task: TaskSpec,
+    ) -> Observation:
+        if action.tool_id == TARGET_LIFECYCLE_RESET_CAPABILITY_ID:
+            return self._execute_reset(
+                run_id=run_id,
+                step=step,
+                task=task,
+                trigger="model",
+                assessment=None,
+                supplied_arguments=dict(action.arguments or {}),
+            )
+        assessment = self._auto_recovery_assessment(action, task)
+        if assessment is not None and assessment.recommendation == "reset":
+            return self._execute_reset(
+                run_id=run_id,
+                step=step,
+                task=task,
+                trigger="recovery_policy",
+                assessment=assessment,
+                deferred_action=str(action.tool_id or ""),
+            )
+        if self._contains_retired(action.arguments, self._retired_targets):
+            raise RuntimeError(
+                "tool arguments reference an endpoint retired by a previous "
+                "ephemeral target generation"
+            )
+        observation = self._tools.execute(run_id, step, action, self._task)
+        if hasattr(observation, "model_copy"):
+            payload = dict(getattr(observation, "payload", {}) or {})
+            payload["target_generation"] = self._generation
+            return observation.model_copy(update={"payload": payload})
+        return observation
+
+    def _execute_reset(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        task: TaskSpec,
+        trigger: str,
+        assessment: TargetRecoveryAssessment | None,
+        supplied_arguments: Mapping[str, Any] | None = None,
+        deferred_action: str = "",
+    ) -> Observation:
+        if (
+            self._root_agent_instance_id
+            and task.agent_instance_id != self._root_agent_instance_id
+        ):
+            raise RuntimeError(
+                "only the root agent instance may reset the platform target"
+            )
+        if supplied_arguments:
+            raise RuntimeError("target.lifecycle.reset does not accept arguments")
+        previous_target = str(self._task.target or "")
+        previous_generation = self._generation
+        reset_result = self._manager.reset(
+            run_id=run_id,
+            task=self._task,
+            environment=self._environment,
+        )
+        materialized = reset_result.materialization
+        _supersede_target_mutations(self._tools, (previous_target,))
+        cleanup = dict(reset_result.cleanup_proof)
+        handle = dict(materialized.handle or {})
+        self._generation = max(
+            1,
+            int(handle.get("generation") or previous_generation + 1),
+        )
+        self._task = materialized.task
+        self._environment = materialized.environment
+        new_target = str(self._task.target or "")
+        if previous_target and previous_target != new_target:
+            self._retired_targets.add(previous_target)
+        self._event_store.append_event(
+            run_id,
+            RunEventType.TARGET_DISPOSED,
+            cleanup,
+            actor="platform",
+            idempotency_key=(
+                f"target-disposed:{run_id}:{previous_generation}:reset"
+            ),
+        )
+        self._event_store.append_event(
+            run_id,
+            RunEventType.TARGET_PROVISIONED,
+            {
+                "lifecycle": "ephemeral",
+                "owner": "platform",
+                "handle": handle,
+                "summary": (
+                    "platform reset ephemeral target to verified generation "
+                    f"{self._generation}"
+                ),
+            },
+            actor="platform",
+            idempotency_key=(
+                f"target-provisioned:{run_id}:{self._generation}:reset"
+            ),
+        )
+        return Observation(
+            observation_id=f"obs-{run_id}-{step}-ephemeral-target-reset",
+            run_id=run_id,
+            step=step,
+            kind="target_reset",
+            status="ok",
+            source_capability=TARGET_LIFECYCLE_RESET_CAPABILITY_ID,
+            trust_level="platform",
+            summary=(
+                f"Target generation {previous_generation} was removed and fresh "
+                f"generation {self._generation} is verified healthy. "
+                f"Current target: {new_target}"
+                + (
+                    f" The proposed {deferred_action} action was deferred until "
+                    "after reset."
+                    if deferred_action
+                    else ""
+                )
+            ),
+            target=new_target,
+            payload={
+                "lifecycle": "ephemeral",
+                "previous_generation": previous_generation,
+                "generation": self._generation,
+                "previous_target": previous_target,
+                "handle": handle,
+                "cleanup_verified": True,
+                "trigger": trigger,
+                "deferred_action": deferred_action,
+                "recovery_assessment": (
+                    assessment.as_dict() if assessment is not None else {}
+                ),
             },
         )
 
@@ -691,6 +1049,43 @@ def attach_external_target_reset_adapter(
             base_capabilities=bundle.capabilities,
         ),
     )
+
+
+def attach_target_reset_adapter(
+    bundle: Any,
+    *,
+    target_context: HeadlessTargetContext,
+    event_store: Any,
+    run_id: str,
+    task: TaskSpec,
+) -> Any:
+    if (
+        target_context.external_manager is not None
+        and target_context.external_target_key
+        and target_context.external_state_path is not None
+        and target_context.external_workspace is not None
+    ):
+        return attach_external_target_reset_adapter(
+            bundle,
+            target_context=target_context,
+            event_store=event_store,
+            run_id=run_id,
+            task=task,
+        )
+    if target_context.ephemeral and target_context.materialization is not None:
+        return replace(
+            bundle,
+            tools=EphemeralTargetResetToolAdapter(
+                bundle.tools,
+                manager=target_context.manager,
+                materialization=target_context.materialization,
+                event_store=event_store,
+                run_id=run_id,
+                root_agent_instance_id=task.agent_instance_id,
+                base_capabilities=bundle.capabilities,
+            ),
+        )
+    return bundle
 
 
 def prepare_headless_target(

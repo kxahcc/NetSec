@@ -17,7 +17,12 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.runtime.coverage_context import coverage_gap_dimensions
-from agent.harness.proof_search import evaluate_proof_plan, latest_proof_plan
+from agent.harness.proof_search import (
+    ProofEvidenceFact,
+    evaluate_proof_plan,
+    latest_proof_plan,
+    normalize_proof_target,
+)
 
 
 Redact = Callable[[str], str]
@@ -680,6 +685,18 @@ def _graph_projection(
     generations = [node.generation for node in graph.nodes if node.generation > 0]
     current_generation = max(generations, default=0)
     total_observations = max(1, len(observations))
+    evidence_support: dict[str, set[int]] = defaultdict(set)
+    for edge in graph.edges:
+        if not (
+            edge.relation == "binds"
+            and edge.source.startswith("obs:")
+            and edge.target.startswith("ev:")
+        ):
+            continue
+        try:
+            evidence_support[edge.target].add(int(edge.source.split(":", 1)[1]))
+        except (TypeError, ValueError):
+            continue
 
     evidence_ranked: list[tuple[int, int, str, ProofNode]] = []
     for node in evidence_nodes:
@@ -707,7 +724,38 @@ def _graph_projection(
         score += min(12, degree.get(node.node_id, 0) * 3)
         evidence_ranked.append((score, node.source_index, evidence_id, node))
     evidence_ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
-    selected_evidence_nodes = evidence_ranked[: policy.max_evidence]
+
+    tail_start = max(
+        0,
+        len(observations) - min(policy.recent_tail, policy.max_observations),
+    )
+    tail_indexes = (
+        set(range(tail_start, len(observations)))
+        if policy.max_observations > 0
+        else set()
+    )
+    support_slots = max(0, policy.max_observations - len(tail_indexes))
+    selected_evidence_nodes: list[tuple[int, int, str, ProofNode]] = []
+    selected_support: set[int] = set()
+    seen_evidence_fingerprints: set[tuple[str, str, str]] = set()
+    for ranked in evidence_ranked:
+        if len(selected_evidence_nodes) >= policy.max_evidence:
+            break
+        _, _, _, node = ranked
+        fingerprint = (
+            node.evidence_kind.casefold(),
+            normalize_proof_target(node.target),
+            node.summary.casefold(),
+        )
+        if fingerprint in seen_evidence_fingerprints:
+            continue
+        supports = evidence_support.get(node.node_id) or {node.source_index}
+        new_support = supports - tail_indexes - selected_support
+        if policy.max_observations > 0 and len(selected_support) + len(new_support) > support_slots:
+            continue
+        seen_evidence_fingerprints.add(fingerprint)
+        selected_evidence_nodes.append(ranked)
+        selected_support.update(new_support)
     evidence_refs = tuple(
         node.evidence_ref.model_copy(
             update={
@@ -720,10 +768,12 @@ def _graph_projection(
         if node.evidence_ref is not None
     )
 
-    selected_indexes: set[int] = set()
-    if policy.max_observations > 0:
-        tail_start = max(0, len(observations) - policy.recent_tail)
-        selected_indexes.update(range(tail_start, len(observations)))
+    selected_indexes: set[int] = set(tail_indexes)
+    selected_indexes.update(selected_support)
+    if policy.max_observations <= 0:
+        selected_indexes = set()
+    elif len(selected_indexes) > policy.max_observations:
+        selected_indexes = set(sorted(selected_indexes)[-policy.max_observations :])
     remaining = max(0, policy.max_observations - len(selected_indexes))
     candidate_scores: list[tuple[int, int]] = []
     if remaining:
@@ -806,8 +856,36 @@ def _graph_projection(
     accepted_finding = any(
         item.kind == "verdict" and item.status == "ok" for item in observations
     )
+    accepted_targets = {
+        normalize_proof_target(node.target)
+        for node in nodes_by_kind.get("observation", [])
+        if node.target
+        and observations[node.source_index].kind == "verdict"
+        and observations[node.source_index].status == "ok"
+    }
+    pending_ids = {str(item) for item in pending_mutation_ids}
+    pending_targets: set[str] = set()
+    for observation in observations:
+        payload = observation.payload if isinstance(observation.payload, Mapping) else {}
+        markers = {
+            str(payload.get("mutation_id") or ""),
+            str(payload.get("cleanup_for") or ""),
+        }
+        if observation.target and markers & pending_ids:
+            pending_targets.add(normalize_proof_target(observation.target))
+    evidence_facts = tuple(
+        ProofEvidenceFact(
+            kind=node.evidence_kind,
+            target=node.target,
+            generation=node.generation,
+        )
+        for node in graph.nodes
+        if node.kind == "evidence"
+        and node.status == "ok"
+        and node.evidence_kind
+    )
     plan, plan_guidance = latest_proof_plan(transcript)
-    frontier, branch_count, branch_satisfied, plan_satisfied = evaluate_proof_plan(
+    plan_frontier, branch_count, branch_satisfied, plan_satisfied = evaluate_proof_plan(
         plan,
         accepted_finding=accepted_finding,
         official_complete=evaluator_accepted and completion == "complete",
@@ -815,12 +893,48 @@ def _graph_projection(
         evidence_kinds_ok=evidence_kinds_ok,
         max_checks=policy.max_checks,
         redact=redact,
+        accepted_targets=accepted_targets,
+        pending_targets=pending_targets,
+        evidence_facts=evidence_facts,
+        current_generation=current_generation,
     )
+    derived_frontier = tuple(
+        ProofBranchView(
+            label=requirement.title[:160],
+            relation="and",
+            status="open",
+            next_check=requirement.check[:400],
+        )
+        for requirement in graph.requirements
+        if requirement.open
+    )
+    frontier: list[ProofBranchView] = []
+    seen_frontier: set[str] = set()
+    for item in (*plan_frontier, *derived_frontier):
+        key = item.label.strip().casefold()
+        if not key or key in seen_frontier:
+            continue
+        seen_frontier.add(key)
+        frontier.append(item)
+        if len(frontier) >= policy.max_checks:
+            break
+    if plan is None:
+        branch_count = len(graph.requirements)
+        branch_satisfied = sum(1 for item in graph.requirements if not item.open)
     if plan_satisfied:
         plan_guidance = (
             *plan_guidance,
             "The proposed proof plan's declared signals are currently satisfied. "
             "Platform requirements and official verification still determine completion.",
+        )
+    if plan is None and open_requirements:
+        plan_guidance = (
+            *plan_guidance,
+            (
+                "Multiple proof obligations remain open. When plausible mechanisms "
+                "compete, submit a bounded AND/OR proof_plan through reflect so the "
+                "platform can rank the next verifiable branch."
+            ),
         )
     verified_facts = tuple(dict.fromkeys(facts[: policy.max_facts]))
     base_checks = tuple(
@@ -844,7 +958,7 @@ def _graph_projection(
         open_requirements=open_requirements[: policy.max_checks],
         verified_facts=verified_facts,
         next_evidence_checks=next_checks,
-        proof_frontier=frontier,
+        proof_frontier=tuple(frontier),
         proof_branch_count=branch_count,
         proof_branch_satisfied_count=branch_satisfied,
         selection_mode="proof_graph",

@@ -188,6 +188,7 @@ class CompetitionBudgetContinuation(_CampaignModel):
     sequence: int = Field(ge=1)
     progress_gain: float = Field(ge=0.0, allow_inf_nan=False)
     productive_posterior: float = Field(default=0.5, ge=0.0, le=1.0)
+    extension_weight: float = Field(default=1.0, ge=0.5, le=1.5)
     normalized_cost: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     priority_index: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     progress_signal_version: str = ""
@@ -1097,8 +1098,7 @@ class CompetitionCampaignHarness:
                 if (
                     budget_pool is not None
                     and spec.budget_policy is not None
-                    and budget_pool.continuation_counts[item.entry_id]
-                    < spec.budget_policy.max_continuations_per_task
+                    and not budget_pool.continuation_limit_reached(item.entry_id)
                     and progress_ok
                 ):
                     continuation_waiting.add(item.entry_id)
@@ -1120,7 +1120,7 @@ class CompetitionCampaignHarness:
         def continuation_is_eligible(entry_id: str) -> bool:
             if budget_pool is None or spec.budget_policy is None:
                 return False
-            if budget_pool.continuation_counts[entry_id] >= spec.budget_policy.max_continuations_per_task:
+            if budget_pool.continuation_limit_reached(entry_id):
                 return False
             if verified_progress_mode and not progress_signal_available.get(entry_id, False):
                 return False
@@ -1217,6 +1217,9 @@ class CompetitionCampaignHarness:
                         productive_posterior = budget_pool.posterior_productive(
                             item.entry_id
                         )
+                        productive_uncertainty = (
+                            budget_pool.posterior_uncertainty(item.entry_id)
+                        )
                         normalized_cost = budget_pool.normalized_usage_cost(
                             item.entry_id
                         )
@@ -1226,11 +1229,19 @@ class CompetitionCampaignHarness:
                                 spec.budget_policy.min_progress_gain
                             ),
                             productive_posterior=productive_posterior,
+                            productive_uncertainty=productive_uncertainty,
+                            exploration_coefficient=(
+                                spec.budget_policy.exploration_coefficient
+                            ),
+                            official_progress=float(
+                                metrics.get("official_progress") or 0.0
+                            ),
                             normalized_cost=normalized_cost,
                         ) if progress_signal_available.get(item.entry_id, False) else 0.0
                         verified_priorities[item.entry_id] = priority_index
                     else:
                         productive_posterior = 0.5
+                        productive_uncertainty = 0.0
                         normalized_cost = 0.0
                         priority_index = 0.0
                     summaries.append(
@@ -1286,6 +1297,10 @@ class CompetitionCampaignHarness:
                             progress_since_last_grant=round(progress_gain, 6),
                             verified_progress_gain=round(progress_gain, 6),
                             productive_posterior=round(productive_posterior, 6),
+                            productive_uncertainty=round(productive_uncertainty, 6),
+                            official_progress=float(
+                                metrics.get("official_progress") or 0.0
+                            ),
                             normalized_cost_since_grant=round(normalized_cost, 6),
                             priority_index=round(priority_index, 6),
                             progress_signal_available=progress_signal_available.get(
@@ -1314,6 +1329,12 @@ class CompetitionCampaignHarness:
                         source="fallback",
                         warning=f"scheduler call failed: {type(exc).__name__}",
                     )
+                scheduler_continuation_weights = (
+                    dict(decision.continuation_weights)
+                    if spec.budget_policy is not None
+                    and spec.budget_policy.adaptive_continuation
+                    else {}
+                )
 
                 ready_by_id = {item.entry_id: item for item in ready}
                 ordered_ready: list[LoadedCompetitionCampaignTask] = []
@@ -1397,6 +1418,10 @@ class CompetitionCampaignHarness:
                             if verified_progress_mode
                             else None
                         ),
+                        extension_weight=scheduler_continuation_weights.get(
+                            entry_id,
+                            1.0,
+                        ),
                     )
                     if extension is None:
                         # The task remains queued for a later wave while other
@@ -1476,11 +1501,16 @@ class CompetitionCampaignHarness:
                         "rejected_order_entries": list(
                             decision.rejected_order_entries
                         ),
+                        "continuation_weights": dict(
+                            scheduler_continuation_weights
+                        ),
                         "task_progress": [
                             {
                                 "entry_id": summary.entry_id,
                                 "verified_progress_gain": summary.verified_progress_gain,
                                 "productive_posterior": summary.productive_posterior,
+                                "productive_uncertainty": summary.productive_uncertainty,
+                                "official_progress": summary.official_progress,
                                 "normalized_cost_since_grant": (
                                     summary.normalized_cost_since_grant
                                 ),
@@ -1655,6 +1685,18 @@ class CompetitionCampaignHarness:
                                     ),
                                     productive_posterior=(
                                         budget_pool.posterior_productive(entry_id)
+                                    ),
+                                    productive_uncertainty=(
+                                        budget_pool.posterior_uncertainty(entry_id)
+                                    ),
+                                    exploration_coefficient=(
+                                        spec.budget_policy.exploration_coefficient
+                                    ),
+                                    official_progress=float(
+                                        progress_metrics.get(entry_id, {}).get(
+                                            "official_progress"
+                                        )
+                                        or 0.0
                                     ),
                                     normalized_cost=(
                                         budget_pool.normalized_usage_cost(entry_id)

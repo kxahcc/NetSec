@@ -635,6 +635,175 @@ def test_native_delegate_tool_exposes_optional_policy_bounded_configuration() ->
     assert action["preset_id"] == "assessment"
     assert action["reasoning_effort"] == "high"
     assert action["max_steps"] == 4
+    assert "tasks" in properties
+
+    batch = catalog.action_from_call(
+        ProviderToolInvocation(
+            name="delegate",
+            arguments={
+                "tasks": [
+                    {
+                        "role": "cryptography_analyst",
+                        "objective": "Check mechanism A.",
+                        "max_steps": 3,
+                    },
+                    {
+                        "role": "reverse_engineer",
+                        "objective": "Check mechanism B.",
+                        "reasoning_effort": "high",
+                    },
+                ]
+            },
+        )
+    )
+    assert batch["kind"] == "delegate"
+    assert [item["role"] for item in batch["delegations"]] == [
+        "cryptography_analyst",
+        "reverse_engineer",
+    ]
+
+
+def test_kernel_batch_delegate_uses_parallel_port_and_returns_each_receipt() -> None:
+    profile = AgentProfileSpec(
+        profile_id="lead",
+        role="lead_security_agent",
+        delegation_policy=DelegationPolicy(
+            enabled=True,
+            allowed_roles=("web_specialist", "crypto_specialist"),
+            allowed_presets=("assessment",),
+            max_depth=1,
+            max_delegations=4,
+            max_steps_per_delegation=6,
+        ),
+    )
+    task = TaskSpec(
+        task_id="delegation-batch",
+        objective="Delegate two independent checks.",
+        agent_profile=profile,
+    )
+
+    class BatchPort(_RecordingDelegationPort):
+        def __init__(self) -> None:
+            super().__init__()
+            self.batch_calls = []
+
+        def delegate_many(self, **kwargs):
+            self.batch_calls.append(kwargs)
+            return tuple(
+                DelegationResult(
+                    status="completed",
+                    summary=f"result {index}",
+                    role=request.role,
+                    agent_instance_id=f"child-{index}",
+                )
+                for index, request in enumerate(kwargs["requests"])
+            )
+
+    port = BatchPort()
+    actions = [
+        AgentAction(
+            kind=ActionKind.DELEGATE,
+            delegations=(
+                DelegationRequest(
+                    role="web_specialist",
+                    objective="Check the web path.",
+                ),
+                DelegationRequest(
+                    role="crypto_specialist",
+                    objective="Check the crypto path.",
+                ),
+            ),
+        ),
+        AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+    ]
+
+    class SequenceModel:
+        def decide(self, context, capabilities):
+            del context, capabilities
+            return actions.pop(0)
+
+    result = AgentKernel(
+        model=SequenceModel(),
+        tools=None,
+        capabilities=(),
+        verifier=_AcceptedVerifier(),
+        delegation_port=port,
+        max_steps=4,
+    ).run(task, run_id="run-delegation-batch")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert len(port.batch_calls) == 1
+    assert len(port.batch_calls[0]["requests"]) == 2
+    assert len(port.batch_calls[0]["budgets"]) == 2
+    delegation_observations = [
+        item for item in result.observations if item.kind == "delegation_result"
+    ]
+    assert [item.payload["agent_instance_id"] for item in delegation_observations] == [
+        "child-0",
+        "child-1",
+    ]
+
+
+def test_budget_resume_triggers_one_bounded_auto_delegation(tmp_path: Path) -> None:
+    profile = AgentProfileSpec(
+        profile_id="lead",
+        role="lead_security_agent",
+        delegation_policy=DelegationPolicy(
+            enabled=True,
+            allowed_roles=("web_specialist",),
+            allowed_presets=("assessment",),
+            max_depth=1,
+            max_delegations=4,
+            max_steps_per_delegation=6,
+        ),
+    )
+    task = TaskSpec(
+        task_id="auto-delegation",
+        objective="Independently solve the current challenge.",
+        agent_profile=profile,
+        metadata={"auto_delegate_role": "web_specialist"},
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    try:
+        store.create_run("run-auto", task)
+        store.append_event(
+            "run-auto",
+            RunEventType.RUN_RESUMED,
+            {
+                "event_cursor": 0,
+                "budget_extension": {
+                    "previous": {"max_cost_usd": 0.10},
+                    "effective": {"max_cost_usd": 0.15},
+                },
+            },
+            idempotency_key="budget-resume-auto",
+        )
+        port = _RecordingDelegationPort()
+
+        class FinishModel:
+            def decide(self, context, capabilities):
+                del context, capabilities
+                return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+        result = AgentKernel(
+            model=FinishModel(),
+            tools=None,
+            capabilities=(),
+            verifier=_AcceptedVerifier(),
+            delegation_port=port,
+            event_store=store,
+            max_steps=4,
+        ).run(task, run_id="run-auto")
+    finally:
+        store.close()
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert len(port.calls) == 1
+    assert port.calls[0]["request"].role == "web_specialist"
+    delegation = next(
+        item for item in result.observations if item.kind == "delegation_result"
+    )
+    assert delegation.payload["delegation_origin"] == "budget_resume_policy"
 
 
 def test_child_agent_instance_inherits_project_and_work_session_scope() -> None:

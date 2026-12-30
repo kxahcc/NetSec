@@ -4,14 +4,51 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import urlsplit
 
 from netsec_runtime_v3_contracts import Observation
+
+
+def _endpoint_key(value: str) -> tuple[str, int | None]:
+    text = str(value or "").strip()
+    if not text:
+        return ("", None)
+    parsed = urlsplit(text if "://" in text else "//" + text)
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    return ((parsed.hostname or "").casefold(), port)
 
 
 def mutation_state(observations: Sequence[Observation]) -> dict[str, Any]:
     pending: dict[str, dict[str, str]] = {}
     for observation in observations:
         payload = observation.payload
+        if (
+            observation.kind == "target_reset"
+            and observation.status == "ok"
+            and payload.get("cleanup_verified") is True
+        ):
+            retired_raw: list[str] = []
+            previous = payload.get("previous_endpoints")
+            if isinstance(previous, (list, tuple)):
+                retired_raw.extend(str(item) for item in previous)
+            previous_target = str(payload.get("previous_target") or "")
+            if previous_target:
+                retired_raw.append(previous_target)
+            retired = {
+                key
+                for item in retired_raw
+                if (key := _endpoint_key(item))[0]
+            }
+            if retired:
+                pending = {
+                    mutation_id: value
+                    for mutation_id, value in pending.items()
+                    if _endpoint_key(str(value.get("target") or "")) not in retired
+                }
+            continue
         mutation_id = str(payload.get("mutation_id") or "")
         cleanup_for = str(
             payload.get("cleanup_for") or payload.get("mutation_id") or ""

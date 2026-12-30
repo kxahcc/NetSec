@@ -96,6 +96,11 @@ def test_model_scheduler_orders_wave_with_platform_clamps_and_sanitized_input() 
                 {
                     "order": ["second", "invented", "second"],
                     "slice_seconds": 999,
+                    "continuation_weights": {
+                        "second": 1.9,
+                        "first": 0.2,
+                        "invented": 1.0,
+                    },
                     "reason": "second has stronger verified progress",
                 }
             )
@@ -115,6 +120,8 @@ def test_model_scheduler_orders_wave_with_platform_clamps_and_sanitized_input() 
     assert decision.slice_seconds == 300.0
     assert "invented" in decision.rejected_order_entries
     assert "second" in decision.rejected_order_entries
+    assert decision.continuation_weights == {"second": 1.5, "first": 0.5}
+    assert "clamped" in decision.warning
     assert scheduler.usage()["model_calls"] == 1
     assert scheduler.usage()["total_tokens"] == 150
     assert scheduler.usage()["estimated_cost_usd"] == 0.001

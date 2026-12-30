@@ -79,7 +79,7 @@ def test_verified_progress_uses_durable_events_and_deduplicates_results(
 
     noise = estimate_verified_progress(store_path, "run-progress")
     assert noise.available is True
-    assert noise.verified_gain == 5.0
+    assert noise.verified_gain == 3.0
     assert noise.evidence_bound == 20
 
     store = _append(store_path)
@@ -171,6 +171,44 @@ def test_progress_cost_and_priority_are_bounded_and_explainable() -> None:
         productive_posterior=0.8,
         normalized_cost=0.1,
     ) == 0.0
+    boosted = continuation_priority(
+        verified_gain=6.0,
+        min_verified_gain=1.0,
+        productive_posterior=0.8,
+        normalized_cost=cost,
+        official_progress=0.5,
+    )
+    assert boosted == pytest.approx(12.0)
+
+
+def test_official_progress_ratio_comes_only_from_structured_receipt_counts(
+    tmp_path: Path,
+) -> None:
+    store_path = _store_with_run(tmp_path)
+    store = _append(store_path)
+    try:
+        store.append_event(
+            "run-progress",
+            RunEventType.EVALUATOR_FEEDBACK,
+            {
+                "feedback": {
+                    "status": "accepted",
+                    "receipt": {
+                        "disposition": "accepted",
+                        "completion": "partial",
+                        "completed_count": 2,
+                        "total_count": 4,
+                    },
+                }
+            },
+            idempotency_key="official-progress",
+        )
+    finally:
+        store.close()
+
+    snapshot = estimate_verified_progress(store_path, "run-progress")
+    assert snapshot.official_progress == 0.5
+    assert snapshot.as_metrics()["official_progress"] == 0.5
 
 
 def test_missing_event_store_fails_closed_for_automatic_continuation(
