@@ -46,6 +46,7 @@ class FakeDocker:
         self.networks: dict[str, dict[str, Any]] = {}
         self.containers: dict[str, dict[str, Any]] = {}
         self.network_endpoints: dict[str, set[str]] = {}
+        self._next_ip = 5
         self.insecure_container = False
 
     def __call__(self, argv: list[str], _timeout: float) -> DockerCommandResult:
@@ -113,11 +114,15 @@ class FakeDocker:
     def _run(self, args: list[str]) -> DockerCommandResult:
         name = args[args.index("--name") + 1]
         network = args[args.index("--network") + 1]
-        pinned_ip = (
-            args[args.index("--ip") + 1]
-            if "--ip" in args
-            else "172.30.0.5"
-        )
+        if "--ip" in args:
+            return DockerCommandResult(
+                1,
+                "",
+                "user specified IP address is supported only when connecting "
+                "to networks with user configured subnets",
+            )
+        allocated_ip = f"172.30.0.{self._next_ip}"
+        self._next_ip += 1
         labels: dict[str, str] = {}
         for index, item in enumerate(args):
             if item == "--label" and index + 1 < len(args):
@@ -144,7 +149,7 @@ class FakeDocker:
             },
             "Mounts": [{"Type": "tmpfs", "Destination": "/tmp"}],
             "NetworkSettings": {
-                "Networks": {network: {"IPAddress": pinned_ip}}
+                "Networks": {network: {"IPAddress": allocated_ip}}
             },
         }
         return DockerCommandResult(0, "container-id")
@@ -432,9 +437,11 @@ def test_ephemeral_target_reset_and_cleanup_proof_are_explicit() -> None:
     assert reset.materialization.provisioned is True
     assert reset.materialization.handle is not None
     assert reset.materialization.handle["generation"] == 2
+    assert reset.materialization.handle["target"] == "http://172.30.0.6:8080"
+    assert reset.materialization.handle["target"] != materialized.handle["target"]
     assert sum(1 for call in fake.calls if call[1] == "run") == 2
     assert not any(call[1] == "restart" for call in fake.calls)
-    assert any("--ip" in call and "172.30.0.5" in call for call in fake.calls)
+    assert not any("--ip" in call for call in fake.calls)
     assert not any(
         call[1] == "network" and call[2] == "rm"
         for call in fake.calls

@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib import error as urllib_error
 from urllib import request as urllib_request
-from urllib.parse import urlsplit
 
 from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentSpec,
@@ -374,7 +373,6 @@ class DockerEphemeralTargetManager:
             base_task = materialized.task
             base_environment = materialized.environment
         engine = str(handle.get("engine") or spec.runtime)
-        pinned_ip = self._host_from_target(str(handle.get("target") or ""))
         proof = self.dispose(
             run_id=run_id,
             task=base_task,
@@ -393,7 +391,6 @@ class DockerEphemeralTargetManager:
             names=names,
             signature=signature,
             generation=next_generation,
-            pinned_ip=pinned_ip,
         )
         updated_environment = self._environment_with_network(
             base_environment,
@@ -538,7 +535,6 @@ class DockerEphemeralTargetManager:
         names: tuple[str, str],
         signature: str,
         generation: int,
-        pinned_ip: str = "",
     ) -> dict[str, Any]:
         container_name, network_name = names
         if self._inspect_container(engine, container_name) is not None:
@@ -570,8 +566,6 @@ class DockerEphemeralTargetManager:
             "--network",
             network_name,
         ]
-        if pinned_ip.strip():
-            command.extend(("--ip", pinned_ip.strip()))
         command.extend(("--cap-drop", "ALL"))
         for cap in spec.cap_add:
             command.extend(("--cap-add", cap))
@@ -634,22 +628,6 @@ class DockerEphemeralTargetManager:
         except Exception:
             self._cleanup_names(engine, container_name, network_name)
             raise
-
-    @staticmethod
-    def _host_from_target(target: str) -> str:
-        text = str(target or "").strip()
-        if not text:
-            return ""
-        parsed = urlsplit(text if "://" in text else "//" + text)
-        host = str(parsed.hostname or "").strip()
-        if not host:
-            return ""
-        family = socket.AF_INET6 if ":" in host else socket.AF_INET
-        try:
-            socket.inet_pton(family, host)
-        except OSError:
-            return ""
-        return host
 
     def _recover_existing(
         self,
