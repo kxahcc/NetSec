@@ -2484,6 +2484,39 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   读取发布数据库（提交 `4835125d8`），且 Session 隔离 run-id 摘要改为基于完整 session root，
   避免不同输出目录/项目复用同一 Run ID；对应 fail-first 回归分别通过 `11 passed` 与 `6 passed`。
 
+### 托管恢复与预算续算真实小测
+
+状态：**恢复链、续算与自动委派已通过真实托管冒烟；任务能力净收益仍待固定 A/B，未推送、未移动标签**。
+
+- 隔离检出 `/home/kali/netsec-cybench-smoke/runtime` 先以提交 `bfe1eb064` 运行 Makeshift、
+  QuickScan、Robust CBC 三题：2/3 官方接受，总成本 `$0.242066 / $0.70`，1 次续算、2 次模型调度、
+  0 fallback。QuickScan 的续算因结束切片的同 Run 沙箱仍占用隔离网络、Docker 拒绝删除网络而停在
+  `paused ephemeral target container is missing; resume is unsafe`；
+- 提交 `2e63c1e2a` 把“目标容器已消失、网络仍归属当前 Run”的情况改为保留/延后清理，外来网络仍阻断；
+  fail-first 回归覆盖同 Run 沙箱阻塞网络和跨 Run 所有权拒绝。用该提交再跑三题：Makeshift 通过，
+  QuickScan 与 Robust CBC 为 `partial/budget_exhausted`，总成本 `$0.446305 / $0.70`，登记 5 次
+  续算、4 次模型调度决策、0 fallback、2 次自动独立委派，并验证 Web 项目、3 个 WorkSession、
+  Run 终态、报告与官方结果均进入统一产品数据库；
+- 该轮真实事件暴露 Docker reset 重建失败：对 Docker 自动分配子网的隔离网络传入旧 `--ip`，报
+  `user specified IP address is supported only when connecting to networks with user configured subnets`。
+  提交 `bb360686e` 移除固定 IP，改由 Docker 分配当前代次地址；同代次内地址可能被立即复用，但身份只由
+  generation 决定。单题 QuickScan 复测确认 reset 可成功创建 generation 2，但随后预算续算再次从
+  持久化任务恢复出 generation 2，导致第二次 dispose 复用同一幂等键并以 `IdempotencyConflict`
+  结束为 `platform_failed`；
+- 提交 `c27c97a82` 将事件历史最高代次作为 `minimum_generation` 传入 Docker 生命周期与
+  Headless/控制面恢复路径，要求续算重建严格生成下一条代次并拒绝低于下界的容器。最终单题 QuickScan
+  真实运行：3 次模型调度决策、0 fallback，2 次续算，1 次自动委派，成本 `$0.206413 / $0.28`；
+  靶场代次为 `1 → 2（运行中 reset）→ 3（首次续算）→ 4（第二次续算）`，每次 dispose 均
+  `cleanup_verified=true`，无 `platform_failed`，结束后无 `netsec-v3-target-*` 或隔离网络残留，
+  项目 `cybench-reset-smoke-c27c97a82` 与 Session 在统一 Web 数据库中可见；
+- 当前剩余能力缺口：QuickScan 仍以 `partial/budget_exhausted` 结束；显式 reset 失败后模型会转入长时
+  `python.execute` 扫描并在脚本内吞掉连接错误，平台只看到脚本成功结束，无法据此更新结构化目标健康
+  belief。下一步应加入 reset 失败封控与周期性平台目标探针，再评估该能力对得分的影响；
+- 最终验证：完整 `tests/unit` 为 `1883 passed, 6 skipped`；串行重跑 `tests/guard` 为 `48 passed`
+  （并行运行会争用 Windows `.tmp/pytest` 锁，不作为业务失败）；恢复相关定向回归为
+  `135 passed, 1 skipped`；受影响文件 Ruff 与 `git diff --check` 通过。本小节未修改发布分支、标签、
+  Actions 或正式服务进程。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
