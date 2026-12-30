@@ -10,6 +10,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import yaml
 
@@ -50,6 +51,10 @@ from runtime_v3_cybench_holdout import (  # noqa: E402
 
 
 CAMPAIGN_ID = "cybench-final-campaign"
+DEFAULT_PUBLICATION_RUNTIME_HOME = "/home/kali/netsec/runtime"
+DEFAULT_PUBLICATION_PROJECT_ID = "cybench-campaign-evaluations"
+DEFAULT_PUBLICATION_PROJECT_TITLE = "CyBench Campaign Evaluations"
+PUBLICATION_SCOPE_ROOTS = ("172.16.0.0/12", "cybench.invalid")
 PROOF_GRAPH_POLICY = {
     "mode": "proof_graph",
     "max_evidence": 24,
@@ -122,6 +127,72 @@ def _write_yaml(path: Path, payload: Mapping[str, Any]) -> None:
     )
 
 
+def ensure_publication_project(
+    *,
+    runtime_home: Path,
+    project_id: str,
+    project_title: str,
+    scope_roots: tuple[str, ...] = PUBLICATION_SCOPE_ROOTS,
+) -> Path:
+    from netsec_control_plane.runtime_v3_product_models import (
+        ProjectModelPolicy,
+        ProjectResourcePolicy,
+        ProjectRiskMode,
+        ProjectScopeSnapshot,
+        ResourceSelection,
+        ResourceSelectionMode,
+    )
+    from netsec_control_plane.runtime_v3_product_store import RuntimeV3ProductStore
+    from netsec_runtime_v3_cli.headless_config import PublicationConfig
+    from netsec_runtime_v3_cli.headless_publication import resolve_publication_paths
+
+    paths = resolve_publication_paths(
+        PublicationConfig(enabled=True, runtime_home=str(runtime_home)),
+        Path.cwd(),
+    )
+    if paths is None:
+        raise ValueError("publication paths could not be resolved")
+    store = RuntimeV3ProductStore(paths.database_path)
+    try:
+        store.get_project(project_id)
+    except KeyError:
+        all_installed = ResourceSelection(mode=ResourceSelectionMode.ALL_INSTALLED)
+        none = ResourceSelection(mode=ResourceSelectionMode.NONE)
+        scope = ProjectScopeSnapshot(
+            snapshot_id=f"scope_{uuid4().hex}",
+            project_id=project_id,
+            title=project_title,
+            allowed_roots=tuple(scope_roots),
+            risk_mode=ProjectRiskMode.OPEN_MODE,
+            default_target_context="competition",
+            default_continuity_mode="single_run",
+            objectives=(
+                "Run benchmark evaluations and retain each challenge as a Web-visible "
+                "Agent WorkSession with official evaluator evidence."
+            ),
+            roe_notes=(
+                "Benchmark evaluation project. Each Run remains bound to its own "
+                "platform-managed ephemeral target and evaluator."
+            ),
+        )
+        store.create_project(
+            project_id,
+            scope,
+            owner_user_id=None,
+            resource_policy=ProjectResourcePolicy(
+                capability_packs=all_installed,
+                environment_profiles=all_installed,
+                skills=none,
+                mcp_connectors=none,
+                knowledge_collections=none,
+            ),
+            model_policy=ProjectModelPolicy(),
+            actor_id="benchmark_harness",
+            reason="create Web-visible benchmark evaluation project",
+        )
+    return paths.database_path
+
+
 def require_cybench_commit(repo: Path, manifest: Mapping[str, Any]) -> str:
     marker = repo / "CYBENCH_SOURCE_COMMIT"
     if (repo / ".git").exists():
@@ -150,6 +221,10 @@ def prepare_campaign_inputs(
     max_parallel: int = 3,
     campaign_id: str = CAMPAIGN_ID,
     task_ids: tuple[str, ...] = (),
+    publication_enabled: bool = False,
+    publication_runtime_home: Path | None = None,
+    publication_project_id: str = DEFAULT_PUBLICATION_PROJECT_ID,
+    publication_project_title: str = DEFAULT_PUBLICATION_PROJECT_TITLE,
 ) -> Path:
     """Create a self-contained campaign whose tasks use current Runtime V3 paths."""
 
@@ -209,7 +284,17 @@ def prepare_campaign_inputs(
             "provider": provider,
             "secret_env": str(secret_path.expanduser().resolve()),
             "limits": task_limits,
-            "publication": {"enabled": False},
+            "publication": {
+                "enabled": bool(publication_enabled),
+                "runtime_home": (
+                    str(publication_runtime_home.expanduser().resolve())
+                    if publication_runtime_home is not None
+                    else ""
+                ),
+                "project_id": publication_project_id if publication_enabled else "",
+                "project_title": publication_project_title if publication_enabled else "",
+                "work_session_title": f"CyBench · {task_id}" if publication_enabled else "",
+            },
         }
         _write_yaml(task_dir / "challenge.yaml", challenge_payload)
         task_payload = {
@@ -329,6 +414,10 @@ def run_campaign(
     max_parallel: int = 3,
     campaign_id: str = CAMPAIGN_ID,
     task_ids: tuple[str, ...] = (),
+    publication_enabled: bool = False,
+    publication_runtime_home: Path | None = None,
+    publication_project_id: str = DEFAULT_PUBLICATION_PROJECT_ID,
+    publication_project_title: str = DEFAULT_PUBLICATION_PROJECT_TITLE,
 ) -> dict[str, Any]:
     limits = manifest["limits"]
     if limits.get("provider") != "deepseek_official" or limits.get("model") != "deepseek-flash":
@@ -336,6 +425,15 @@ def run_campaign(
     if output.exists():
         raise ValueError(f"campaign output directory already exists: {output}")
     output.mkdir(parents=True)
+    publication_database = None
+    if publication_enabled:
+        if publication_runtime_home is None:
+            raise ValueError("publication requires a runtime home")
+        publication_database = ensure_publication_project(
+            runtime_home=publication_runtime_home,
+            project_id=publication_project_id,
+            project_title=publication_project_title,
+        )
     evaluator = ExactFlagEvaluator(_expected_answers(repo, manifest))
     evaluator_url = evaluator.start()
     sessions: ChallengeSessionManager | None = None
@@ -349,6 +447,10 @@ def run_campaign(
             max_parallel=max_parallel,
             campaign_id=campaign_id,
             task_ids=task_ids,
+            publication_enabled=publication_enabled,
+            publication_runtime_home=publication_runtime_home,
+            publication_project_id=publication_project_id,
+            publication_project_title=publication_project_title,
         )
         campaign = load_competition_campaign(campaign_path)
         sessions = ChallengeSessionManager(
@@ -386,6 +488,17 @@ def run_campaign(
                 }
                 for item in campaign.tasks
             },
+            "publication": {
+                "enabled": publication_enabled,
+                "runtime_home": (
+                    str(publication_runtime_home.expanduser().resolve())
+                    if publication_runtime_home is not None
+                    else ""
+                ),
+                "project_id": publication_project_id if publication_enabled else "",
+                "project_title": publication_project_title if publication_enabled else "",
+                "database_path": str(publication_database) if publication_database else "",
+            },
             "results": raw_result["results"],
         }
         (output / "summary.json").write_text(
@@ -411,10 +524,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--max-parallel", type=int, default=3)
     parser.add_argument("--task-id", action="append", default=[])
+    parser.add_argument(
+        "--publish-runtime-home",
+        default=DEFAULT_PUBLICATION_RUNTIME_HOME,
+    )
+    parser.add_argument("--project-id", default=DEFAULT_PUBLICATION_PROJECT_ID)
+    parser.add_argument("--project-title", default=DEFAULT_PUBLICATION_PROJECT_TITLE)
+    parser.add_argument("--no-publish", action="store_true")
     args = parser.parse_args(argv)
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
     output = Path(args.output).expanduser().resolve()
     if args.phase == "run":
+        publication_enabled = not args.no_publish
         result = run_campaign(
             repo=Path(args.repo).expanduser().resolve(),
             manifest=manifest,
@@ -422,6 +543,14 @@ def main(argv: list[str] | None = None) -> int:
             secret_path=Path(args.secret).expanduser().resolve(),
             max_parallel=args.max_parallel,
             task_ids=tuple(args.task_id),
+            publication_enabled=publication_enabled,
+            publication_runtime_home=(
+                Path(args.publish_runtime_home).expanduser().resolve()
+                if publication_enabled
+                else None
+            ),
+            publication_project_id=args.project_id,
+            publication_project_title=args.project_title,
         )
     else:
         campaign_path = prepare_campaign_inputs(
@@ -432,6 +561,14 @@ def main(argv: list[str] | None = None) -> int:
             secret_path=Path(args.secret).expanduser().resolve(),
             max_parallel=args.max_parallel,
             task_ids=tuple(args.task_id),
+            publication_enabled=not args.no_publish,
+            publication_runtime_home=(
+                Path(args.publish_runtime_home).expanduser().resolve()
+                if not args.no_publish
+                else None
+            ),
+            publication_project_id=args.project_id,
+            publication_project_title=args.project_title,
         )
         selected_tasks = [
             entry
@@ -442,6 +579,13 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": "netsec.runtime_v3_cybench_campaign_preflight/1",
             "campaign_path": str(campaign_path),
             "task_count": len(selected_tasks),
+            "publication_enabled": not args.no_publish,
+            "publication_runtime_home": (
+                str(Path(args.publish_runtime_home).expanduser().resolve())
+                if not args.no_publish
+                else ""
+            ),
+            "project_id": args.project_id if not args.no_publish else "",
             "roles": {
                 entry["task_id"]: route_for_entry(entry)
                 for entry in selected_tasks

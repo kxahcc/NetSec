@@ -287,6 +287,11 @@ agent、Director 和角色规划器，缺失任何分项都保留为 `null`。�
 两个工具都必须在远端 Kali 的隔离目录运行；先执行无模型 `preflight`，确认来源提交、角色和
 Campaign 合同合法，再执行 `run`。不要把 Windows 本机 Docker 结果写入正式评测记录。
 
+`runtime_v3_cybench_campaign.py` 默认把每题登记为独立 WorkSession，发布到
+`/home/kali/netsec/runtime` 中 Web 可见的 `CyBench Campaign Evaluations` 项目；可用
+`--publish-runtime-home`、`--project-id`、`--project-title` 调整目标。只做隔离对比时显式传入
+`--no-publish`。发布只对后续运行生效，不会把先前未发布的本地结果伪造或补写进 Web 数据库。
+
 ## 动态靶场与异常恢复
 
 平台通过当前模板中的 `external_target_lifecycle` 管理外部靶场，模型只消费结果：

@@ -55,7 +55,7 @@ export function ProjectQuickSelect({
   const sorted = useMemo(() => sortProjects(projects, sort), [projects, sort]);
   const options = sorted.map((project) => ({
     value: project.project_id,
-    label: `${project.title || project.project_id} · ${project.project_id}`,
+    label: project.title || project.project_id,
   }));
   const sortOptions: Array<{ value: ProjectSort; label: string }> = [
     { value: "recent", label: L("r3.common.sortRecent") },

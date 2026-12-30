@@ -24,6 +24,7 @@ from netsec_runtime_v3_cli.competition_campaign import (  # noqa: E402
     load_competition_campaign,
 )
 from runtime_v3_cybench_campaign import (  # noqa: E402
+    ensure_publication_project,
     prepare_campaign_inputs,
     require_cybench_commit,
     route_for_entry,
@@ -199,3 +200,42 @@ def test_cybench_campaign_can_select_frozen_diagnostic_tasks(tmp_path: Path) -> 
             secret_path=tmp_path / "secret.env",
             task_ids=("does-not-exist",),
         )
+
+
+def test_cybench_campaign_publication_targets_open_web_project(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "cybench"
+    repo.mkdir()
+    manifest = _fixture_repo(repo)
+    runtime_home = tmp_path / "runtime"
+    campaign_path = prepare_campaign_inputs(
+        repo=repo,
+        manifest=manifest,
+        input_root=tmp_path / "published",
+        evaluator_url="http://127.0.0.1:9/submit",
+        secret_path=tmp_path / "secret.env",
+        publication_enabled=True,
+        publication_runtime_home=runtime_home,
+        publication_project_id="cybench-web-test",
+        publication_project_title="CyBench Web Test",
+    )
+    campaign = load_competition_campaign(campaign_path)
+    for item in campaign.tasks:
+        publication = item.challenge.config.publication
+        assert publication.enabled is True
+        assert publication.runtime_home == str(runtime_home.resolve())
+        assert publication.project_id == "cybench-web-test"
+        assert publication.project_title == "CyBench Web Test"
+        assert publication.work_session_title.startswith("CyBench · ")
+
+    database_path = ensure_publication_project(
+        runtime_home=runtime_home,
+        project_id="cybench-web-test",
+        project_title="CyBench Web Test",
+    )
+    from netsec_control_plane.runtime_v3_product_store import RuntimeV3ProductStore
+
+    project = RuntimeV3ProductStore(database_path).get_project("cybench-web-test")
+    assert project.scope_snapshot.risk_mode.value == "open_mode"
+    assert "172.16.0.0/12" in project.scope_snapshot.allowed_roots

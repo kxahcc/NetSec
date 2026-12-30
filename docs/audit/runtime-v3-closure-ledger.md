@@ -2405,6 +2405,32 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   Agent 路径确实生效，也说明当前调度/报告路径尚未带来净分数提升；不能据此宣称榜单优势。下一轮仍需固定
   相同初始分配、提交和模型的受控 A/B，且优先排查 QuickScan/Robust CBC 的续算收益是否被成本模型和上限设计浪费。
 
+### Agent Chat 展示面与 headless 发布补齐
+
+状态：**界面展示与后续 Cybench 发布的缺口已修复；旧运行未回填**。
+
+- 项目上下文条改为换行布局，长项目名、授权根和操作不再裁切或把页面推横向；项目快速选择器的
+  选中项只显示项目名，完整范围与计数留在下拉列表；Agent 布局按 1920/1440/1280/390 宽度分别
+  形成三栏、两栏与单栏，内容列使用 `minmax(0, 1fr)` 防止压缩溢出；
+- Agent 会话列表、当前对话与上下文检查器都有独立滚动区和可拖拽高度手柄；支持键盘方向键、
+  双击或刷新恢复默认，状态仅保存在当前 React 页面内。运行语境中的模型、Scope、能力包、预算和
+  记忆配置默认折叠为摘要，展开时内部滚动，不再把当前对话卡片撑高到接近 1000 px；
+- Playwright 实机走查通过本地隔离的无鉴权 18002 副本完成：1920×1080 为三栏，1440/1280×900
+  为两栏，390×844 为单栏；各宽度 `scrollWidth - clientWidth = 0`，项目上下文条内部溢出为 0，
+  移动端展开运行配置后正文最大高度 388 px 且内部滚动。会话卡片鼠标拖动从 598 px 调到 678 px，
+  刷新后回到 598 px 且 inline style 与 resized 状态清零；键盘缩放另行验证通过；
+- `runtime_v3_cybench_campaign.py` 的 `run`/`preflight` 现默认把每道题发布到控制面同机的
+  `/home/kali/netsec/runtime` 中 Web 可见的 `CyBench Campaign Evaluations` 项目，
+  每题使用独立 WorkSession 标题；`--no-publish` 保留隔离对比路径，也可用
+  `--publish-runtime-home`、`--project-id`、`--project-title` 覆盖目标；
+- 已完成的 10 题运行明确记录 `publication.enabled=false`，所以不会在 Web 中伪造回填；下一轮
+  重新运行才按新默认进入产品数据库。浏览器测试弹出的 18002 是 Windows 本地数据库克隆，资源条
+  反映本机；正式 Kali 控制面位于 `18000 -> 10.134.86.80:8000`，其资源与工作区仍由 Kali 上报；
+- 验证：`npm --prefix apps/web run build` 全部类型、国际化、文案、分页、命名、时间/数字、运行时
+  分析与 Vite 构建门禁通过；`tests/unit/test_docs_layout.py` 与
+  `tests/unit/test_runtime_v3_cybench_campaign.py` 合计 `18 passed`，受影响 Python 文件 Ruff 通过，
+  `git diff --check` 通过。本轮未推送、未移动 tag、未重启远端正式控制面。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

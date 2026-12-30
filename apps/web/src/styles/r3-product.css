@@ -9,7 +9,6 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-
 .r3-page {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -26,8 +25,9 @@
   top: var(--topbar-height);
   z-index: 12;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 1rem;
   padding: 0.9rem 1rem;
   border-color: rgba(37, 99, 235, 0.18);
@@ -44,34 +44,72 @@
 
 .r3-project-context-copy {
   display: grid;
+  max-width: 100%;
   gap: 0.22rem;
 }
 
 .r3-project-context-copy strong {
   font-size: 1rem;
   line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .r3-project-context-meta {
   display: flex;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
   color: var(--muted);
   font-size: 0.78rem;
+  overflow: visible;
+}
+
+.r3-project-context-meta .ant-tag {
+  max-width: 100%;
+  height: auto;
+  padding-block: 2px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.r3-project-context-main {
+  flex: 1 1 460px;
+  max-width: 100%;
+}
+
+.r3-project-context-main > .ant-space {
+  width: 100%;
+  min-width: 0;
+}
+
+.r3-project-context-main > .ant-space > .ant-space-item:last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .r3-project-context-actions {
   display: flex;
   flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.55rem;
 }
 
 .r3-project-context-select {
-  width: min(320px, 38vw);
-  min-width: 180px;
+  width: min(320px, 32vw);
+  min-width: 0;
+  flex: 1 1 210px;
+}
+
+.r3-project-context-actions .ant-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .r3-project-quick-select {
@@ -526,7 +564,7 @@
 
 .r3-agent-layout {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr) 350px;
+  grid-template-columns: minmax(300px, 340px) minmax(0, 1fr) minmax(300px, 360px);
   gap: 1rem;
   align-items: start;
   min-width: 0;
@@ -536,6 +574,69 @@
 .r3-agent-thread,
 .r3-agent-rail {
   min-width: 0;
+}
+
+.r3-resizable-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.r3-resizable-panel > .r3-resizable-panel-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: clamp(360px, 58vh, 580px);
+  overflow: auto;
+  padding-right: 0.12rem;
+  scrollbar-gutter: stable;
+}
+
+.r3-resizable-panel[style] > .r3-resizable-panel-body {
+  flex: 1 1 auto;
+  max-height: none;
+}
+
+.r3-agent-thread .r3-chat-thread,
+.r3-agent-thread[style] .r3-chat-thread {
+  min-height: 180px;
+  max-height: none;
+  overflow: visible;
+}
+
+.r3-resize-handle {
+  display: flex;
+  flex: 0 0 18px;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  margin: 0.15rem -0.1rem -0.55rem;
+  color: var(--muted);
+  cursor: ns-resize;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+
+.r3-resize-handle > span {
+  width: 54px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.28);
+  transition: background 120ms ease, width 120ms ease;
+}
+
+.r3-resize-handle:hover > span,
+.r3-resize-handle:focus-visible > span,
+.r3-resize-handle.is-resized > span {
+  width: 70px;
+  background: var(--accent, #2563eb);
+}
+
+.r3-resize-handle:focus-visible {
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+  border-radius: 999px;
 }
 
 .r3-session-group {
@@ -1141,9 +1242,19 @@
   margin-bottom: 0;
 }
 
-@media (max-width: 1280px) {
+@media (min-width: 1121px) {
+  .r3-agent-layout .r3-agent-session-toolbar {
+    grid-template-columns: minmax(0, 1fr) minmax(112px, 0.45fr);
+  }
+
+  .r3-agent-layout .r3-agent-session-toolbar > :nth-child(3) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 1440px) {
   .r3-agent-layout {
-    grid-template-columns: 230px minmax(0, 1fr);
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
   }
 
   .r3-agent-rail {
@@ -1151,7 +1262,7 @@
   }
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1120px) {
   .r3-project-list-panel,
   .r3-project-detail-stack,
   .r3-professional-sessions,
@@ -1252,8 +1363,14 @@
     align-items: stretch;
   }
 
+  .r3-project-context-main {
+    flex: 0 1 auto;
+    width: 100%;
+  }
+
   .r3-project-context-actions {
-    justify-content: stretch;
+    width: 100%;
+    justify-content: flex-start;
     flex-wrap: wrap;
   }
 
@@ -1269,20 +1386,17 @@
   }
 
   .r3-project-context-meta {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     max-width: 100%;
-    overflow-x: auto;
-    padding-bottom: 0.12rem;
-    scrollbar-width: none;
-  }
-
-  .r3-project-context-meta::-webkit-scrollbar {
-    display: none;
+    overflow-x: visible;
+    padding-bottom: 0;
   }
 
   .r3-project-context-meta > * {
-    flex: 0 0 auto;
-    white-space: nowrap;
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .r3-resource-row,

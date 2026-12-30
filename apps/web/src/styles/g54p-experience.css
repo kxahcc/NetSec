@@ -182,17 +182,68 @@
 }
 
 .r3-agent-run-context {
-  display: grid;
-  gap: 0.55rem;
-  padding: 0.68rem 0.75rem;
+  display: block;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: rgba(248, 250, 252, 0.88);
+  overflow: hidden;
+}
+
+.r3-agent-run-context-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.62rem 0.75rem;
+  cursor: pointer;
+  list-style: none;
+  outline: none;
+}
+
+.r3-agent-run-context-summary::-webkit-details-marker {
+  display: none;
+}
+
+.r3-agent-run-context-summary::marker {
+  content: "";
+}
+
+.r3-agent-run-context-summary:hover,
+.r3-agent-run-context-summary:focus-visible {
+  background: rgba(239, 246, 255, 0.62);
+}
+
+.r3-agent-run-context-summary:focus-visible {
+  box-shadow: inset 0 0 0 2px rgba(37, 99, 235, 0.26);
+}
+
+.r3-agent-run-context-chevron {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  transition: transform 140ms ease;
+}
+
+.r3-agent-run-context[open] .r3-agent-run-context-chevron {
+  transform: rotate(180deg);
+}
+
+.r3-agent-run-context-body {
+  display: grid;
+  gap: 0.55rem;
+  max-height: min(46vh, 520px);
+  padding: 0.68rem 0.75rem 0.75rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .r3-agent-run-context-copy {
   display: grid;
   gap: 0.16rem;
+  min-width: 0;
 }
 
 .r3-agent-run-context-copy strong {
@@ -203,6 +254,7 @@
 .r3-agent-run-context-copy .ant-typography {
   font-size: 0.74rem;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .r3-agent-run-override-mode {
@@ -546,8 +598,16 @@ pre {
   }
 
   .r3-agent-run-context {
-    gap: 0.4rem;
+    padding: 0;
+  }
+
+  .r3-agent-run-context-summary {
     padding: 0.52rem 0.62rem;
+  }
+
+  .r3-agent-run-context-body {
+    gap: 0.4rem;
+    padding: 0.52rem 0.62rem 0.62rem;
   }
 
   .r3-agent-run-context-copy .ant-typography {
