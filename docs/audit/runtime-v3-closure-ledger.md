@@ -2306,6 +2306,35 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   `1828 passed, 6 skipped`、guard `48 passed`、R1 `373 passed`、前端 typecheck/build 与
   bundle budget 全部通过，`failures=[]`。live A/B 仍未执行，不宣称榜单或单位美元得分提升。
 
+## V3.1.2–V3.1.5 预 live 审计修复
+
+状态：**离线审计缺口已修复并验证；真实 provider 缓存遥测与 live benchmark 尚未执行**。
+未升版本号、未移动或创建发布标签、未触发正式发布或同步发布分支。
+
+- 提交 `58e90bb76b06c4c07414307df7a8fabccbc30dd4` 收口 V3.1.2–V3.1.5 的预 live 审计缺口：
+  A/B 在准备阶段只拉取一次公开目录并冻结，各状态型平台凭据与任务必须隔离，模型凭据与
+  `max_parallel` 必须一致；已完成挑战在 preflight 拒绝复用，总成本合并任务、调度器与角色规划，
+  缺失分量保留 `null`，`NETSEC_BUILD_COMMIT` 不能绕过 dirty-worktree 拒绝；
+- secret 值通过显式映射传给 catalog、target lifecycle、Adapter/Evaluator 与 Provider，不再由
+  planner、scheduler 或 role provider 写入进程级 `os.environ`；外部 target 恢复拒绝重复状态条目、
+  代次回退与缺状态时的无证明重建，当前代次外的显式端点需操作员声明辅助例外；
+- 官方 Evaluator 把非 2xx 归为 `unreachable` 而非 `rejected`，并可通过冻结的 challenges 列表合同
+  对账歧义提交和无计数重复响应；只有官方完成或确认计数增加才能升级为 accepted progress；
+- campaign 恢复保留续算次数、scheduler 波次与模型/fallback 使用量，并行批次释放槽位后立即补位；
+  没有真实耗尽受管预算字段时不会浪费续算次数；清理跳过 paused/queued/running/skipped，
+  未知 capability pack 与顺序依赖的 ProofPlan 深度校验均 fail closed；
+- proof-graph 缓存验收保持既有 90% 稳态门禁，但明确边界：动态 `open_requirements`、
+  `verified_facts`、`next_evidence_checks` 与 `proof_frontier` 只进入当轮 `Current state` 尾部，
+  system/tools 与旧状态消息不变，非压缩轮严格扩展前一 provider-wire 前缀；真实 compaction
+  转换点、初始化 warmup、进程恢复或预算扩展建立的新请求链允许一次 cold-prefix miss，之后必须
+  重新达到稳态门槛；真实 provider 不回报 cache token 时保持 `not_measured`，不得记为通过；
+- 定向回归之外，本轮代码定稿运行 Ruff 全通过、unit `1845 passed, 6 skipped`、guard `48 passed`；
+  最终仅澄清合同/设计中的缓存口径后重跑文档布局与需求台账 `15 passed`。新增 proof-graph
+  provider-wire 回归覆盖持续变化的义务/事实/前沿以及真实压缩边界，并分别检查压缩前后稳态窗口；
+- 本轮没有运行 live TSecBench/DeepSeek benchmark，没有观测真实供应商 token 级 cache 命中，
+  也没有修改远端 Kali。上述结果证明离线边界和可执行回归，不替代 V3.1.5 在明确授权的新评测
+  窗口内进行同模型 A/B 与真实缓存遥测验收。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
