@@ -2541,6 +2541,40 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   恢复相关定向回归 `74 passed`；受影响 Python 文件 Ruff 与 `git diff --check` 通过。本轮未推送开发分支、
   未移动标签、未触发 Actions，也未修改远端正式服务。
 
+### 无人值守评测六项缺口收口
+
+状态：**离线实现与回归已验证；真实 TSecBench 复测 A/B 仍待下一授权窗口**。
+
+- 实现提交为 `d2b2c8f8674b18ac16fe27eed8a65ca0bd955016`。共享预算调度升级为
+  `netsec.runtime_v3_verified_progress/2`：活动 evidence 与可花费进展分离，活动 evidence 不再计分，
+  官方结果按规范化答案去重，accepted verdict/Evaluator 回执按 canonical/answer identity 去重，
+  evidence 内容按 `target + kind + artifact sha256/摘要` 指纹去重。续算以初始公平份额而非单题声明上限
+  计算，增加 `min_expected_value_per_cost` 与 `min_extension_fraction`，Director 权重只影响排序、
+  不放大预算；删除 progress-state 后从 published Run 数据库恢复的回归已覆盖；
+- Provider 传输错误归一化为结构化 `ProviderUnavailableError`，保留 retryable、状态码、
+  `Retry-After`、failure kind、Provider/model identity。401/402/403 立即失败；429/5xx/超时/断连由
+  Campaign 级共享熔断器退避，half-open 只放一个探测任务，成功后恢复整波并发，并写入
+  `<campaign>.provider-circuit.jsonl` 与 Campaign 结果；可恢复失败保留同一 Session/Run/预算并恢复，
+  Provider 熔断与同 Run 恢复回归通过；
+- 外部动态靶场在目标动作前按 TTL 或强制对账调用平台 status；远端 inactive/missing/pending、
+  未知或 ready 端点漂移时阻止原动作，有 reset 合同时先 stop→cleanup proof→start 新代次，无 reset
+  合同时返回 `target_unavailable` 阻塞 Observation；旧端点退役集合与既有清理失败语义保持；
+- 续跑后的 Provider 首调用按未缓存冷启动保守投影，Prompt token 估计提高安全余量，真实 live 调用后
+  才使用实际观察到的 cache token；provider 未报告 usage 仍计数 model call；`python.execute`/`exec.process.run`/
+  `shell.exec` 使用每调用 timeout 且非零退出带 `tool_crashed` 分类；
+- 自动委派改为信号驱动：只有 Evaluator rejected、连续失败停滞或竞争性证明分支才触发，初始额度为
+  剩余预算的 12%，最多两次自动尝试；每次记录新 evidence/artifact 数量、成本和单位新证据成本，
+  上一轮无有效贡献时后续续算不再自动委派；
+- 新增 `competition --brief` 通用编译入口：一份 SP/API 说明经有界模型抽取严格类型 HTTP 合同后，
+  由平台验证相对路径、JSON 字段、环境变量占位、说明中出现的辅助端点和操作员显式授权的目标网段，
+  生成标准 `suite.yaml`/`task.yaml`/`challenge.yaml`。默认只编译，`--execute` 才启动
+  `BenchmarkSuiteHarness`；`--brief-contract` 支持离线确定性编译，不修改 Kernel/Judge/前端业务分支；
+- 验证结果：完整 `tests/unit` 为 `1912 passed, 6 skipped`；`tests/guard` 与文档布局共 `61 passed`；
+  受影响 Python 文件 Ruff 与 `git diff --check` 通过。未推送开发分支，未触发 GitHub Actions，
+  未移动标签，也未修改远端正式服务。剩余真实风险是 TSecBench live 编译抽取准确率、共享熔断在真实
+  供应商故障中的行为、自动委派和预算策略对官方得分/单位成本的实际增益，必须通过固定模型/题目/总预算
+  的受控 A/B 验证，不能以离线注入结果替代榜单结论。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
