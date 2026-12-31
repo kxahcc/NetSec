@@ -2606,6 +2606,34 @@ live benchmark/A-B 仍待授权窗口**。代码提交为 `1f56df6b1e`，仅本�
   受影响/新增 Python 文件 Ruff 与 `git diff --check` 通过；未推送、未触发 GitHub Actions、
   未移动发布标签，也未修改版本号。
 
+### V3.1 TSecBench 独立复核与准备
+
+状态：**复核与 TSecBench 准备完成；真实 live 评测仍等待 VPN 与本次任务凭据**。代码提交为
+`2b39325244`，已通过 bundle 同步到正式 Kali，未推送到 GitHub，也未触发 Actions。
+
+- 通用边界：在 `agent/`、`services/cli/netsec_runtime_v3_cli/`、`services/control_plane/`
+  的 Python 代码中未发现 TSecBench/TSBench/Cybench 名称分支；本轮修复均在通用 brief、
+  `benchmark.hint`、控制面 Provider 环境传递和示例模板数据层；
+- 修复 `BenchmarkBriefContract.score_field` 默认误用满分 `total_score` 的问题，满分只进
+  `max_score_field`；实际累计分只来自 evaluator receipt/外部平台；
+- 修复 planner 提示词“提取 preflight URL”与“禁止 URL”的自相矛盾；明确绝对 URL 只能逐字
+  来自 brief 的 `auxiliary_endpoints`/`preflight`，并补充 TSecBench hint GET/query 映射；
+- `benchmark.hint` 现把 `hint: null` 处理为诚实的“平台无提示”成功结果；404/409/422 为
+  不可重试平台拒绝；429/5xx 才可重试；capability 描述明确 hint 可能扣分；
+- 控制面 detached execute 现在同时注入 Provider `api_key_env` 与编译后 benchmark env 名称，
+  避免只把 `BENCHMARK_*` 传入子进程而漏掉模型 key；
+- 手工 TSecBench 模板补充 hint 合同与提示扣分说明，生命周期启停重试提高到 5 次/2 秒、reset 3 次；
+  新增 `examples/headless/tsecbench/brief-contract.template.json`；
+- 使用实际 `tbenchmark_SP.md` 在正式 Kali 完成无模型/无网络确定性编译演练，输出为
+  `/home/kali/netsec/.tmp/tsecbench-prep-2b3932524/compiled-dryrun/suite.yaml`；准备目录包含
+  `sp.md`、三层模板、brief 合同和 README；
+- 正式 Kali 远端代码/健康为 `2b39325244`/`status=ok`；VPN 预检 `GET http://10.0.100.58`
+  当前超时（HTTP 000），SecretStore 仅确认有 `DEEPSEEK_API_KEY`，尚未配置本次任务的
+  `BENCHMARK_BASE_URL`/`BENCHMARK_TOKEN`；旧 `.tmp/.env.benchmark` 不视为新任务凭据；
+- 最终门禁：完整 `tests/unit` 为 `1944 passed, 6 skipped`；`tests/unit/test_docs_layout.py`
+  与 `tests/guard` 共 `61 passed`；受影响 Python 文件 Ruff 与 `git diff --check` 通过；
+  未启动 live 评测、未移动发布标签、未修改版本号。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

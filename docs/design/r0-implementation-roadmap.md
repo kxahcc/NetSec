@@ -79,7 +79,7 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、�
 | 任务 | 当前状态 | 当前范围与退出条件 |
 | --- | --- | --- |
 | E1 Headless 打包与最小 benchmark | VERIFIED | portable bundle + Dockerfile、确定性与真实模型闭环、用户报告保留、本地精确 Evaluator |
-| E2 TSecBench 托管接入 | IN PROGRESS | 已具备单份 SP 的 CLI/控制面/Web 编译与启动入口、typed VPN preflight、通用请求合同与远端正式 Kali 同步；真实 TSecBench 复测和官方评分对账仍待新的授权窗口 |
+| E2 TSecBench 托管接入 | IN PROGRESS | 已具备单份 SP 的 CLI/控制面/Web 编译与启动入口、确定性 TSecBench brief 合同、typed VPN preflight、通用 request/hint 合同、正式 Kali 准备目录与编译演练；真实 TSecBench 复测仍待 VPN 连通和新任务凭据 |
 | E3 能力与性能专项优化 | PENDING | 依据真实 benchmark 的得分、预算、缓存、轮次、工具失败和延迟数据决定，不针对单一 benchmark 写 Kernel 特判 |
 
 ## V3.1.2–V3.1.5 版本迭代路线
