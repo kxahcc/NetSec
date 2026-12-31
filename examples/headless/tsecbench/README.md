@@ -13,6 +13,12 @@ idempotent target close after each Run. The planner can select only declared
 route IDs, falls back per challenge on invalid or unavailable output, and its
 actual usage is debited from the suite aggregate budget.
 
+The suite also declares a typed `preflight` for `GET http://10.0.100.58` with
+HTTP 200 and `status == "ok"`. `BenchmarkSuiteHarness` executes it before
+catalog access, target start or any Session creation, so a failed VPN check
+consumes no task budget. The same typed check is compiled from an issued SP
+when the brief documents it.
+
 To start from one issued SP instead of editing the three templates, compile it
 through the validated brief entry point first (without `--execute` it only
 produces reviewable contracts):

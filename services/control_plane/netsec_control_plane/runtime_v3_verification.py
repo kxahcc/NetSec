@@ -8,6 +8,10 @@ from typing import Any
 from agent.runtime import EvidenceLedger
 from agent.kernel.outcomes import outcome_contract_for_task
 from agent.providers.llm.fallback import llm_route_metadata
+from agent.providers.provider_errors import (
+    classify_provider_exception,
+    is_provider_failure_exception,
+)
 from netsec_runtime_v3_contracts import (
     AgentAction,
     Claim,
@@ -136,9 +140,9 @@ class ModelBackedJudge:
     ) -> JudgeDecision:
         self.last_usage = {}
         messages, system, payload = self._messages(claim, evidence)
-        planned_max_tokens = int(
-            (self._invocation_plan or {}).get("max_tokens") or 0
-        )
+        invocation_plan = dict(self._invocation_plan or {})
+        planned_max_tokens = int(invocation_plan.get("max_tokens") or 0)
+        planned_usage = invocation_plan.get("projected_usage")
         self._invocation_plan = {}
         try:
             result = self.provider.chat(
@@ -158,6 +162,7 @@ class ModelBackedJudge:
                 provider_identity=actual_provider,
                 model_identity=actual_model,
                 cost_estimator=self.cost_estimator,
+                estimated_usage=planned_usage,
             )
             prompt_sha256 = hashlib.sha256(
                 (system + "\n" + payload).encode("utf-8")
@@ -175,6 +180,12 @@ class ModelBackedJudge:
                 prompt_sha256=prompt_sha256,
             )
         except Exception as exc:  # noqa: BLE001 - judge failure is conservative
+            if is_provider_failure_exception(exc):
+                raise classify_provider_exception(
+                    exc,
+                    provider_identity=self.provider_identity,
+                    model_identity=self.model_identity,
+                ) from exc
             return JudgeDecision(
                 status="inconclusive",
                 reason=f"judge unavailable: {type(exc).__name__}: {exc}",
@@ -364,9 +375,9 @@ class ModelBackedOutcomeVerifier:
     ) -> VerificationResult:
         self.last_usage = {}
         self.last_decision = {}
-        planned_max_tokens = int(
-            (self._invocation_plan or {}).get("max_tokens") or 0
-        )
+        invocation_plan = dict(self._invocation_plan or {})
+        planned_max_tokens = int(invocation_plan.get("max_tokens") or 0)
+        planned_usage = invocation_plan.get("projected_usage")
         self._invocation_plan = {}
         prepared = self._prepare_verification(task, action, observations)
         if isinstance(prepared, VerificationResult):
@@ -390,6 +401,7 @@ class ModelBackedOutcomeVerifier:
                 provider_identity=actual_provider,
                 model_identity=actual_model,
                 cost_estimator=self.cost_estimator,
+                estimated_usage=planned_usage,
             )
             parsed = parse_json_object(str((result.message or {}).get("content") or ""))
             raw_status = str(parsed.get("status") or "inconclusive").lower()
@@ -416,6 +428,12 @@ class ModelBackedOutcomeVerifier:
                 evidence_refs=evidence_ids,
             )
         except Exception as exc:  # noqa: BLE001 - verifier failure is conservative
+            if is_provider_failure_exception(exc):
+                raise classify_provider_exception(
+                    exc,
+                    provider_identity=self.provider_identity,
+                    model_identity=self.model_identity,
+                ) from exc
             reason = f"objective verifier unavailable: {type(exc).__name__}: {exc}"
             self.last_decision = {
                 "status": "pending",

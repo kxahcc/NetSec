@@ -1293,6 +1293,13 @@ Judge 可以是 LLM，也可以是确定性检查，但必须记录：
 
 accepted claim 必须有 target-bound evidence 和 unique canonical finding binding。
 
+Judge/Verifier 与主模型共享 Provider 失败语义。Provider 鉴权、计费、限流、服务或传输失败
+不得被包装成普通 `inconclusive`/`pending` 或 `claim_error`；必须保留原始失败结构并进入
+`provider_failed`，由 Campaign 共享熔断决定暂停、探测和同 Run 恢复。非 Provider 的校验
+异常才允许保守降级。Adapter、Kernel 与底层客户端不得重试 `retryable=false`；正的
+`Retry-After` 必须交给上层熔断等待，不能在本轮立即重试。每次真实模型调用独立计量；Provider
+成功但未上报 usage 时，平台必须按有界的调用投影记录估算 token/成本并显式标记为估算，不能记作零。
+
 Evaluator 的必需性归属 `OutcomeContract` 而不是领域 `task_type`：`outcome.kind` 为
 ctf/benchmark 时必须声明且只由平台 controlled Evaluator 判分，专业 Role 可以同时保留
 web/cryptography/reverse 等 task type；非 ctf/benchmark outcome 不得挂 Evaluator。
@@ -1408,6 +1415,19 @@ status
 - artifact/log 回收；
 - challenge 级 cancel/retry；
 - 最终结果汇总。
+
+多题运行的预算与失败边界必须对无人值守流程有界：单题预算耗尽只结束该 Run，不得抢占其他题
+保底；共享预算续算必须依据平台可验证进展而不是模型自述。Provider 可恢复故障进入共享熔断后，
+除了可选的 Campaign 总墙钟，还必须有每 Provider 的连续 outage 上限；达到上限时转 fatal，
+尚未完成且依赖该 Provider 的任务诚实失败，不能无限暂停。Judge/Verifier 的 Provider 故障与
+主模型一样进入该熔断和同 Run 恢复路径。
+
+外部评测说明（SP/API 文档）到可执行 benchmark 的入口只生成既有声明式合同，不增加 Kernel
+特判。平台在执行目录读取、目标启动或任何 Session 前运行 typed 健康预检，失败不消耗任务预算；
+编译前扫描并拒绝疑似内联凭据，保留 Provider pricing/headers/backend，支持 query/JSON body、
+多 header 和无可变外部靶场的评测。CLI 与控制面入口必须复用同一编译与执行合同。调度研究只能
+基于平台事件生成可重放特征和官方标签，策略应可替换并做同模型、同题集、同总预算比较；在真实
+A/B 前不得把启发式策略表述为已验证的算法优势。
 
 ### 12.13 前端与操作员交互
 

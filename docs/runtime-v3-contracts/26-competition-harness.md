@@ -53,6 +53,24 @@ Provider transport errors are normalized with retryable/fatal classification and
 optional Retry-After metadata. Campaigns share a circuit breaker per
 provider/model: transient 429/5xx/timeout failures pause new launches, back off
 and probe once before restoring concurrency, while 401/402/403 fail immediately.
+A non-retryable error must not be retried by the model adapter, Kernel or lower
+client layer. A positive Retry-After is a platform pause signal, not permission
+to retry inside the same process turn: the structured failure returns to the
+Campaign circuit, which waits for that delay before the single half-open probe.
+Every provider circuit also has a finite consecutive-outage ceiling; reaching it
+turns the circuit fatal and remaining tasks for that provider finish honestly as
+`failed/provider_failed` rather than waiting forever.
+
+Judge and Verifier provider failures are provider failures, not ordinary
+inconclusive verification. They preserve provider/model, retryability, status
+and Retry-After details and reach the same Kernel `provider_failed` and Campaign
+circuit path. Non-provider Judge/Verifier errors may still degrade
+conservatively. Each real provider call starts with an empty previous-usage
+slot so retries never bill an earlier successful call twice. If a successful
+provider response omits usage, the platform records the conservative planned
+invocation projection with `usage_estimated=true`; reported and estimated calls
+remain separately visible in the execution-budget snapshot.
+
 A recoverable failure keeps the same Session, Run, budget, event history and
 workspace. An operator benchmark brief may be compiled through `competition
 --brief` into the same declarative suite/task/challenge contracts only after
@@ -176,6 +194,8 @@ not a second Kernel or workflow engine. Its manifest declares:
 - the normal campaign policy (parallelism, fair-wave timing, aggregate limits,
   optional adaptive shared budget and optional model director);
 - optional post-run catalog reconciliation and an idempotent HTTP close action.
+- optional typed HTTP preflight checks that run before catalog access, target
+  start or any Session creation and therefore consume no task budget.
 
 The suite harness performs this deterministic sequence before any session
 starts:
@@ -184,14 +204,17 @@ starts:
    routing regexes and every routed Preset/Role/task-type combination against
    the versioned Harness registry, and rejects capability pack ids absent from
    the installed Pack registry before catalog expansion;
-2. reads the catalog into a bounded, secret-free snapshot containing only the
+2. executes every declared preflight with bounded retries and validates its
+   exact HTTP status and optional JSON path/value; any failure stops before
+   catalog access, Session creation or task budget consumption;
+3. reads the catalog into a bounded, secret-free snapshot containing only the
    explicitly configured identity, title, description and mapped fields;
-3. derives one safe campaign entry ID per challenge and renders one isolated
+4. derives one safe campaign entry ID per challenge and renders one isolated
    competition task plus one generated challenge template containing the routed
    Role, prompt and union of template, route and domain-surface capability packs;
-4. persists the snapshot, generated manifests and the composed campaign under
+5. persists the snapshot, generated manifests and the composed campaign under
    the session root so resume uses the same challenge plan;
-5. runs the composed campaign through `CompetitionCampaignHarness` with
+6. runs the composed campaign through `CompetitionCampaignHarness` with
    `max_parallel` bounded by the operator policy.
 
 When model routing is enabled, it runs once after catalog decoding and before
@@ -217,6 +240,33 @@ unmapped catalog fields never enter generated manifests, snapshots, campaign
 results or suite results. A missing catalog/close credential or invalid route
 fails before any session starts; evaluator placeholders fail at that task's
 execution preflight before any external submission is attempted.
+
+The operator brief compiler is a general declarative adapter, not a benchmark
+special case. Catalog, start, stop, submit and preflight requests may declare
+their HTTP method, query or JSON body and multiple headers; credential-bearing
+header values use `${ENV:NAME}` placeholders and unresolved values fail closed.
+A brief may explicitly omit external target lifecycle for repository, artifact
+or answer-only evaluations. High-confidence credentials in the brief itself are
+rejected before model extraction or disk copy. Provider documents retain safe
+portable transport settings including pricing, headers and backend, and a cost
+ceiling with an unpriced unknown model fails before any Session. The CLI and
+control-plane product entry must use this same compiler and suite harness.
+
+The control-plane product API exposes the same entry as
+`POST /runtime-v3/benchmark-briefs` and `GET /runtime-v3/benchmark-briefs/{job_id}`;
+the Web console offers the corresponding SP upload in the professional task
+surface. The product service resolves the configured model provider and named
+credentials from the control-plane secret boundary, never writes resolved
+values into the job directory, invokes the portable CLI through a subprocess
+boundary, and can launch the compiled suite detached while publication keeps
+projects, sessions and reports visible in the same RuntimeHome.
+
+When the operator brief documents a hint endpoint, the compiler emits the
+optional `benchmark.hint` platform capability. The model may call it with no
+arguments; the platform resolves credentials, substitutes the current challenge
+id, enforces `max_hints`, and returns bounded hint text as an Observation. The
+model never receives the hint endpoint credentials and cannot call the endpoint
+through shell or HTTP tools.
 
 Runtime completion and official benchmark completion are separate facts.
 Runtime `accepted`/session status comes from the normal competition result;

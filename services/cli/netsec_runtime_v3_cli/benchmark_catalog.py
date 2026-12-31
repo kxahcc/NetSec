@@ -49,7 +49,9 @@ class HttpRetryPolicy(_Frozen):
 class BenchmarkCatalogSpec(_Frozen):
     url: str = Field(default="", max_length=4000)
     path: str = Field(default="", max_length=1000)
+    method: Literal["GET", "POST"] = "GET"
     headers: dict[str, str] = Field(default_factory=dict)
+    body: dict[str, Any] = Field(default_factory=dict)
     items_path: str = Field(default="", max_length=500)
     id_path: str = Field(default="id", min_length=1, max_length=500)
     title_path: str = Field(default="", max_length=500)
@@ -74,6 +76,8 @@ class BenchmarkCatalogSpec(_Frozen):
             raise ValueError("benchmark catalog header names must be single-line")
         if any("\n" in value or "\r" in value for value in self.headers.values()):
             raise ValueError("benchmark catalog header values must be single-line")
+        if self.body and self.method != "POST":
+            raise ValueError("benchmark catalog body requires method POST")
         for key, path in self.fields.items():
             if not _SAFE_FIELD.fullmatch(key):
                 raise ValueError(f"unsafe benchmark catalog field name: {key!r}")
@@ -348,9 +352,10 @@ def fetch_benchmark_catalog(
             )
         return _parse_catalog_items(spec, _decode_catalog_document(path))
     response, _attempts = request_with_retries(
-        "GET",
+        spec.method,
         spec.url,
         headers=spec.headers,
+        json_body=spec.body or None,
         retry=spec.retry,
         transport=transport,
         environment=environment,

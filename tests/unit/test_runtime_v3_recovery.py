@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -160,3 +162,59 @@ def test_model_provider_adapter_retries_transient_errors() -> None:
 
     assert action.kind == ActionKind.FINISH
     assert attempts == 2
+
+
+def test_model_provider_adapter_does_not_retry_nonretryable_failure() -> None:
+    attempts = 0
+
+    def call(
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+    ):
+        nonlocal attempts
+        del context, capabilities
+        attempts += 1
+        raise ProviderUnavailableError(
+            "provider authentication failed",
+            retryable=False,
+            status_code=401,
+            failure_kind="authentication",
+        )
+
+    adapter = ModelProviderAdapter(call=call, max_attempts=4)
+    with pytest.raises(ProviderUnavailableError) as raised:
+        adapter.decide(
+            ModelVisibleContext(run_id="run-auth", step=0, objective="test"),
+            (),
+        )
+    assert attempts == 1
+    assert raised.value.retryable is False
+    assert raised.value.status_code == 401
+
+
+def test_model_provider_adapter_hands_positive_retry_after_to_circuit() -> None:
+    attempts = 0
+
+    def call(
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+    ):
+        nonlocal attempts
+        del context, capabilities
+        attempts += 1
+        raise ProviderUnavailableError(
+            "provider rate limited",
+            retryable=True,
+            status_code=429,
+            retry_after_seconds=17.0,
+            failure_kind="rate_limit",
+        )
+
+    adapter = ModelProviderAdapter(call=call, max_attempts=4)
+    with pytest.raises(ProviderUnavailableError) as raised:
+        adapter.decide(
+            ModelVisibleContext(run_id="run-rate", step=0, objective="test"),
+            (),
+        )
+    assert attempts == 1
+    assert raised.value.retry_after_seconds == 17.0

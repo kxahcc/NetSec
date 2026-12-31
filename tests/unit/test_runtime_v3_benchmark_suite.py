@@ -1150,3 +1150,127 @@ def test_benchmark_suite_rejects_unknown_capability_pack(tmp_path: Path) -> None
     with pytest.raises(ValueError, match="unknown capability packs: missing-pack"):
         load_benchmark_suite(suite_path)
 
+
+def _preflight_suite(tmp_path: Path, *, max_attempts: int = 2) -> Path:
+    _write_template_package(tmp_path)
+    (tmp_path / "challenges.json").write_text(
+        json.dumps([_catalog_item("crypto_rsa_01")]),
+        encoding="utf-8",
+    )
+    payload = _suite_payload(catalog=_catalog_spec("challenges.json"), max_parallel=1)
+    payload["close_targets"] = None
+    payload["preflight"] = [
+        {
+            "id": "vpn-health",
+            "url": "http://vpn.test/health",
+            "expected_status": 200,
+            "response_json_path": "status",
+            "expected_json_value": "ok",
+            "retry": {
+                "max_attempts": max_attempts,
+                "timeout_seconds": 2,
+                "backoff_seconds": 0,
+            },
+        }
+    ]
+    suite_path = tmp_path / "preflight-suite.yaml"
+    suite_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    return suite_path
+
+
+def test_benchmark_suite_runs_preflight_before_catalog_or_sessions(
+    tmp_path: Path,
+) -> None:
+    suite_path = _preflight_suite(tmp_path)
+    calls: list[tuple[str, str]] = []
+
+    def transport(method: str, url: str, *, headers, body, timeout):
+        del headers, body, timeout
+        calls.append((method, url))
+        return {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": b'{"status":"ok"}',
+            "url": url,
+        }
+
+    plan = BenchmarkSuiteHarness(
+        tmp_path / "sessions",
+        transport=transport,
+        recover_on_start=False,
+    ).prepare(suite_path)
+
+    assert calls == [("GET", "http://vpn.test/health")]
+    assert plan.preflight_results == (
+        {
+            "id": "vpn-health",
+            "status": "passed",
+            "http_status": 200,
+            "attempts": 1,
+        },
+    )
+    assert plan.challenges
+
+
+def test_benchmark_suite_preflight_retries_transient_http(
+    tmp_path: Path,
+) -> None:
+    suite_path = _preflight_suite(tmp_path, max_attempts=2)
+    statuses = iter((503, 200))
+
+    def transport(method: str, url: str, *, headers, body, timeout):
+        del method, headers, body, timeout
+        status = next(statuses)
+        return {
+            "status": status,
+            "headers": {"Content-Type": "application/json"},
+            "body": b'{"status":"ok"}' if status == 200 else b"unavailable",
+            "url": url,
+        }
+
+    plan = BenchmarkSuiteHarness(
+        tmp_path / "sessions",
+        transport=transport,
+        recover_on_start=False,
+    ).prepare(suite_path)
+    assert plan.preflight_results[0]["attempts"] == 2
+
+
+def test_benchmark_suite_preflight_json_mismatch_fails_before_catalog(
+    tmp_path: Path,
+) -> None:
+    suite_path = _preflight_suite(tmp_path, max_attempts=1)
+
+    def transport(method: str, url: str, *, headers, body, timeout):
+        del method, headers, body, timeout
+        return {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": b'{"status":"down"}',
+            "url": url,
+        }
+
+    with pytest.raises(ValueError, match="did not match"):
+        BenchmarkSuiteHarness(
+            tmp_path / "sessions",
+            transport=transport,
+            recover_on_start=False,
+        ).prepare(suite_path)
+    recorded = json.loads(
+        (
+            tmp_path
+            / "sessions"
+            / ".benchmark-inputs"
+            / "benchmark-suite-test"
+            / "preflight-result.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert recorded["results"][-1]["status"] == "failed"
+    assert not (
+        tmp_path
+        / "sessions"
+        / ".benchmark-inputs"
+        / "benchmark-suite-test"
+        / "catalog-snapshot.json"
+    ).exists()
+

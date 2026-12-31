@@ -24,6 +24,17 @@ catalog:
     max_attempts: 3
     timeout_seconds: 30
     backoff_seconds: 1
+preflight:
+  - id: vpn-health
+    url: http://10.0.100.58
+    method: GET
+    expected_status: 200
+    response_json_path: status
+    expected_json_value: ok
+    retry:
+      max_attempts: 3
+      timeout_seconds: 5
+      backoff_seconds: 1
 task_template: task.template.yaml
 session_title_template: "{{challenge_id}}"
 prompt_template: |

@@ -20,10 +20,20 @@ from agent.harness.proof_graph import normalize_context_selection_policy
 from agent.runtime import RuntimeV3SQLiteStore
 from netsec_runtime_v3_contracts import RunEventType
 
-from .benchmark_campaign import BenchmarkSuiteHarness, load_benchmark_suite
+from .benchmark_campaign import (
+    BenchmarkSuiteHarness,
+    load_benchmark_suite,
+    run_benchmark_preflight,
+)
 from .benchmark_catalog import fetch_benchmark_catalog
 from .competition_budget import CompetitionBudgetPolicy
 from .competition_scheduler import CampaignSchedulerSpec
+from .scheduling_research import (
+    SchedulingSlice,
+    calibration_metrics,
+    compare_policies,
+    write_slices_jsonl,
+)
 
 
 ABLATION_MANIFEST_SCHEMA_VERSION = "netsec.runtime_v3_benchmark_ablation/1"
@@ -148,6 +158,7 @@ class AblationSummary(_Frozen):
     plan_path: str
     summary_path: str
     variants: tuple[AblationVariantSummary, ...]
+    research: dict[str, Any] = Field(default_factory=dict)
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -355,6 +366,7 @@ def prepare_ablation(
     if output.exists() and any(output.iterdir()):
         raise ValueError("ablation output directory must be new or empty")
     output.mkdir(parents=True, exist_ok=True)
+    run_benchmark_preflight(loaded, output / "preflight")
 
     suite_payload = _load_yaml(suite_source)
     task_rel = Path(loaded.spec.task_template)
@@ -862,6 +874,108 @@ def _delta(current: Any, baseline: Any) -> float | None:
     return None
 
 
+def _research_dataset_from_result(
+    result_path: Path,
+) -> tuple[list[SchedulingSlice], float | None]:
+    """Project durable benchmark/campaign outputs into policy-neutral slices."""
+
+    try:
+        payload = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return [], None
+    if not isinstance(payload, Mapping):
+        return [], None
+    campaign_path_text = str(payload.get("campaign_result_path") or "")
+    campaign_path = Path(campaign_path_text)
+    if not campaign_path_text or not campaign_path.is_file():
+        return [], None
+    try:
+        campaign = json.loads(campaign_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return [], None
+    if not isinstance(campaign, Mapping):
+        return [], None
+    outcomes = {
+        str(item.get("entry_id") or ""): dict(item)
+        for item in payload.get("results") or ()
+        if isinstance(item, Mapping)
+    }
+    policy = campaign.get("budget_policy")
+    policy_id = (
+        str(policy.get("mode") or "adaptive_shared")
+        if isinstance(policy, Mapping)
+        else "fixed_budget"
+    )
+    reconciliation_ok = str(payload.get("reconciliation_status") or "") == "ok"
+    slices: list[SchedulingSlice] = []
+    for task in campaign.get("results") or ():
+        if not isinstance(task, Mapping):
+            continue
+        entry_id = str(task.get("entry_id") or "").strip()
+        if not entry_id:
+            continue
+        runtime = task.get("result") if isinstance(task.get("result"), Mapping) else {}
+        budget = (
+            runtime.get("execution_budget")
+            if isinstance(runtime.get("execution_budget"), Mapping)
+            else {}
+        )
+        run = budget.get("run") if isinstance(budget.get("run"), Mapping) else {}
+        usage = run.get("usage") if isinstance(run.get("usage"), Mapping) else {}
+        outcome = outcomes.get(entry_id, {})
+        official_solved = (
+            outcome.get("official_completed") if reconciliation_ok else None
+        )
+        official_score = (
+            outcome.get("official_score") if reconciliation_ok else None
+        )
+        attempts = max(0, int(task.get("attempt_count") or 0))
+        slices.append(
+            SchedulingSlice(
+                record_kind="task_summary",
+                entry_id=entry_id,
+                policy_id=policy_id,
+                slice_index=0,
+                attempts=attempts,
+                cost_usd=max(0.0, float(usage.get("estimated_cost_usd") or 0.0)),
+                tokens=max(0, int(usage.get("total_tokens") or 0)),
+                uncached_tokens=max(0, int(usage.get("uncached_tokens") or 0)),
+                verified_gain=float(task.get("verified_progress") or 0.0),
+                official_progress=1.0 if official_solved is True else 0.0,
+                terminal_reason=str(task.get("terminal_reason") or ""),
+                recovered=bool(
+                    attempts > 1 and str(task.get("status") or "") == "succeeded"
+                ),
+                official_solved=(
+                    official_solved if isinstance(official_solved, bool) else None
+                ),
+                official_score_delta=(
+                    float(official_score)
+                    if isinstance(official_score, (int, float))
+                    and not isinstance(official_score, bool)
+                    else None
+                ),
+                solvable=None,
+                predicted_success=None,
+                label_source=(
+                    "official_catalog"
+                    if isinstance(official_solved, bool)
+                    else "missing"
+                ),
+            )
+        )
+    limits = campaign.get("limits") if isinstance(campaign.get("limits"), Mapping) else {}
+    raw_budget = limits.get("max_cost_usd")
+    budget_cap = (
+        float(raw_budget)
+        if isinstance(raw_budget, (int, float))
+        and not isinstance(raw_budget, bool)
+        and float(raw_budget) > 0
+        else None
+    )
+    return slices, budget_cap
+
+
 def summarize_ablation(
     plan: AblationPlan,
     result_paths: Mapping[str, str | Path],
@@ -881,6 +995,28 @@ def summarize_ablation(
             sessions_root=variant.sessions_root,
         )
     baseline_metrics = analyzed.get(plan.baseline_variant, ({}, {}))[0]
+    research_datasets: dict[str, str] = {}
+    research_slices: list[SchedulingSlice] = []
+    baseline_slices: list[SchedulingSlice] = []
+    baseline_budget: float | None = None
+    for variant in plan.variants:
+        if variant.variant_id not in analyzed:
+            continue
+        path = result_paths.get(variant.variant_id)
+        if path is None:
+            continue
+        slices, budget_cap = _research_dataset_from_result(Path(path))
+        if not slices:
+            continue
+        dataset_path = write_slices_jsonl(
+            Path(plan.output_root) / "research" / f"{variant.variant_id}.jsonl",
+            slices,
+        )
+        research_datasets[variant.variant_id] = str(dataset_path)
+        research_slices.extend(slices)
+        if variant.variant_id == plan.baseline_variant:
+            baseline_slices = slices
+            baseline_budget = budget_cap
     summaries: list[AblationVariantSummary] = []
     for variant in plan.variants:
         if variant.variant_id in error_map:
@@ -933,6 +1069,19 @@ def summarize_ablation(
         plan_path=plan.plan_path,
         summary_path=str(output_path),
         variants=tuple(summaries),
+        research={
+            "status": "available" if research_slices else "not_available",
+            "datasets": research_datasets,
+            "calibration": calibration_metrics(research_slices),
+            "policy_comparison": (
+                compare_policies(
+                    baseline_slices,
+                    total_budget_usd=baseline_budget,
+                )
+                if baseline_slices
+                else {}
+            ),
+        },
     )
     _atomic_write(output_path, summary.model_dump_json(indent=2) + "\n")
     return summary

@@ -188,6 +188,43 @@ class ExternalTargetLifecycleSpec(_Frozen):
         return self
 
 
+class BenchmarkHintSpec(_Frozen):
+    """Optional platform-owned hint endpoint for one benchmark challenge."""
+
+    schema_version: Literal[
+        "netsec.runtime_v3_benchmark_hint/1"
+    ] = "netsec.runtime_v3_benchmark_hint/1"
+    request: ExternalTargetHttpRequest
+    response_text_path: str = Field(default="hint", max_length=500)
+    max_hints: int = Field(default=3, ge=1, le=20)
+    max_attempts: int = Field(default=2, ge=1, le=8)
+    backoff_seconds: float = Field(default=0.5, ge=0.0, le=30.0)
+
+    @model_validator(mode="after")
+    def validate_hint(self) -> BenchmarkHintSpec:
+        if self.response_text_path and not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_.-]{0,199}",
+            self.response_text_path,
+        ):
+            raise ValueError("benchmark hint response_text_path is invalid")
+        request = self.request
+        if any(character in request.url for character in "\r\n"):
+            raise ValueError("benchmark hint URL must be single-line")
+        for key, value in request.headers.items():
+            if (
+                not str(key).strip()
+                or any(character in str(key) for character in "\r\n:")
+                or any(character in str(value) for character in "\r\n")
+            ):
+                raise ValueError("benchmark hint headers must be single-line")
+        if any(
+            not 100 <= int(code) <= 599
+            for code in request.accepted_http_statuses
+        ):
+            raise ValueError("benchmark hint accepted_http_statuses are invalid")
+        return self
+
+
 class HeadlessChallenge(_Frozen):
     schema_version: Literal["netsec.runtime_v3_headless/1"] = (
         "netsec.runtime_v3_headless/1"
@@ -204,6 +241,7 @@ class HeadlessChallenge(_Frozen):
     secret_env: str = ""
     mcp_tools: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     external_target_lifecycle: ExternalTargetLifecycleSpec | None = None
+    hint: BenchmarkHintSpec | None = None
 
 
 @dataclass(frozen=True)

@@ -79,7 +79,7 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、�
 | 任务 | 当前状态 | 当前范围与退出条件 |
 | --- | --- | --- |
 | E1 Headless 打包与最小 benchmark | VERIFIED | portable bundle + Dockerfile、确定性与真实模型闭环、用户报告保留、本地精确 Evaluator |
-| E2 TSecBench 托管接入 | IN PROGRESS | 首次 live 已记录 7/40、1,800 分；已修复 IPv6 回退、预算续跑、耗尽字段和恢复上下文；等待 DeepSeek 恢复后新建干净会话重跑并做外部评分对账 |
+| E2 TSecBench 托管接入 | IN PROGRESS | 已具备单份 SP 的 CLI/控制面/Web 编译与启动入口、typed VPN preflight、通用请求合同与远端正式 Kali 同步；真实 TSecBench 复测和官方评分对账仍待新的授权窗口 |
 | E3 能力与性能专项优化 | PENDING | 依据真实 benchmark 的得分、预算、缓存、轮次、工具失败和延迟数据决定，不针对单一 benchmark 写 Kernel 特判 |
 
 ## V3.1.2–V3.1.5 版本迭代路线
@@ -97,6 +97,7 @@ V3.1.3 的设计、失败模式、非目标和离线验收见
 | V3.1.3 当前切片 | 状态 | 退出范围 |
 | --- | --- | --- |
 | 可验证进展驱动的共享预算续算 | VERIFIED（离线） | 事件游标、官方结果/多 flag 进度强信号、内容指纹去重、活动证据与可花费进展分离、归一化成本、Beta 先验/UCB、按初始公平份额限额、期望收益门槛、Director 仅影响排序不放大预算、恢复状态和模型不可越权；claim/artifact/重复证据不再单独构成续算进展 |
+| 研究级调度数据面与可替换策略接口 | VERIFIED（离线） | 输出策略无关的切片/任务特征与官方标签；固定预算、公平轮转、verified-progress、UCB、Thompson、Successive Halving 共用同一只读策略接口；离线计算 Brier/ECE、预算饥饿、错误放弃与 regret；缺失官方标签不记零，不把离线结果写成 live 收益 |
 | 外部动态靶场生命周期与恢复 | VERIFIED（离线） | 声明式 status/start/stop、幂等/对账、单调代次、清理证明、root-only reset、重复失败健康信念与动作前平台 status 对账；远端停止/缺失/端点漂移先阻断原动作再 reset；Docker ephemeral reset 真正删除重建并由 Docker 分配地址，外部与 ephemeral 均接入 Headless Runner；真实托管 live 仍留给 3.1.5 |
 
 V3.1.4 的设计、失败模式和非目标见
@@ -112,7 +113,7 @@ V3.1.5 的收口、分发与受控 A/B 口径见
 
 | V3.1.5 当前切片 | 状态 | 退出范围 |
 | --- | --- | --- |
-| 受控 Benchmark A/B 清单、执行与汇总工具 | VERIFIED（离线） | 白名单覆盖预算调度、Director、proof_graph 与固定并发；不复制 `.env*`/运行物，不改变模型/Scope/Evaluator/总预算；计划和摘要冻结版本/修订号/输入哈希，拒绝 dirty live；首异常即停并保留部分真相；汇总官方分数、成本、缓存、清理、调度和 proof 计数，缺失值不记 0 |
+| 受控 Benchmark A/B 清单、执行与汇总工具 | VERIFIED（离线） | 白名单覆盖预算调度、Director、proof_graph 与固定并发；不复制 `.env*`/运行物，不改变模型/Scope/Evaluator/总预算；计划和摘要冻结版本/修订号/输入哈希，拒绝 dirty live；首异常即停并保留部分真相；汇总官方分数、成本、缓存、清理、调度和 proof 计数，并导出研究数据集与策略离线比较；缺失值不记 0 |
 | 分发构建与隔离安装 smoke | VERIFIED（离线） | 八个 wheel 构建成功；全新 venv 安装全部 wheel 后 `netsec --help`、临时 home `init`、`doctor` 均通过且无必需未就绪项；便携包不含秘密/运行态/测试 |
 | 授权 live Benchmark A/B | PLANNED | 同一模型、题目、总预算下运行脱敏基线/消融并冻结真实结果；未执行前不宣称榜单优势 |
 
@@ -124,8 +125,8 @@ V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 | 挑战级目录展开、隔离会话与并行 Campaign | VERIFIED | 一题一 Session/Run、声明式专业 Role、共享预算、结果与清理边界 |
 | 有界模型辅助 Role 路由 | VERIFIED | 不透明题号可按声明路由分类，越界/遗漏回退确定性规则且用量计入总预算 |
 | 挑战内批量/续跑多 Agent 委派 | VERIFIED（离线） | 单次 `delegate` 支持多目标任务并走 `delegate_many` 并行入口；自动委派只在官方拒绝、连续失败或竞争性证明分支时触发，初始 12% 剩余额度，并记录新证据/成本/单位新证据成本；无有效贡献不继续自动拨款 |
-| Provider 共享熔断与可恢复暂停 | VERIFIED（离线） | 结构化 401/402/403 立即失败；429/5xx/超时/断连按共享熔断器退避并尊重 `Retry-After`；half-open 单探测、同 Run 恢复、沉默审计日志；离线故障注入通过 |
-| 单份评测说明（SP）编译入口 | VERIFIED（离线） | `competition --brief` 只做严格类型字段抽取与验证，生成标准 suite/task/challenge；默认只编译、`--execute` 才运行；目标 scope 必须显式授权，不修改 Kernel/Judge/前端业务分支 |
+| Provider 共享熔断与可恢复暂停 | VERIFIED（离线） | 结构化 401/402/403 立即失败；`retryable=false` 不在 Adapter/Kernel/客户端重试；正 `Retry-After` 交由 Campaign 熔断等待；half-open 单探测、同 Run 恢复、连续 outage 硬截止、Judge/Verifier 同路径、失败重试 usage 去重与缺失 usage 保守估算；离线故障注入通过 |
+| 单份评测说明（SP）编译入口 | VERIFIED（离线） | CLI、控制面 API 与 Web 专业任务面共用编译器；严格字段抽取与验证，支持 query/JSON body、多 header、无外部靶场、typed preflight、可选 `benchmark.hint`、内联凭据扫描和 Provider pricing/headers/backend 保留；目标 scope 必须显式授权，不修改 Kernel/Judge 前端业务分支 |
 | 官方提交回执、canonical Finding 与结果展示 | VERIFIED | 多 flag 进度、重复/拒绝语义、已验证结果、双语报告与前端展示链闭合 |
 | 真实托管基线复测前校准 | PLANNED | 在明确授权的新 live 窗口中验证平台状态、并发、预算与结果对账；不得以离线门禁冒充 |
 

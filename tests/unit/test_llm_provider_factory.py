@@ -129,6 +129,47 @@ def test_openai_compatible_chat_retries_transient_connection_reset(monkeypatch) 
     assert result.usage["total_tokens"] == 2
 
 
+def test_openai_compatible_does_not_hide_retry_after_in_inner_retry_loop(
+    monkeypatch,
+) -> None:
+    import io
+    from email.message import Message
+
+    import agent.providers.llm.openai_compatible as compatible_module
+
+    calls: list[object] = []
+
+    def fake_post_json(url, payload, headers, **kwargs):
+        del payload, headers, kwargs
+        calls.append(url)
+        response_headers = Message()
+        response_headers["Retry-After"] = "17"
+        raise urllib.error.HTTPError(
+            url,
+            429,
+            "rate limited",
+            response_headers,
+            io.BytesIO(b"rate limited"),
+        )
+
+    monkeypatch.setattr(compatible_module, "post_json", fake_post_json)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="openai_compatible",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-v4-flash",
+            auth_env="",
+        )
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as raised:
+        provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+    assert raised.value.code == 429
+    assert len(calls) == 1
+
+
 def test_openai_compatible_applies_zhipu_reasoning_effort(monkeypatch) -> None:
     import agent.providers.llm.openai_compatible as compatible_module
 

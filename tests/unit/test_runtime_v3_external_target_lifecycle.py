@@ -1342,6 +1342,7 @@ def test_benchmark_suite_generated_challenge_runs_with_external_lifecycle(
     suite_payload["role_routing"]["planner"] = None
     suite_payload["campaign"]["max_parallel"] = 1
     suite_payload["close_targets"] = None
+    suite_payload["preflight"] = []
     suite_path.write_text(
         yaml.safe_dump(suite_payload, sort_keys=False),
         encoding="utf-8",

@@ -19,6 +19,7 @@ from agent.providers.llm.base import (
     streamed_openai_chunks,
 )
 from agent.providers.llm.stream_guard import bounded_stream
+from agent.providers.provider_errors import retry_after_seconds
 
 MAX_PROVIDER_RETRIES = 3
 
@@ -42,7 +43,11 @@ def _is_transient_provider_error(exc: BaseException) -> bool:
     """Return True for network jitter and retryable provider status codes."""
 
     if isinstance(exc, urllib.error.HTTPError):
-        return exc.code in {408, 429} or exc.code >= 500
+        transient = exc.code in {408, 429} or exc.code >= 500
+        retry_after = retry_after_seconds(exc)
+        # A positive Retry-After is owned by the shared Campaign circuit. Do
+        # not hide it behind an immediate in-process retry loop.
+        return transient and (retry_after is None or retry_after <= 0)
     return isinstance(exc, (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, OSError))
 
 

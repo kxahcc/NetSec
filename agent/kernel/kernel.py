@@ -114,24 +114,15 @@ from agent.kernel.kernel_support import (
     canonical_json as _canonical_json,
     event_belongs_to_instance as _event_belongs_to_instance,
 )
+from agent.kernel.provider_failures import (
+    positive_retry_after_pending,
+    provider_failure_payload as _provider_failure_payload,
+    provider_unavailable_observation as _provider_unavailable_observation,
+)
 from agent.kernel.resume_guidance import (
     ResumeGuidanceMixin,
     combine_runtime_guidance,
 )
-
-
-def _provider_failure_payload(
-    observations: Sequence[Observation],
-) -> dict[str, Any]:
-    for observation in reversed(observations):
-        if observation.kind != "provider_error":
-            continue
-        raw = observation.payload.get("provider_failure")
-        details = dict(raw) if isinstance(raw, Mapping) else {}
-        details["retryable"] = bool(observation.retryable)
-        details["summary"] = observation.summary[:500]
-        return details
-    return {}
 
 
 class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
@@ -1430,7 +1421,12 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                 observation.error_code == ActionErrorCode.PROVIDER_ERROR
                 and not observation.retryable
             )
-            if failures >= self.max_protocol_failures or non_retryable_provider_failure:
+            retry_after_pending = positive_retry_after_pending(observation)
+            if (
+                failures >= self.max_protocol_failures
+                or non_retryable_provider_failure
+                or retry_after_pending
+            ):
                 return (
                     None,
                     capabilities,
@@ -1454,6 +1450,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             if (
                 observation.error_code == ActionErrorCode.PROVIDER_ERROR
                 and observation.retryable
+                and not retry_after_pending
                 and attempt < self.provider_retry_limit
             ):
                 continue
@@ -1567,6 +1564,36 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             record_budget_model_usage(
                 self.execution_budget, task=task, run_id=run_id,
                 usage=dict(getattr(self.verifier, "last_usage", {}) or {}),
+            )
+        except ProviderUnavailableError as exc:
+            record_budget_model_usage(
+                self.execution_budget, task=task, run_id=run_id,
+                usage=dict(getattr(self.verifier, "last_usage", {}) or {}),
+            )
+            observation = _provider_unavailable_observation(
+                run_id=run_id,
+                step=step,
+                exc=exc,
+                source_capability="verifier",
+                suffix="verifier-provider-error",
+            )
+            observations.append(observation)
+            self._record_observation(
+                run_id,
+                step,
+                observation,
+                next_step=step + 1,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+            return self._terminal(
+                task=task,
+                run_id=run_id,
+                status=RunStatus.FAILED,
+                reason=TerminationReason.PROVIDER_FAILED,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
             )
         except Exception as exc:  # noqa: BLE001
             record_budget_model_usage(
@@ -1978,6 +2005,36 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                         "verdict_status": verdict.status,
                         "canonical_finding_id": verdict.canonical_finding_id,
                     },
+                )
+            except ProviderUnavailableError as exc:
+                record_budget_model_usage(
+                    self.execution_budget, task=task, run_id=run_id,
+                    usage=dict(getattr(self.judge, "last_usage", {}) or {}),
+                )
+                observation = _provider_unavailable_observation(
+                    run_id=run_id,
+                    step=step,
+                    exc=exc,
+                    source_capability="judge",
+                    suffix="judge-provider-error",
+                )
+                observations.append(observation)
+                self._record_observation(
+                    run_id,
+                    step,
+                    observation,
+                    next_step=step + 1,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                )
+                return self._terminal(
+                    task=task,
+                    run_id=run_id,
+                    status=RunStatus.FAILED,
+                    reason=TerminationReason.PROVIDER_FAILED,
+                    step=step,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
                 )
             except Exception as exc:  # noqa: BLE001 - claim feedback is recoverable
                 record_budget_model_usage(

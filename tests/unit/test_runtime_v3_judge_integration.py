@@ -14,6 +14,7 @@ from agent.runtime import (  # noqa: E402
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
 )
+from agent.kernel.errors import ProviderUnavailableError  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
@@ -208,6 +209,37 @@ def test_kernel_judges_natural_claim_and_reports_canonical_finding(tmp_path: Pat
     assert view.summary.prompt_tokens == 35
     assert view.summary.cached_prompt_tokens == 13
     assert view.summary.estimated_cost_usd == 0.0035
+
+
+def test_judge_provider_failure_uses_provider_failed_terminal() -> None:
+    class ProviderFailureJudge:
+        last_usage = {}
+
+        def judge(self, claim, evidence):
+            del claim, evidence
+            raise ProviderUnavailableError(
+                "judge provider unavailable",
+                retryable=True,
+                status_code=503,
+                failure_kind="server",
+                provider_identity="fixture-provider",
+                model_identity="fixture-judge",
+            )
+
+    result = AgentKernel(
+        model=QueueModel(_actions()),
+        tools=EvidenceTools(),
+        capabilities=_capabilities(),
+        verifier=AcceptedVerifier(),
+        judge=ProviderFailureJudge(),
+        evidence_ledger=EvidenceLedger(),
+        max_steps=4,
+    ).run(_task(), run_id="run-judge-provider-failure")
+
+    assert result.status == RunStatus.FAILED
+    assert result.reason.value == "provider_failed"
+    assert result.observations[-1].kind == "provider_error"
+    assert result.observations[-1].payload["provider_failure"]["status_code"] == 503
 
 
 def test_rejected_judge_decision_creates_no_finding() -> None:

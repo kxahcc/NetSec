@@ -10,6 +10,7 @@ import type { RuntimeV3CatalogEnvironment, RuntimeV3CatalogResponse } from "../.
 import type { ModelProviderChoicesResponse } from "../../types/system";
 import type { ProductMemoryPolicy } from "../../types/product-v3";
 import { ProfessionalAdapterPreflight } from "./ProfessionalAdapterPreflight";
+import { ProfessionalBenchmarkBriefLauncher } from "./ProfessionalBenchmarkBriefLauncher";
 import { ProfessionalExecutionTargetFields, type ProfessionalTargetAdapter } from "./ProfessionalExecutionTargetFields";
 import { ProfessionalPackageUpload } from "./ProfessionalPackageUpload";
 import { ProfessionalTaskRunConfiguration } from "./ProfessionalTaskRunConfiguration";
@@ -96,6 +97,7 @@ export function ProfessionalAdvancedTaskFields({
                 }}
               />
             ) : null}
+            <ProfessionalBenchmarkBriefLauncher />
             <ProfessionalAdapterPreflight projectId={projectId} adapterId={adapterId} />
             <ProfessionalExecutionTargetFields
               adapter={selectedAdapter}

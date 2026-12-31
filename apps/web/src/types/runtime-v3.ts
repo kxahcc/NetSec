@@ -581,6 +581,31 @@ export interface RuntimeV3PackageInstallResponse {
   adapter_id?: string;
 }
 
+export type RuntimeV3BenchmarkBriefStatus =
+  | "compiled"
+  | "running"
+  | "completed"
+  | "failed";
+
+export interface RuntimeV3BenchmarkBriefSubmission {
+  brief_text: string;
+  target_scopes?: string[];
+  budget_overrides?: Record<string, number>;
+  execute?: boolean;
+}
+
+export interface RuntimeV3BenchmarkBriefJob {
+  schema_version: "netsec.runtime_v3_benchmark_brief_job/1";
+  job_id: string;
+  status: RuntimeV3BenchmarkBriefStatus;
+  benchmark_id: string;
+  created_at: string;
+  updated_at: string;
+  compilation?: Record<string, unknown> | null;
+  result?: Record<string, unknown> | null;
+  error: string;
+}
+
 export interface RuntimeV3PreflightCheck {
   name: string;
   status: "passed" | "failed" | "skipped";

@@ -124,6 +124,7 @@ class _Usage:
     tool_calls: int = 0
     model_calls: int = 0
     usage_reported_calls: int = 0
+    usage_estimated_calls: int = 0
     cost_estimate_calls: int = 0
 
     @property
@@ -146,6 +147,7 @@ class _Usage:
             "tool_calls": self.tool_calls,
             "model_calls": self.model_calls,
             "usage_reported_calls": self.usage_reported_calls,
+            "usage_estimated_calls": self.usage_estimated_calls,
             "cost_estimate_calls": self.cost_estimate_calls,
         }
 
@@ -243,6 +245,7 @@ class ExecutionBudgetLedger:
         uncached = min(uncached, max(0, prompt - cached)) if prompt else 0
         cost_raw = payload.get("estimated_cost_usd")
         cost = _non_negative_float(cost_raw)
+        usage_estimated = payload.get("usage_estimated") is True
         with self._lock:
             key = str(instance_id or self.root_instance_id or "")
             local = self._usage.setdefault(key, _Usage())
@@ -254,7 +257,10 @@ class ExecutionBudgetLedger:
                 target.estimated_cost_usd += cost
                 target.model_calls += 1
                 if prompt > 0 or completion > 0:
-                    target.usage_reported_calls += 1
+                    if usage_estimated:
+                        target.usage_estimated_calls += 1
+                    else:
+                        target.usage_reported_calls += 1
                 if cost_raw is not None:
                     target.cost_estimate_calls += 1
 

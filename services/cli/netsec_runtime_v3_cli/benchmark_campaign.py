@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from urllib.parse import urlsplit
 
 from agent.runtime import default_runtime_v3_harness_registry
 from netsec_runtime_v3_contracts import ContinuityMode, TargetContext
@@ -25,6 +26,7 @@ from .benchmark_catalog import (
     BenchmarkCatalogSpec,
     HttpRetryPolicy,
     fetch_benchmark_catalog,
+    lookup_json_path,
     request_with_retries,
 )
 from .benchmark_planner import (
@@ -149,6 +151,7 @@ class BenchmarkTargetCloseSpec(_Frozen):
     method: Literal["POST", "PUT", "DELETE"] = "POST"
     headers: dict[str, str] = Field(default_factory=dict)
     query: dict[str, str] = Field(default_factory=dict)
+    body: dict[str, Any] = Field(default_factory=dict)
     retry: HttpRetryPolicy = Field(default_factory=HttpRetryPolicy)
     accepted_http_statuses: tuple[int, ...] = (200,)
 
@@ -158,6 +161,50 @@ class BenchmarkTargetCloseSpec(_Frozen):
             raise ValueError("benchmark close header names must be single-line")
         if any("\n" in value or "\r" in value for value in self.headers.values()):
             raise ValueError("benchmark close header values must be single-line")
+        return self
+
+
+class BenchmarkPreflightSpec(_Frozen):
+    """A bounded platform-owned readiness check before any benchmark work."""
+
+    id: str = Field(default="preflight", min_length=1, max_length=64)
+    url: str = Field(min_length=1, max_length=4000)
+    method: Literal["GET", "POST"] = "GET"
+    headers: dict[str, str] = Field(default_factory=dict)
+    query: dict[str, str] = Field(default_factory=dict)
+    json_body: dict[str, Any] = Field(default_factory=dict)
+    expected_status: int = Field(default=200, ge=100, le=599)
+    response_json_path: str = Field(default="", max_length=500)
+    expected_json_value: str | int | float | bool | None = None
+    retry: HttpRetryPolicy = Field(default_factory=HttpRetryPolicy)
+
+    @model_validator(mode="after")
+    def validate_preflight(self) -> BenchmarkPreflightSpec:
+        if not _SAFE_ID.fullmatch(self.id):
+            raise ValueError("benchmark preflight id contains unsafe characters")
+        parsed = urlsplit(self.url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("benchmark preflight requires an absolute HTTP URL")
+        if parsed.username or parsed.password:
+            raise ValueError("benchmark preflight URL must not contain credentials")
+        if any(character in self.url for character in "\r\n"):
+            raise ValueError("benchmark preflight URL must be single-line")
+        for key, value in self.headers.items():
+            if (
+                not str(key).strip()
+                or "\n" in key
+                or "\r" in key
+                or "\n" in value
+                or "\r" in value
+            ):
+                raise ValueError("benchmark preflight headers must be single-line")
+        if self.response_json_path and self.expected_json_value is None:
+            raise ValueError(
+                "benchmark preflight expected_json_value is required when "
+                "response_json_path is set"
+            )
+        if self.json_body and self.method != "POST":
+            raise ValueError("benchmark preflight json_body requires POST")
         return self
 
 
@@ -172,6 +219,7 @@ class BenchmarkSuiteSpec(_Frozen):
     session_title_template: str = Field(default="{{title}}", max_length=4000)
     prompt_template: str = Field(min_length=1, max_length=30000)
     role_routing: BenchmarkRoleRouting = Field(default_factory=BenchmarkRoleRouting)
+    preflight: tuple[BenchmarkPreflightSpec, ...] = Field(default_factory=tuple)
     campaign: BenchmarkCampaignSettings = Field(
         default_factory=BenchmarkCampaignSettings
     )
@@ -254,6 +302,7 @@ class BenchmarkSuiteResult(_Frozen):
     role_planner_model_assignments: int = 0
     role_planner_fallbacks: int = 0
     role_planner_usage: dict[str, Any] = Field(default_factory=dict)
+    preflight_results: tuple[dict[str, Any], ...] = ()
     catalog_snapshot_path: str = ""
     inputs_root: str = ""
     campaign_result_path: str = ""
@@ -305,6 +354,7 @@ class BenchmarkSuitePlan:
     role_plan_path: Path
     role_planner_model_assignments: int = 0
     role_planner_fallbacks: int = 0
+    preflight_results: tuple[dict[str, Any], ...] = ()
 
 
 def _safe_relative_file(base: Path, value: str, *, label: str) -> Path:
@@ -862,6 +912,108 @@ def _restore_route_decision(
     )
 
 
+def _preflight_value_matches(actual: Any, expected: Any) -> bool:
+    if isinstance(expected, bool):
+        return actual is expected
+    if (
+        isinstance(expected, (int, float))
+        and not isinstance(expected, bool)
+        and isinstance(actual, (int, float))
+        and not isinstance(actual, bool)
+    ):
+        return float(actual) == float(expected)
+    return str(actual) == str(expected)
+
+
+def run_benchmark_preflight(
+    suite: LoadedBenchmarkSuite,
+    inputs_root: Path,
+    *,
+    transport: Any | None = None,
+) -> tuple[dict[str, Any], ...]:
+    results: list[dict[str, Any]] = []
+    for check in suite.spec.preflight:
+        try:
+            response, attempts = request_with_retries(
+                check.method,
+                check.url,
+                headers=check.headers,
+                query=check.query,
+                json_body=check.json_body or None,
+                retry=check.retry,
+                transport=transport,
+                environment=suite.secret_values,
+            )
+            if int(response.status) != int(check.expected_status):
+                raise ValueError(
+                    f"benchmark preflight {check.id!r} returned HTTP "
+                    f"{int(response.status)} (expected {check.expected_status})"
+                )
+            if check.response_json_path:
+                try:
+                    decoded = json.loads(response.body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise ValueError(
+                        f"benchmark preflight {check.id!r} did not return JSON"
+                    ) from exc
+                actual = lookup_json_path(decoded, check.response_json_path)
+                if not _preflight_value_matches(
+                    actual,
+                    check.expected_json_value,
+                ):
+                    raise ValueError(
+                        f"benchmark preflight {check.id!r} response field "
+                        f"{check.response_json_path!r} did not match"
+                    )
+            results.append(
+                {
+                    "id": check.id,
+                    "status": "passed",
+                    "http_status": int(response.status),
+                    "attempts": attempts,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - no Session may start
+            failure = {
+                "schema_version": (
+                    "netsec.runtime_v3_benchmark_preflight_result/1"
+                ),
+                "suite_id": suite.spec.suite_id,
+                "results": [
+                    *results,
+                    {
+                        "id": check.id,
+                        "status": "failed",
+                        "error": str(exc)[:1000],
+                    },
+                ],
+            }
+            _atomic_write(
+                inputs_root / "preflight-result.json",
+                json.dumps(failure, ensure_ascii=False, indent=2, sort_keys=True)
+                + "\n",
+            )
+            raise
+    if results:
+        _atomic_write(
+            inputs_root / "preflight-result.json",
+            json.dumps(
+                {
+                    "schema_version": (
+                        "netsec.runtime_v3_benchmark_preflight_result/1"
+                    ),
+                    "suite_id": suite.spec.suite_id,
+                    "results": results,
+                },
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+        )
+    return tuple(results)
+
+
 def _plan_benchmark_suite(
     suite: LoadedBenchmarkSuite,
     sessions_root: Path,
@@ -871,6 +1023,11 @@ def _plan_benchmark_suite(
     role_planner: BenchmarkRolePlanner | None = None,
 ) -> BenchmarkSuitePlan:
     inputs_root = sessions_root / ".benchmark-inputs" / suite.spec.suite_id
+    preflight_results = run_benchmark_preflight(
+        suite,
+        inputs_root,
+        transport=transport,
+    )
     snapshot_path = inputs_root / "catalog-snapshot.json"
     if resume and snapshot_path.is_file():
         items = _read_snapshot(snapshot_path)
@@ -1150,6 +1307,7 @@ def _plan_benchmark_suite(
         role_plan_path=role_plan_path,
         role_planner_model_assignments=model_assignments,
         role_planner_fallbacks=fallbacks,
+        preflight_results=preflight_results,
     )
 
 
@@ -1232,11 +1390,20 @@ class BenchmarkSuiteHarness:
                 )
                 for key, value in close_spec.query.items()
             }
+            body = {
+                key: _render_template(
+                    str(value),
+                    values,
+                    label="benchmark close body",
+                )
+                for key, value in close_spec.body.items()
+            }
             response, attempts = request_with_retries(
                 close_spec.method,
                 close_spec.url,
                 headers=close_spec.headers,
                 query=query,
+                json_body=body or None,
                 retry=close_spec.retry,
                 transport=self.transport,
                 environment=suite.secret_values,
@@ -1475,6 +1642,7 @@ class BenchmarkSuiteHarness:
             role_planner_model_assignments=plan.role_planner_model_assignments,
             role_planner_fallbacks=plan.role_planner_fallbacks,
             role_planner_usage=dict(plan.role_plan.usage),
+            preflight_results=plan.preflight_results,
             catalog_snapshot_path=str(plan.catalog_snapshot_path),
             inputs_root=str(plan.inputs_root),
             campaign_result_path=campaign_result.result_path,
@@ -1496,6 +1664,7 @@ __all__ = [
     "BENCHMARK_SUITE_SCHEMA_VERSION",
     "BenchmarkCampaignSettings",
     "BenchmarkChallengeOutcome",
+    "BenchmarkPreflightSpec",
     "BenchmarkRoleRoute",
     "BenchmarkRoleRouting",
     "BenchmarkSuiteHarness",
@@ -1506,4 +1675,5 @@ __all__ = [
     "LoadedBenchmarkSuite",
     "benchmark_suite_result_payload",
     "load_benchmark_suite",
+    "run_benchmark_preflight",
 ]

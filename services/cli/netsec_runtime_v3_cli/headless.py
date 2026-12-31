@@ -63,6 +63,7 @@ from .headless_target_lifecycle import (  # noqa: E402
     attach_target_reset_adapter,
     prepare_runner_headless_target,
 )
+from .benchmark_hint import attach_benchmark_hint_adapter  # noqa: E402
 from .headless_controls import (  # noqa: E402
     _atomic_write,
     clear_control,
@@ -253,6 +254,7 @@ class HeadlessRunner:
         limit_overrides: Mapping[str, Any] | None = None,
         ephemeral_target_manager: Any | None = None,
         external_target_manager: Any | None = None,
+        hint_transport: Any | None = None,
     ) -> HeadlessResult:
         config = apply_limit_overrides(
             challenge.config, limit_overrides, limit_model=LimitConfig.model_validate
@@ -441,6 +443,10 @@ class HeadlessRunner:
             event_store=store,
             run_id=config.run_id,
             task=task,
+        )
+        bundle = attach_benchmark_hint_adapter(
+            bundle, spec=config.hint, secrets=challenge.secret_values,
+            transport=hint_transport, event_store=store, run_id=config.run_id, task=task,
         )
         runtime_memory = bundle.memory or memory_port
         evaluator = (

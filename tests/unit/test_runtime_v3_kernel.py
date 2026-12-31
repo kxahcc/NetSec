@@ -665,6 +665,71 @@ def test_non_retryable_provider_failure_terminates_without_retry() -> None:
     assert result.observations[-1].payload["provider_failure"]["failure_kind"] == "authentication"
 
 
+def test_positive_retry_after_terminates_for_campaign_recovery_without_retry() -> None:
+    class RateLimitedModel:
+        last_usage = {}
+        calls = 0
+
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            self.calls += 1
+            raise ProviderUnavailableError(
+                "provider rate limited",
+                retryable=True,
+                status_code=429,
+                retry_after_seconds=19.0,
+                failure_kind="rate_limit",
+                provider_identity="fixture-provider",
+                model_identity="fixture-model",
+            )
+
+    model = RateLimitedModel()
+    result = AgentKernel(
+        model=model,
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        max_protocol_failures=5,
+        max_steps=5,
+        provider_retry_limit=3,
+    ).run(_task("general"), run_id="run-retry-after")
+
+    assert model.calls == 1
+    assert result.status == RunStatus.FAILED
+    assert result.reason == TerminationReason.PROVIDER_FAILED
+    assert result.observations[-1].payload["provider_failure"]["retry_after_seconds"] == 19.0
+
+
+def test_verifier_provider_failure_uses_provider_failed_terminal() -> None:
+    class ProviderFailureVerifier:
+        last_usage: dict[str, object] = {}
+
+        def verify(self, task, action, observations) -> VerificationResult:
+            del task, action, observations
+            raise ProviderUnavailableError(
+                "verifier provider unavailable",
+                retryable=True,
+                status_code=503,
+                failure_kind="server",
+                provider_identity="fixture-provider",
+                model_identity="fixture-verifier",
+            )
+
+    result = AgentKernel(
+        model=QueueModel(
+            [AgentAction(kind=ActionKind.FINISH, finish_reason="done")]
+        ),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        verifier=ProviderFailureVerifier(),
+        max_steps=2,
+    ).run(_task("general"), run_id="run-verifier-provider-failure")
+
+    assert result.status == RunStatus.FAILED
+    assert result.reason == TerminationReason.PROVIDER_FAILED
+    assert result.observations[-1].kind == "provider_error"
+    assert result.observations[-1].payload["provider_failure"]["status_code"] == 503
+
+
 def test_kernel_resumes_a_recoverable_terminal_checkpoint(tmp_path: Path) -> None:
     store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
     task = _task("general")

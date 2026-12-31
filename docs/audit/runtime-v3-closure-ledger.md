@@ -2575,6 +2575,37 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
   供应商故障中的行为、自动委派和预算策略对官方得分/单位成本的实际增益，必须通过固定模型/题目/总预算
   的受控 A/B 验证，不能以离线注入结果替代榜单结论。
 
+### V3.1 远端治理与 12 项设计/实现缺口整改
+
+状态：**远端正式 Kali 已治理并回读；11 项设计/实现缺口完成离线收口；真实 live benchmark/A-B
+仍待授权窗口**。本轮本地改动尚未提交、未推送，因此远端仍停留在已治理的 `349c0882b1` 基线，
+不把未推送工作树冒充为远端已部署版本。
+
+- 远端 `kali@10.134.86.80:/home/kali/netsec` 通过 bundle fast-forward 到
+  `349c0882b1f5358949a281d778039b212500ec01`，保留 ignored 运行资产；origin 改为
+  `git@github.com:kxahcc/NetSec.git`，重启控制面后 `/health` 为 `status=ok`、
+  `build_revision=349c0882b1`，工作区干净；远端临时 bundle 已清理；
+- Provider 正确性：保留 brief Provider 的 `pricing`/`headers`/`backend` 并在编译时拒绝不可计价
+  成本上限；`retryable=false` 不在 Adapter/Kernel/底层客户端重试；正 `Retry-After` 交由 Campaign
+  熔断等待；每次真实调用前清空旧 usage，失败重试不重复计费；无 usage 成功调用按保守投影标记
+  `usage_estimated=true`；Judge/Verifier Provider 故障进入同一 `provider_failed` 与熔断路径；
+  `ProviderRecoveryPolicy.max_outage_seconds` 为无 Campaign 墙钟的连续 outage 提供硬截止；
+- SP 入口与预检：`BenchmarkPreflightSpec` 在 catalog、Session 与任务预算前执行，TSecBench
+  suite 模板声明 `GET http://10.0.100.58`、HTTP 200、`status=ok`；brief 支持 query/JSON body、
+  多 header、无外部靶场、typed preflight 与可选 `benchmark.hint`，并在模型调用/落盘前拒绝高置信
+  内联凭据；控制面新增 `POST/GET /runtime-v3/benchmark-briefs`，Web 专业任务高级区新增 SP
+  上传/编译/启动入口，控制面通过便携 CLI 子进程边界执行并把凭据仅注入子进程环境；
+- 研究数据面：新增 `scheduling_research.py`，定义策略无关切片/任务特征、官方标签、固定预算/
+  公平轮转/verified-progress/UCB/Thompson/Successive Halving 只读策略接口、Brier/ECE、预算饥饿、
+  错误放弃与 regret；A/B 摘要导出每变体 JSONL 数据集并生成离线策略比较；缺失官方标签不记零；
+- 文档真值：`agent-algorithm-capability-audit.md` 把 `01c1bed59` 标为历史基线并更新当前实现真值；
+  本阶段细节与 12 项逐项结论见
+  [`v3.1-runtime-closure-gap-remediation-audit.md`](v3.1-runtime-closure-gap-remediation-audit.md)；
+- 最终门禁：完整 `tests/unit` 为 `1940 passed, 6 skipped`；`tests/unit/test_docs_layout.py`
+  与 `tests/guard` 共 `61 passed`；前端 typecheck/i18n/生产 build/bundle budget 全部通过；
+  受影响/新增 Python 文件 Ruff 与 `git diff --check` 通过；未推送、未触发 GitHub Actions、
+  未移动发布标签，也未修改版本号。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

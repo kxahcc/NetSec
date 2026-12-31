@@ -476,6 +476,27 @@ def _synthetic_variant(
                     if proof_graph
                     else "evidence_progress_round_robin"
                 ),
+                "limits": {"max_cost_usd": 1.0},
+                "results": [
+                    {
+                        "entry_id": "fixture-1",
+                        "status": "succeeded",
+                        "attempt_count": 1,
+                        "terminal_reason": "evaluator_accepted",
+                        "verified_progress": 2.0,
+                        "result": {
+                            "execution_budget": {
+                                "run": {
+                                    "usage": {
+                                        "estimated_cost_usd": cost,
+                                        "total_tokens": 1_100,
+                                        "uncached_tokens": 300,
+                                    }
+                                }
+                            }
+                        },
+                    }
+                ],
             }
         ),
         encoding="utf-8",
@@ -509,6 +530,8 @@ def _synthetic_variant(
                         "run_id": f"run-{variant_id}",
                         "runtime_status": "succeeded",
                         "runtime_accepted": True,
+                        "official_completed": True,
+                        "official_score": score,
                         "cleanup": {"cleanup_verified": True},
                     }
                 ],
@@ -589,6 +612,11 @@ def test_summarize_ablation_compares_official_cost_and_proof_graph_metrics(
     assert full.deltas_vs_baseline["official_score_total"] == 50.0
     assert full.deltas_vs_baseline["estimated_cost_usd"] == -0.14
     assert full.deltas_vs_baseline["cache_hit_rate"] == 0.2
+    assert summary.research["status"] == "available"
+    assert Path(summary.research["datasets"]["legacy"]).is_file()
+    assert Path(summary.research["datasets"]["full"]).is_file()
+    assert summary.research["calibration"]["label_coverage"] == 1.0
+    assert summary.research["policy_comparison"]["policies"]
     assert Path(summary.summary_path).is_file()
 
 

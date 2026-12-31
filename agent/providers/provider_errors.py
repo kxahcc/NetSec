@@ -34,7 +34,7 @@ def _headers(exc: BaseException) -> Any:
     return None
 
 
-def _retry_after_seconds(exc: BaseException) -> float | None:
+def retry_after_seconds(exc: BaseException) -> float | None:
     headers = _headers(exc)
     if headers is None:
         return None
@@ -109,7 +109,7 @@ def classify_provider_exception(
     else:
         kind = "provider"
         retryable = False
-    retry_after = _retry_after_seconds(exc) if retryable else None
+    retry_after = retry_after_seconds(exc) if retryable else None
     provider = str(provider_identity or "unknown")
     parts = [f"provider {provider} {kind}"]
     if status is not None:
@@ -127,4 +127,27 @@ def classify_provider_exception(
     )
 
 
-__all__ = ["classify_provider_exception"]
+def is_provider_failure_exception(exc: BaseException) -> bool:
+    """Return whether an exception came from the provider/transport boundary."""
+
+    if isinstance(exc, ProviderUnavailableError):
+        return True
+    if _status_code(exc) is not None:
+        return True
+    return isinstance(
+        exc,
+        (
+            urllib.error.URLError,
+            TimeoutError,
+            socket.timeout,
+            ConnectionError,
+            OSError,
+        ),
+    )
+
+
+__all__ = [
+    "classify_provider_exception",
+    "is_provider_failure_exception",
+    "retry_after_seconds",
+]

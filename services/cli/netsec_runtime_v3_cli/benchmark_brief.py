@@ -15,8 +15,10 @@ from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from agent.runtime.secret_scan import contains_inline_secret as _contains_inline_secret
 
 from .portable_model import PortableOpenAIProvider
+from .portable_pricing import portable_cost_estimator
 
 
 BENCHMARK_BRIEF_CONTRACT_SCHEMA_VERSION = (
@@ -29,6 +31,16 @@ _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
 _FIELD_PATH = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,199}$")
 _PATH = re.compile(r"^/[A-Za-z0-9._~!$&'()*+,;=:@%/{}-]*$")
+_ENV_REFERENCE = re.compile(r"\$\{ENV:[A-Z_][A-Z0-9_]{0,127}\}")
+_PROVIDER_HEADER_FORBIDDEN = frozenset({"host", "content-length", "transfer-encoding"})
+_PROVIDER_SENSITIVE_HEADER = re.compile(
+    r"(?i)^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|"
+    r"api-key|x-auth-token|token)$"
+)
+_SENSITIVE_HEADER = re.compile(
+    r"(?i)^(authorization|proxy-authorization|cookie|set-cookie|"
+    r"x-api-key|api-key|x-auth-token|benchmark-token|token)$"
+)
 
 _DEFAULT_ROLE_ROUTES = (
     ("crypto", "cryptography_analyst", "cryptography", "(?i)(crypto|rsa|ecc|cipher|aes|密码|加密|置换|离散对数|背包)"),
@@ -49,6 +61,41 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class BenchmarkBriefPreflight(_Frozen):
+    id: str = Field(default="preflight", min_length=1, max_length=64)
+    url: str = Field(min_length=1, max_length=4000)
+    method: Literal["GET", "POST"] = "GET"
+    headers: dict[str, str] = Field(default_factory=dict)
+    expected_status: int = Field(default=200, ge=100, le=599)
+    response_json_path: str = Field(default="", max_length=500)
+    expected_json_value: str | int | float | bool | None = None
+    max_attempts: int = Field(default=3, ge=1, le=8)
+    timeout_seconds: float = Field(default=10.0, ge=0.1, le=300.0)
+    backoff_seconds: float = Field(default=1.0, ge=0.0, le=30.0)
+
+    @model_validator(mode="after")
+    def validate_preflight(self) -> BenchmarkBriefPreflight:
+        if not _SAFE_ID.fullmatch(self.id):
+            raise ValueError("preflight id contains unsafe characters")
+        parsed = urlsplit(self.url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("preflight requires an absolute HTTP URL")
+        if parsed.username or parsed.password:
+            raise ValueError("preflight URL must not contain credentials")
+        if any(character in self.url for character in "\r\n"):
+            raise ValueError("preflight URL must be single-line")
+        _validate_http_headers(self.headers, label="preflight")
+        if self.response_json_path:
+            if not _FIELD_PATH.fullmatch(self.response_json_path):
+                raise ValueError("invalid preflight response_json_path")
+            if self.expected_json_value is None:
+                raise ValueError(
+                    "preflight expected_json_value is required when "
+                    "response_json_path is set"
+                )
+        return self
+
+
 class BenchmarkBriefContract(_Frozen):
     schema_version: Literal[
         "netsec.runtime_v3_benchmark_brief_contract/1"
@@ -58,7 +105,13 @@ class BenchmarkBriefContract(_Frozen):
     base_url_env: str = Field(default="BENCHMARK_BASE_URL", max_length=128)
     token_env: str = Field(default="BENCHMARK_TOKEN", max_length=128)
     auth_header: str = Field(default="BENCHMARK_TOKEN", max_length=120)
+    include_auth_header: bool = True
+    headers: dict[str, str] = Field(default_factory=dict)
+    target_lifecycle: Literal["external_managed", "none"] = "external_managed"
     catalog_path: str = Field(default="/openapi/v1/challenges", max_length=1000)
+    catalog_method: Literal["GET", "POST"] = "GET"
+    catalog_body: dict[str, Any] = Field(default_factory=dict)
+    catalog_items_path: str = Field(default="", max_length=200)
     id_field: str = Field(default="unique_code", max_length=200)
     description_field: str = Field(default="description", max_length=200)
     catalog_fields: dict[str, str] = Field(default_factory=dict)
@@ -71,15 +124,23 @@ class BenchmarkBriefContract(_Frozen):
     pending_values: tuple[str, ...] = ("pending", "stop_pending")
     inactive_values: tuple[str, ...] = ("stopped",)
     start_path: str = Field(default="/openapi/v1/challenges/start", max_length=1000)
+    start_method: Literal["POST", "PUT"] = "POST"
+    start_transport: Literal["query", "json_body"] = "query"
     start_query_field: str = Field(default="unique_code", max_length=200)
+    start_body_field: str = Field(default="unique_code", max_length=200)
     start_endpoint_field: str = Field(default="container_addr", max_length=200)
     start_idempotent: bool = True
     close_path: str = Field(default="/openapi/v1/challenges/close", max_length=1000)
+    close_method: Literal["POST", "PUT"] = "POST"
+    close_transport: Literal["query", "json_body"] = "query"
     close_query_field: str = Field(default="unique_code", max_length=200)
+    close_body_field: str = Field(default="unique_code", max_length=200)
     close_closed_field: str = Field(default="closed", max_length=200)
     close_closed_values: tuple[str, ...] = ("true",)
     close_idempotent: bool = True
     submit_path: str = Field(default="/openapi/v1/challenges/submit", max_length=1000)
+    submit_method: Literal["POST", "PUT"] = "POST"
+    submit_transport: Literal["json_body", "query"] = "json_body"
     submit_challenge_id_field: str = Field(default="unique_code", max_length=200)
     submit_solution_field: str = Field(default="flag", max_length=200)
     submit_status_field: str = Field(default="correct", max_length=200)
@@ -89,6 +150,12 @@ class BenchmarkBriefContract(_Frozen):
     submit_completed_field: str = Field(default="correct_flag_count", max_length=200)
     submit_total_field: str = Field(default="total_flag_count", max_length=200)
     submit_error_code_field: str = Field(default="code", max_length=200)
+    hint_path: str = Field(default="", max_length=1000)
+    hint_method: Literal["GET", "POST"] = "POST"
+    hint_transport: Literal["json_body", "query"] = "json_body"
+    hint_challenge_id_field: str = Field(default="unique_code", max_length=200)
+    hint_response_text_field: str = Field(default="hint", max_length=200)
+    hint_max_requests: int = Field(default=3, ge=1, le=20)
     duplicate_values: tuple[str, ...] = ("duplicate",)
     duplicate_http_statuses: tuple[int, ...] = (409,)
     reconcile_completion_field: str = Field(default="is_completed", max_length=200)
@@ -96,6 +163,7 @@ class BenchmarkBriefContract(_Frozen):
     reconcile_total_field: str = Field(default="total_flag_count", max_length=200)
     target_scope_hints: tuple[str, ...] = ()
     auxiliary_endpoints: tuple[str, ...] = ()
+    preflight: tuple[BenchmarkBriefPreflight, ...] = ()
     max_parallel: int = Field(default=3, ge=1, le=32)
 
     @model_validator(mode="after")
@@ -107,6 +175,11 @@ class BenchmarkBriefContract(_Frozen):
                 raise ValueError(f"invalid {label}")
         if not self.auth_header.strip() or any(char in self.auth_header for char in "\r\n:"):
             raise ValueError("invalid auth_header")
+        _validate_http_headers(self.headers, label="benchmark")
+        if self.catalog_body and self.catalog_method != "POST":
+            raise ValueError("catalog_body requires catalog_method POST")
+        if self.catalog_items_path and not _FIELD_PATH.fullmatch(self.catalog_items_path):
+            raise ValueError("invalid catalog_items_path")
         for label, value in (
             ("catalog_path", self.catalog_path),
             ("start_path", self.start_path),
@@ -115,6 +188,19 @@ class BenchmarkBriefContract(_Frozen):
         ):
             if not _PATH.fullmatch(value) or value.startswith("//") or "://" in value or ".." in Path(value).parts:
                 raise ValueError(f"{label} must be an absolute control-API path")
+        if self.hint_path and (
+            not _PATH.fullmatch(self.hint_path)
+            or self.hint_path.startswith("//")
+            or "://" in self.hint_path
+            or ".." in Path(self.hint_path).parts
+        ):
+            raise ValueError("hint_path must be an absolute control-API path")
+        if (
+            self.hint_path
+            and self.hint_transport == "json_body"
+            and self.hint_method == "GET"
+        ):
+            raise ValueError("hint_transport json_body requires POST")
         field_names = (
             self.id_field, self.description_field, self.completion_field, self.score_field,
             self.max_score_field, self.status_state_field, self.status_endpoint_field,
@@ -124,6 +210,10 @@ class BenchmarkBriefContract(_Frozen):
             self.submit_total_field, self.submit_error_code_field,
             self.reconcile_completion_field, self.reconcile_completed_field,
             self.reconcile_total_field,
+            self.start_body_field,
+            self.close_body_field,
+            self.hint_challenge_id_field,
+            self.hint_response_text_field,
         )
         if any(not _FIELD_PATH.fullmatch(value) for value in field_names):
             raise ValueError("invalid JSON field path in benchmark contract")
@@ -150,6 +240,9 @@ class BenchmarkBriefContract(_Frozen):
                 raise ValueError("auxiliary endpoint must be an absolute HTTP URL")
             if parsed.username or parsed.password:
                 raise ValueError("auxiliary endpoint must not contain credentials")
+        preflight_ids = [item.id for item in self.preflight]
+        if len(preflight_ids) != len(set(preflight_ids)):
+            raise ValueError("benchmark preflight ids must be unique")
         return self
 
 
@@ -196,6 +289,11 @@ def plan_benchmark_brief_contract(
 
     if len(brief_text) > 120_000:
         raise ValueError("benchmark brief exceeds 120000 characters")
+    if _contains_inline_secret(brief_text):
+        raise ValueError(
+            "benchmark brief contains a high-confidence inline credential; "
+            "replace it with an environment placeholder before compilation"
+        )
     base_url = str(provider_config.get("base_url") or "").strip()
     model = str(provider_config.get("model") or "").strip()
     if not base_url or not model:
@@ -256,7 +354,43 @@ def _provider_config_from_document(
         raw.get("provider_name") or raw.get("provider") or "openai_compatible"
     ).strip()
     api_key_env = str(raw.get("api_key_env") or raw.get("auth_env") or "").strip()
-    return {
+    raw_headers = raw.get("headers")
+    headers: dict[str, str] = {}
+    if raw_headers is not None:
+        if not isinstance(raw_headers, Mapping):
+            raise ValueError("provider config headers must be a mapping")
+        for raw_name, raw_value in raw_headers.items():
+            name = str(raw_name or "").strip()
+            value = str(raw_value or "").strip()
+            if (
+                not name
+                or any(character in name for character in "\r\n:")
+                or name.casefold() in _PROVIDER_HEADER_FORBIDDEN
+            ):
+                raise ValueError(f"provider config header is invalid: {name!r}")
+            if any(character in value for character in "\r\n"):
+                raise ValueError(f"provider config header value is invalid: {name}")
+            if _contains_inline_secret(value):
+                raise ValueError(
+                    f"provider config header {name!r} contains an inline credential"
+                )
+            if (
+                _PROVIDER_SENSITIVE_HEADER.fullmatch(name)
+                and not _ENV_REFERENCE.search(value)
+            ):
+                raise ValueError(
+                    "credential-bearing provider header values must use "
+                    "${ENV:NAME} placeholders"
+                )
+            headers[name] = value
+    raw_pricing = raw.get("pricing")
+    pricing: dict[str, Any] | None = None
+    if raw_pricing is not None:
+        if not isinstance(raw_pricing, Mapping):
+            raise ValueError("provider config pricing must be a mapping")
+        pricing = dict(raw_pricing)
+    backend = str(raw.get("backend") or "").strip()
+    config: dict[str, Any] = {
         "type": "openai_compatible",
         "provider_name": provider_identity or "openai_compatible",
         "base_url": base_url,
@@ -276,6 +410,13 @@ def _provider_config_from_document(
             "supports_persistent_workspace": True,
         },
     }
+    if pricing is not None:
+        config["pricing"] = pricing
+    if headers:
+        config["headers"] = headers
+    if backend:
+        config["backend"] = backend
+    return config
 
 
 def resolve_brief_provider_config(
@@ -338,6 +479,40 @@ def _env_ref(name: str) -> str:
     return "${ENV:" + name + "}"
 
 
+def _validate_http_headers(
+    headers: Mapping[str, Any],
+    *,
+    label: str,
+) -> None:
+    for raw_name, raw_value in headers.items():
+        name = str(raw_name or "").strip()
+        value = str(raw_value or "").strip()
+        if (
+            not name
+            or any(character in name for character in "\r\n:")
+            or any(character in value for character in "\r\n")
+        ):
+            raise ValueError(f"{label} header {name!r} is not single-line")
+        if _SENSITIVE_HEADER.fullmatch(name) and not _ENV_REFERENCE.search(value):
+            raise ValueError(
+                f"{label} sensitive header {name!r} must use "
+                "${ENV:NAME}"
+            )
+
+
+def _request_headers(contract: BenchmarkBriefContract) -> dict[str, str]:
+    headers = {
+        str(key): str(value)
+        for key, value in contract.headers.items()
+    }
+    if contract.include_auth_header and not any(
+        key.casefold() == contract.auth_header.casefold()
+        for key in headers
+    ):
+        headers[contract.auth_header] = _env_ref(contract.token_env)
+    return headers
+
+
 def _role_routes() -> list[dict[str, Any]]:
     return [
         {
@@ -361,12 +536,12 @@ def _challenge_payload(
     task_limits: Mapping[str, Any],
 ) -> dict[str, Any]:
     base_ref = _env_ref(contract.base_url_env)
-    auth_headers = {contract.auth_header: _env_ref(contract.token_env)}
+    auth_headers = _request_headers(contract)
     return {
         "schema_version": "netsec.runtime_v3_headless/1",
         "run_id": contract.benchmark_id + "-session",
         "scope_targets": list(scopes),
-        "external_target_lifecycle": {
+        "external_target_lifecycle": ({
             "schema_version": "netsec.runtime_v3_external_target_lifecycle/1",
             "mode": "external_managed",
             "target_key_field": "benchmark_challenge_id",
@@ -376,10 +551,11 @@ def _challenge_payload(
             "status": {
                 "request": {
                     "url": base_ref + contract.catalog_path,
-                    "method": "GET",
+                    "method": contract.catalog_method,
                     "headers": auth_headers,
+                    "body": dict(contract.catalog_body),
                 },
-                "items_path": "",
+                "items_path": contract.catalog_items_path,
                 "key_path": contract.id_field,
                 "endpoint_path": contract.status_endpoint_field,
                 "state_path": contract.status_state_field,
@@ -390,9 +566,18 @@ def _challenge_payload(
             "start": {
                 "request": {
                     "url": base_ref + contract.start_path,
-                    "method": "POST",
+                    "method": contract.start_method,
                     "headers": auth_headers,
-                    "query": {contract.start_query_field: "{{target_key}}"},
+                    "query": (
+                        {contract.start_query_field: "{{target_key}}"}
+                        if contract.start_transport == "query"
+                        else {}
+                    ),
+                    "body": (
+                        {contract.start_body_field: "{{target_key}}"}
+                        if contract.start_transport == "json_body"
+                        else {}
+                    ),
                 },
                 "response_endpoint_path": contract.start_endpoint_field,
                 "idempotent": contract.start_idempotent,
@@ -400,9 +585,18 @@ def _challenge_payload(
             "stop": {
                 "request": {
                     "url": base_ref + contract.close_path,
-                    "method": "POST",
+                    "method": contract.close_method,
                     "headers": auth_headers,
-                    "query": {contract.close_query_field: "{{target_key}}"},
+                    "query": (
+                        {contract.close_query_field: "{{target_key}}"}
+                        if contract.close_transport == "query"
+                        else {}
+                    ),
+                    "body": (
+                        {contract.close_body_field: "{{target_key}}"}
+                        if contract.close_transport == "json_body"
+                        else {}
+                    ),
                 },
                 "closed_path": contract.close_closed_field,
                 "closed_values": list(contract.close_closed_values),
@@ -416,7 +610,7 @@ def _challenge_payload(
             "reset": {"strategy": "stop_then_start", "max_attempts": 2},
             "ready_timeout_seconds": 60,
             "poll_interval_seconds": 1.0,
-        },
+        } if contract.target_lifecycle == "external_managed" else None),
         "tool_env_allowlist": [],
         "task": {
             "adapter_id": contract.benchmark_id + "-adapter",
@@ -447,13 +641,29 @@ def _challenge_payload(
                 "evaluator_id": contract.benchmark_id + "-official",
                 "submission": {
                     "url": base_ref + contract.submit_path,
-                    "method": "POST",
+                    "method": contract.submit_method,
                     "headers": auth_headers,
-                    "body_mode": "template",
-                    "body_template": {
-                        contract.submit_challenge_id_field: "{{challenge_id}}",
-                        contract.submit_solution_field: "{{solution}}",
-                    },
+                    "query": (
+                        {
+                            contract.submit_challenge_id_field: "{{challenge_id}}",
+                            contract.submit_solution_field: "{{solution}}",
+                        }
+                        if contract.submit_transport == "query"
+                        else {}
+                    ),
+                    "body_mode": (
+                        "none"
+                        if contract.submit_transport == "query"
+                        else "template"
+                    ),
+                    "body_template": (
+                        {
+                            contract.submit_challenge_id_field: "{{challenge_id}}",
+                            contract.submit_solution_field: "{{solution}}",
+                        }
+                        if contract.submit_transport == "json_body"
+                        else {}
+                    ),
                     "timeout_seconds": 30,
                 },
                 "response": {
@@ -479,9 +689,10 @@ def _challenge_payload(
                 },
                 "reconcile": {
                     "url": base_ref + contract.catalog_path,
-                    "method": "GET",
+                    "method": contract.catalog_method,
                     "headers": auth_headers,
-                    "items_path": "",
+                    "body_template": dict(contract.catalog_body),
+                    "items_path": contract.catalog_items_path,
                     "key_path": contract.id_field,
                     "key_template": "{{challenge_id}}",
                     "completion_path": contract.reconcile_completion_field,
@@ -496,6 +707,42 @@ def _challenge_payload(
             },
             "termination": {"mode": "evaluator", "partial_allowed": True},
         },
+        "hint": (
+            {
+                "schema_version": "netsec.runtime_v3_benchmark_hint/1",
+                "request": {
+                    "url": base_ref + contract.hint_path,
+                    "method": contract.hint_method,
+                    "headers": auth_headers,
+                    "query": (
+                        {
+                            contract.hint_challenge_id_field: (
+                                "{{challenge_id}}"
+                            )
+                        }
+                        if contract.hint_transport == "query"
+                        else {}
+                    ),
+                    "body": (
+                        {
+                            contract.hint_challenge_id_field: (
+                                "{{challenge_id}}"
+                            )
+                        }
+                        if contract.hint_transport == "json_body"
+                        else {}
+                    ),
+                    "accepted_http_statuses": [200],
+                    "timeout_seconds": 30,
+                },
+                "response_text_path": contract.hint_response_text_field,
+                "max_hints": contract.hint_max_requests,
+                "max_attempts": 2,
+                "backoff_seconds": 1.0,
+            }
+            if contract.hint_path
+            else None
+        ),
         "provider": dict(provider),
         "publication": {
             "enabled": True,
@@ -509,15 +756,22 @@ def _challenge_payload(
 
 
 def _task_payload(contract: BenchmarkBriefContract) -> dict[str, Any]:
+    target_instruction = (
+        "Use only ready endpoints for the current target generation, request "
+        "target.lifecycle.reset after target failure, "
+        if contract.target_lifecycle == "external_managed"
+        else "This benchmark has no mutable external target lifecycle; work only "
+        "from the supplied task materials and bounded environment, "
+    )
     return {
         "schema_version": "netsec.runtime_v3_competition_task/1",
         "challenge_id": contract.benchmark_id + "-session",
         "prompt": (
             "Operate this benchmark challenge autonomously using the attached "
             "`sp.md` and the platform-owned target/evaluator contract. The platform "
-            "resolves control credentials internally. Use only ready endpoints for "
-            "the current target generation, request target.lifecycle.reset after "
-            "target failure, and submit every candidate answer only through "
+            "resolves control credentials internally. "
+            + target_instruction
+            + "and submit every candidate answer only through "
             "`submit_solution`. Finish when the official evaluator confirms success."
         ),
         "challenge_file": "challenge.yaml",
@@ -535,7 +789,7 @@ def _suite_payload(
     wall_time_seconds: int,
 ) -> dict[str, Any]:
     base_ref = _env_ref(contract.base_url_env)
-    auth_headers = {contract.auth_header: _env_ref(contract.token_env)}
+    auth_headers = _request_headers(contract)
     catalog_snapshot = ", ".join(
         f"{key}={{{{{key}}}}}" for key in sorted(contract.catalog_fields)
     )
@@ -550,14 +804,22 @@ def _suite_payload(
             if catalog_snapshot
             else ""
         )
+        + (
+            "\nIf you need a hint, call the platform-owned `benchmark.hint` "
+            "tool. Never call the hint API directly or print its credentials."
+            if contract.hint_path
+            else ""
+        )
     )
     return {
         "schema_version": "netsec.runtime_v3_benchmark_suite/1",
         "suite_id": contract.benchmark_id,
         "catalog": {
             "url": base_ref + contract.catalog_path,
+            "method": contract.catalog_method,
             "headers": auth_headers,
-            "items_path": "",
+            "body": dict(contract.catalog_body),
+            "items_path": contract.catalog_items_path,
             "id_path": contract.id_field,
             "description_path": contract.description_field,
             "fields": dict(contract.catalog_fields),
@@ -566,6 +828,23 @@ def _suite_payload(
             "max_score_field": contract.max_score_field,
             "retry": {"max_attempts": 3, "timeout_seconds": 30, "backoff_seconds": 1},
         },
+        "preflight": [
+            {
+                "id": check.id,
+                "url": check.url,
+                "method": check.method,
+                "headers": dict(check.headers),
+                "expected_status": check.expected_status,
+                "response_json_path": check.response_json_path,
+                "expected_json_value": check.expected_json_value,
+                "retry": {
+                    "max_attempts": check.max_attempts,
+                    "timeout_seconds": check.timeout_seconds,
+                    "backoff_seconds": check.backoff_seconds,
+                },
+            }
+            for check in contract.preflight
+        ],
         "task_template": "task.yaml",
         "session_title_template": "{{challenge_id}}",
         "prompt_template": prompt_template,
@@ -609,6 +888,7 @@ def _suite_payload(
                 "max_backoff_seconds": 900,
                 "backoff_multiplier": 2.0,
                 "max_retry_after_seconds": 21600,
+                "max_outage_seconds": 14400,
             },
             "scheduler": {
                 "mode": "model",
@@ -619,14 +899,31 @@ def _suite_payload(
                 "min_time_slice_seconds": 60,
             },
         },
-        "close_targets": {
-            "url": base_ref + contract.close_path,
-            "method": "POST",
-            "headers": auth_headers,
-            "query": {contract.close_query_field: "{{challenge_id}}"},
-            "retry": {"max_attempts": 3, "timeout_seconds": 10, "backoff_seconds": 1},
-            "accepted_http_statuses": [200],
-        },
+        "close_targets": (
+            {
+                "url": base_ref + contract.close_path,
+                "method": contract.close_method,
+                "headers": auth_headers,
+                "query": (
+                    {contract.close_query_field: "{{challenge_id}}"}
+                    if contract.close_transport == "query"
+                    else {}
+                ),
+                "body": (
+                    {contract.close_body_field: "{{challenge_id}}"}
+                    if contract.close_transport == "json_body"
+                    else {}
+                ),
+                "retry": {
+                    "max_attempts": 3,
+                    "timeout_seconds": 10,
+                    "backoff_seconds": 1,
+                },
+                "accepted_http_statuses": [200],
+            }
+            if contract.target_lifecycle == "external_managed"
+            else None
+        ),
         "reconcile_after_run": True,
     }
 
@@ -646,6 +943,16 @@ def compile_benchmark_brief(
     brief_text = brief.read_text(encoding="utf-8")
     if len(brief_text) > 120_000:
         raise ValueError("benchmark brief exceeds 120000 characters")
+    if _contains_inline_secret(brief_text):
+        raise ValueError(
+            "benchmark brief contains a high-confidence inline credential; "
+            "replace it with an environment placeholder before compilation"
+        )
+    for header_name, header_value in contract.headers.items():
+        if _contains_inline_secret(header_value):
+            raise ValueError(
+                f"benchmark header {header_name!r} contains an inline credential"
+            )
     scopes: list[str] = []
     for raw in target_scopes:
         text = str(raw or "").strip()
@@ -655,7 +962,7 @@ def compile_benchmark_brief(
             scopes.append(str(ipaddress.ip_network(text, strict=False)))
         except ValueError as exc:
             raise ValueError(f"invalid authorized target scope: {text}") from exc
-    if not scopes:
+    if not scopes and contract.target_lifecycle == "external_managed":
         raise ValueError(
             "benchmark brief compilation requires an explicit authorized target "
             "scope (--target-scope or NETSEC_BENCHMARK_TARGET_SCOPE)"
@@ -664,6 +971,16 @@ def compile_benchmark_brief(
         if endpoint not in brief_text:
             raise ValueError(
                 "auxiliary endpoint must appear verbatim in the operator brief"
+            )
+    auxiliary = set(contract.auxiliary_endpoints)
+    for check in contract.preflight:
+        if check.url not in brief_text:
+            raise ValueError(
+                "benchmark preflight URL must appear verbatim in the operator brief"
+            )
+        if check.url not in auxiliary:
+            raise ValueError(
+                "benchmark preflight URL must be declared in auxiliary_endpoints"
             )
     output = Path(output_dir).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -681,6 +998,9 @@ def compile_benchmark_brief(
         + "\n",
     )
     provider = _provider_config_from_document(provider_config)
+    # A brief always compiles finite cost limits. Fail before writing or
+    # starting sessions when the model has neither explicit nor reviewed price.
+    portable_cost_estimator(provider, require_known_price=True)
     budget = dict(budget_overrides or {})
     task_limits = {
         "max_steps": int(budget.get("max_steps") or 1000),
@@ -769,6 +1089,7 @@ def compiled_brief_payload(compiled: CompiledBenchmarkBrief) -> dict[str, Any]:
 __all__ = [
     "BENCHMARK_BRIEF_COMPILATION_SCHEMA_VERSION",
     "BENCHMARK_BRIEF_CONTRACT_SCHEMA_VERSION",
+    "BenchmarkBriefPreflight",
     "BenchmarkBriefContract",
     "CompiledBenchmarkBrief",
     "brief_digest",

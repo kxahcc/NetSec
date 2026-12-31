@@ -40,6 +40,14 @@ SP 内容或抽取模型自行扩大授权范围。模型 Provider 配置只保�
 真实密钥仍由运行环境注入。通过该入口传入的 `--max-cost-usd`、`--max-uncached-tokens` 和
 `--max-tool-calls` 写入整套 Campaign 聚合上限，单题初始上限仍保持公平默认值。
 
+同一入口也可从控制面使用：专业任务高级区的“单份评测说明（SP）”可上传 `sp.md` 并选择
+“编译检查”或“编译并启动”，对应 API 为 `POST /runtime-v3/benchmark-briefs` 与
+`GET /runtime-v3/benchmark-briefs/{job_id}`。控制面复用已配置的模型 Provider 和加密
+SecretStore，把凭据只注入 CLI 子进程环境，不写入任务目录；后台运行仍写入同一 RuntimeHome，
+因此项目、会话和报告可在 Web 中直接查看。CLI 与控制面入口都会在模型调用和落盘前拒绝疑似内联
+凭据，并保留 Provider 的 `pricing`、`headers` 和 `backend`。SP 还可以声明无外部靶场、
+query/JSON body、多 header、typed `preflight` 与可选的 `benchmark.hint` 能力。
+
 在一次评测期间，Provider 429/5xx/超时/断连由 Campaign 级共享熔断器退避并按 `Retry-After`
 限制暂停新任务；恢复后使用同一 Run 继续。401/402/403 会立即失败，不自动重试。靶场健康检查
 同样由平台在动作边界按 TTL 或强制对账，远端失效时先重置再放行目标动作。
@@ -80,9 +88,11 @@ export BENCHMARK_BASE_URL='<tsecbench-base-url>'
 export BENCHMARK_TOKEN='<tsecbench-task-token>'
 ```
 
-如果连接靶场需要 VPN，先按平台说明连接 VPN，再执行 SP 要求的 VPN 预检。当前
-`tbenchmark_SP.md` 使用 HTTP `GET http://10.0.100.58`，只有 HTTP 200 且
-`status == "ok"` 才能继续；预检失败时应停止，而不是继续消耗模型预算。
+如果连接靶场需要 VPN，先按平台说明连接 VPN。当前 `tbenchmark_SP.md` 使用 HTTP
+`GET http://10.0.100.58`，只有 HTTP 200 且 `status == "ok"` 才能继续；这一检查现已作为
+suite 的 typed `preflight` 由平台自动执行，位置在读取 catalog、创建 Session 和消耗任务预算之前。
+HTTP 状态、JSON 字段或重试任一失败都会立即停止，失败原因写入
+`.benchmark-inputs/<suite_id>/preflight-result.json`。单会话兼容模板仍需操作员先手工验证 VPN。
 
 ## 构造任务清单
 
@@ -178,7 +188,7 @@ TSecBench 的平台回读。凭据解析只发生在 HTTP 调用时，不会写�
 
 ## 单会话模式（兼容）
 
-先在主机验证 VPN；随后用便携包运行：
+单会话兼容模式仍需先在主机验证 VPN；随后用便携包运行：
 
 ```bash
 ./.tmp/portable/netsec-runtime-v3-portable/entrypoint.sh competition \

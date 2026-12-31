@@ -536,6 +536,7 @@ class ModelCampaignScheduler:
                 provider_identity=self.provider_identity,
                 model_identity=self.model_identity,
                 cost_estimator=self.cost_estimator,
+                estimated_usage=plan.get("projected_usage"),
             )
             prompt_tokens = int(usage.get("prompt_tokens") or 0)
             completion_tokens = int(usage.get("completion_tokens") or 0)

@@ -981,6 +981,7 @@ class SubmissionContract(V3Model):
     url: str = Field(min_length=1, max_length=4000)
     method: Literal["POST", "PUT"] = "POST"
     headers: dict[str, str] = Field(default_factory=dict)
+    query: dict[str, str] = Field(default_factory=dict)
     body_template: dict[str, Any] = Field(default_factory=dict)
     body_mode: Literal[
         "template",
@@ -989,6 +990,7 @@ class SubmissionContract(V3Model):
         "multipart",
         "raw_text",
         "raw_bytes",
+        "none",
     ] = "template"
     content_type: str = Field(default="", max_length=200)
     raw_body: str = Field(default="", max_length=1000000)
@@ -1152,9 +1154,10 @@ class EvaluatorReconciliationContract(V3Model):
     """Optional official state lookup used after ambiguous submissions."""
 
     url: str = Field(min_length=1, max_length=4000)
-    method: Literal["GET"] = "GET"
+    method: Literal["GET", "POST"] = "GET"
     headers: dict[str, str] = Field(default_factory=dict)
     query: dict[str, str] = Field(default_factory=dict)
+    body_template: dict[str, Any] = Field(default_factory=dict)
     items_path: str = Field(default="", max_length=500)
     key_path: str = Field(default="id", min_length=1, max_length=500)
     key_template: str = Field(default="{{challenge_id}}", max_length=500)

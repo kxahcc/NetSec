@@ -50,6 +50,10 @@ from .route_onboarding import register_onboarding_routes
 from .route_platform_status import register_platform_status_routes
 from .route_runtime_config import register_runtime_config_routes
 from .route_runtime_v3_operator_config import register_runtime_v3_operator_config_routes
+from .runtime_v3_benchmark_briefs import (
+    BenchmarkBriefService,
+    register_runtime_v3_benchmark_brief_routes,
+)
 from .route_secrets import register_secrets_routes
 from .route_skills import register_skills_routes
 from .secret_store import SecretStore
@@ -341,6 +345,15 @@ def create_app(
         snapshot_config_before_change=snapshot_config_before_change,
         catalog_provider=lambda: runtime_surface.manager.catalog(),
         capability_preflight_provider=runtime_surface.manager.capability_preflight,
+    )
+    register_runtime_v3_benchmark_brief_routes(
+        app,
+        service=BenchmarkBriefService(
+            Path(active_settings.system_config_path).resolve().parent.parent,
+            secret_store=active_secret_store,
+            model_config_store=active_model_config_store,
+        ),
+        owner_resolver=tenant_owner,
     )
     register_runtime_config_routes(
         app,

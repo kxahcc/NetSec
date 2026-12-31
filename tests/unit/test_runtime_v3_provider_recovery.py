@@ -146,6 +146,35 @@ def test_non_retryable_provider_failure_is_a_terminal_circuit_open() -> None:
     assert breaker.is_fatal(key) is True
 
 
+def test_continuous_provider_outage_becomes_fatal_without_campaign_wall_time() -> None:
+    now = [100.0]
+    breaker = ProviderCircuitBreaker(
+        ProviderRecoveryPolicy(
+            failure_threshold=1,
+            initial_backoff_seconds=5.0,
+            max_backoff_seconds=10.0,
+            max_outage_seconds=10.0,
+        ),
+        clock=lambda: now[0],
+    )
+    key = ProviderCircuitBreaker.binding("fixture-provider", "fixture-model")
+    opened, _delay, event = breaker.record_failure(
+        "task-a",
+        key,
+        retryable=True,
+        now=now[0],
+    )
+    assert opened is True
+    assert event.fatal is False
+
+    now[0] = 110.0
+    assert breaker.claim_launch("task-b", key) == (False, "fatal")
+    assert breaker.is_fatal(key) is True
+    snapshot = breaker.snapshot(now=now[0])[key]
+    assert snapshot["status"] == "fatal"
+    assert snapshot["outage_remaining_seconds"] == 0.0
+
+
 def test_terminal_provider_failure_with_retryable_details_resumes_same_run(
     tmp_path: Path,
 ) -> None:

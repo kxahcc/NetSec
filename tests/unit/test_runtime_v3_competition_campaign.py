@@ -1066,3 +1066,86 @@ def test_campaign_fatal_provider_failure_blocks_same_provider_tasks(
     assert by_entry["second"].status == "failed"
     assert "permanently open" in by_entry["second"].error
     assert result.provider_pauses == 0
+
+
+def test_campaign_without_wall_time_bounds_continuous_provider_outage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    campaign_path = _write_campaign(
+        tmp_path,
+        campaign_id="provider-outage-deadline",
+        total_cost=0.24,
+        max_parallel=1,
+        fail_first=False,
+    )
+    payload = yaml.safe_load(campaign_path.read_text(encoding="utf-8"))
+    payload.pop("wall_time_seconds", None)
+    payload["provider_recovery"] = {
+        "failure_threshold": 1,
+        "initial_backoff_seconds": 0.05,
+        "max_backoff_seconds": 0.05,
+        "backoff_multiplier": 1.0,
+        "max_retry_after_seconds": 0.05,
+        "max_outage_seconds": 1.0,
+    }
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_run(
+        self,
+        task_path,
+        *,
+        session_id="",
+        resume=False,
+        limit_overrides=None,
+    ):
+        del task_path, resume, limit_overrides
+        session_dir = self.sessions.root / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        (session_dir / "session.json").write_text("{}", encoding="utf-8")
+        calls.append(session_id)
+        return CompetitionRunResult(
+            challenge_id="outage-challenge",
+            session_id=session_id,
+            status="paused",
+            accepted=False,
+            answer="",
+            exit_code=10,
+            target="",
+            database_path="",
+            result_path="",
+            report_path="",
+            artifact_paths=(),
+            attachment_paths=(),
+            run_id=f"{session_id}-run",
+            terminal_reason="provider_failed",
+            execution_budget=None,
+            provider_failure={
+                "retryable": True,
+                "status_code": 503,
+                "failure_kind": "server",
+                "provider_identity": "plugin",
+                "model_identity": "",
+                "retry_after_seconds": 0.05,
+            },
+        )
+
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign.CompetitionHarness.run",
+        fake_run,
+    )
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=1,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path)
+    finally:
+        manager.close()
+
+    assert calls
+    assert all(item.status == "failed" for item in result.results)
+    assert all(item.terminal_reason == "provider_failed" for item in result.results)
+    assert result.provider_circuits["plugin"]["status"] == "fatal"

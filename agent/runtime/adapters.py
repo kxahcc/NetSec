@@ -308,6 +308,8 @@ def _encode_submission_body(
             body,
             {"Content-Type": contract.content_type or "application/octet-stream", **headers},
         )
+    if mode == "none":
+        return b"", headers
     raise ValueError(f"unsupported submission body mode: {mode}")
 
 
@@ -379,6 +381,10 @@ class AdapterEvaluator:
                             environment=self.environment,
                         ).items()
                     },
+                    "body_template": _resolve_env_templates(
+                        reconcile.body_template,
+                        environment=self.environment,
+                    ),
                 }
             )
         self.contract = contract.model_copy(
@@ -480,6 +486,7 @@ class AdapterEvaluator:
         try:
             headers = _render_template(spec.headers, replacements)
             query = _render_template(spec.query, replacements)
+            body_template = _render_template(spec.body_template, replacements)
             target_key = str(
                 _render_template(spec.key_template, replacements)
             ).strip()
@@ -488,6 +495,15 @@ class AdapterEvaluator:
         if not target_key:
             return None
         url = _append_query(spec.url, query)
+        body = (
+            json.dumps(body_template, ensure_ascii=False).encode("utf-8")
+            if spec.method == "POST" and body_template
+            else None
+        )
+        if body is not None and not any(
+            key.casefold() == "content-type" for key in headers
+        ):
+            headers = {**headers, "Content-Type": "application/json"}
         response = None
         for attempt in range(1, spec.max_attempts + 1):
             try:
@@ -495,7 +511,7 @@ class AdapterEvaluator:
                     spec.method,
                     url,
                     headers=headers,
-                    body=None,
+                    body=body,
                     timeout=spec.timeout_seconds,
                 )
             except Exception:  # noqa: BLE001 - reconciliation is best effort
@@ -650,6 +666,10 @@ class AdapterEvaluator:
                 contract.submission.headers,
                 environment=self.environment,
             )
+            query_template = _resolve_env_templates(
+                contract.submission.query,
+                environment=self.environment,
+            )
             body_template = (
                 _resolve_env_templates(
                     contract.submission.body_template,
@@ -668,7 +688,9 @@ class AdapterEvaluator:
             )
         except ValueError as exc:
             return EvaluatorFeedback(status="unreachable", message=str(exc))
-        if contract.submission.body_mode == "solution_json":
+        if contract.submission.body_mode == "none":
+            payload = {}
+        elif contract.submission.body_mode == "solution_json":
             try:
                 payload = json.loads(action.solution)
             except json.JSONDecodeError as exc:
@@ -687,7 +709,8 @@ class AdapterEvaluator:
                 replacements,
             )
             if not payload:
-                payload = {"solution": action.solution, "task_id": task.task_id}
+                if contract.submission.body_mode != "none":
+                    payload = {"solution": action.solution, "task_id": task.task_id}
         try:
             encoding_contract = contract.submission.model_copy(
                 update={
@@ -706,12 +729,20 @@ class AdapterEvaluator:
                 payload,
                 solution=action.solution,
             )
+            request_query = _render_template(
+                query_template,
+                replacements,
+            )
+            request_url = _append_query(
+                contract.submission.url,
+                request_query,
+            )
         except ValueError as exc:
             return EvaluatorFeedback(status="rejected", message=str(exc))
         try:
             response = self.http.request(
                 contract.submission.method,
-                contract.submission.url,
+                request_url,
                 headers=request_headers,
                 body=request_body,
                 timeout=contract.submission.timeout_seconds,

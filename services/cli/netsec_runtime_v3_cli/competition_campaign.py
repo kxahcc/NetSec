@@ -1211,6 +1211,22 @@ class CompetitionCampaignHarness:
                         retry_after_seconds=retry_after,
                     )
                     record_provider_event(event)
+                    if provider_circuit.is_fatal(circuit_key):
+                        finalize_result(
+                            item,
+                            prior.model_copy(
+                                update={
+                                    "status": "failed",
+                                    "exit_code": 20,
+                                    "terminal_reason": "provider_failed",
+                                    "error": (
+                                        "provider outage exceeded the configured "
+                                        f"maximum for {circuit_key}"
+                                    )[:4000],
+                                }
+                            ),
+                        )
+                        continue
                     attempts[item.entry_id] = prior.attempt_count
                     resume_at = time.monotonic() + max(delay, retry_after)
                     next_ready[item.entry_id] = resume_at
@@ -1743,6 +1759,31 @@ class CompetitionCampaignHarness:
                             circuit_key,
                         )
                         if not allowed:
+                            if (
+                                _circuit_reason == "fatal"
+                                or provider_circuit.is_fatal(circuit_key)
+                            ):
+                                finalize_result(
+                                    item,
+                                    CompetitionCampaignTaskResult(
+                                        entry_id=item.entry_id,
+                                        challenge_id=item.task.spec.challenge_id,
+                                        session_id=session_id_for(item),
+                                        status="failed",
+                                        exit_code=20,
+                                        terminal_reason="provider_failed",
+                                        error=(
+                                            "provider outage exceeded the "
+                                            "configured maximum for "
+                                            f"{circuit_key}"
+                                        )[:4000],
+                                        attempt_count=attempts[item.entry_id],
+                                        effective_limits=current_limits[
+                                            item.entry_id
+                                        ].model_dump(mode="json"),
+                                    ),
+                                )
+                                continue
                             next_ready[item.entry_id] = max(
                                 time.monotonic() + 0.05,
                                 provider_circuit.retry_at(circuit_key),
@@ -1845,6 +1886,22 @@ class CompetitionCampaignHarness:
                                 )
                             )
                             record_provider_event(event)
+                            if provider_circuit.is_fatal(circuit_key):
+                                failed_outcome = outcome.model_copy(
+                                    update={
+                                        "status": "failed",
+                                        "exit_code": 20,
+                                        "terminal_reason": "provider_failed",
+                                        "error": (
+                                            "provider outage exceeded the "
+                                            "configured maximum for "
+                                            f"{circuit_key}"
+                                        )[:4000],
+                                    }
+                                )
+                                latest_results[item.entry_id] = failed_outcome
+                                finalize_result(item, failed_outcome)
+                                continue
                             latest_results[item.entry_id] = outcome
                             if not retryable:
                                 finalize_result(item, outcome)

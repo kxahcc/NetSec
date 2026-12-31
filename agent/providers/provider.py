@@ -39,6 +39,9 @@ class ModelProviderAdapter:
         accumulated_usage: dict[str, Any] = {}
         last_error: Exception | None = None
         for attempt in range(self.max_attempts):
+            current_usage = getattr(self.call, "last_usage", None)
+            if isinstance(current_usage, dict):
+                current_usage.clear()
             try:
                 raw = self.call(context, capabilities)
                 accumulated_usage = _merge_usage(
@@ -59,6 +62,18 @@ class ModelProviderAdapter:
                     getattr(self.call, "last_model_invocation", True)
                 )
                 last_error = exc
+                if isinstance(exc, ProviderUnavailableError):
+                    if not bool(getattr(exc, "retryable", True)):
+                        raise
+                    retry_after = getattr(exc, "retry_after_seconds", None)
+                    if (
+                        isinstance(retry_after, (int, float))
+                        and float(retry_after) > 0
+                    ):
+                        # The Campaign circuit owns Retry-After waits. Returning
+                        # immediately would violate the provider's requested
+                        # pause and stack retries across layers.
+                        raise
                 if attempt + 1 >= self.max_attempts:
                     break
                 continue
@@ -145,6 +160,8 @@ def _merge_usage(first: Mapping[str, Any], second: Mapping[str, Any]) -> dict[st
             merged[key] = int(first.get(key) or 0) + int(value)
         elif key == "cache_telemetry_reported":
             merged[key] = bool(first.get(key)) and bool(value)
+        elif key == "usage_estimated":
+            merged[key] = bool(first.get(key)) or bool(value)
         else:
             merged[key] = value
     return merged

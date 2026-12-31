@@ -751,6 +751,13 @@ export const api = {
       `/runtime-v3/projects/${encodeURIComponent(projectId)}/packages:upload`,
       body,
     ),
+  createRuntimeV3BenchmarkBrief: (body: unknown) =>
+    requestJson("/runtime-v3/benchmark-briefs", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getRuntimeV3BenchmarkBrief: (jobId: string) =>
+    requestJson(`/runtime-v3/benchmark-briefs/${encodeURIComponent(jobId)}`),
   preflightRuntimeV3Adapter: (projectId: string, adapterId: string) =>
     requestJson(
       `/runtime-v3/projects/${encodeURIComponent(projectId)}/adapters:preflight`,

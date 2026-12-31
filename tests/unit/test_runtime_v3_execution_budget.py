@@ -19,7 +19,10 @@ from agent.runtime import (  # noqa: E402
     ProviderNativeModelCall,
     RuntimeV3SQLiteStore,
 )
-from agent.kernel.errors import ModelBudgetExhaustedError  # noqa: E402
+from agent.kernel.errors import (  # noqa: E402
+    ModelBudgetExhaustedError,
+    ProviderUnavailableError,
+)
 from agent.kernel.execution_budget import (  # noqa: E402
     BUDGET_PROJECTION_HEADROOM_RATIO,
     ExecutionBudgetLedger,
@@ -888,6 +891,180 @@ def test_model_backed_verifier_plans_and_passes_dynamic_max_tokens() -> None:
     result = verifier.verify(task, action, ())
     assert result.status == "accepted"
     assert captured[0]["max_tokens"] == plan["max_tokens"]
+
+
+def test_provider_call_without_usage_uses_conservative_projection() -> None:
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            tool_call = {
+                "id": "call_finish",
+                "type": "function",
+                "function": {"name": "finish", "arguments": '{"message":"done"}'},
+            }
+            return SimpleNamespace(
+                message={"content": "", "tool_calls": [tool_call]},
+                tool_calls=(tool_call,),
+                usage={},
+            )
+
+    model = ProviderNativeModelCall(
+        Provider(),
+        provider_identity="fixture",
+        model_identity="no-usage",
+        cost_estimator=lambda _provider, _model, prompt, completion, _cached: (
+            prompt * 0.000001 + completion * 0.00001
+        ),
+        max_output_tokens=512,
+    )
+    context = ModelVisibleContext(
+        run_id="run-no-usage",
+        step=0,
+        objective="Use projected usage when the provider omits usage.",
+    )
+    plan = model.plan_invocation(
+        context,
+        (),
+        remaining_budget={"cost_usd": 1.0, "total_tokens": 100_000},
+    )
+    model(context, ())
+    usage = model.last_usage
+    assert usage["usage_estimated"] is True
+    assert usage["prompt_tokens"] == plan["projected_usage"]["prompt_tokens"]
+    assert usage["completion_tokens"] == plan["projected_usage"]["completion_tokens"]
+    assert usage["estimated_cost_usd"] > 0
+
+    ledger = ExecutionBudgetLedger(
+        run_limits=ExecutionBudgetLimits(max_cost_usd=1.0),
+        root_instance_id="run-no-usage",
+    )
+    ledger.record_model_usage("run-no-usage", usage)
+    snapshot = ledger.usage("run-no-usage")
+    assert snapshot["usage_estimated_calls"] == 1
+    assert snapshot["usage_reported_calls"] == 0
+
+
+def test_failed_provider_retry_does_not_reuse_previous_usage() -> None:
+    calls = 0
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            nonlocal calls
+            del messages, kwargs
+            calls += 1
+            if calls == 1:
+                tool_call = {
+                    "id": "call_finish",
+                    "type": "function",
+                    "function": {"name": "finish", "arguments": '{"message":"done"}'},
+                }
+                return SimpleNamespace(
+                    message={"content": "", "tool_calls": [tool_call]},
+                    tool_calls=(tool_call,),
+                    usage={"prompt_tokens": 100, "completion_tokens": 5},
+                )
+            raise ProviderUnavailableError(
+                "provider offline",
+                retryable=False,
+                status_code=503,
+                failure_kind="server",
+            )
+
+    model = ProviderNativeModelCall(
+        Provider(),
+        provider_identity="fixture",
+        model_identity="usage-reset",
+    )
+    context = ModelVisibleContext(
+        run_id="run-usage-reset",
+        step=0,
+        objective="Do not bill stale usage after a failure.",
+    )
+    model(context, ())
+    assert model.last_usage["prompt_tokens"] == 100
+    with pytest.raises(ProviderUnavailableError):
+        model(context, ())
+    assert model.last_usage == {}
+
+
+def test_model_backed_judge_and_verifier_propagate_provider_failures() -> None:
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            raise ProviderUnavailableError(
+                "provider unavailable",
+                retryable=True,
+                status_code=503,
+                failure_kind="server",
+            )
+
+    judge = ModelBackedJudge(
+        Provider(),
+        provider_identity="fixture",
+        model_identity="judge",
+    )
+    claim = Claim(
+        claim_id="claim-provider-failure",
+        run_id="run-provider-failure",
+        step=1,
+        summary="Evidence supports the claim.",
+        evidence_refs=("evidence-provider-failure",),
+    )
+    with pytest.raises(ProviderUnavailableError) as judge_error:
+        judge.judge(claim, ({"evidence_id": "evidence-provider-failure"},))
+    assert judge_error.value.status_code == 503
+
+    ledger = EvidenceLedger()
+    evidence = EvidenceRef(
+        evidence_id="evidence-provider-failure",
+        observation_id="obs-provider-failure",
+        target="https://target.test",
+        kind="http_response",
+        summary="response observed",
+    )
+    ledger.record_observation(
+        Observation(
+            observation_id="obs-provider-failure",
+            run_id="run-provider-failure",
+            step=0,
+            kind="http_response",
+            status="ok",
+            target="https://target.test",
+            evidence_refs=(evidence,),
+        )
+    )
+    accepted_claim = ledger.submit_claim(
+        run_id="run-provider-failure",
+        step=1,
+        summary="Evidence supports the claim.",
+        evidence_refs=(evidence.evidence_id,),
+    )
+    ledger.ingest_judge_decision(
+        accepted_claim,
+        JudgeDecision(
+            status="accepted",
+            reason="supported",
+            evidence_refs=(evidence.evidence_id,),
+            judge_id="fixture-judge",
+        ),
+    )
+    verifier = ModelBackedOutcomeVerifier(
+        ledger,
+        Provider(),
+        provider_identity="fixture",
+        model_identity="verifier",
+    )
+    task = TaskSpec(
+        task_id="task-provider-verifier",
+        objective="Verify the observed evidence.",
+    )
+    with pytest.raises(ProviderUnavailableError) as verifier_error:
+        verifier.verify(
+            task,
+            AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+            (),
+        )
+    assert verifier_error.value.status_code == 503
 
 
 def test_unfundable_judge_and_verifier_calls_never_reach_provider() -> None:

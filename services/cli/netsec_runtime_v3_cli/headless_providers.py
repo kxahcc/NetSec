@@ -233,6 +233,7 @@ def _openai_compatible_bundle(
         PortableObjectiveVerifier,
         PortableOpenAIProvider,
     )
+    from .benchmark_catalog import resolve_environment_placeholders
 
     base_url = str(config.get("base_url") or "").strip()
     model_name = str(config.get("model") or "").strip()
@@ -258,9 +259,10 @@ def _openai_compatible_bundle(
             or None
         ),
         headers=(
-            dict(config.get("headers") or {})
-            if isinstance(config.get("headers"), Mapping)
-            else None
+            resolve_environment_placeholders(
+                dict(config.get("headers") or {}), environment=secrets
+            )
+            if isinstance(config.get("headers"), Mapping) else None
         ),
         timeout_seconds=float(config.get("timeout_seconds") or 120),
     )

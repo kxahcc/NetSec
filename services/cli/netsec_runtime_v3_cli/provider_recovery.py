@@ -41,6 +41,16 @@ class ProviderRecoveryPolicy(_Frozen):
         le=7 * 86400.0,
         allow_inf_nan=False,
     )
+    max_outage_seconds: float = Field(
+        default=14400.0,
+        ge=1.0,
+        le=7 * 86400.0,
+        allow_inf_nan=False,
+        description=(
+            "Maximum continuous outage before remaining tasks for this "
+            "provider are failed instead of waiting indefinitely."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_backoff(self) -> ProviderRecoveryPolicy:
@@ -82,6 +92,7 @@ class _CircuitState:
     open_count: int = 0
     retry_at: float = 0.0
     probe_entry_id: str = ""
+    outage_started_at: float = 0.0
 
 
 class ProviderCircuitBreaker:
@@ -127,6 +138,14 @@ class ProviderCircuitBreaker:
             return True, "closed"
         if state.status == "fatal":
             return False, "fatal"
+        if (
+            state.outage_started_at > 0
+            and current + 1e-9
+            >= state.outage_started_at + float(self.policy.max_outage_seconds)
+        ):
+            state.status = "fatal"
+            state.probe_entry_id = ""
+            return False, "fatal"
         if state.status == "half_open":
             if not state.probe_entry_id or state.probe_entry_id == entry_id:
                 state.probe_entry_id = entry_id
@@ -159,6 +178,7 @@ class ProviderCircuitBreaker:
         state.open_count = 0
         state.retry_at = 0.0
         state.probe_entry_id = ""
+        state.outage_started_at = 0.0
         if previous in {"open", "half_open"}:
             return ProviderCircuitEvent(
                 kind="closed",
@@ -225,6 +245,24 @@ class ProviderCircuitBreaker:
                 fatal=True,
             )
         state.consecutive_failures += 1
+        if state.outage_started_at <= 0:
+            state.outage_started_at = current
+        if current + 1e-9 >= (
+            state.outage_started_at
+            + float(self.policy.max_outage_seconds)
+        ):
+            state.status = "fatal"
+            state.open_count += 1
+            state.probe_entry_id = ""
+            return True, 0.0, ProviderCircuitEvent(
+                kind="fatal",
+                provider_key=provider_key,
+                entry_id=entry_id,
+                state="fatal",
+                failure_count=state.consecutive_failures,
+                retryable=False,
+                fatal=True,
+            )
         should_open = (
             state.status == "half_open"
             or state.consecutive_failures >= int(self.policy.failure_threshold)
@@ -282,6 +320,25 @@ class ProviderCircuitBreaker:
                 "open_count": state.open_count,
                 "retry_in_seconds": round(max(0.0, state.retry_at - current), 6),
                 "probe_entry_id": state.probe_entry_id,
+                "outage_elapsed_seconds": (
+                    round(max(0.0, current - state.outage_started_at), 6)
+                    if state.outage_started_at > 0
+                    else 0.0
+                ),
+                "outage_remaining_seconds": (
+                    round(
+                        max(
+                            0.0,
+                            state.outage_started_at
+                            + float(self.policy.max_outage_seconds)
+                            - current,
+                        ),
+                        6,
+                    )
+                    if state.outage_started_at > 0
+                    and state.status != "fatal"
+                    else 0.0
+                ),
             }
             for key, state in sorted(self._circuits.items())
         }

@@ -170,8 +170,18 @@ def post_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeou
         with urlopen_with_address_fallback(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"LLM API HTTP {exc.code}: {body}") from exc
+        # Preserve status and response headers for transient classification and
+        # Retry-After handling. Boundedly drain the body without echoing it.
+        try:
+            exc.read(4096)
+        except Exception:  # noqa: BLE001 - error body is optional
+            pass
+        finally:
+            try:
+                exc.close()
+            except Exception:  # noqa: BLE001 - error close is best-effort
+                pass
+        raise
 
 
 def post_json_stream(

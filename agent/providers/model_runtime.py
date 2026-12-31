@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -597,6 +598,7 @@ class ProviderNativeModelCall:
             if not pending:
                 self._pending_actions.pop(context.run_id, None)
             return action
+        self.last_usage = {}
         self.last_model_invocation = True
         validate_action_registry()
         capabilities = model_visible_capabilities(capabilities)
@@ -875,6 +877,9 @@ class ProviderNativeModelCall:
             cursor = index
         messages.extend(history_messages[cursor:])
         messages.append({"role": "user", "content": state_content})
+        planned_usage = dict(
+            self._invocation_plan.get("projected_usage") or {}
+        )
         try:
             result = self.provider.chat(messages, **request_kwargs)
         except Exception as exc:
@@ -893,6 +898,7 @@ class ProviderNativeModelCall:
             ),
             model_identity=str(route.get("model") or self.model_identity),
             cost_estimator=self.cost_estimator,
+            estimated_usage=planned_usage,
         )
         self._live_calls.add(context.run_id)
         raw_tool_calls = _result_tool_calls(result)
@@ -930,9 +936,27 @@ def metered_usage(
     provider_identity: str,
     model_identity: str,
     cost_estimator: CostEstimator,
+    estimated_usage: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     usage = dict(raw_usage) if isinstance(raw_usage, Mapping) else {}
+    estimated = (
+        dict(estimated_usage)
+        if isinstance(estimated_usage, Mapping)
+        else {}
+    )
     prompt = _non_negative_int(usage.get("prompt_tokens"))
+    completion = _non_negative_int(usage.get("completion_tokens"))
+    usage_estimated = False
+    if prompt <= 0 and completion <= 0 and estimated:
+        estimated_prompt = _non_negative_int(estimated.get("prompt_tokens"))
+        estimated_completion = _non_negative_int(
+            estimated.get("completion_tokens")
+        )
+        if estimated_prompt > 0 or estimated_completion > 0:
+            usage = {**estimated, **usage}
+            prompt = estimated_prompt
+            completion = estimated_completion
+            usage_estimated = True
     cached = _first_non_negative_int(
         usage,
         "cached_prompt_tokens",
@@ -954,7 +978,6 @@ def metered_usage(
         if prompt and reported_uncached
         else max(0, prompt - cached)
     )
-    completion = _non_negative_int(usage.get("completion_tokens"))
     cache_reported = any(key in usage for key in _CACHE_USAGE_KEYS)
     normalized: dict[str, Any] = {
         **usage,
@@ -965,22 +988,30 @@ def metered_usage(
         "cached_prompt_tokens": cached,
         "uncached_prompt_tokens": uncached,
         "completion_tokens": completion,
+        "usage_estimated": usage_estimated,
     }
     try:
-        normalized["estimated_cost_usd"] = round(
-            float(
-                cost_estimator(
-                    provider_identity,
-                    model_identity,
-                    prompt,
-                    completion,
-                    cached,
-                )
-            ),
-            6,
+        estimated_cost = float(
+            cost_estimator(
+                provider_identity,
+                model_identity,
+                prompt,
+                completion,
+                cached,
+            )
         )
+        if usage_estimated:
+            raw_projected = _non_negative_float(
+                estimated.get("estimated_cost_usd")
+            )
+            estimated_cost = max(estimated_cost, raw_projected)
+        normalized["estimated_cost_usd"] = round(estimated_cost, 6)
     except Exception:  # noqa: BLE001 - telemetry cannot break an active run
-        normalized["estimated_cost_usd"] = None
+        normalized["estimated_cost_usd"] = (
+            round(_non_negative_float(estimated.get("estimated_cost_usd")), 6)
+            if usage_estimated
+            else None
+        )
     normalized["usage_recorded_at"] = datetime.now(timezone.utc).isoformat()
     return normalized
 
@@ -999,3 +1030,13 @@ def _non_negative_int(value: object) -> int:
         return max(0, int(value))
     except (TypeError, ValueError, OverflowError):
         return 0
+
+
+def _non_negative_float(value: object) -> float:
+    if value is None or isinstance(value, bool):
+        return 0.0
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return parsed if math.isfinite(parsed) and parsed > 0 else 0.0

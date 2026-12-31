@@ -243,9 +243,9 @@ class PortableObjectiveVerifier:
     ) -> VerificationResult:
         self.last_usage = {}
         self.last_decision = {}
-        planned_max_tokens = int(
-            (self._invocation_plan or {}).get("max_tokens") or 0
-        )
+        invocation_plan = dict(self._invocation_plan or {})
+        planned_max_tokens = int(invocation_plan.get("max_tokens") or 0)
+        planned_usage = invocation_plan.get("projected_usage")
         self._invocation_plan = {}
         prepared = self._prepare(task, action, observations)
         if isinstance(prepared, VerificationResult):
@@ -263,6 +263,7 @@ class PortableObjectiveVerifier:
             provider_identity=self.provider_identity,
             model_identity=self.model_identity,
             cost_estimator=self.cost_estimator,
+            estimated_usage=planned_usage,
         )
         decoded = _json_object(str((result.message or {}).get("content") or ""))
         raw_status = str(decoded.get("status") or "inconclusive").casefold()
