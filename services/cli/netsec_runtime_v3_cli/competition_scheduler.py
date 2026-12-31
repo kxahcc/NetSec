@@ -21,6 +21,7 @@ from agent.providers.model_runtime import metered_usage, plan_chat_invocation
 
 from .portable_model import PortableOpenAIProvider
 from .portable_pricing import portable_cost_estimator
+from .json_response import decode_json_object
 
 
 SCHEDULER_DECISION_SCHEMA_VERSION = (
@@ -308,21 +309,6 @@ def plan_scheduler_budget(
     )
 
 
-def _json_object(text: str) -> dict[str, Any]:
-    value = text.strip()
-    if value.startswith("```"):
-        lines = value.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        value = "\n".join(lines).strip()
-    decoded = json.loads(value)
-    if not isinstance(decoded, dict):
-        raise ValueError("scheduler model response must be a JSON object")
-    return decoded
-
-
 def _bounded_slice(
     requested: Any,
     *,
@@ -476,11 +462,13 @@ class ModelCampaignScheduler:
                     "the next fair wave, one shared slice duration, and optional "
                     "bounded continuation weights. Return only JSON with keys "
                     "order, slice_seconds, continuation_weights and reason. "
-                    "Include every eligible task ID "
-                    "exactly once. Prefer tasks with verified evidence progress, "
+                    "Return a prioritized prefix of at most 8 eligible task IDs "
+                    "in order; the platform appends every omitted eligible task "
+                    "deterministically. Do not include unknown or duplicate IDs. "
+                    "Prefer tasks with verified evidence progress, "
                     "official evaluator feedback, or cheap decisive verification; "
                     "temporarily deprioritize repeatedly rejected or stalled tasks "
-                    "but never omit them. For continuation_eligible tasks, you may "
+                    "For continuation_eligible tasks, you may "
                     "return continuation_weights mapping task IDs to numbers in "
                     "[0.5, 1.5] to prioritize ordering or slice allocation. Those "
                     "weights never enlarge a budget increment. You cannot grant "
@@ -560,7 +548,10 @@ class ModelCampaignScheduler:
                 if isinstance(message, Mapping)
                 else ""
             )
-            decoded = _json_object(content)
+            decoded = decode_json_object(
+                content,
+                label="scheduler model response",
+            )
         except Exception as exc:  # noqa: BLE001 - invalid output is fallback-only
             return self._fallback(
                 summaries,

@@ -14,6 +14,7 @@ from agent.providers.model_runtime import metered_usage, plan_chat_invocation
 
 from .portable_model import PortableOpenAIProvider
 from .portable_pricing import portable_cost_estimator
+from .json_response import decode_json_object
 
 
 BENCHMARK_ROLE_PLAN_SCHEMA_VERSION = (
@@ -144,21 +145,6 @@ def plan_benchmark_planner_budget(
         max_uncached_tokens=uncached,
         max_cost_usd=max_cost,
     )
-
-
-def _json_object(text: str) -> dict[str, Any]:
-    value = text.strip()
-    if value.startswith("```"):
-        lines = value.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        value = "\n".join(lines).strip()
-    decoded = json.loads(value)
-    if not isinstance(decoded, dict):
-        raise ValueError("role planner response must be a JSON object")
-    return decoded
 
 
 def _bounded_scalar(value: Any) -> str | int | float | bool | None:
@@ -395,7 +381,10 @@ class ModelBenchmarkRolePlanner:
                 if isinstance(message, Mapping)
                 else ""
             )
-            decoded = _json_object(content)
+            decoded = decode_json_object(
+                content,
+                label="role planner response",
+            )
         except Exception as exc:  # noqa: BLE001 - invalid output is fallback-only
             return self._fallback(
                 suite_id=chosen_suite,

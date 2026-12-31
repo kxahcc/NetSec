@@ -195,6 +195,34 @@ def test_model_role_planner_rejects_invalid_output_and_falls_back() -> None:
     assert plan.usage["model_calls"] == 1
 
 
+def test_model_role_planner_extracts_json_from_prose_and_fence() -> None:
+    provider = FakeProvider(
+        [
+            SimpleNamespace(
+                message={
+                    "content": (
+                        "I will assign the RSA challenge to the crypto route.\n"
+                        "```json\n"
+                        '{"assignments":[{"entry_id":"g-06",'
+                        '"route_id":"crypto","reason":"RSA parameters"}]}\n'
+                        "```\n"
+                    )
+                },
+                usage={"prompt_tokens": 120, "completion_tokens": 40},
+            )
+        ]
+    )
+    planner = _planner(provider)
+
+    plan = planner.plan(
+        candidates=[_candidate("g-06", "RSA parameters leak p and q.")],
+        options=_options(),
+    )
+
+    assert plan.source == "model"
+    assert plan.assignments == {"g-06": "crypto"}
+
+
 def test_model_role_planner_truncates_untrusted_descriptions() -> None:
     provider = FakeProvider(
         [

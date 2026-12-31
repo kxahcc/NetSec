@@ -19,6 +19,7 @@ from agent.runtime.secret_scan import contains_inline_secret as _contains_inline
 
 from .portable_model import PortableOpenAIProvider
 from .portable_pricing import portable_cost_estimator
+from .json_response import decode_json_object
 
 
 BENCHMARK_BRIEF_CONTRACT_SCHEMA_VERSION = (
@@ -281,16 +282,10 @@ def _atomic_write(path: Path, payload: str) -> None:
 
 
 def _json_result(content: str) -> dict[str, Any]:
-    text = content.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
-    try:
-        value = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ValueError("benchmark brief planner returned invalid JSON") from exc
-    if not isinstance(value, dict):
-        raise ValueError("benchmark brief planner must return a JSON object")
-    return value
+    return decode_json_object(
+        content,
+        label="benchmark brief planner",
+    )
 
 
 def plan_benchmark_brief_contract(
@@ -920,7 +915,7 @@ def _suite_payload(
             "scheduler": {
                 "mode": "model",
                 "max_decisions": 8,
-                "max_output_tokens": 600,
+                "max_output_tokens": 2048,
                 "max_cost_usd": 0.05,
                 "max_total_tokens": 20_000,
                 "min_time_slice_seconds": 60,

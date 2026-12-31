@@ -64,6 +64,23 @@ class InProcessDelegationPort:
         self.execution_budget = execution_budget
         self.budget_limits_provider = budget_limits_provider
 
+    def bind_execution_budget(
+        self,
+        execution_budget: ExecutionBudgetLedger | None,
+        *,
+        budget_limits_provider: Callable[[str], ExecutionBudgetLimits] | None = None,
+    ) -> None:
+        """Attach the Run-owned ledger before a late-composed kernel starts."""
+
+        self.execution_budget = execution_budget
+        self.budget_limits_provider = budget_limits_provider
+
+    def bind_base_model(self, *, source: Any, wrapped: Any) -> None:
+        """Propagate a wall-time wrapper to default child models only."""
+
+        if self.model is source:
+            self.model = wrapped
+
     def _child_budget_limits(
         self,
         child_spec: AgentInstanceSpec,

@@ -96,6 +96,21 @@ class ExecutionBudgetLimits:
         }
 
 
+def budget_limits_for_role(
+    manifest: Mapping[str, Any] | None,
+    role: str,
+) -> ExecutionBudgetLimits:
+    """Resolve one role ceiling from a frozen execution-budget manifest."""
+
+    raw_roles = (manifest or {}).get("agent_limits_by_role")
+    if not isinstance(raw_roles, Mapping):
+        return ExecutionBudgetLimits()
+    raw = raw_roles.get(str(role or ""))
+    return ExecutionBudgetLimits.from_mapping(
+        raw if isinstance(raw, Mapping) else None
+    )
+
+
 @dataclass(frozen=True)
 class ExecutionBudgetViolation:
     scope: str
@@ -946,6 +961,7 @@ def record_model_context_usage(
 
 __all__ = [
     "BUDGET_PROJECTION_HEADROOM_RATIO",
+    "budget_limits_for_role",
     "budget_instance_id",
     "bounded_completion_tokens",
     "context_budget_guidance",

@@ -475,6 +475,8 @@ are rejected, every eligible unfinished task is appended if omitted, and the
 slice is clamped to `[min_time_slice_seconds, effective fair slice]`. Invalid
 JSON, provider errors, exhausted scheduler budget or an unavailable director
 fall back to the deterministic progress order without failing the campaign.
+On large campaigns the director may return only a prioritized prefix; the
+platform appends the remaining eligible tasks deterministically.
 Every wave decision, including fallback reason and usage, is appended to
 `<sessions-dir>/<campaign_id>.scheduler-decisions.jsonl` and summarized in the
 campaign result. No hidden expected answer, benchmark name or target-specific

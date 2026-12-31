@@ -19,7 +19,12 @@ from agent.kernel.execution_budget import (  # noqa: E402
     ExecutionBudgetLedger,
     ExecutionBudgetLimits,
 )
-from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
+from agent.runtime import (  # noqa: E402
+    InProcessDelegationPort,
+    RuntimeV3SQLiteStore,
+    default_runtime_v3_domain_agents,
+    default_runtime_v3_harness_registry,
+)
 from netsec_runtime_v3_cli.cli import build_parser  # noqa: E402
 from netsec_runtime_v3_cli.headless import (  # noqa: E402
     HeadlessRunner,
@@ -28,6 +33,7 @@ from netsec_runtime_v3_cli.headless import (  # noqa: E402
 )
 from netsec_runtime_v3_cli.headless_providers import (  # noqa: E402
     ConstantVerifier,
+    DeadlineModel,
     portable_cost_estimator,
 )
 from netsec_runtime_v3_cli.portable_model import (  # noqa: E402
@@ -147,6 +153,49 @@ def test_headless_cost_budget_stops_truthfully_before_next_model_call(
     payload = json.loads(Path(result.result_path).read_text(encoding="utf-8"))
     assert payload["execution_budget"]["run"]["limits"]["max_cost_usd"] == 0.02
     assert payload["execution_budget"]["run"]["usage"]["estimated_cost_usd"] == 0.02
+
+
+def test_headless_runner_binds_budget_and_deadline_to_delegation_port(
+    tmp_path: Path,
+) -> None:
+    path = _write_challenge(
+        tmp_path,
+        limits={"max_steps": 3, "wall_time_seconds": 30, "max_cost_usd": 0.10},
+    )
+    raw_model = MeteredModel(estimated_cost_usd=0.01, finish=True)
+    captured: dict[str, InProcessDelegationPort] = {}
+
+    def build(provider, *, task, secrets, mcp_tools):
+        del provider, task, secrets, mcp_tools
+        port = InProcessDelegationPort(
+            model=raw_model,
+            tools=NoTools(),
+            capabilities=(),
+            domain_agents=default_runtime_v3_domain_agents(),
+            harness_registry=default_runtime_v3_harness_registry(),
+        )
+        captured["port"] = port
+        return ProviderBundle(
+            model=raw_model,
+            tools=NoTools(),
+            verifier=ConstantVerifier("accepted"),
+            delegation_port=port,
+        )
+
+    result = HeadlessRunner().run(
+        load_challenge(path),
+        provider_builder=build,
+    )
+
+    assert result.status == RunStatus.SUCCEEDED
+    port = captured["port"]
+    assert port.execution_budget is not None
+    assert isinstance(port.model, DeadlineModel)
+    assert port.model.model is raw_model
+    assert (
+        port.execution_budget.snapshot("")["run"]["usage"]["estimated_cost_usd"]
+        == 0.01
+    )
 
 
 def test_headless_max_step_exhaustion_resumes_at_exact_next_step(

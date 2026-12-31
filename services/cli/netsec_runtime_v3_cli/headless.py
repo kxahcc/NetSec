@@ -28,6 +28,7 @@ def _ensure_runtime_paths() -> None:
 _ensure_runtime_paths()
 
 from agent.kernel.deliverables import apply_report_delivery_default  # noqa: E402
+from agent.kernel.execution_budget import budget_limits_for_role  # noqa: E402
 from agent.runtime import (  # noqa: E402
     AdapterEvaluator,
     AgentKernel,
@@ -482,6 +483,30 @@ class HeadlessRunner:
                 store,
                 resume=resume,
             )
+            delegation_port = getattr(bundle, "delegation_port", None)
+            bind_execution_budget = getattr(
+                delegation_port,
+                "bind_execution_budget",
+                None,
+            )
+            if callable(bind_execution_budget):
+                budget_manifest = task.metadata.get("execution_budget")
+                bind_execution_budget(
+                    execution_budget_ledger,
+                    budget_limits_provider=(
+                        (
+                            lambda role: budget_limits_for_role(
+                                budget_manifest,
+                                role,
+                            )
+                        )
+                        if isinstance(budget_manifest, Mapping)
+                        else None
+                    ),
+                )
+            bind_base_model = getattr(delegation_port, "bind_base_model", None)
+            if callable(bind_base_model):
+                bind_base_model(source=bundle.model, wrapped=model)
 
             if target_context.provisioned and target_context.provisioned_handle is not None:
                 if not resume:

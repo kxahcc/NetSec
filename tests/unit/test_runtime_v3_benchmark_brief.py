@@ -91,6 +91,8 @@ def test_compiled_benchmark_brief_loads_through_existing_contracts(
     assert suite.spec.catalog.score_field == ""
     assert suite.spec.catalog.max_score_field == "total_score"
     assert suite.spec.campaign.provider_recovery.enabled is True
+    assert suite.spec.campaign.scheduler is not None
+    assert suite.spec.campaign.scheduler.max_output_tokens == 2048
     raw_text = compiled.challenge_path.read_text(encoding="utf-8")
     assert "FIXTURE_MODEL_KEY_VALUE" not in raw_text
     assert "${ENV:BENCHMARK_TOKEN}" in raw_text

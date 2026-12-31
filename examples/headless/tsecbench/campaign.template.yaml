@@ -29,7 +29,7 @@ scheduler:
   mode: model
   provider_from_task: session-a
   max_decisions: 8
-  max_output_tokens: 600
+  max_output_tokens: 2048
   max_cost_usd: 0.05
   max_total_tokens: 20000
   min_time_slice_seconds: 60

@@ -196,6 +196,63 @@ def test_model_scheduler_invalid_output_falls_back_without_breaking_campaign() -
     assert scheduler.usage()["total_tokens"] == 100
 
 
+def test_model_scheduler_extracts_json_from_prose_and_fence() -> None:
+    provider = FakeProvider(
+        [
+            SimpleNamespace(
+                message={
+                    "content": (
+                        "The strongest verified progress is on second.\n"
+                        "```json\n"
+                        '{"order":["second"],"slice_seconds":120,'
+                        '"reason":"verified progress"}\n'
+                        "```\n"
+                    )
+                },
+                usage={"prompt_tokens": 120, "completion_tokens": 40},
+            )
+        ]
+    )
+    scheduler = _scheduler(provider)
+
+    decision = scheduler.decide(
+        [_summary("first"), _summary("second")],
+        default_slice_seconds=300.0,
+        min_slice_seconds=30.0,
+        remaining_wall_seconds=600.0,
+    )
+
+    assert decision.source == "model"
+    assert decision.order == ("second", "first")
+    assert decision.slice_seconds == 120.0
+    assert decision.reason == "verified progress"
+
+
+def test_model_scheduler_accepts_prioritized_prefix_and_appends_tail() -> None:
+    provider = FakeProvider(
+        [
+            _response(
+                {
+                    "order": ["third"],
+                    "slice_seconds": 120,
+                    "reason": "prioritize the strongest task",
+                }
+            )
+        ]
+    )
+    scheduler = _scheduler(provider)
+
+    decision = scheduler.decide(
+        [_summary("first"), _summary("second"), _summary("third")],
+        default_slice_seconds=300.0,
+        min_slice_seconds=30.0,
+        remaining_wall_seconds=600.0,
+    )
+
+    assert decision.source == "model"
+    assert decision.order == ("third", "first", "second")
+
+
 def test_model_scheduler_stops_calling_after_decision_budget() -> None:
     provider = FakeProvider(
         [

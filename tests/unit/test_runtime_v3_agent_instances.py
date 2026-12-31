@@ -1272,3 +1272,68 @@ def test_child_agent_receives_bounded_model_assignment_and_narrows_descendants()
             budget=DelegationBudget(max_steps=8, remaining_parent_steps=4),
             parent_instance_id="run-model-assignment-root",
         )
+
+
+def test_in_process_delegation_binding_charges_child_usage_to_shared_budget() -> None:
+    class UsageChildModel:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.last_usage: dict[str, int | float] = {}
+
+        def decide(self, context, capabilities):
+            del context, capabilities
+            self.calls += 1
+            self.last_usage = {
+                "prompt_tokens": 100,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 100,
+                "completion_tokens": 20,
+                "estimated_cost_usd": 0.05,
+            }
+            return AgentAction(
+                kind=ActionKind.OBSERVATION,
+                observation="child still working",
+            )
+
+    harness = default_runtime_v3_harness_registry()
+    child_model = UsageChildModel()
+    port = InProcessDelegationPort(
+        model=child_model,
+        tools=None,
+        capabilities=(),
+        domain_agents=default_runtime_v3_domain_agents(),
+        harness_registry=harness,
+    )
+    ledger = ExecutionBudgetLedger(
+        run_limits=ExecutionBudgetLimits(
+            max_cost_usd=0.01,
+            max_uncached_tokens=10_000,
+        ),
+        root_instance_id="run-1-root",
+    )
+    ledger.register_instance("run-1-root")
+    port.bind_execution_budget(ledger)
+
+    result = port.delegate(
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Analyze within the shared Run budget.",
+        ),
+        task=_parent_task(harness),
+        run_id="run-budget-binding",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=4, remaining_parent_steps=4),
+        observations=(),
+    )
+
+    assert result.status == "partial"
+    assert result.blocking_reason == "budget_exhausted"
+    assert child_model.calls == 1
+    snapshot = ledger.snapshot("run-1-root")
+    assert snapshot["run"]["usage"]["model_calls"] == 1
+    assert snapshot["run"]["usage"]["estimated_cost_usd"] == pytest.approx(0.05)
+    assert snapshot["agents"][result.agent_instance_id]["usage"]["model_calls"] == 1
+    assert snapshot["agents"][result.agent_instance_id]["usage"][
+        "estimated_cost_usd"
+    ] == pytest.approx(0.05)

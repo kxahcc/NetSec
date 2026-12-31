@@ -8,7 +8,7 @@ from typing import Any
 
 from agent.kernel.execution_budget import (
     ExecutionBudgetLedger,
-    ExecutionBudgetLimits,
+    budget_limits_for_role,
 )
 
 
@@ -151,19 +151,6 @@ def apply_run_budget_policy(
     else:
         result["source"] = {"run_budget_policy": dict(policy)}
     return result
-
-
-def budget_limits_for_role(
-    manifest: Mapping[str, Any] | None,
-    role: str,
-) -> ExecutionBudgetLimits:
-    raw_roles = (manifest or {}).get("agent_limits_by_role")
-    if not isinstance(raw_roles, Mapping):
-        return ExecutionBudgetLimits()
-    raw = raw_roles.get(str(role or ""))
-    return ExecutionBudgetLimits.from_mapping(
-        raw if isinstance(raw, Mapping) else None
-    )
 
 
 def build_execution_budget_ledger(
