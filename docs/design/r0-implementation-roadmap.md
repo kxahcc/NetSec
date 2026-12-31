@@ -32,6 +32,7 @@ Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 | V3.1 产品化 | VERIFIED（v3.1.0 基线） | Diátaxis 文档、版本/构建元数据、贡献、安全与发布入口 | 产品文档、构建/分发、仓库治理、产品 UI 与发布门禁已收口；`v3.1.0` 为不可变基线 |
 | V3.1.1 | VERIFIED（上一不可变基线） | Portable headless benchmark 基线、TSecBench 接入模板、用户报告保留与通用 Scope/环境边界 | `v3.1.1` 发布标签与 [headless benchmark audit](../audit/v3.1-headless-benchmark-baseline-audit.md) |
 | V3.1.5 | VERIFIED（当前稳定版本） | V3.1.2–3.1.5 的挑战级编排、验证进展预算、证明图上下文、受控 A/B、预算/委派小修与分发收口 | `v3.1.5` 发布标签、[closure ledger](../audit/runtime-v3-closure-ledger.md) 与 TSecBench 接入/受控观测证据 |
+| V3.2 任务求解架构 | PLANNED | Planner–Dispatcher–Worker、Fact/Intent 图、确定性链、Tool RAG、预算与证明图升级 | [V3.2 蓝图](v3.2-task-solving-harness-blueprint.md) |
 
 R4.0–R4.2 的提前页面接入与旧设置语义已退场；R4 主线保持 V4.1–V4.7 原编号。
 R5 的本地扩展 live 证据不能替代真实外部 live；本次 G5.4B 仅在操作员明确接受真实外部
@@ -129,6 +130,22 @@ V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 | 单份评测说明（SP）编译入口 | VERIFIED（离线） | CLI、控制面 API 与 Web 专业任务面共用编译器；严格字段抽取与验证，支持 query/JSON body、多 header、无外部靶场、typed preflight、可选 `benchmark.hint`、内联凭据扫描和 Provider pricing/headers/backend 保留；目标 scope 必须显式授权，不修改 Kernel/Judge 前端业务分支 |
 | 官方提交回执、canonical Finding 与结果展示 | VERIFIED | 多 flag 进度、重复/拒绝语义、已验证结果、双语报告与前端展示链闭合 |
 | 真实托管基线复测前校准 | PLANNED | 在明确授权的新 live 窗口中验证平台状态、并发、预算与结果对账；不得以离线门禁冒充 |
+
+## V3.2 任务求解架构升级路线（PLANNED）
+
+详细设计见 [V3.2 任务求解 Harness 与自主能力升级蓝图](v3.2-task-solving-harness-blueprint.md)。
+本路线以 V3.1.5 为兼容基线，先建设可调度、可并行、可恢复的任务求解能力，再叠加证据/预算/
+证明搜索算法；任何新路径都必须以 feature flag 和同模型/同预算/同墙钟 A/B 验证，不改变
+V3.1.5 默认行为，不引入 benchmark 特判。
+
+| 阶段 | 当前状态 | 范围与退出条件 |
+| --- | --- | --- |
+| V3.2.0 任务求解合同与 Task Board | PLANNED | Fact/Intent/Hint/Lease/WorkerTrace 合同、事件与持久化、投影与指标；合同/恢复/租约 fencing 通过，默认路径保持兼容 |
+| V3.2.1 Planner–Dispatcher–Worker | PLANNED | Planner loop、Dispatcher、单题内 N Worker、Intent-scoped Projection、暂停/steer/cancel；无重复租约、无预算越界、终态无活跃租约 |
+| V3.2.2 确定性链、Tool RAG 与重评估 | PLANNED | ChainPerceptor、unlocked/gap chains、VariantSweep、Reassessment/Stagnation、Tool RAG、RecordingProxy/CleanRoomRetester；规则不含 benchmark 特判 |
+| V3.2.3 预算与自适应调度 | PLANNED | Intent 预算、PUCT/UCB/verified-progress、Planner/Worker 模型分工、成本上限与续算；不越界、不饿死未开始任务，有同条件 A/B |
+| V3.2.4 证明图上下文与义务搜索 | PLANNED | 最小充分证据子图、AND/OR 义务树、分支隔离、可恢复性约束与可选搜索；分支/回滚/代次/预算测试通过 |
+| V3.2.5 同预算评测与稳定收口 | PLANNED | 完整门禁、8 wheel/便携包、同模型同预算同墙钟 A/B、TSecBench/Cybench 结果与发布；官方结果可回放，不宣称未验证优势 |
 
 ## V3 最终稳定收口（S1–S7）
 
