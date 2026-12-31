@@ -276,7 +276,35 @@ class HeadlessPersistenceError(RuntimeError):
     """Artifact persistence failed after Runtime V3 had already created the run."""
 
 
+def _parse_env(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def _resolve(base: Path, value: str) -> Path:
+    path = Path(value).expanduser()
+    return path.resolve() if path.is_absolute() else (base / path).resolve()
+
+
+def exit_code_for(status: RunStatus) -> int:
+    if status == RunStatus.SUCCEEDED:
+        return 0
+    if status in {RunStatus.PARTIAL, RunStatus.PAUSED}:
+        return 10
+    return 20
+
+
 __all__ = [
+    "_parse_env",
+    "_resolve",
     "ExecutionSelection",
     "ExternalTargetHttpRequest",
     "ExternalTargetLifecycleSpec",
@@ -293,4 +321,5 @@ __all__ = [
     "LoadedHeadlessChallenge",
     "PathConfig",
     "PublicationConfig",
+    "exit_code_for",
 ]

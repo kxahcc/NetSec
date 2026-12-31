@@ -28,7 +28,6 @@ def _ensure_runtime_paths() -> None:
 _ensure_runtime_paths()
 
 from agent.kernel.deliverables import apply_report_delivery_default  # noqa: E402
-from agent.kernel.execution_budget import budget_limits_for_role  # noqa: E402
 from agent.runtime import (  # noqa: E402
     AdapterEvaluator,
     AgentKernel,
@@ -72,6 +71,7 @@ from .headless_controls import (  # noqa: E402
     request_control,
 )
 from .headless_budget import (  # noqa: E402
+    bind_headless_delegation_controls,
     execution_budget_ledger as build_execution_budget_ledger,
     prepare_initial_task,
 )
@@ -82,6 +82,8 @@ from .headless_resume import (  # noqa: E402
     resume_minimum_target_generation,
 )
 from .headless_config import (  # noqa: E402
+    _parse_env,
+    _resolve,
     ExecutionSelection,
     HeadlessChallenge,
     HeadlessInfrastructureError,
@@ -90,6 +92,7 @@ from .headless_config import (  # noqa: E402
     LimitConfig,
     LoadedHeadlessChallenge,
     PathConfig,
+    exit_code_for,
 )
 from .headless_limits import apply_limit_overrides  # noqa: E402
 from .headless_publication import (  # noqa: E402
@@ -130,19 +133,6 @@ __all__ = [
 ]
 
 
-def _parse_env(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    if not path.is_file():
-        return values
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
-
-
 def load_challenge(path: str | Path) -> LoadedHeadlessChallenge:
     challenge_path = Path(path).expanduser().resolve()
     payload = yaml.safe_load(challenge_path.read_text(encoding="utf-8")) or {}
@@ -159,19 +149,6 @@ def load_challenge(path: str | Path) -> LoadedHeadlessChallenge:
         secret_values=secrets,
         source_path=str(challenge_path),
     )
-
-
-def _resolve(base: Path, value: str) -> Path:
-    path = Path(value).expanduser()
-    return path.resolve() if path.is_absolute() else (base / path).resolve()
-
-
-def exit_code_for(status: RunStatus) -> int:
-    if status == RunStatus.SUCCEEDED:
-        return 0
-    if status in {RunStatus.PARTIAL, RunStatus.PAUSED}:
-        return 10
-    return 20
 
 
 def apply_execution_selection(
@@ -483,30 +460,13 @@ class HeadlessRunner:
                 store,
                 resume=resume,
             )
-            delegation_port = getattr(bundle, "delegation_port", None)
-            bind_execution_budget = getattr(
-                delegation_port,
-                "bind_execution_budget",
-                None,
+            bind_headless_delegation_controls(
+                getattr(bundle, "delegation_port", None),
+                execution_budget=execution_budget_ledger,
+                task=task,
+                source_model=bundle.model,
+                wrapped_model=model,
             )
-            if callable(bind_execution_budget):
-                budget_manifest = task.metadata.get("execution_budget")
-                bind_execution_budget(
-                    execution_budget_ledger,
-                    budget_limits_provider=(
-                        (
-                            lambda role: budget_limits_for_role(
-                                budget_manifest,
-                                role,
-                            )
-                        )
-                        if isinstance(budget_manifest, Mapping)
-                        else None
-                    ),
-                )
-            bind_base_model = getattr(delegation_port, "bind_base_model", None)
-            if callable(bind_base_model):
-                bind_base_model(source=bundle.model, wrapped=model)
 
             if target_context.provisioned and target_context.provisioned_handle is not None:
                 if not resume:

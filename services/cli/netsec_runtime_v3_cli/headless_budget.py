@@ -7,7 +7,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from agent.kernel.execution_budget import ExecutionBudgetLedger
+from agent.kernel.execution_budget import (
+    ExecutionBudgetLedger,
+    budget_limits_for_role,
+)
 from netsec_runtime_v3_contracts import RunEventType, TaskSpec
 
 from .competition_budget import USAGE_KEY_BY_LIMIT, VIOLATION_METRIC_BY_LIMIT
@@ -211,6 +214,32 @@ def execution_budget_ledger(
     return ledger
 
 
+def bind_headless_delegation_controls(
+    delegation_port: Any,
+    *,
+    execution_budget: ExecutionBudgetLedger | None,
+    task: TaskSpec,
+    source_model: Any,
+    wrapped_model: Any,
+) -> None:
+    """Bind the Run ledger and wall-clock model wrapper to late-built delegates."""
+
+    bind_budget = getattr(delegation_port, "bind_execution_budget", None)
+    if callable(bind_budget):
+        manifest = task.metadata.get("execution_budget")
+        bind_budget(
+            execution_budget,
+            budget_limits_provider=(
+                (lambda role: budget_limits_for_role(manifest, role))
+                if isinstance(manifest, Mapping)
+                else None
+            ),
+        )
+    bind_model = getattr(delegation_port, "bind_base_model", None)
+    if callable(bind_model):
+        bind_model(source=source_model, wrapped=wrapped_model)
+
+
 def _tightest_budget_fields(
     snapshot: Mapping[str, Any] | None,
 ) -> tuple[str, ...]:
@@ -311,6 +340,7 @@ def persisted_budget_state(
 
 
 __all__ = [
+    "bind_headless_delegation_controls",
     "execution_budget_ledger",
     "persisted_budget_state",
     "prepare_initial_task",
