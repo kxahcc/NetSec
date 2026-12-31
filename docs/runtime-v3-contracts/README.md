@@ -33,6 +33,7 @@ executable companion specifications:
 - [28-unified-capability-matrix.md](28-unified-capability-matrix.md)
 - [29-runtime-v3-adr.md](29-runtime-v3-adr.md)
 - [30-five-flow-sequence-diagrams.md](30-five-flow-sequence-diagrams.md)
+- [31-task-solving-harness.md](31-task-solving-harness.md)
 - [requirement-ledger.json](requirement-ledger.json)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first

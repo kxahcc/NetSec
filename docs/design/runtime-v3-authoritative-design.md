@@ -44,6 +44,12 @@ Role/Skill/Capability Pack 组合，不是独立 workflow。
   `docs/audit/runtime-v3-closure-ledger.md`；
 - V2 历史、旧门禁与旧运行资料属于旧分支或本机忽略的 `ref/`，不进入 V3 产品文档。
 
+V3.2 任务求解 Harness 的目标形态由
+[V3.2 蓝图](v3.2-task-solving-harness-blueprint.md) 定义，V3.2.0 可执行合同见
+[31-task-solving-harness](../runtime-v3-contracts/31-task-solving-harness.md)，架构决策见
+[ADR-0004](../decisions/0004-task-solving-harness.md)。V3.2 不改变本文件确立的单一 Kernel、
+事件/证据/预算权威和产品边界；TaskBoard 只是同一 Run 事件流上的规划/执行投影。
+
 每项设计变更必须先在对应权威文件中改成唯一的当前有效表述，禁止靠追加“某日补丁”
 或复制第二份同义权威来演化文档。阶段收口只更新路线状态与审计账本；需要长期保留的
 规则必须先归并到其所属设计或合同章节。

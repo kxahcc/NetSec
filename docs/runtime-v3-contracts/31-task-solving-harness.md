@@ -1,0 +1,327 @@
+# Task-Solving Harness Contract
+
+Status: frozen for V3.2.0 implementation.  
+Authority: [Runtime V3 design](../design/runtime-v3-authoritative-design.md),
+[V3.2 blueprint](../design/v3.2-task-solving-harness-blueprint.md), and this document.
+
+This contract freezes the V3.2.0 task-board, intent/lease, target-concurrency,
+fact-trust, budget, pilot-gate, and compatibility decisions. Later V3.2 phases
+add chain rules, Tool RAG, proof search, and calibrated scheduling only through
+additive contracts; they must not weaken the invariants here.
+
+## 1. TaskBoard ownership and single source of truth
+
+The durable Run event stream remains the execution truth. The evidence ledger,
+proof graph, Judge, and official Evaluator remain the authority for evidence,
+claims, verdicts, findings, and completion.
+
+TaskBoard is the planning/execution graph for one Run. It owns only:
+
+- `Goal` and immutable constraints;
+- `Fact` records and their trust levels;
+- `Intent` records and intent dependency edges;
+- `Hint` records;
+- `Lease` operational state;
+- bounded `WorkerTrace` summaries and evidence pointers.
+
+TaskBoard must not duplicate raw evidence, claim bodies, verdicts, findings,
+official scores, target control state, or budget limits. Those are referenced
+by stable IDs and owned by their existing stores.
+
+All TaskBoard mutations go through `TaskBoardStore.apply(...)`. A mutation
+validates the current state, updates normalized TaskBoard tables, and appends
+the corresponding Run event(s) in the **same SQLite `BEGIN IMMEDIATE`
+transaction**. There is no second outbox, independent task log, or eventual
+consistency path. A failed validation or event append rolls back both tables
+and events.
+
+### 1.1 TaskBoard tables
+
+The implementation uses idempotent additive tables in the same Runtime SQLite
+database:
+
+- `runtime_v3_task_goals`
+- `runtime_v3_task_facts`
+- `runtime_v3_task_intents`
+- `runtime_v3_task_intent_edges`
+- `runtime_v3_task_hints`
+- `runtime_v3_task_leases`
+- `runtime_v3_task_worker_traces`
+
+Normalized rows carry `created_sequence`/`updated_sequence` and a row version
+for optimistic checks. Projections are rebuildable from events; normalized
+tables are not allowed to become an alternate truth that can contradict the
+event stream.
+
+### 1.2 Event and idempotency contract
+
+TaskBoard events use the existing Run event table and a versioned payload
+under `netsec.runtime_v3_task_board_event/1`. V3.2 adds the following event
+types (or an equivalent additive enum revision):
+
+- `task.goal_created`, `task.constraint_set`, `task.hint_added`
+- `task.fact_observed`, `task.fact_derived`, `task.fact_negative`
+- `task.intent_proposed`, `task.intent_leased`, `task.intent_yielded`
+- `task.intent_negative`, `task.intent_failed`, `task.intent_cancelled`
+- `task.lease_expired`, `task.lease_revoked`, `task.steer_queued`
+- `task.worker_trace_recorded`
+
+Every mutation uses a deterministic idempotency key. Examples:
+
+- `task-fact:{run_id}:{fact_id}`
+- `task-intent:{run_id}:{intent_id}:{content_sha256}`
+- `task-lease:{intent_id}:{attempt}:{worker_instance_id}`
+- `task-trace:{intent_id}:{worker_instance_id}:{trace_sha256}`
+
+Repeating the same key returns the existing event/result and does not create a
+second row. A conflicting payload for the same key fails closed.
+
+Lease heartbeats update only `heartbeat_at`/`expires_at` operational fields in
+`runtime_v3_task_leases` and do not emit an event per heartbeat. Lease acquire,
+release, expiry, and revocation are evented. Heartbeat updates remain inside
+the same SQLite connection/transaction discipline.
+
+## 2. Fact, evidence, and trust levels
+
+TaskBoard facts have explicit trust levels:
+
+| Level | Owner/meaning | May unlock a deterministic chain? |
+| --- | --- | --- |
+| `ObservedFact` | Platform-normalized from a real Observation; includes target, target generation, source capability, observation/evidence pointers, and fingerprint | Yes |
+| `DerivedFact` | Deterministic result from ObservedFact/DerivedFact plus a versioned rule ID | Yes |
+| `Hypothesis` | Model/Planner proposal; untrusted until validated | No |
+| `NegativeFact` | Evidence-bound negative result with target/generation and reopen conditions | Only for suppression/reopen logic |
+| `Finding` | Canonical evidence-bound result accepted through Judge/Evaluator rules | Only through the evidence/proof authority |
+
+Fact fields include `fact_id`, `run_id`, `intent_id` (optional), `trust_level`,
+`kind`, bounded summary, `target`, `target_generation`, `observation_id`,
+`evidence_ids`, `artifact_refs`, `source_capability`, `rule_id`/`rule_version`
+for derived facts, `fingerprint`, and timestamps.
+
+The canonical fingerprint is SHA-256 over normalized non-secret JSON
+containing `run_id`, `target`, `target_generation`, `kind`, normalized value,
+`observation_id`, and sorted `evidence_ids`. Raw credentials and secret values
+are never stored in facts; secrets remain references in the Secret Store.
+
+Old-generation facts cannot unlock new intents. Target reset/disposal marks
+affected facts stale or closed and revokes affected leases. A NegativeFact
+stays suppressed until newer evidence, a new generation, or a declared reopen
+condition appears.
+
+## 3. Intent and lease contract
+
+### 3.1 Intent states
+
+`proposed -> leased -> running -> yielded | negative | failed | cancelled`
+
+`blocked` is a non-terminal state for missing prerequisites or unavailable
+targets. Only the Dispatcher may transition `proposed` to `leased`; only the
+holding Worker may write a yielded/negative/failed result for its active
+lease. Planner creates intents; Worker cannot create a new intent directly.
+
+An Intent records: `intent_id`, `goal_id`, bounded title/hypothesis, target,
+target generation, `effect_class`, prerequisites, dependency edges, requested
+budget, priority, attempts, and current lease/fencing state.
+
+### 3.2 Lease and fencing defaults
+
+Initial defaults (overridable by explicit Run/campaign configuration):
+
+- lease TTL: `300` seconds;
+- heartbeat interval: `30` seconds;
+- max attempts per intent: `2` (configurable `1..5`);
+- fencing token: monotonic integer per intent, never reused;
+- lease acquisition requires an active Run lease and non-terminal Run.
+
+Every writeback includes `run_id`, `intent_id`, `lease_id`, `worker_instance_id`,
+`fencing_token`, and target generation. TaskBoardStore rejects writes with a
+missing, expired, revoked, or superseded lease, or a stale target generation.
+A stale Worker cannot overwrite a newer attempt even if it is still running.
+
+On process restart, active leases are treated as suspect. The Dispatcher
+expires stale leases and increments the fencing token before re-leasing. A
+crash never permits two Workers to write the same intent concurrently.
+
+### 3.3 Pause, steer, and cancel
+
+- `pause`: stop new leases; active Workers finish the current atomic tool call
+  or reach a safe checkpoint, persist partial facts/evidence, and release their
+  leases. No silent cancellation of in-flight work.
+- `steer`: append a bounded planner/operator steer message to the TaskBoard;
+  Workers drain it at a control checkpoint before the next tool call. Steer
+  cannot widen scope, tools, model, budget, or target generation.
+- `cancel`: revoke all active leases; stale writebacks are rejected; platform
+  target cleanup and cleanup readback remain authoritative.
+
+## 4. Target concurrency and parallel Worker safety
+
+Every Intent and Lease has an `effect_class`:
+
+- `read_only`: no target mutation;
+- `mutating`: may change shared target state;
+- `unknown`: default to `mutating` until a capability/tool proves otherwise.
+
+The actual ToolRuntime/Capability effect class is authoritative. A tool that
+performs a side effect cannot run under a read-only lease; the Dispatcher must
+reclassify, serialize, or reject it before execution.
+
+Initial defaults:
+
+- `max_workers_per_task = 2` (configurable `1..4`);
+- `max_read_concurrency_per_target = 2`;
+- `max_mutating_concurrency_per_target = 1`;
+- `max_total_workers = min(8, campaign.max_parallel * 2)` by default, further
+  bounded by campaign/provider/budget limits;
+- unknown effect is counted as mutating.
+
+Multiple read-only/independent-hypothesis intents may run concurrently within
+the target and provider limits. Mutating intents require an exclusive target
+lock, an explicitly supported isolated target clone/sandbox, or serialized
+execution. V3.2.0 does not assume target cloning exists; unsupported clone
+requests fail closed. Shared-target mutation is never fanned out merely for
+speed.
+
+### 4.1 Single-worker fast path
+
+Use one Worker when any of these holds:
+
+- fewer than two ready independent read-only intents;
+- only mutating/unknown intents are ready;
+- remaining task budget is below `30%` of its initial grant;
+- the provider circuit is half-open or the target is unhealthy;
+- the task is in a low-uncertainty/bootstrap phase.
+
+Fan-out requires at least two independent ready intents, sufficient remaining
+budget, a healthy target/provider, and an allowed concurrency slot. These are
+initial configurable defaults, not benchmark-specific rules.
+
+## 5. Chain rule contract
+
+Deterministic chain rules are owned by domain capability packs, not Kernel.
+Each rule declares:
+
+- stable `rule_id`, `version`, and owning capability pack/domain;
+- required ObservedFact/DerivedFact predicates and optional negative
+  suppressions;
+- optional preconditions/capability edges;
+- intent template/lead, effect-class hint, priority, and maximum instances;
+- no benchmark name, challenge ID, target-specific literal, flag pattern, or
+  hidden answer.
+
+Rules are declarative data with optional sandboxed capability hooks; they never
+execute arbitrary shell/network code. Rules are deterministic, versioned, and
+covered by guard/holdout tests that reject benchmark identifiers and
+answer-like constants. Only ObservedFact/DerivedFact can unlock a chain;
+Hypothesis cannot.
+
+`ChainPerceptor` returns bounded `ChainLead` suggestions with rule/fact
+provenance. It never creates a Finding or directly leases a Worker; Planner
+decides whether to turn a lead into an Intent. `VariantSweep` may expand a
+canonical confirmed Finding only within declared sweep limits and budget.
+
+## 6. Budget and model split
+
+### 6.1 Budget hierarchy
+
+1. Campaign limits: total cost, uncached tokens, tool calls, wall time, and
+   concurrency;
+2. Task/Run limits: per-task ceilings; must not be silently lower than the
+   cost-equivalent budget when both cost and token caps are configured;
+3. Intent/Worker limits: per-intent cost/token/tool/wall time and attempts.
+
+ExecutionBudgetLedger is the only hard-ceiling authority. Dispatcher records
+reservations in TaskBoard and applies them through the ledger; unused
+reservations are released only after reconciled usage. No TaskBoard or model
+field can expand a budget. Planner/adviser/reflector calls are metered and
+charged to the same Run/task budget.
+
+Initial defaults (configurable):
+
+- auxiliary planner/adviser/reflector reserve: `15%` of task budget; hard cap
+  `25%`;
+- maximum single-intent grant: `35%` of task budget (unless operator extends);
+- single-worker budget threshold: `30%` remaining task budget;
+- no auxiliary model call when the graph is unchanged, no new fact/finding
+  exists, or no free Worker is available (quiet mode).
+
+The finalization reserve and provider-failure recovery semantics from V3.1.5
+remain in force. If an auxiliary reserve is exhausted, deterministic policy
+continues; it must not borrow solving budget silently.
+
+### 6.2 Model split
+
+V3.2.0 defaults to the same configured model/provider for Planner and Worker.
+Role-specific or stronger Planner models may be added later only through
+existing frozen model bindings and explicit pricing; every call is counted and
+no model is treated as free. Provider outages use the existing shared circuit
+breaker and do not bypass budgets.
+
+## 7. Pilot benchmark and pre-registered go/no-go thresholds
+
+The pilot uses a frozen small local benchmark for fast iteration (for example,
+the frozen Cybench 10-task campaign), followed by the 37-task TSecBench task
+for external validation. The pilot manifest freezes model/provider/version,
+task set, total budget, wall clock, concurrency, and per-task caps. No
+benchmark-specific code or rules are allowed.
+
+Primary metrics: official completed count/score, `score_per_usd`, and
+`solved@budget`. Secondary metrics: error abandonment, repeated-action rate,
+artifact-read rate, target start/stop per task, hint use, recovery/cleanup
+failures, Worker contribution, Planner/Worker cost share, prompt tokens per
+decision, cache hit, and compaction count.
+
+Initial pilot gates:
+
+- hard gates: zero budget overrun, zero duplicate active lease, zero stale
+  fencing writeback, zero target-race/cleanup regression, official
+  score/completion not below the V3.1.5 baseline;
+- V3.2.1: at least one of repeated-action rate or artifact-read rate improves
+  by `20%`, or `score_per_usd`/`solved@budget` improves by `15%`; otherwise
+  stop and fix the foundation;
+- V3.2.2: deterministic chain/Tool RAG/reassessment must not increase error
+  abandonment or total cost materially and must show an efficiency improvement
+  without benchmark-specific rules;
+- V3.2.3: at least `15%` improvement in `score_per_usd` or `20%` reduction in
+  error abandonment versus V3.2.2, with no budget starvation;
+- V3.2.4: at least `20%` context-token reduction at the same official score or
+  an official-score improvement; otherwise stop and roll back the feature.
+
+These are initial pilot gates, not statistical claims. Final conclusions need
+repeated runs, alternated/randomized variant order, fresh credentials/state for
+stateful platforms, and official evaluator results as the only score truth.
+
+## 8. Compatibility, feature flag, and migration
+
+Task-solving is disabled by default. V3.2.0 introduces a versioned optional
+configuration in `TaskSpec.metadata["task_solving"]` with
+`schema_version=netsec.runtime_v3_task_solving/1`; the key is absent or
+`enabled=false` for all existing V3.1.5 runs.
+
+When disabled, the V3.1.5 execution path, event types, API, Web UI, budgets,
+and reports are unchanged. V3.2 readers must continue to read V3.1.5 events and
+databases; old V3.1.5 binaries are not required to read a TaskBoard-enabled
+Run (the flag is opt-in and should be documented as a V3.2 run format).
+
+New TaskBoard tables and event types are additive/idempotent; no destructive
+migration, no automatic rewrite of existing runs, and no mixed single-root /
+TaskBoard mode inside one Run. Disabling the feature flag for new runs does
+not delete existing TaskBoard data. No benchmark-specific branch may enter
+Kernel, Judge, settlement, or frontend business logic.
+
+## 9. V3.2.0 acceptance tests
+
+Before V3.2.1 work starts, fail-first tests must cover:
+
+1. TaskBoard update + Run event append commit atomically and roll back together;
+2. duplicate idempotency keys return the prior result and conflicting payloads
+   fail;
+3. expired/revoked/superseded leases and stale fencing tokens cannot write;
+4. process restart expires/reconciles active leases without double execution;
+5. target reset/generation change rejects old-generation facts and writes;
+6. read-only parallel vs mutating serialization and unknown-effect handling;
+7. Observed/Derived/Negative/Hypothesis/Finding trust transitions, including
+   Hypothesis never unlocking a chain;
+8. budget reservation/release cannot exceed task/campaign ceilings;
+9. feature flag off preserves V3.1.5 behavior; V3.2 reader reads old events;
+10. guard/holdout checks reject benchmark-specific chain rules and hidden
+    answer literals.
