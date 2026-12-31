@@ -4,11 +4,15 @@ import json
 import sys
 from pathlib import Path
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "cli"))
 
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
 from netsec_runtime_v3_cli.benchmark_hint import (  # noqa: E402
     BENCHMARK_HINT_CAPABILITY_ID,
     BenchmarkHintToolAdapter,
@@ -17,11 +21,15 @@ from netsec_runtime_v3_cli.headless_config import (  # noqa: E402
     BenchmarkHintSpec,
     ExternalTargetHttpRequest,
 )
+from netsec_runtime_v3_cli.headless import HeadlessRunner, load_challenge  # noqa: E402
+from netsec_runtime_v3_cli.headless_providers import ProviderBundle  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
     ActionKind,
     AgentAction,
+    RunEventType,
     TaskSpec,
+    VerificationResult,
 )
 
 
@@ -39,6 +47,25 @@ class Events:
     def events(self, run_id):
         del run_id
         return ()
+
+
+class QueueModel:
+    last_usage: dict = {}
+
+    def __init__(self, actions: list[AgentAction]) -> None:
+        self.actions = list(actions)
+
+    def decide(self, context, capabilities):
+        del context, capabilities
+        return self.actions.pop(0)
+
+
+class AcceptedVerifier:
+    last_usage: dict = {}
+
+    def verify(self, task, action, observations):
+        del task, action, observations
+        return VerificationResult(status="accepted")
 
 
 def _spec() -> BenchmarkHintSpec:
@@ -145,3 +172,179 @@ def test_benchmark_hint_rejects_arguments() -> None:
     )
     assert observation.status == "error"
     assert observation.error_code == ActionErrorCode.INVALID_ARGUMENT
+
+
+def test_benchmark_hint_null_response_is_an_honest_empty_hint() -> None:
+    def transport(method, url, *, headers, body, timeout):
+        del method, headers, body, timeout
+        return {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": b'{"unique_code":"challenge-7","hint":null}',
+            "url": url,
+        }
+
+    adapter = BenchmarkHintToolAdapter(
+        BaseTools(),
+        spec=_spec(),
+        secrets={
+            "BENCHMARK_BASE_URL": "https://benchmark.example",
+            "BENCHMARK_TOKEN": "secret-token",
+        },
+        transport=transport,
+        event_store=Events(),
+        run_id="run-empty-hint",
+        task=_task(),
+    )
+    observation = adapter.execute(
+        "run-empty-hint",
+        0,
+        AgentAction(
+            kind=ActionKind.TOOL,
+            tool_id=BENCHMARK_HINT_CAPABILITY_ID,
+        ),
+        _task(),
+    )
+    assert observation.status == "ok"
+    assert observation.payload["hint_available"] is False
+    assert "returned no hint" in observation.summary
+
+
+def test_benchmark_hint_409_is_non_retryable_policy_block() -> None:
+    calls = 0
+
+    def transport(method, url, *, headers, body, timeout):
+        nonlocal calls
+        del method, headers, body, timeout
+        calls += 1
+        return {
+            "status": 409,
+            "headers": {"Content-Type": "application/json"},
+            "body": b'{"code":"invalid_state","message":"already completed"}',
+            "url": url,
+        }
+
+    adapter = BenchmarkHintToolAdapter(
+        BaseTools(),
+        spec=_spec(),
+        secrets={
+            "BENCHMARK_BASE_URL": "https://benchmark.example",
+            "BENCHMARK_TOKEN": "secret-token",
+        },
+        transport=transport,
+        event_store=Events(),
+        run_id="run-hint-409",
+        task=_task(),
+    )
+    observation = adapter.execute(
+        "run-hint-409",
+        0,
+        AgentAction(
+            kind=ActionKind.TOOL,
+            tool_id=BENCHMARK_HINT_CAPABILITY_ID,
+        ),
+        _task(),
+    )
+    assert calls == 1
+    assert observation.status == "blocked"
+    assert observation.retryable is False
+    assert observation.error_code == ActionErrorCode.POLICY_BLOCKED
+    assert observation.payload["http_status"] == 409
+
+
+def test_headless_runner_exposes_benchmark_hint_end_to_end(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("BENCHMARK_BASE_URL", "https://benchmark.example")
+    monkeypatch.setenv("BENCHMARK_TOKEN", "secret-token")
+    payload = {
+        "schema_version": "netsec.runtime_v3_headless/1",
+        "run_id": "run-hint-headless",
+        "task": {
+            "adapter_id": "hint-fixture",
+            "task_type": "general",
+            "objective": "Use one platform hint and finish.",
+            "metadata": {
+                "benchmark_challenge_id": "challenge-7",
+                "require_user_reports": False,
+            },
+            "outcome_contract": {
+                "outcome_id": "hint-fixture-outcome",
+                "kind": "open_ended",
+                "evaluator_required": False,
+            },
+            "termination": {"mode": "verifier", "partial_allowed": True},
+            "capability_packs": [],
+        },
+        "provider": {"type": "scripted", "actions": []},
+        "hint": _spec().model_dump(mode="json"),
+        "limits": {"max_steps": 3, "wall_time_seconds": 30},
+        "paths": {
+            "database": "state/runtime.sqlite3",
+            "artifacts": "artifacts",
+            "workspace": "workspace",
+        },
+        "publication": {"enabled": False},
+    }
+    path = tmp_path / "hint-challenge.yaml"
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    challenge = load_challenge(path)
+    requests: list[dict] = []
+
+    def transport(method, url, *, headers, body, timeout):
+        del timeout
+        requests.append(
+            {
+                "method": method,
+                "url": url,
+                "headers": dict(headers or {}),
+                "body": body,
+            }
+        )
+        return {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": b'{"hint":"Inspect the session token."}',
+            "url": url,
+        }
+
+    result = HeadlessRunner().run(
+        challenge,
+        provider_builder=lambda config, **kwargs: ProviderBundle(
+            model=QueueModel(
+                [
+                    AgentAction(
+                        kind=ActionKind.TOOL,
+                        tool_id=BENCHMARK_HINT_CAPABILITY_ID,
+                    ),
+                    AgentAction(
+                        kind=ActionKind.FINISH,
+                        finish_reason="used the platform hint",
+                    ),
+                ]
+            ),
+            tools=BaseTools(),
+            verifier=AcceptedVerifier(),
+        ),
+        hint_transport=transport,
+    )
+
+    assert result.status.value == "succeeded"
+    assert len(requests) == 1
+    assert requests[0]["method"] == "POST"
+    assert json.loads(requests[0]["body"]) == {"challenge": "challenge-7"}
+    store = RuntimeV3SQLiteStore(Path(result.database_path))
+    try:
+        events = store.events(result.run_id)
+    finally:
+        store.close()
+    hint_events = [
+        event
+        for event in events
+        if event.event_type is RunEventType.OBSERVATION_RECORDED
+        and event.payload.get("observation", {}).get("kind") == "benchmark_hint"
+    ]
+    assert hint_events
+    assert hint_events[-1].payload["observation"]["status"] == "ok"
+    assert "session token" in hint_events[-1].payload["observation"]["summary"]

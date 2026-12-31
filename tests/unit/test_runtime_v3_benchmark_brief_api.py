@@ -70,6 +70,7 @@ if "--brief" in args:
 elif "--benchmark" in args:
     assert os.environ["BENCHMARK_BASE_URL"] == "https://bench.example"
     assert os.environ["BENCHMARK_TOKEN"] == "bench-secret"
+    assert os.environ["FIXTURE_MODEL_KEY"] == "model-secret"
     sessions = Path(value("--sessions-dir"))
     sessions.mkdir(parents=True, exist_ok=True)
     result_path = sessions / "fixture-bench.benchmark-result.json"

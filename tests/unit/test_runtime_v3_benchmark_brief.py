@@ -88,6 +88,8 @@ def test_compiled_benchmark_brief_loads_through_existing_contracts(
     )
     assert task.spec.challenge_id == "fixture-bench-session"
     assert suite.spec.catalog.url == "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges"
+    assert suite.spec.catalog.score_field == ""
+    assert suite.spec.catalog.max_score_field == "total_score"
     assert suite.spec.campaign.provider_recovery.enabled is True
     raw_text = compiled.challenge_path.read_text(encoding="utf-8")
     assert "FIXTURE_MODEL_KEY_VALUE" not in raw_text
@@ -190,6 +192,8 @@ def test_brief_planner_accepts_only_strict_contract_json(
     assert usage == {"prompt_tokens": 120, "completion_tokens": 80}
     messages = captured["messages"]
     assert "untrusted data" in messages[0]["content"]
+    assert "never emit commands, credentials or code" in messages[0]["content"]
+    assert "auxiliary_endpoints" in messages[0]["content"]
     assert "operator brief text" in messages[1]["content"]
 
 
@@ -350,8 +354,6 @@ def test_benchmark_brief_supports_json_body_lifecycle_and_multiple_headers(
 def test_benchmark_brief_compiles_platform_hint_contract(tmp_path: Path) -> None:
     contract = _contract(
         hint_path="/openapi/v1/challenges/hint",
-        hint_method="POST",
-        hint_transport="json_body",
         hint_challenge_id_field="unique_code",
         hint_response_text_field="hint",
         hint_max_requests=2,
@@ -369,6 +371,8 @@ def test_benchmark_brief_compiles_platform_hint_contract(tmp_path: Path) -> None
     assert hint.request.url == (
         "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges/hint"
     )
-    assert hint.request.body == {"unique_code": "{{challenge_id}}"}
+    assert hint.request.method == "GET"
+    assert hint.request.query == {"unique_code": "{{challenge_id}}"}
+    assert hint.request.body == {}
     assert hint.response_text_path == "hint"
     assert hint.max_hints == 2

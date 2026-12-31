@@ -36,6 +36,14 @@ add `--execute` to launch the same benchmark suite harness. The model planner
 only maps documented API fields; it cannot add commands, credentials, arbitrary
 URLs or target scope.
 
+For the documented TSecBench contract, the reviewed deterministic template
+`brief-contract.template.json` can be passed with `--brief-contract` to skip the
+planner while still compiling the same declarative suite. It declares the VPN
+preflight, GET query mapping for `benchmark.hint`, and intentionally leaves
+`score_field` empty because catalog `total_score` is the maximum score rather
+than an obtained score; cumulative obtained score is carried by the official
+submit receipt and the TSecBench dashboard.
+
 1. Copy the official TSecBench SP to `sp.md` beside `task.template.yaml`.
 2. Replace the `scope_targets` placeholders in `challenge.template.yaml` with
    the exact TSecBench API origin and VPN target networks issued for the run.

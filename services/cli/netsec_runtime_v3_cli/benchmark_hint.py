@@ -21,7 +21,6 @@ from netsec_runtime_v3_contracts import (
 
 from .benchmark_catalog import (
     HttpRetryPolicy,
-    lookup_json_path,
     request_with_retries,
     resolve_environment_placeholders,
 )
@@ -38,7 +37,8 @@ BENCHMARK_HINT_CAPABILITY = CapabilityDescriptor(
     description=(
         "Request one bounded hint from the benchmark platform for the current "
         "challenge. The platform resolves control credentials internally and "
-        "never exposes them to the model."
+        "never exposes them to the model. Hints may reduce the challenge score; "
+        "use only when genuinely blocked."
     ),
     input_schema={
         "type": "object",
@@ -72,6 +72,38 @@ def _render_challenge_id(value: Any, challenge_id: str) -> Any:
     return value
 
 
+class BenchmarkHintError(RuntimeError):
+    """Structured hint endpoint failure with retry/authority semantics."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        http_status: int = 0,
+        retryable: bool = True,
+    ) -> None:
+        super().__init__(message)
+        self.http_status = int(http_status or 0)
+        self.retryable = bool(retryable)
+
+
+def _lookup_path_with_presence(value: Any, path: str) -> tuple[bool, Any]:
+    current = value
+    for part in (item for item in str(path or "").split(".") if item):
+        if isinstance(current, Mapping):
+            if part not in current:
+                return False, None
+            current = current[part]
+        elif isinstance(current, list) and part.isdigit():
+            index = int(part)
+            if index >= len(current):
+                return False, None
+            current = current[index]
+        else:
+            return False, None
+    return True, current
+
+
 class BenchmarkHintClient:
     """Resolve one challenge hint through an operator-declared endpoint."""
 
@@ -91,33 +123,39 @@ class BenchmarkHintClient:
         challenge_id: str,
     ) -> tuple[str, int, int]:
         request = self.spec.request
-        resolved_url = str(
-            resolve_environment_placeholders(
-                request.url,
-                environment=self.secrets,
+        try:
+            resolved_url = str(
+                resolve_environment_placeholders(
+                    request.url,
+                    environment=self.secrets,
+                )
             )
-        )
-        headers = {
-            str(key): str(value)
-            for key, value in resolve_environment_placeholders(
-                dict(request.headers),
-                environment=self.secrets,
-            ).items()
-        }
-        query = _render_challenge_id(
-            resolve_environment_placeholders(
-                dict(request.query),
-                environment=self.secrets,
-            ),
-            challenge_id,
-        )
-        body = _render_challenge_id(
-            resolve_environment_placeholders(
-                dict(request.body),
-                environment=self.secrets,
-            ),
-            challenge_id,
-        )
+            headers = {
+                str(key): str(value)
+                for key, value in resolve_environment_placeholders(
+                    dict(request.headers),
+                    environment=self.secrets,
+                ).items()
+            }
+            query = _render_challenge_id(
+                resolve_environment_placeholders(
+                    dict(request.query),
+                    environment=self.secrets,
+                ),
+                challenge_id,
+            )
+            body = _render_challenge_id(
+                resolve_environment_placeholders(
+                    dict(request.body),
+                    environment=self.secrets,
+                ),
+                challenge_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - missing operator config
+            raise BenchmarkHintError(
+                f"benchmark hint configuration is invalid: {exc}",
+                retryable=False,
+            ) from exc
         response, attempts = request_with_retries(
             request.method,
             resolved_url,
@@ -135,17 +173,33 @@ class BenchmarkHintClient:
         if int(response.status) not in {
             int(code) for code in request.accepted_http_statuses
         }:
-            raise ValueError(
-                f"benchmark hint endpoint returned HTTP {int(response.status)}"
+            status = int(response.status)
+            raise BenchmarkHintError(
+                f"benchmark hint endpoint returned HTTP {status}",
+                http_status=status,
+                retryable=status in {408, 425, 429, 500, 502, 503, 504},
             )
         if self.spec.response_text_path:
             try:
                 decoded = json.loads(response.body.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise ValueError("benchmark hint response is not JSON") from exc
-            value = lookup_json_path(decoded, self.spec.response_text_path)
+                raise BenchmarkHintError(
+                    "benchmark hint response is not JSON",
+                    http_status=int(response.status),
+                    retryable=False,
+                ) from exc
+            present, value = _lookup_path_with_presence(
+                decoded,
+                self.spec.response_text_path,
+            )
+            if not present:
+                raise BenchmarkHintError(
+                    "benchmark hint response is missing the configured field",
+                    http_status=int(response.status),
+                    retryable=False,
+                )
             if value is None:
-                raise ValueError("benchmark hint response is missing hint text")
+                return "", int(response.status), attempts
             text = (
                 value
                 if isinstance(value, str)
@@ -273,6 +327,38 @@ class BenchmarkHintToolAdapter:
         try:
             text, http_status, attempts = self._client.request_hint(challenge_id)
         except Exception as exc:  # noqa: BLE001 - hint failure stays observable
+            if isinstance(exc, BenchmarkHintError) and not exc.retryable:
+                blocked = exc.http_status in {401, 402, 403, 404, 409}
+                return Observation(
+                    observation_id=(
+                        f"obs-{run_id}-{step}-benchmark-hint-denied"
+                    ),
+                    run_id=run_id,
+                    step=step,
+                    kind="benchmark_hint",
+                    status="blocked" if blocked else "error",
+                    error_code=(
+                        ActionErrorCode.POLICY_BLOCKED
+                        if blocked
+                        else ActionErrorCode.INVALID_ARGUMENT
+                    ),
+                    retryable=False,
+                    source_capability=BENCHMARK_HINT_CAPABILITY_ID,
+                    trust_level="platform",
+                    summary=(
+                        "benchmark hint request was refused by the platform: "
+                        f"{exc}"
+                    )[:4000],
+                    payload={
+                        "hints_used": used_before,
+                        "hints_remaining": max(
+                            0,
+                            int(self._spec.max_hints) - used_before,
+                        ),
+                        "http_status": exc.http_status,
+                        "retryable": False,
+                    },
+                )
             return Observation(
                 observation_id=f"obs-{run_id}-{step}-benchmark-hint-error",
                 run_id=run_id,
@@ -296,6 +382,7 @@ class BenchmarkHintToolAdapter:
                 },
             )
         self._issued = used_before + 1
+        hint_available = bool(text.strip())
         return Observation(
             observation_id=f"obs-{run_id}-{step}-benchmark-hint",
             run_id=run_id,
@@ -304,7 +391,11 @@ class BenchmarkHintToolAdapter:
             status="ok",
             source_capability=BENCHMARK_HINT_CAPABILITY_ID,
             trust_level="platform",
-            summary=text,
+            summary=(
+                text
+                if hint_available
+                else "The benchmark platform returned no hint for this challenge."
+            ),
             payload={
                 "hints_used": self._issued,
                 "hints_remaining": max(
@@ -313,6 +404,7 @@ class BenchmarkHintToolAdapter:
                 ),
                 "http_status": http_status,
                 "attempts": attempts,
+                "hint_available": hint_available,
             },
         )
 

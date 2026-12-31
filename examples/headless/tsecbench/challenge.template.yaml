@@ -58,14 +58,33 @@ external_target_lifecycle:
     closed_values: ["true"]
     idempotent: true
   retry:
-    max_attempts: 3
-    backoff_seconds: 1.0
+    max_attempts: 5
+    backoff_seconds: 2.0
     retryable_http_statuses: [408, 425, 429, 500, 502, 503, 504]
   reset:
     strategy: stop_then_start
-    max_attempts: 2
+    max_attempts: 3
   ready_timeout_seconds: 60
   poll_interval_seconds: 1.0
+
+# Optional scoring hint API. Calling it may reduce this challenge's score; the
+# model may only use the platform-owned benchmark.hint capability, never the
+# raw control endpoint or BENCHMARK_TOKEN.
+hint:
+  schema_version: netsec.runtime_v3_benchmark_hint/1
+  request:
+    url: "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges/hint"
+    method: GET
+    headers:
+      BENCHMARK_TOKEN: "${ENV:BENCHMARK_TOKEN}"
+    query:
+      unique_code: "{{challenge_id}}"
+    accepted_http_statuses: [200]
+    timeout_seconds: 15
+  response_text_path: hint
+  max_hints: 3
+  max_attempts: 2
+  backoff_seconds: 1.0
 
 # BENCHMARK_TOKEN and BENCHMARK_BASE_URL are resolved only inside the platform
 # control and evaluator boundaries. They are not passed to model tools.

@@ -482,7 +482,7 @@ class BenchmarkBriefService:
 
         try:
             execution_secrets = self._resolve_environment(
-                self._compiled_env_names(compile_dir),
+                self._compiled_env_names(compile_dir) | compile_required,
                 owner=owner,
                 required=True,
             )

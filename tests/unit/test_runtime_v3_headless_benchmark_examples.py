@@ -16,6 +16,10 @@ sys.path.insert(0, str(ROOT / "services" / "cli"))
 sys.path.insert(0, str(ROOT / "services" / "execution"))
 
 from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
+from netsec_runtime_v3_cli.benchmark_brief import (  # noqa: E402
+    compile_benchmark_brief,
+    load_benchmark_brief_contract,
+)
 from netsec_runtime_v3_cli.competition import load_competition_task  # noqa: E402
 from netsec_runtime_v3_cli.competition_campaign import (  # noqa: E402
     load_competition_campaign,
@@ -81,8 +85,18 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
     assert lifecycle is not None
     assert lifecycle.start.idempotent is True
     assert lifecycle.stop.idempotent is True
+    assert lifecycle.retry.max_attempts == 5
+    assert lifecycle.retry.backoff_seconds == 2.0
+    assert lifecycle.reset is not None
+    assert lifecycle.reset.max_attempts == 3
     assert lifecycle.target_scope_targets == ("10.0.0.0/8",)
     assert lifecycle.control_scope == ("${ENV:BENCHMARK_BASE_URL}",)
+    hint = tsecbench.config.hint
+    assert hint is not None
+    assert hint.request.method == "GET"
+    assert hint.request.query == {"unique_code": "{{challenge_id}}"}
+    assert hint.response_text_path == "hint"
+    assert hint.max_hints == 3
     assert tsecbench.config.task.task_type == "general"
     assert tsecbench.config.provider["environment"]["supports_shell"] is True
     assert tsecbench.config.limits.max_total_tokens is None
@@ -138,6 +152,10 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
         "${ENV:BENCHMARK_BASE_URL}/openapi/v1/challenges"
     )
     assert suite.spec.catalog.completion_field == "is_completed"
+    assert suite.spec.catalog.score_field == ""
+    assert len(suite.spec.preflight) == 1
+    assert suite.spec.preflight[0].url == "http://10.0.100.58"
+    assert suite.spec.preflight[0].expected_json_value == "ok"
     assert suite.spec.campaign.max_parallel == 3
     assert suite.spec.campaign.wall_time_seconds is None
     assert suite.spec.campaign.default_task_limits is not None
@@ -168,6 +186,54 @@ def test_headless_benchmark_examples_load_and_keep_secrets_external(
         "web_security_analyst",
         "miscellaneous_challenge_solver",
     } <= routed_roles
+
+
+def test_tsecbench_brief_contract_template_compiles_declarative_suite(
+    tmp_path: Path,
+) -> None:
+    contract = load_benchmark_brief_contract(
+        TSECBENCH_DIR / "brief-contract.template.json"
+    )
+    brief = tmp_path / "sp.md"
+    brief.write_text(
+        "GET http://10.0.100.58 for VPN health; require HTTP 200 and status ok.\n",
+        encoding="utf-8",
+    )
+    compiled = compile_benchmark_brief(
+        brief_path=brief,
+        contract=contract,
+        provider_config={
+            "type": "openai_compatible",
+            "provider_name": "deepseek_official",
+            "base_url": "https://api.deepseek.com",
+            "model": "deepseek-flash",
+            "api_key_env": "DEEPSEEK_API_KEY",
+            "pricing": {
+                "input_usd_per_million": 0.3,
+                "output_usd_per_million": 1.2,
+                "cached_input_usd_per_million": 0.006,
+            },
+        },
+        target_scopes=("10.0.0.0/8",),
+        output_dir=tmp_path / "compiled",
+    )
+    suite = load_benchmark_suite(compiled.suite_path)
+    challenge = load_challenge(compiled.challenge_path)
+    assert suite.spec.catalog.score_field == ""
+    assert suite.spec.catalog.max_score_field == "total_score"
+    assert suite.spec.catalog.method == "GET"
+    assert suite.spec.preflight[0].url == "http://10.0.100.58"
+    assert challenge.config.hint is not None
+    lifecycle = challenge.config.external_target_lifecycle
+    assert lifecycle is not None
+    assert lifecycle.retry.max_attempts == 5
+    assert lifecycle.retry.backoff_seconds == 2.0
+    assert lifecycle.reset is not None
+    assert lifecycle.reset.max_attempts == 3
+    assert challenge.config.hint.request.method == "GET"
+    assert challenge.config.hint.request.query == {
+        "unique_code": "{{challenge_id}}"
+    }
 
 
 def test_minimal_headless_benchmark_runs_through_real_http_evaluator(

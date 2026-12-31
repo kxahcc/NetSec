@@ -268,6 +268,16 @@ id, enforces `max_hints`, and returns bounded hint text as an Observation. The
 model never receives the hint endpoint credentials and cannot call the endpoint
 through shell or HTTP tools.
 
+Hint semantics are provider-neutral HTTP semantics: a configured response field
+whose value is `null` is an honest empty hint, while 404/409/422 refusals are
+non-retryable platform errors and transient 429/5xx transport failures remain
+retryable. Hint use may reduce score; the capability description and task
+prompt must say so. Catalog maximum-score fields such as `total_score` map only
+to `max_score_field`; `score_field` stays empty unless the brief explicitly
+documents a cumulative obtained-score field. A control-plane execute job passes
+both the resolved provider credential names and the compiled benchmark env
+names to the child CLI, never writing values to disk.
+
 Runtime completion and official benchmark completion are separate facts.
 Runtime `accepted`/session status comes from the normal competition result;
 official completion, flag counts and score come only from optional post-run

@@ -40,6 +40,26 @@ SP 内容或抽取模型自行扩大授权范围。模型 Provider 配置只保�
 真实密钥仍由运行环境注入。通过该入口传入的 `--max-cost-usd`、`--max-uncached-tokens` 和
 `--max-tool-calls` 写入整套 Campaign 聚合上限，单题初始上限仍保持公平默认值。
 
+TSecBench 的已审阅确定性合同模板位于
+[`examples/headless/tsecbench/brief-contract.template.json`](../../examples/headless/tsecbench/brief-contract.template.json)，
+可在需要跳过模型抽取时使用：
+
+```bash
+netsec competition \
+  --brief /work/sp.md \
+  --brief-contract /work/brief-contract.template.json \
+  --provider-config /work/model-provider.json \
+  --target-scope 10.0.0.0/8 \
+  --sessions-dir /var/lib/netsec/tsecbench-sessions \
+  --compile-dir /var/lib/netsec/tsecbench-compiled
+```
+
+该合同刻意将 `score_field` 留空：TSecBench 目录里的 `total_score` 是该题**满分**，不是已得
+累计分；只有官方 submit 回执和 TSecBench 平台结果才能提供实际累计得分。`max_score_field`
+仍映射到 `total_score`，用于报告完成题的分数规模。`hint` 映射为 `GET
+/openapi/v1/challenges/hint?unique_code=...`，响应中的 `hint` 允许为 `null`（表示平台暂无提示），
+且使用 hint 可能按题目规则扣分；模型只能通过平台 `benchmark.hint` 调用，不能直接访问 hint API。
+
 同一入口也可从控制面使用：专业任务高级区的“单份评测说明（SP）”可上传 `sp.md` 并选择
 “编译检查”或“编译并启动”，对应 API 为 `POST /runtime-v3/benchmark-briefs` 与
 `GET /runtime-v3/benchmark-briefs/{job_id}`。控制面复用已配置的模型 Provider 和加密
@@ -47,6 +67,12 @@ SecretStore，把凭据只注入 CLI 子进程环境，不写入任务目录；�
 因此项目、会话和报告可在 Web 中直接查看。CLI 与控制面入口都会在模型调用和落盘前拒绝疑似内联
 凭据，并保留 Provider 的 `pricing`、`headers` 和 `backend`。SP 还可以声明无外部靶场、
 query/JSON body、多 header、typed `preflight` 与可选的 `benchmark.hint` 能力。
+
+使用控制面/Web 入口时，先把 `DEEPSEEK_API_KEY`、`BENCHMARK_BASE_URL` 和 `BENCHMARK_TOKEN` 配置到
+当前 owner 的加密 SecretStore（或控制面进程环境）；控制面只把解析后的值注入受控 CLI 子进程，
+不会写入 job 目录或结果文件。若使用 CLI，仍在启动 shell 或未跟踪的 `.env.benchmark` 中提供这些
+环境变量。当前 VPN 未连接时，suite 的 `GET http://10.0.100.58` preflight 会按设计失败，不会读取
+catalog 或消耗任务预算。
 
 在一次评测期间，Provider 429/5xx/超时/断连由 Campaign 级共享熔断器退避并按 `Retry-After`
 限制暂停新任务；恢复后使用同一 Run 继续。401/402/403 会立即失败，不自动重试。靶场健康检查
