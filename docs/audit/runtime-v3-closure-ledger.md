@@ -2577,14 +2577,14 @@ W1 已落地并验证（代码提交 `d945e9ced`、`50a171b51`、`f965407cc`、`
 
 ### V3.1 远端治理与 12 项设计/实现缺口整改
 
-状态：**远端正式 Kali 已治理并回读；11 项设计/实现缺口完成离线收口；真实 live benchmark/A-B
-仍待授权窗口**。本轮本地改动尚未提交、未推送，因此远端仍停留在已治理的 `349c0882b1` 基线，
-不把未推送工作树冒充为远端已部署版本。
+状态：**远端正式 Kali 已治理并同步整改提交；11 项设计/实现缺口完成离线收口；真实
+live benchmark/A-B 仍待授权窗口**。代码提交为 `1f56df6b1e`，仅本地提交并通过 bundle 同步到
+远端，不推送到 GitHub 开发/发布分支，不触发 Actions。
 
 - 远端 `kali@10.134.86.80:/home/kali/netsec` 通过 bundle fast-forward 到
-  `349c0882b1f5358949a281d778039b212500ec01`，保留 ignored 运行资产；origin 改为
+  `349c0882b1f5358949a281d778039b212500ec01`，整改后再同步到 `1f56df6b1e`，保留 ignored 运行资产；origin 改为
   `git@github.com:kxahcc/NetSec.git`，重启控制面后 `/health` 为 `status=ok`、
-  `build_revision=349c0882b1`，工作区干净；远端临时 bundle 已清理；
+  `build_revision=1f56df6b1e`，工作区干净；远端临时 bundle 已清理；
 - Provider 正确性：保留 brief Provider 的 `pricing`/`headers`/`backend` 并在编译时拒绝不可计价
   成本上限；`retryable=false` 不在 Adapter/Kernel/底层客户端重试；正 `Retry-After` 交由 Campaign
   熔断等待；每次真实调用前清空旧 usage，失败重试不重复计费；无 usage 成功调用按保守投影标记
