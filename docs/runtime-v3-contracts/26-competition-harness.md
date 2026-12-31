@@ -49,6 +49,16 @@ and may not escape through absolute paths or `..`.
 Official benchmark/CTF success still comes only from the evaluator contract. A
 regex or model answer cannot turn a rejected official submission into accepted.
 
+Provider transport errors are normalized with retryable/fatal classification and
+optional Retry-After metadata. Campaigns share a circuit breaker per
+provider/model: transient 429/5xx/timeout failures pause new launches, back off
+and probe once before restoring concurrency, while 401/402/403 fail immediately.
+A recoverable failure keeps the same Session, Run, budget, event history and
+workspace. An operator benchmark brief may be compiled through `competition
+--brief` into the same declarative suite/task/challenge contracts only after
+strict field/path/scope validation; the compiler cannot execute brief content
+or bypass this Harness.
+
 Every competition task is its own isolated ChallengeSession and Run. Its budget
 does not consume or block another task's budget; an unfinished task is stopped by
 its own step, wall-time and finite budget ceilings before its session exits.
@@ -335,16 +345,23 @@ continuations and operator budget-extension authority, but derives eligibility
 from durable events since the last continuation baseline:
 
 - distinct official confirmed results have the strongest positive signal;
-  accepted evidence-bound verdicts, bounded novel evidence/claims/artifacts and
-  accepted evaluator feedback contribute weaker capped signals; duplicate
-  results contribute zero and repeated failures/rejections have a bounded
-  negative signal;
+  accepted evidence-bound verdicts and accepted evaluator feedback contribute
+  weaker capped signals. Evidence activity is deduplicated by target, kind and
+  artifact content/summary fingerprint and is reported for audit only; claims
+  and artifacts contribute zero. Repeated observations, duplicate results and
+  duplicate feedback contribute zero, while repeated failures/rejections have
+  a bounded negative signal;
 - a task is eligible only when `verified_gain >= min_progress_gain`, the signal
   source is available, the single-task multiplier has room and the aggregate
   pool has funds after preserving fair reservations;
 - priority is the declared verified gain divided by normalized resource cost,
   multiplied by a bounded Beta(1, 1) productive-slice posterior. The platform,
   not the model director, orders continuation grants by this index;
+- continuation increments are based on each task's initial fair allocation
+  (`max_task_multiplier` is applied to that fair share), never on the larger
+  declared task ceiling. The director may influence ordering, but its weight
+  never enlarges a grant; a positive `min_expected_value_per_cost` gates
+  automatic continuation when `verified_progress` is enabled;
 - event cursors, cumulative verified gain, continuation baselines, posterior
   counts and usage baselines are written atomically to a secret-free
   `*.progress-state.json`; resume reads the same state and never resells old

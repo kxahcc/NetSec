@@ -46,6 +46,7 @@ from .challenge_session_models import (
     SessionRetention,
     SessionStatus,
 )
+from .challenge_session_transition import transition_session_result
 
 __all__ = [
     "ChallengeSessionManager",
@@ -222,6 +223,22 @@ class ChallengeSessionManager:
             if existing is not None and existing.wall_deadline_at
             else _deadline_after(loaded.config.limits.wall_time_seconds)
         )
+        if (
+            existing is not None
+            and existing.compensate_paused_wall_time
+            and existing.paused_at
+            and wall_deadline_at
+        ):
+            paused_at = _parse_timestamp(existing.paused_at)
+            deadline_at = _parse_timestamp(wall_deadline_at)
+            if paused_at is not None and deadline_at is not None:
+                paused_seconds = max(
+                    0.0,
+                    (datetime.now(timezone.utc) - paused_at).total_seconds(),
+                )
+                wall_deadline_at = (
+                    deadline_at + timedelta(seconds=paused_seconds)
+                ).isoformat()
         record = ChallengeSessionRecord(
             session_id=chosen_id,
             challenge_id=challenge_id,
@@ -365,57 +382,38 @@ class ChallengeSessionManager:
                 paused_at="",
                 compensate_paused_wall_time=False,
             )
-        status = self._status_for_result(result)
-        error = ""
-        result_run_status = result.status.value
-        result_run_reason = result.reason.value
-        result_exit_code = result.exit_code
-        if (
-            datetime.now(timezone.utc) >= deadline
-            and status is not SessionStatus.CANCELLED
-        ):
-            status = SessionStatus.FAILED
-            result_run_status = "failed"
-            result_run_reason = "deadline_exceeded"
-            result_exit_code = 20
-            error = (
-                "ChallengeSession deadline exceeded: "
-                f"deadline {current.wall_deadline_at} elapsed"
-            )
-        resumable_budget_partial = (
-            status is SessionStatus.PARTIAL
-            and result_run_reason == "budget_exhausted"
+        initial_status = self._status_for_result(result)
+        with self._lock:
+            latest = self._records.get(session_id, current)
+        transition = transition_session_result(
+            result,
+            initial_status=initial_status,
+            deadline_exceeded=datetime.now(timezone.utc) >= deadline,
+            deadline_text=current.wall_deadline_at,
+            compensate_paused_wall_time=bool(latest.compensate_paused_wall_time),
+            now_text=_now(),
         )
-        if status is not SessionStatus.PAUSED and not resumable_budget_partial:
+        if transition.cleanup_terminal:
             self._cleanup_terminal(session_id, retention=retention)
-            paused_at = ""
-            compensate_paused_wall_time = False
-        elif resumable_budget_partial:
-            paused_at = ""
-            compensate_paused_wall_time = False
-        else:
-            with self._lock:
-                latest = self._records.get(session_id, current)
-            compensate_paused_wall_time = bool(latest.compensate_paused_wall_time)
-            paused_at = _now()
         return self._update(
             session_id,
-            status=status,
+            status=transition.status,
             result={
                 "run_id": result.run_id,
-                "run_status": result_run_status,
-                "run_reason": result_run_reason,
-                "exit_code": result_exit_code,
+                "run_status": transition.run_status,
+                "run_reason": transition.run_reason,
+                "exit_code": transition.exit_code,
                 "database_path": result.database_path,
                 "result_path": result.result_path,
                 "report_path": result.report_path,
                 "report_status": result.report_status,
                 "answer": result.answer,
                 "project_id": result.project_id, "work_session_id": result.work_session_id,
+                "provider_failure": transition.provider_failure,
             },
-            error=error,
-            paused_at=paused_at,
-            compensate_paused_wall_time=compensate_paused_wall_time,
+            error=transition.error,
+            paused_at=transition.paused_at,
+            compensate_paused_wall_time=transition.compensate_paused_wall_time,
         )
 
     @staticmethod

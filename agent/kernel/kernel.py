@@ -120,6 +120,20 @@ from agent.kernel.resume_guidance import (
 )
 
 
+def _provider_failure_payload(
+    observations: Sequence[Observation],
+) -> dict[str, Any]:
+    for observation in reversed(observations):
+        if observation.kind != "provider_error":
+            continue
+        raw = observation.payload.get("provider_failure")
+        details = dict(raw) if isinstance(raw, Mapping) else {}
+        details["retryable"] = bool(observation.retryable)
+        details["summary"] = observation.summary[:500]
+        return details
+    return {}
+
+
 class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
     """Action-observation kernel with evaluator authority and durable event history."""
     def __init__(
@@ -1000,6 +1014,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     self.execution_budget, task=task, run_id=run_id
                 ),
                 "target_lifecycle_cleanup": lifecycle_cleanup or {},
+                "provider_failure": _provider_failure_payload(observations),
                 "summary": f"run closed: {status.value}/{reason.value}",
             },
             actor="platform",
@@ -1265,12 +1280,44 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                         "emit a JSON action envelope, markdown or prose."
                     ),
                 )
-            except (ProviderUnavailableError, ConnectionError, OSError) as exc:
+            except ProviderUnavailableError as exc:
                 consecutive_provider_failures += 1
+                retryable = bool(getattr(exc, "retryable", True))
+                failure = (
+                    exc.failure_details()
+                    if callable(getattr(exc, "failure_details", None))
+                    else {
+                        "retryable": retryable,
+                        "failure_kind": "transient" if retryable else "provider",
+                        "status_code": None,
+                        "retry_after_seconds": None,
+                        "provider_identity": "",
+                        "model_identity": "",
+                    }
+                )
                 observation = Observation(
                     observation_id=(
                         f"obs-{run_id}-{step}-provider-"
                         f"{consecutive_provider_failures}-{attempt}"
+                    ),
+                    run_id=run_id,
+                    step=step,
+                    kind="provider_error",
+                    status="error",
+                    error_code=ActionErrorCode.PROVIDER_ERROR,
+                    retryable=retryable,
+                    budget_consumed=False,
+                    source_capability="model",
+                    trust_level="model",
+                    summary=f"{type(exc).__name__}: {exc}",
+                    payload={"provider_failure": failure},
+                )
+            except (ConnectionError, OSError) as exc:
+                consecutive_provider_failures += 1
+                observation = Observation(
+                    observation_id=(
+                        f"obs-{run_id}-{step}-provider-"
+                        f"{consecutive_provider_failures}-{attempt}-transport"
                     ),
                     run_id=run_id,
                     step=step,
@@ -1282,6 +1329,16 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     source_capability="model",
                     trust_level="model",
                     summary=f"{type(exc).__name__}: {exc}",
+                    payload={
+                        "provider_failure": {
+                            "retryable": True,
+                            "failure_kind": "transport",
+                            "status_code": None,
+                            "retry_after_seconds": None,
+                            "provider_identity": "",
+                            "model_identity": "",
+                        }
+                    },
                 )
             except Exception as exc:  # noqa: BLE001
                 consecutive_provider_failures += 1
@@ -1369,7 +1426,11 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                 if observation.error_code == ActionErrorCode.INVALID_ARGUMENT
                 else consecutive_provider_failures
             )
-            if failures >= self.max_protocol_failures:
+            non_retryable_provider_failure = bool(
+                observation.error_code == ActionErrorCode.PROVIDER_ERROR
+                and not observation.retryable
+            )
+            if failures >= self.max_protocol_failures or non_retryable_provider_failure:
                 return (
                     None,
                     capabilities,

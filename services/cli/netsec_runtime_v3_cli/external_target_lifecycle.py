@@ -183,6 +183,108 @@ class ExternalHttpTargetManager:
     def supports_reset(self) -> bool:
         return self.spec.reset is not None
 
+    def probe_health(
+        self,
+        *,
+        run_id: str,
+        task: TaskSpec,
+        state_path: Path,
+    ) -> dict[str, Any]:
+        """Reconcile a bound target against the platform before target actions."""
+
+        target_key = str(
+            task.metadata.get(self.spec.target_key_field) or ""
+        ).strip()
+        if not target_key:
+            return {
+                "healthy": False,
+                "reason": "external target key is missing",
+                "remote_state": "unknown",
+                "endpoint_matches": False,
+            }
+        try:
+            control_scope, control_sha = self._control_context(run_id, target_key)
+            previous = self._load_state(
+                Path(state_path),
+                run_id=run_id,
+                target_key=target_key,
+                control_sha=control_sha,
+            )
+        except (OSError, ExternalTargetLifecycleError) as exc:
+            return {
+                "healthy": False,
+                "reason": f"external target state unavailable: {exc}",
+                "remote_state": "unknown",
+                "endpoint_matches": False,
+            }
+        if previous is None:
+            return {
+                "healthy": False,
+                "reason": "external target state file is missing",
+                "remote_state": "unknown",
+                "endpoint_matches": False,
+            }
+        expected_state = str(previous.get("state") or "unknown")
+        expected_generation = self._generation(previous)
+        try:
+            expected_endpoints = _valid_endpoints(
+                previous.get("endpoints") or (),
+                max_endpoints=self.spec.max_endpoints,
+            )
+        except ExternalTargetLifecycleError as exc:
+            return {
+                "healthy": False,
+                "reason": str(exc),
+                "remote_state": "unknown",
+                "endpoint_matches": False,
+                "expected_generation": expected_generation,
+            }
+        if expected_state != "ready":
+            return {
+                "healthy": False,
+                "reason": f"bound target is not ready locally: {expected_state}",
+                "remote_state": "unknown",
+                "endpoint_matches": False,
+                "expected_generation": expected_generation,
+            }
+        reconciled = _ReconcileResult(state="unknown", reason="status not queried")
+        attempts = max(1, int(self.spec.retry.max_attempts))
+        for attempt in range(attempts):
+            reconciled = self._reconcile_once(
+                target_key,
+                run_id=run_id,
+                control_scope=control_scope,
+            )
+            if reconciled.state != "unknown":
+                break
+            if attempt + 1 < attempts and self.spec.retry.backoff_seconds > 0:
+                self._sleep(float(self.spec.retry.backoff_seconds))
+        if reconciled.state == "ready":
+            matches = tuple(reconciled.endpoints) == expected_endpoints
+            return {
+                "healthy": matches,
+                "reason": (
+                    "verified_ready"
+                    if matches
+                    else "platform endpoint drifted from the bound generation"
+                ),
+                "remote_state": reconciled.state,
+                "endpoint_matches": matches,
+                "expected_generation": expected_generation,
+            }
+        reason = {
+            "inactive": "platform reports the bound target inactive",
+            "missing": "platform no longer reports the bound target",
+            "pending": "platform reports the bound target pending",
+        }.get(reconciled.state, reconciled.reason or "platform state unknown")
+        return {
+            "healthy": False,
+            "reason": reason,
+            "remote_state": reconciled.state,
+            "endpoint_matches": False,
+            "expected_generation": expected_generation,
+        }
+
     def materialize(
         self,
         *,

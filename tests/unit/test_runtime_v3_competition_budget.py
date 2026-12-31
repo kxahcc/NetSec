@@ -595,8 +595,8 @@ def test_campaign_verified_progress_renews_only_task_with_durable_progress(
     assert grant.priority_index > 0
     assert grant.productive_posterior == pytest.approx(2.0 / 3.0, abs=1e-6)
     assert grant.normalized_cost == pytest.approx(0.5)
-    assert grant.progress_signal_version == "netsec.runtime_v3_verified_progress/1"
-    assert result.progress_signal_version == "netsec.runtime_v3_verified_progress/1"
+    assert grant.progress_signal_version == "netsec.runtime_v3_verified_progress/2"
+    assert result.progress_signal_version == "netsec.runtime_v3_verified_progress/2"
     assert Path(result.progress_state_path).is_file()
     state = json.loads(Path(result.progress_state_path).read_text(encoding="utf-8"))
     assert state["entries"]["first"]["productive_slices"] == 1
@@ -605,6 +605,152 @@ def test_campaign_verified_progress_renews_only_task_with_durable_progress(
     assert result.results[0].verified_progress == 6.0
     assert result.results[1].continuation_count == 0
     assert "flag{verified}" not in json.dumps(state)
+
+
+def test_campaign_resume_recovers_published_run_database_without_progress_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_entry(tmp_path, "only")
+    campaign_path = tmp_path / "campaign.yaml"
+    campaign_path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "netsec.runtime_v3_competition_campaign/1",
+                "campaign_id": "resume-from-result",
+                "max_parallel": 1,
+                "wall_time_seconds": 30,
+                "time_slice_seconds": 5,
+                "pending_retry_seconds": 0.01,
+                "limits": {
+                    "max_cost_usd": 0.20,
+                    "max_total_tokens": 300_000,
+                    "max_uncached_tokens": 150_000,
+                    "max_tool_calls": 80,
+                },
+                "budget_policy": {
+                    "mode": "verified_progress",
+                    "max_continuations_per_task": 2,
+                    "continuation_fraction": 0.5,
+                    "max_task_multiplier": 2.0,
+                    "min_progress_gain": 1.0,
+                    "min_expected_value_per_cost": 0.25,
+                },
+                "tasks": [{"id": "only", "task": "only/task.yaml"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    published_database = tmp_path / "runtime-home" / "state" / "runtime-v3.sqlite3"
+    store = RuntimeV3SQLiteStore(published_database)
+    try:
+        store.create_run(
+            "only-run",
+            TaskSpec(
+                task_id="task-only",
+                objective="Recover progress from the published Run database.",
+            ),
+        )
+        store.append_event(
+            "only-run",
+            RunEventType.OFFICIAL_RESULT_RECORDED,
+            {
+                "finding": {
+                    "finding_id": "resume-finding",
+                    "verified_result": "flag{resume}",
+                }
+            },
+            idempotency_key="resume-official",
+        )
+    finally:
+        store.close()
+
+    session_dir = tmp_path / "sessions" / "resume-from-result-only"
+    session_dir.mkdir(parents=True)
+    timestamp = "2026-01-01T00:00:00+00:00"
+    (session_dir / "session.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.runtime_v3_challenge_session/1",
+                "session_id": "resume-from-result-only",
+                "challenge_id": "only-challenge",
+                "source_path": str(tmp_path / "only" / "task.yaml"),
+                "status": "partial",
+                "isolation_root": str(session_dir),
+                "created_at": timestamp,
+                "updated_at": timestamp,
+                "result": {
+                    "challenge_id": "only-challenge",
+                    "session_id": "resume-from-result-only",
+                    "run_id": "only-run",
+                    "status": "partial",
+                    "run_reason": "budget_exhausted",
+                    "exit_code": 10,
+                    "database_path": str(published_database),
+                    "execution_budget": _snapshot(0.12),
+                    "budget_exhausted_fields": ["max_cost_usd"],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    calls: list[tuple[str, bool, float | None]] = []
+
+    def fake_run(
+        self,
+        task_path,
+        *,
+        session_id="",
+        resume=False,
+        limit_overrides=None,
+    ):
+        del task_path
+        calls.append(
+            (
+                session_id,
+                bool(resume),
+                limit_overrides.max_cost_usd
+                if limit_overrides is not None
+                else None,
+            )
+        )
+        return CompetitionRunResult(
+            challenge_id="only-challenge",
+            session_id=session_id,
+            status="succeeded",
+            accepted=True,
+            answer="flag{resume}",
+            exit_code=0,
+            target="",
+            database_path=str(published_database),
+            result_path="",
+            report_path="",
+            artifact_paths=(),
+            attachment_paths=(),
+            run_id="only-run",
+            terminal_reason="evaluator_accepted",
+            execution_budget=_snapshot(0.18),
+        )
+
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign.CompetitionHarness.run",
+        fake_run,
+    )
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=1,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path, resume=True)
+    finally:
+        manager.close()
+
+    assert result.succeeded_count == 1
+    assert result.continuations_granted == 1
+    assert calls and calls[0][0] == "resume-from-result-only"
+    assert calls[0][1] is True
+    assert calls[0][2] == 0.18
 
 
 def test_campaign_verified_progress_prioritizes_higher_verified_gain_when_pool_is_scarce(
@@ -699,14 +845,19 @@ def test_campaign_verified_progress_prioritizes_higher_verified_gain_when_pool_i
                         idempotency_key="priority-verdict",
                     )
                 else:
-                    for index in range(5):
-                        store.append_event(
-                            run_id,
-                            RunEventType.EVIDENCE_BOUND,
-                            {"evidence_id": f"third-evidence-{index}"},
-                            idempotency_key=f"third-evidence-{index}",
-                            evidence_id=f"third-evidence-{index}",
-                        )
+                    store.append_event(
+                        run_id,
+                        RunEventType.VERDICT_RECORDED,
+                        {
+                            "verdict": {
+                                "verdict_id": "third-verdict",
+                                "claim_id": "third-claim",
+                                "canonical_finding_id": "third-finding",
+                                "status": "accepted",
+                            }
+                        },
+                        idempotency_key="third-verdict",
+                    )
             finally:
                 store.close()
             created.add(session_id)
@@ -941,4 +1092,103 @@ def test_adaptive_continuation_accepts_bounded_model_weight() -> None:
 
     assert extension is not None
     assert extension["extension_weight"] == 1.5
-    assert extension["granted"]["max_cost_usd"] == 0.075
+    assert extension["granted"]["max_cost_usd"] == 0.05
+
+
+def test_director_weight_never_enlarges_a_budget_grant() -> None:
+    pool = CampaignBudgetPool(
+        policy=CompetitionBudgetPolicy(
+            mode="verified_progress",
+            adaptive_continuation=True,
+            max_continuations_per_task=0,
+            continuation_fraction=0.25,
+            max_task_multiplier=2.0,
+            min_progress_gain=1.0,
+        ),
+        campaign_limits={"max_cost_usd": 1.0},
+        task_caps={"first": {"max_cost_usd": 0.20}},
+    )
+    low = pool.extension_for(
+        "first",
+        active_entry_ids={"first"},
+        progress_gain=6.0,
+        exhausted_fields=("max_cost_usd",),
+        priority_index=4.0,
+        extension_weight=0.5,
+    )
+    high = pool.extension_for(
+        "first",
+        active_entry_ids={"first"},
+        progress_gain=6.0,
+        exhausted_fields=("max_cost_usd",),
+        priority_index=4.0,
+        extension_weight=1.5,
+    )
+    assert low is not None and high is not None
+    assert low["granted"] == high["granted"] == {"max_cost_usd": 0.05}
+
+
+def test_forty_task_pool_anchors_continuation_to_fair_share_not_declared_ceiling() -> None:
+    task_ids = [f"task-{index:02d}" for index in range(40)]
+    pool = CampaignBudgetPool(
+        policy=CompetitionBudgetPolicy(
+            mode="verified_progress",
+            adaptive_continuation=True,
+            max_continuations_per_task=0,
+            continuation_fraction=0.35,
+            max_task_multiplier=4.0,
+            min_progress_gain=1.0,
+            min_expected_value_per_cost=0.25,
+        ),
+        campaign_limits={"max_cost_usd": 5.0},
+        task_caps={entry_id: {"max_cost_usd": 0.75} for entry_id in task_ids},
+    )
+    assert pool.initial_allocations["task-00"]["max_cost_usd"] == 0.125
+
+    for _ in range(20):
+        extension = pool.extension_for(
+            "task-00",
+            active_entry_ids={"task-00"},
+            progress_gain=6.0,
+            exhausted_fields=("max_cost_usd",),
+            priority_index=4.0,
+        )
+        if extension is None:
+            break
+        assert extension["granted"]["max_cost_usd"] <= 0.04375
+        pool.apply_extension(extension, active_entry_ids={"task-00"})
+
+    assert pool.allocations["task-00"]["max_cost_usd"] <= 0.5
+    assert pool.allocations["task-00"]["max_cost_usd"] < 0.75
+
+
+def test_verified_progress_requires_positive_expected_value_per_cost() -> None:
+    pool = CampaignBudgetPool(
+        policy=CompetitionBudgetPolicy(
+            mode="verified_progress",
+            max_continuations_per_task=2,
+            continuation_fraction=0.5,
+            max_task_multiplier=2.0,
+            min_progress_gain=1.0,
+            min_expected_value_per_cost=0.25,
+        ),
+        campaign_limits={"max_cost_usd": 0.20},
+        task_caps={
+            "first": {"max_cost_usd": 0.12},
+            "second": {"max_cost_usd": 0.12},
+        },
+    )
+    assert pool.extension_for(
+        "second",
+        active_entry_ids={"second"},
+        progress_gain=6.0,
+        exhausted_fields=("max_cost_usd",),
+        priority_index=0.10,
+    ) is None
+    assert pool.extension_for(
+        "second",
+        active_entry_ids={"second"},
+        progress_gain=6.0,
+        exhausted_fields=("max_cost_usd",),
+        priority_index=0.50,
+    ) is not None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -14,13 +15,15 @@ from typing import Any
 from netsec_runtime_v3_contracts import RunEventType
 
 
-VERIFIED_PROGRESS_SIGNAL_VERSION = "netsec.runtime_v3_verified_progress/1"
+VERIFIED_PROGRESS_SIGNAL_VERSION = "netsec.runtime_v3_verified_progress/2"
 PROGRESS_STATE_SCHEMA_VERSION = "netsec.runtime_v3_campaign_progress_state/1"
 _MAX_EVENT_ROWS = 12_000
 _WEIGHTS = {
     "official_result": 6.0,
     "accepted_verdict": 2.0,
-    "evidence": 0.25,
+    # Activity is observable, but novel tool output is not proof that spending
+    # more budget will increase the official score.
+    "evidence": 0.0,
     "evaluator_accepted": 0.5,
     "claim": 0.0,
     "artifact": 0.0,
@@ -48,6 +51,7 @@ class VerifiedProgressSnapshot:
     official_results: int = 0
     accepted_verdicts: int = 0
     evidence_bound: int = 0
+    novel_evidence: int = 0
     artifacts_created: int = 0
     claims_submitted: int = 0
     verdicts_recorded: int = 0
@@ -68,6 +72,7 @@ class VerifiedProgressSnapshot:
             "official_results": self.official_results,
             "accepted_verdicts": self.accepted_verdicts,
             "evidence_bound": self.evidence_bound,
+            "novel_evidence": self.novel_evidence,
             "artifacts_created": self.artifacts_created,
             "claims_submitted": self.claims_submitted,
             "verdicts_recorded": self.verdicts_recorded,
@@ -108,6 +113,7 @@ def merge_verified_progress_metrics(
     merged: dict[str, int | float | bool | str] = dict(previous)
     for key in (
         "evidence_bound",
+        "novel_evidence",
         "artifacts_created",
         "claims_submitted",
         "verdicts_recorded",
@@ -144,6 +150,62 @@ def merge_verified_progress_metrics(
         6,
     )
     return merged
+
+
+def _normalized_text(value: object, *, limit: int = 1000) -> str:
+    return " ".join(str(value or "").split()).casefold()[:limit]
+
+
+def _short_digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
+
+
+def _evidence_content_fingerprint(
+    payload: Mapping[str, Any],
+    evidence: Mapping[str, Any],
+) -> str:
+    artifact = evidence.get("artifact")
+    sha256 = ""
+    if isinstance(artifact, Mapping):
+        sha256 = _normalized_text(artifact.get("sha256"), limit=128)
+    target = _normalized_text(
+        evidence.get("target")
+        or payload.get("target_binding")
+        or payload.get("target")
+    )
+    kind = _normalized_text(evidence.get("kind") or payload.get("kind"))
+    if sha256:
+        content = f"sha256:{sha256}"
+    else:
+        summary = _normalized_text(
+            evidence.get("summary") or payload.get("summary"),
+            limit=2000,
+        )
+        content = f"summary:{_short_digest(summary)}"
+    return f"{target}|{kind}|{content}"
+
+
+def _evaluator_acceptance_key(
+    feedback: Mapping[str, Any],
+    receipt: Mapping[str, Any] | None,
+    sequence: int,
+) -> str:
+    if isinstance(receipt, Mapping):
+        accepted_answer = str(receipt.get("accepted_answer") or "").strip()
+        if accepted_answer:
+            return "answer:" + _short_digest(accepted_answer)
+    submission_id = str(feedback.get("submission_id") or "").strip()
+    if submission_id:
+        return "submission:" + submission_id
+    raw_artifact = feedback.get("raw_artifact")
+    if isinstance(raw_artifact, Mapping):
+        digest = str(raw_artifact.get("sha256") or "").strip()
+        if digest:
+            return "artifact:" + digest
+    observation_id = str(feedback.get("observation_id") or "").strip()
+    if observation_id:
+        return "observation:" + observation_id
+    return f"sequence:{sequence}"
 
 
 def estimate_verified_progress(
@@ -206,11 +268,14 @@ def estimate_verified_progress(
     seen_official: set[str] = set()
     seen_verdicts: set[str] = set()
     seen_evidence: set[str] = set()
+    seen_evidence_content: set[str] = set()
     seen_claims: set[str] = set()
     seen_artifacts: set[str] = set()
     official_results: set[str] = set()
     accepted_verdicts: set[str] = set()
+    seen_evaluator_acceptances: set[str] = set()
     evidence_ids: set[str] = set()
+    novel_evidence_ids: set[str] = set()
     claims: set[str] = set()
     artifacts: set[str] = set()
     evaluator_accepted = 0
@@ -246,7 +311,12 @@ def estimate_verified_progress(
             if isinstance(finding, Mapping):
                 evidence = finding.get("verified_result")
                 finding_id = finding.get("finding_id")
-                key = str(finding_id or evidence or "")
+                normalized_result = _normalized_text(evidence)
+                key = (
+                    "result:" + _short_digest(normalized_result)
+                    if normalized_result
+                    else str(finding_id or "")
+                )
                 if key and key not in seen_official:
                     seen_official.add(key)
                     if sequence > int(after_sequence):
@@ -254,7 +324,12 @@ def estimate_verified_progress(
         elif event_type == RunEventType.VERDICT_RECORDED.value:
             verdict = payload.get("verdict")
             if isinstance(verdict, Mapping) and str(verdict.get("status")) == "accepted":
-                key = str(verdict.get("verdict_id") or sequence)
+                key = str(
+                    verdict.get("canonical_finding_id")
+                    or verdict.get("claim_id")
+                    or verdict.get("verdict_id")
+                    or sequence
+                )
                 if key not in seen_verdicts:
                     seen_verdicts.add(key)
                     if sequence > int(after_sequence):
@@ -275,9 +350,15 @@ def estimate_verified_progress(
                 seen_evidence.add(evidence_id)
                 if sequence > int(after_sequence):
                     evidence_ids.add(evidence_id)
+            fingerprint = _evidence_content_fingerprint(
+                payload,
+                evidence_payload if isinstance(evidence_payload, Mapping) else payload,
+            )
+            if fingerprint not in seen_evidence_content:
+                seen_evidence_content.add(fingerprint)
+                if sequence > int(after_sequence):
+                    novel_evidence_ids.add(fingerprint)
         elif event_type == RunEventType.EVALUATOR_FEEDBACK.value:
-            if sequence <= int(after_sequence):
-                continue
             feedback = payload.get("feedback")
             if not isinstance(feedback, Mapping):
                 continue
@@ -304,11 +385,21 @@ def estimate_verified_progress(
                         max(0.0, min(1.0, float(raw_completed) / float(raw_total))),
                     )
             if status == "accepted":
+                acceptance_key = _evaluator_acceptance_key(
+                    feedback,
+                    receipt if isinstance(receipt, Mapping) else None,
+                    sequence,
+                )
                 if disposition == "duplicate":
+                    if sequence > int(after_sequence):
+                        evaluator_duplicates += 1
+                elif acceptance_key not in seen_evaluator_acceptances:
+                    seen_evaluator_acceptances.add(acceptance_key)
+                    if sequence > int(after_sequence):
+                        evaluator_accepted += 1
+                elif sequence > int(after_sequence):
                     evaluator_duplicates += 1
-                else:
-                    evaluator_accepted += 1
-            elif status == "rejected":
+            elif status == "rejected" and sequence > int(after_sequence):
                 evaluator_rejected += 1
         elif event_type == RunEventType.ACTION_REJECTED.value:
             if sequence > int(after_sequence):
@@ -357,6 +448,7 @@ def estimate_verified_progress(
         official_results=len(official_results),
         accepted_verdicts=len(accepted_verdicts),
         evidence_bound=len(evidence_ids),
+        novel_evidence=len(novel_evidence_ids),
         artifacts_created=len(artifacts),
         claims_submitted=len(claims),
         verdicts_recorded=len(accepted_verdicts),
@@ -454,6 +546,11 @@ class CampaignProgressStateStore:
                 snapshot = raw.get("snapshot")
                 if not isinstance(usage_baseline, Mapping) or not isinstance(snapshot, Mapping):
                     return None
+                if str(snapshot.get("signal_version") or "") != VERIFIED_PROGRESS_SIGNAL_VERSION:
+                    # A previous signal version is a safe recalculation boundary,
+                    # not a corrupt-state failure. Durable Run events remain the
+                    # source of truth for rebuilding the current snapshot.
+                    continue
                 entry = PersistedProgressEntry(
                     last_event_sequence=max(0, int(raw.get("last_event_sequence") or 0)),
                     cumulative_verified_gain=max(

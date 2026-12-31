@@ -12,6 +12,35 @@ class ModelProtocolError(RuntimeV3Error):
 class ProviderUnavailableError(RuntimeV3Error):
     """A model provider is temporarily unavailable."""
 
+    def __init__(
+        self,
+        message: str = "provider unavailable",
+        *,
+        retryable: bool = True,
+        status_code: int | None = None,
+        retry_after_seconds: float | None = None,
+        failure_kind: str = "transient",
+        provider_identity: str = "",
+        model_identity: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.retryable = bool(retryable)
+        self.status_code = status_code
+        self.retry_after_seconds = retry_after_seconds
+        self.failure_kind = str(failure_kind or ("transient" if retryable else "provider"))
+        self.provider_identity = str(provider_identity or "")
+        self.model_identity = str(model_identity or "")
+
+    def failure_details(self) -> dict[str, object]:
+        return {
+            "retryable": self.retryable,
+            "status_code": self.status_code,
+            "retry_after_seconds": self.retry_after_seconds,
+            "failure_kind": self.failure_kind,
+            "provider_identity": self.provider_identity,
+            "model_identity": self.model_identity,
+        }
+
 
 class DeadlineExceededError(RuntimeV3Error):
     """The configured wall-time or operation deadline was exceeded."""

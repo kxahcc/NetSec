@@ -93,7 +93,13 @@ class ModelProviderAdapter:
                 last_error = ModelProtocolError(str(exc))
                 if attempt + 1 >= self.max_attempts:
                     raise last_error from exc
-        raise ProviderUnavailableError(str(last_error or "provider unavailable"))
+        if isinstance(last_error, ProviderUnavailableError):
+            raise last_error
+        if last_error is not None:
+            from agent.providers.provider_errors import classify_provider_exception
+
+            raise classify_provider_exception(last_error)
+        raise ProviderUnavailableError("provider unavailable")
 
     def plan_invocation(
         self,

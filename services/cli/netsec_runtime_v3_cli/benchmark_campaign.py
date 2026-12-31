@@ -45,6 +45,7 @@ from .competition import (
     load_competition_task,
 )
 from .competition_budget import CompetitionBudgetPolicy
+from .provider_recovery import ProviderRecoveryPolicy
 from .competition_campaign import (
     COMPETITION_CAMPAIGN_SCHEMA_VERSION,
     CompetitionCampaignHarness,
@@ -138,6 +139,9 @@ class BenchmarkCampaignSettings(_Frozen):
     default_task_limits: CompetitionLimits | None = None
     budget_policy: CompetitionBudgetPolicy | None = None
     scheduler: CampaignSchedulerSpec | None = None
+    provider_recovery: ProviderRecoveryPolicy = Field(
+        default_factory=ProviderRecoveryPolicy
+    )
 
 
 class BenchmarkTargetCloseSpec(_Frozen):

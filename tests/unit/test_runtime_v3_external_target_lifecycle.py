@@ -984,6 +984,123 @@ def test_external_target_auto_resets_after_repeated_timeouts(
     assert payload["recovery_assessment"]["consecutive_failures"] == 2
 
 
+def test_external_target_health_probe_blocks_dead_target_action_and_resets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EXTERNAL_TARGET_TOKEN", "external-secret-token")
+    platform = FakeExternalPlatform()
+    platform.start_endpoints_sequence = [
+        ("10.0.0.5:8080",),
+        ("10.0.0.6:8080",),
+    ]
+    challenge = _external_runner_challenge(
+        tmp_path,
+        run_id="headless-external-health-probe",
+        lifecycle=_lifecycle_config(),
+    )
+    assert challenge.config.external_target_lifecycle is not None
+    manager = _manager(
+        tmp_path,
+        platform,
+        config=challenge.config.external_target_lifecycle.model_dump(mode="json"),
+    )
+
+    class ObserveStoppedThenFinishModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, context, capabilities):
+            del context, capabilities
+            self.calls += 1
+            if self.calls == 1:
+                platform.status = "stopped"
+                platform.endpoints = ()
+                return AgentAction(
+                    kind=ActionKind.TOOL,
+                    tool_id="http.request",
+                    arguments={"url": "http://10.0.0.5:8080/"},
+                )
+            return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+    model = ObserveStoppedThenFinishModel()
+    tools = RecordingNetworkTools()
+    capability = CapabilityDescriptor(
+        capability_id="http.request",
+        domains=("network", "web"),
+        description="Fixture network request.",
+        input_schema={
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "additionalProperties": False,
+        },
+        scope_type="network",
+        effect_class=EffectClass.READ_ONLY,
+        risk="low",
+    )
+
+    result = HeadlessRunner().run(
+        challenge,
+        provider_builder=lambda config, **kwargs: ProviderBundle(
+            model=model,
+            tools=tools,
+            capabilities=(capability,),
+            verifier=AcceptedVerifier(),
+        ),
+        external_target_manager=manager,
+    )
+
+    assert result.status is RunStatus.SUCCEEDED
+    assert tools.calls == []
+    store = RuntimeV3SQLiteStore(Path(result.database_path))
+    try:
+        events = store.events(result.run_id)
+    finally:
+        store.close()
+    resets = [
+        event
+        for event in events
+        if event.event_type is RunEventType.OBSERVATION_RECORDED
+        and event.payload.get("observation", {}).get("kind") == "target_reset"
+    ]
+    assert len(resets) == 1
+    payload = resets[0].payload["observation"]["payload"]
+    assert payload["trigger"] == "platform_health_probe"
+    assert payload["generation"] == 2
+    assert payload["platform_health"]["remote_state"] == "inactive"
+    assert payload["endpoints"] == ["10.0.0.6:8080"]
+
+
+def test_external_target_probe_detects_remote_endpoint_drift(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EXTERNAL_TARGET_TOKEN", "external-secret-token")
+    platform = FakeExternalPlatform()
+    manager = _manager(tmp_path, platform)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    state_path = tmp_path / "state" / "drift.json"
+    task = _task(tmp_path)
+    manager.materialize(
+        task=task,
+        run_id="run-drift",
+        workspace=workspace,
+        state_path=state_path,
+        target_scope_targets=("10.0.0.0/8",),
+    )
+    platform.status = "available"
+    platform.endpoints = ("10.0.0.9:8080",)
+    health = manager.probe_health(
+        run_id="run-drift",
+        task=task,
+        state_path=state_path,
+    )
+    assert health["healthy"] is False
+    assert health["endpoint_matches"] is False
+    assert "drifted" in str(health["reason"])
+
+
 def test_headless_target_reset_failure_does_not_bind_a_new_generation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

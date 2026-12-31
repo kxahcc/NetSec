@@ -218,10 +218,12 @@ class ExecutionBudgetLedger:
         self,
         instance_id: str,
         usage: Mapping[str, Any] | None,
+        *,
+        count_call: bool = True,
     ) -> None:
-        payload = dict(usage or {})
-        if not payload:
+        if not count_call:
             return
+        payload = dict(usage or {})
         prompt = _non_negative_int(payload.get("prompt_tokens"))
         completion = _non_negative_int(payload.get("completion_tokens"))
         cached = _non_negative_int(
@@ -516,9 +518,15 @@ class ExecutionBudgetLedger:
                 continue
             instance_id = str(payload.get("agent_instance_id") or root_id)
             if event_type == "model.decision":
-                self.record_model_usage(instance_id, payload.get("usage"))
+                self.record_model_usage(
+                    instance_id,
+                    payload.get("usage"),
+                    count_call=bool(payload.get("model_invocation", True)),
+                )
             elif event_type == "verdict.recorded":
-                self.record_model_usage(instance_id, payload.get("usage"))
+                verdict_usage = payload.get("usage")
+                if isinstance(verdict_usage, Mapping) and verdict_usage:
+                    self.record_model_usage(instance_id, verdict_usage)
             elif event_type == "tool.started":
                 self.record_tool_call(instance_id)
             elif event_type == "observation.recorded":
@@ -534,10 +542,9 @@ class ExecutionBudgetLedger:
                     continue
                 observation_payload = observation.get("payload")
                 if isinstance(observation_payload, Mapping):
-                    self.record_model_usage(
-                        instance_id,
-                        observation_payload.get("usage"),
-                    )
+                    observation_usage = observation_payload.get("usage")
+                    if isinstance(observation_usage, Mapping) and observation_usage:
+                        self.record_model_usage(instance_id, observation_usage)
 
 
 def budget_instance_id(

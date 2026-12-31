@@ -17,6 +17,7 @@ from agent.runtime import (
 from netsec_runtime_v3_contracts import EvaluatorReceipt, RunEventType
 
 from .challenge_session import ChallengeSessionRecord
+from .competition_provider_state import provider_failure_bundle_projection
 
 
 COMPETITION_BUNDLE_SCHEMA_VERSION = "netsec.runtime_v3_competition_bundle/1"
@@ -123,6 +124,7 @@ class CompetitionResultBundle(_BundleModel):
     workspace: str = ""
     projection_available: bool = False
     error: str = ""
+    provider_failure: dict[str, Any] = Field(default_factory=dict)
 
 
 def _bounded(value: Any, limit: int) -> str:
@@ -411,6 +413,9 @@ def build_competition_bundle(
         workspace=workspace,
         projection_available=view is not None,
         error=_bounded(record.error, 1000),
+        provider_failure=provider_failure_bundle_projection(
+            result.get("provider_failure")
+        ),
     )
     return bundle
 

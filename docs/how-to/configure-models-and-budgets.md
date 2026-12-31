@@ -131,9 +131,11 @@ netsec competition --campaign campaign.yaml --sessions-dir runtime/competitions 
 `limits` 是整套比赛的硬上限；`default_task_limits` 是每题默认边界。没有 `budget_policy` 时，预检要求
 `sum(单题上限) + 调度器预留 <= 整套上限`。启用 `adaptive_shared` 后，总预算可以小于各题声明上限之和：
 平台先计算公平起始额度并冻结到每个 Session，任务完成后只释放“额度减去实际用量”的余额。某题在
-`partial / budget_exhausted` 后只有产生至少 `min_progress_gain` 的新持久进展，且未超过续算次数和
-`max_task_multiplier` 时，才有资格从已释放余额取得下一段有限额度；无进展、无余额或达到边界的题保留
-真实 partial 结果。续算复用同一 Session、`run_id`、事件、证据和 workspace，不会重建已完成步骤。
+`partial / budget_exhausted` 后只有产生至少 `min_progress_gain` 的新可验证进展，且未超过续算次数和
+以初始公平份额为基准的 `max_task_multiplier` 时，才有资格从已释放余额取得下一段有限额度。每次续算
+按公平份额计算，不会按较大的单题声明上限一次性放大；余额不足以形成有意义的下一段时保留给后续波次。
+无进展、无余额或达到边界的题保留真实 partial 结果。续算复用同一 Session、`run_id`、事件、证据和
+workspace，不会重建已完成步骤。
 
 每题有独立 Session、workspace、SQLite 与 artifacts；`--resume` 复用已完成 Session，并从暂停点恢复
 未完成项。
@@ -146,15 +148,17 @@ checkpoint 进入 `paused`，随后排到队尾等待下一次接续，不会因
 `pending` 等情况，避免立即热循环，也保留后续接续机会。
 
 这不需要用户逐题编排优先级。每个公平波次中所有未完成题至少获得一片执行机会；波次结束后，
-调度顺序会根据 Agent 自己产生的持久进展信号调整（证据绑定、artifact、claim、verdict、Evaluator
-反馈，被拒绝的动作或失败工具会降权）。因此模型继续负责“这题怎么解”，平台只根据真实进展安排
+调度顺序会根据平台可验证结果调整（官方确认结果、accepted verdict、accepted Evaluator 回执；
+证据与 artifact 只做去重后的活动统计，claim 不单独加分，被拒绝的动作或失败工具会降权）。因此
+模型继续负责“这题怎么解”，平台只根据真实进展安排
 下一波先后，不会因为预置 benchmark 名称或隐藏答案偏向某题。存在比赛总 `wall_time_seconds` 时，
 调度器还会自动收紧单片长度，让所有题尽可能在截止前获得首轮尝试，用户不必手工推算切片。
 
 ### 让模型担任 campaign director
 
 多题 headless 运行推荐声明 `scheduler.mode: model`，让一个受约束的模型 director 读取持久进展摘要并决定
-下一波顺序与切片长度。最小配置只需一个 `scheduler` 块：
+下一波顺序与切片长度。director 的 `continuation_weights` 只影响排序，不直接放大续算额。最小配置只需
+一个 `scheduler` 块：
 
 ```yaml
 scheduler:
@@ -190,6 +194,19 @@ director 预留”；共享池模式先扣 director 预留，再把余额按公�
 
 一条模型或工具调用若正在阻塞，暂停只能在调用返回后的安全点生效；最终仍有单题硬墙钟、总
 wall deadline 和子进程终止作为兜底，因此单题不会无限占用调度器。
+
+### Provider 故障与自动委派
+
+Campaign 默认启用按 Provider/model 分组的共享熔断器。429、5xx、超时和短暂连接失败在
+`provider_recovery` 阈值内退避；当熔断打开时，同 Provider 的新任务不会继续启动，冷却时间
+尊重 `Retry-After`，恢复时只放一个 half-open 探测任务，成功后恢复整波并发。可恢复失败保留
+Session、workspace、事件、预算和同一 `run_id`；401/402/403 立即诚实失败。熔断状态和每次
+暂停/探测写入 `<campaign>.provider-circuit.jsonl` 与 Campaign 结果。
+
+自动委派不再在每次预算续算时无条件发生。任务声明 `auto_delegate_role` 后，只有官方 Evaluator
+明确 rejected、连续失败达到停滞门槛或存在竞争性证明分支时，平台才启动一次 12% 剩余额度的
+有界子 Agent。回执记录新证据/artifact 数量、子实例成本、单位新证据成本和是否产生有效贡献；
+没有贡献时不会在后续续算中继续自动拨款。
 
 ## 预算耗尽后的接续
 

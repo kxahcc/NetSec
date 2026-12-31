@@ -155,4 +155,9 @@ class SubprocessHeadlessRunner:
             answer=str(payload.get("answer") or ""),
             project_id=str(payload.get("project_id") or ""),
             work_session_id=str(payload.get("work_session_id") or ""),
+            provider_failure=(
+                dict(payload.get("provider_failure") or {})
+                if isinstance(payload.get("provider_failure"), dict)
+                else {}
+            ),
         )

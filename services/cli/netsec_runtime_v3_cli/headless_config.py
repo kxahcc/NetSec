@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -227,6 +227,7 @@ class HeadlessResult:
     answer: str = ""
     project_id: str = ""
     work_session_id: str = ""
+    provider_failure: dict[str, Any] = field(default_factory=dict)
 
 
 class HeadlessInfrastructureError(RuntimeError):

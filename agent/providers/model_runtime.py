@@ -503,6 +503,7 @@ class ProviderNativeModelCall:
         self.last_model_invocation = True
         self._pending_actions: dict[str, deque[dict[str, Any]]] = {}
         self._prompt_cache_state: dict[str, _PromptCacheState] = {}
+        self._live_calls: set[str] = set()
         self._invocation_plan: dict[str, Any] = {}
 
     def plan_invocation(
@@ -531,18 +532,26 @@ class ProviderNativeModelCall:
         prior_prompt = _non_negative_int(
             (self.last_usage or {}).get("prompt_tokens")
         )
+        prior_cached = _non_negative_int(
+            (self.last_usage or {}).get("cached_prompt_tokens")
+        )
         prompt_tokens = max(
             1024,
-            int(context_tokens * 1.2) + 4096,
-            prior_prompt + 512,
+            int(context_tokens * 1.35) + 8192,
+            prior_prompt + 1024,
         )
-        # The previous full prompt becomes a cacheable prefix on the next
-        # request. Keep a small uncached margin in addition to the new state
-        # suffix so budget planning never assumes a perfect cache hit.
-        cached_prompt_tokens = min(
-            max(0, prior_prompt - 512),
-            prompt_tokens,
-        )
+        # A freshly constructed model (including every resumed subprocess) has
+        # no proven cache prefix. Price its first call as fully uncached. After
+        # a live call has returned actual usage, project only the cache volume
+        # that was actually observed, minus a small moving-tail margin.
+        if context.run_id in self._live_calls and prior_prompt > 0:
+            cached_prompt_tokens = min(
+                prior_cached,
+                max(0, prior_prompt - 1024),
+                prompt_tokens,
+            )
+        else:
+            cached_prompt_tokens = 0
         uncached_prompt_tokens = prompt_tokens - cached_prompt_tokens
         maximum_completion = self.max_output_tokens or 16_384
         route_cost = _maximum_route_cost_estimator(
@@ -866,7 +875,16 @@ class ProviderNativeModelCall:
             cursor = index
         messages.extend(history_messages[cursor:])
         messages.append({"role": "user", "content": state_content})
-        result = self.provider.chat(messages, **request_kwargs)
+        try:
+            result = self.provider.chat(messages, **request_kwargs)
+        except Exception as exc:
+            from agent.providers.provider_errors import classify_provider_exception
+
+            raise classify_provider_exception(
+                exc,
+                provider_identity=self.provider_identity,
+                model_identity=self.model_identity,
+            ) from exc
         route = llm_route_metadata(result)
         self.last_usage = metered_usage(
             getattr(result, "usage", {}),
@@ -876,6 +894,7 @@ class ProviderNativeModelCall:
             model_identity=str(route.get("model") or self.model_identity),
             cost_estimator=self.cost_estimator,
         )
+        self._live_calls.add(context.run_id)
         raw_tool_calls = _result_tool_calls(result)
         if not raw_tool_calls:
             raise ModelProtocolError("model returned no native tool call")

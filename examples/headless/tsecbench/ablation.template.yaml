@@ -16,6 +16,7 @@ variants:
       continuation_fraction: 0.35
       max_task_multiplier: 2.0
       min_progress_gain: 1.0
+      min_expected_value_per_cost: 0.25
     disable_scheduler: true
     disable_context_selection_policy: true
 
@@ -28,6 +29,7 @@ variants:
       continuation_fraction: 0.35
       max_task_multiplier: 2.0
       min_progress_gain: 1.0
+      min_expected_value_per_cost: 0.25
     disable_scheduler: true
     disable_context_selection_policy: true
 
@@ -41,6 +43,7 @@ variants:
       continuation_fraction: 0.35
       max_task_multiplier: 4.0
       min_progress_gain: 1.0
+      min_expected_value_per_cost: 0.25
       exploration_coefficient: 0.5
     set_context_selection_policy:
       mode: proof_graph

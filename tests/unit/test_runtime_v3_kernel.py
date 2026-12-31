@@ -631,6 +631,40 @@ def test_persistent_provider_failures_have_a_dedicated_terminal_reason() -> None
     )
 
 
+def test_non_retryable_provider_failure_terminates_without_retry() -> None:
+    class AuthenticationFailureModel:
+        last_usage = {}
+        calls = 0
+
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            self.calls += 1
+            raise ProviderUnavailableError(
+                "provider authentication failed",
+                retryable=False,
+                status_code=401,
+                failure_kind="authentication",
+                provider_identity="deepseek_official",
+                model_identity="deepseek-flash",
+            )
+
+    model = AuthenticationFailureModel()
+    result = AgentKernel(
+        model=model,
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        max_protocol_failures=5,
+        max_steps=10,
+        provider_retry_limit=2,
+    ).run(_task("general"), run_id="run-provider-auth-failure")
+
+    assert model.calls == 1
+    assert result.status == RunStatus.FAILED
+    assert result.reason == TerminationReason.PROVIDER_FAILED
+    assert result.observations[-1].retryable is False
+    assert result.observations[-1].payload["provider_failure"]["failure_kind"] == "authentication"
+
+
 def test_kernel_resumes_a_recoverable_terminal_checkpoint(tmp_path: Path) -> None:
     store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
     task = _task("general")

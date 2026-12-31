@@ -52,6 +52,12 @@ class CompetitionBudgetPolicy(BaseModel):
         le=8.0,
         allow_inf_nan=False,
     )
+    min_extension_fraction: float = Field(
+        default=0.5,
+        gt=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+    )
     min_progress_gain: float = Field(
         default=1.0,
         ge=0.0,
@@ -59,7 +65,7 @@ class CompetitionBudgetPolicy(BaseModel):
         allow_inf_nan=False,
     )
     min_expected_value_per_cost: float = Field(
-        default=0.0,
+        default=0.25,
         ge=0.0,
         le=1000000.0,
         allow_inf_nan=False,
@@ -443,8 +449,10 @@ class CampaignBudgetPool:
         if progress_gain + 1e-9 < self.policy.min_progress_gain:
             return None
         if (
-            self.policy.adaptive_continuation
-            and float(priority_index) + 1e-9 < float(self.policy.min_expected_value_per_cost)
+            self.policy.mode == "verified_progress"
+            and self.policy.min_expected_value_per_cost > 0
+            and float(priority_index) + 1e-9
+            < float(self.policy.min_expected_value_per_cost)
         ):
             return None
 
@@ -470,28 +478,32 @@ class CampaignBudgetPool:
         effective: dict[str, int | float] = dict(previous)
 
         for field in self.campaign_limits:
-            declared = self.task_caps[entry_id][field]
-            reference = float(
-                declared
-                if declared is not None
-                else self.initial_allocations[entry_id][field]
-            )
+            # Continuation is an investment of the campaign's unattached
+            # balance, not permission to expand a task to its large declared
+            # ceiling. Anchor both the increment and the absolute per-task
+            # ceiling to the task's fair first-round allocation.
+            reference = float(self.initial_allocations[entry_id][field])
             max_allowed = _floor_units(
                 field,
                 reference * self.policy.max_task_multiplier,
             )
-            weight = (
-                max(0.5, min(1.5, float(extension_weight)))
-                if self.policy.adaptive_continuation
-                else 1.0
-            )
             requested = _floor_units(
                 field,
-                reference * self.policy.continuation_fraction * weight,
+                reference * self.policy.continuation_fraction,
             )
             current = float(self.allocations[entry_id][field])
             room = max(0.0, float(max_allowed) - current)
-            delta = min(float(requested), room, available_by_field[field])
+            desired = min(float(requested), room)
+            if float(desired) < float(_minimum_unit(field)):
+                continue
+            # Do not spend Run startup/reporting overhead on a token-sized
+            # residual grant. Preserve that balance for a later wave or an
+            # operator decision instead of creating a nearly useless attempt.
+            if available_by_field[field] + 1e-9 < (
+                float(desired) * float(self.policy.min_extension_fraction)
+            ):
+                continue
+            delta = min(float(desired), available_by_field[field])
             normalized = _normalize_limit(field, float(_floor_units(field, delta)))
             if float(normalized) < float(_minimum_unit(field)):
                 continue
@@ -559,12 +571,7 @@ class CampaignBudgetPool:
             return False
         rooms: set[str] = set()
         for field in self.campaign_limits:
-            declared = self.task_caps[entry_id][field]
-            reference = float(
-                declared
-                if declared is not None
-                else self.initial_allocations[entry_id][field]
-            )
+            reference = float(self.initial_allocations[entry_id][field])
             max_allowed = float(
                 _floor_units(
                     field,

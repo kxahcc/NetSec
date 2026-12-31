@@ -134,10 +134,14 @@ class LocalProcessRunner:
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         input_text: str | None = None,
+        timeout_seconds: float | None = None,
     ) -> ProcessResult:
         if not argv:
             raise ValueError("local process argv must not be empty")
-        timeout = remaining_timeout_seconds(self.timeout_seconds)
+        configured_timeout = float(self.timeout_seconds)
+        if timeout_seconds is not None and float(timeout_seconds) > 0:
+            configured_timeout = min(configured_timeout, float(timeout_seconds))
+        timeout = remaining_timeout_seconds(configured_timeout)
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         process = subprocess.Popen(
             list(argv),
@@ -580,13 +584,17 @@ class SshProcessRunner:
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         input_text: str | None = None,
+        timeout_seconds: float | None = None,
     ) -> ProcessResult:
         command = self.service_command(argv, cwd=cwd)
-        return self.runner.run(
-            command,
-            env=env,
-            input_text=input_text,
-        )
+        if timeout_seconds is not None and timeout_seconds > 0:
+            return self.runner.run(
+                command,
+                env=env,
+                input_text=input_text,
+                timeout_seconds=timeout_seconds,
+            )
+        return self.runner.run(command, env=env, input_text=input_text)
 
     def stage_workspace(self, *, timeout_seconds: float = 180.0) -> None:
         """Upload the local run workspace to this runner's remote directory.
@@ -1698,13 +1706,18 @@ class ContainerProcessRunner:
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         input_text: str | None = None,
+        timeout_seconds: float | None = None,
     ) -> ProcessResult:
         if not argv:
             raise ValueError("container argv must not be empty")
-        return self.runner.run(
-            self._container_command(argv, cwd=cwd, env=env),
-            input_text=input_text,
-        )
+        command = self._container_command(argv, cwd=cwd, env=env)
+        if timeout_seconds is not None and timeout_seconds > 0:
+            return self.runner.run(
+                command,
+                input_text=input_text,
+                timeout_seconds=timeout_seconds,
+            )
+        return self.runner.run(command, input_text=input_text)
 
     def open_shell(
         self,
@@ -1830,7 +1843,12 @@ class PersistentProcessSession:
                 except queue.Empty:
                     continue
 
-    def run_line(self, line: str) -> str:
+    def run_line(
+        self,
+        line: str,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> str:
         if self._process is None or self._process.stdin is None:
             self.start()
         assert self._process is not None and self._process.stdin is not None
@@ -1841,7 +1859,10 @@ class PersistentProcessSession:
         with self._lock:
             self._process.stdin.write(command)
             self._process.stdin.flush()
-            timeout = remaining_timeout_seconds(self.timeout_seconds)
+            configured_timeout = float(self.timeout_seconds)
+            if timeout_seconds is not None and float(timeout_seconds) > 0:
+                configured_timeout = min(configured_timeout, float(timeout_seconds))
+            timeout = remaining_timeout_seconds(configured_timeout)
             started = time.monotonic()
             marker_bytes = marker.encode("utf-8")
             pending = bytearray()

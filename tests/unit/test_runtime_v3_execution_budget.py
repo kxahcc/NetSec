@@ -291,6 +291,63 @@ def test_provider_planner_caps_completion_to_remaining_cost_budget() -> None:
     assert plan["projected_usage"]["estimated_cost_usd"] <= 0.25 + 1e-6
 
 
+def test_unreported_provider_usage_still_counts_the_model_call() -> None:
+    ledger = ExecutionBudgetLedger(root_instance_id="run-unreported-usage")
+    ledger.register_instance("run-unreported-usage")
+    ledger.record_model_usage("run-unreported-usage", None)
+    usage = ledger.snapshot("run-unreported-usage")["run"]["usage"]
+    assert usage["model_calls"] == 1
+    assert usage["usage_reported_calls"] == 0
+    assert usage["total_tokens"] == 0
+
+
+def test_resumed_provider_plan_prices_first_call_as_uncached() -> None:
+    def estimate_cost(
+        _provider: str,
+        _model: str,
+        prompt: int,
+        completion: int,
+        cached: int,
+    ) -> float:
+        return completion * 0.001 + (prompt - cached) * 0.00001
+
+    model = ProviderNativeModelCall(
+        object(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+        cost_estimator=estimate_cost,
+        max_output_tokens=1_000,
+    )
+    model.last_usage = {
+        "prompt_tokens": 40_000,
+        "cached_prompt_tokens": 38_000,
+        "completion_tokens": 100,
+    }
+    context = ModelVisibleContext(
+        run_id="run-resumed-cache",
+        step=9,
+        objective="Price the resumed call conservatively.",
+    )
+    first = model.plan_invocation(
+        context,
+        (),
+        remaining_budget={"cost_usd": 1.0},
+    )
+    assert first["projected_usage"]["cached_prompt_tokens"] == 0
+    assert first["projected_usage"]["uncached_prompt_tokens"] == (
+        first["projected_usage"]["prompt_tokens"]
+    )
+
+    model._live_calls.add(context.run_id)
+    warmed = model.plan_invocation(
+        context,
+        (),
+        remaining_budget={"cost_usd": 1.0},
+    )
+    assert warmed["projected_usage"]["cached_prompt_tokens"] == 38_000
+    assert warmed["projected_usage"]["uncached_prompt_tokens"] > 0
+
+
 def test_kernel_stops_before_model_call_when_budget_cannot_fund_invocation() -> None:
     class BudgetPlannerModel:
         def __init__(self) -> None:

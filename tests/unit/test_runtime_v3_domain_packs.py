@@ -617,6 +617,59 @@ def test_exec_pack_routes_to_process_handler(tmp_path: Path) -> None:
     assert "exec-ok" in observation.payload["stdout"]
 
 
+def test_process_and_python_handlers_honor_per_call_timeout_and_error_code(
+    tmp_path: Path,
+) -> None:
+    class CaptureRunner:
+        def __init__(self) -> None:
+            self.timeouts: list[float | None] = []
+
+        def run(self, argv, *, cwd=None, timeout_seconds=None):
+            del argv, cwd
+            self.timeouts.append(timeout_seconds)
+            return ProcessResult(exit_code=1, stdout="", stderr="failed")
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    runner = CaptureRunner()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_runner=runner,
+    )
+    task = TaskSpec(
+        task_id="task-process-timeout",
+        objective="Honor bounded per-call process timeouts.",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+    )
+    process = registry.execute(
+        run_id="run-process-timeout",
+        step=0,
+        task=task,
+        environment=environment,
+        capability_id="exec.process.run",
+        arguments={"argv": ["fixture"], "timeout": 3.5},
+    )
+    python = registry.execute(
+        run_id="run-process-timeout",
+        step=1,
+        task=task,
+        environment=environment,
+        capability_id="python.execute",
+        arguments={"script": "print('never')", "timeout": 2.25},
+    )
+
+    assert runner.timeouts == [3.5, 2.25]
+    assert process.status == "error"
+    assert process.error_code == ActionErrorCode.TOOL_CRASHED
+    assert python.status == "error"
+    assert python.error_code == ActionErrorCode.TOOL_CRASHED
+
+
 def test_shell_exec_runs_model_commands_without_session_dsl(
     tmp_path: Path,
 ) -> None:

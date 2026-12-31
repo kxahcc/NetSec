@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -65,6 +65,7 @@ class CompetitionRunResult:
     bundle_path: str = ""
     execution_budget: dict[str, Any] | None = None
     budget_exhausted_fields: tuple[str, ...] = ()
+    provider_failure: dict[str, Any] = field(default_factory=dict)
 
 
 def persisted_solution_extraction(
@@ -172,6 +173,7 @@ def competition_result_from_bundle(
             if isinstance(budget_state, dict)
             else ()
         ),
+        provider_failure=dict(bundle.provider_failure),
     )
 
 
@@ -209,4 +211,9 @@ def competition_result_payload(result: CompetitionRunResult) -> dict[str, object
             else None
         ),
         "budget_exhausted_fields": list(result.budget_exhausted_fields),
+        "provider_failure": (
+            dict(result.provider_failure)
+            if isinstance(result.provider_failure, dict)
+            else {}
+        ),
     }

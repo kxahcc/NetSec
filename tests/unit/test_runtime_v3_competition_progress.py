@@ -20,6 +20,7 @@ from netsec_runtime_v3_cli.competition_budget import (  # noqa: E402
 from netsec_runtime_v3_cli.competition_progress import (  # noqa: E402
     CampaignProgressStateStore,
     PersistedProgressEntry,
+    VERIFIED_PROGRESS_SIGNAL_VERSION,
     continuation_priority,
     estimate_verified_progress,
     normalized_progress_cost,
@@ -79,8 +80,9 @@ def test_verified_progress_uses_durable_events_and_deduplicates_results(
 
     noise = estimate_verified_progress(store_path, "run-progress")
     assert noise.available is True
-    assert noise.verified_gain == 3.0
+    assert noise.verified_gain == 0.0
     assert noise.evidence_bound == 20
+    assert noise.novel_evidence == 1
 
     store = _append(store_path)
     try:
@@ -149,6 +151,117 @@ def test_verified_progress_uses_durable_events_and_deduplicates_results(
     assert duplicate.evaluator_duplicates == 1
     assert duplicate.failed_tools == 8
     assert duplicate.verified_gain == 0.0
+
+
+def test_repeated_identical_evidence_never_becomes_spendable_progress(
+    tmp_path: Path,
+) -> None:
+    store_path = _store_with_run(tmp_path)
+    store = _append(store_path)
+    try:
+        for index in range(30):
+            store.append_event(
+                "run-progress",
+                RunEventType.EVIDENCE_BOUND,
+                {
+                    "evidence_id": f"repeated-{index}",
+                    "evidence": {
+                        "evidence_id": f"repeated-{index}",
+                        "target": "http://target.example:8080",
+                        "kind": "http",
+                        "summary": "same response",
+                        "artifact": {
+                            "artifact_id": f"artifact-{index}",
+                            "sha256": "a" * 64,
+                        },
+                    },
+                },
+                idempotency_key=f"repeated-{index}",
+                evidence_id=f"repeated-{index}",
+            )
+    finally:
+        store.close()
+
+    first = estimate_verified_progress(store_path, "run-progress")
+    assert first.evidence_bound == 30
+    assert first.novel_evidence == 1
+    assert first.verified_gain == 0.0
+
+    store = _append(store_path)
+    try:
+        for index in range(30, 50):
+            store.append_event(
+                "run-progress",
+                RunEventType.EVIDENCE_BOUND,
+                {
+                    "evidence_id": f"repeated-{index}",
+                    "evidence": {
+                        "evidence_id": f"repeated-{index}",
+                        "target": "HTTP://TARGET.EXAMPLE:8080",
+                        "kind": "HTTP",
+                        "summary": "same response   ",
+                        "artifact": {
+                            "artifact_id": f"artifact-{index}",
+                            "sha256": "A" * 64,
+                        },
+                    },
+                },
+                idempotency_key=f"repeated-{index}",
+                evidence_id=f"repeated-{index}",
+            )
+    finally:
+        store.close()
+
+    later = estimate_verified_progress(
+        store_path,
+        "run-progress",
+        after_sequence=first.last_sequence,
+    )
+    assert later.evidence_bound == 20
+    assert later.novel_evidence == 0
+    assert later.verified_gain == 0.0
+
+
+def test_duplicate_official_results_and_evaluator_feedback_do_not_rescore(
+    tmp_path: Path,
+) -> None:
+    store_path = _store_with_run(tmp_path)
+    store = _append(store_path)
+    try:
+        for index in range(2):
+            store.append_event(
+                "run-progress",
+                RunEventType.OFFICIAL_RESULT_RECORDED,
+                {
+                    "finding": {
+                        "finding_id": f"finding-{index}",
+                        "verified_result": "flag{one-and-only}",
+                    }
+                },
+                idempotency_key=f"official-{index}",
+            )
+            store.append_event(
+                "run-progress",
+                RunEventType.EVALUATOR_FEEDBACK,
+                {
+                    "feedback": {
+                        "status": "accepted",
+                        "receipt": {
+                            "disposition": "accepted",
+                            "accepted_answer": "flag{one-and-only}",
+                        },
+                    }
+                },
+                idempotency_key=f"feedback-{index}",
+            )
+    finally:
+        store.close()
+
+    snapshot = estimate_verified_progress(store_path, "run-progress")
+    assert snapshot.official_results == 1
+    assert snapshot.evaluator_accepted == 1
+    assert snapshot.evaluator_duplicates == 1
+    assert snapshot.verified_gain == 6.5
 
 
 def test_progress_cost_and_priority_are_bounded_and_explainable() -> None:
@@ -315,7 +428,11 @@ def test_progress_state_round_trips_and_rejects_other_campaign(tmp_path: Path) -
         observed_slices=2,
         productive_slices=1,
         usage_baseline={"max_cost_usd": 0.1},
-        snapshot={"available": True, "verified_gain": 4.0},
+        snapshot={
+            "available": True,
+            "verified_gain": 4.0,
+            "signal_version": VERIFIED_PROGRESS_SIGNAL_VERSION,
+        },
     )
     store.save({"task-a": entry})
     assert store.load() == {"task-a": entry}
@@ -325,6 +442,28 @@ def test_progress_state_round_trips_and_rejects_other_campaign(tmp_path: Path) -
     payload["entries"]["task-a"]["observed_slices"] = "bad"
     path.write_text(json.dumps(payload), encoding="utf-8")
     assert store.load() is None
+
+
+def test_previous_progress_signal_version_recalculates_without_failing_closed(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "campaign.progress-state.json"
+    store = CampaignProgressStateStore(path, campaign_id="campaign-a")
+    entry = PersistedProgressEntry(
+        last_event_sequence=12,
+        cumulative_verified_gain=3.0,
+        continuation_baseline=0.0,
+        observed_slices=1,
+        productive_slices=1,
+        usage_baseline={},
+        snapshot={
+            "available": True,
+            "verified_gain": 3.0,
+            "signal_version": "netsec.runtime_v3_verified_progress/1",
+        },
+    )
+    store.save({"task-a": entry})
+    assert store.load() == {}
 
 
 def test_verified_progress_policy_requires_positive_threshold() -> None:

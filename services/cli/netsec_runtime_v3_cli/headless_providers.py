@@ -110,7 +110,7 @@ class ScriptedModel:
     ) -> AgentAction:
         del context, capabilities
         if not self.actions:
-            raise ProviderUnavailableError("scripted action queue exhausted")
+            raise ProviderUnavailableError("scripted action queue exhausted", retryable=False, failure_kind="scripted_exhausted")
         return self.actions.pop(0)
 
 

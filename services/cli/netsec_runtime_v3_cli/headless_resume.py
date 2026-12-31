@@ -66,6 +66,42 @@ def target_generation_floor(events: tuple[Any, ...]) -> int:
     return highest
 
 
+def _resumable_provider_failure(
+    events: tuple[Any, ...],
+    terminal_event: Any,
+) -> bool:
+    payload = (
+        terminal_event.payload
+        if terminal_event is not None and isinstance(terminal_event.payload, Mapping)
+        else {}
+    )
+    raw = payload.get("provider_failure")
+    if isinstance(raw, Mapping):
+        return bool(raw.get("retryable"))
+    for event in reversed(events):
+        if event.event_type is not RunEventType.OBSERVATION_RECORDED:
+            continue
+        observation = (
+            event.payload.get("observation")
+            if isinstance(event.payload, Mapping)
+            else None
+        )
+        if not isinstance(observation, Mapping):
+            continue
+        if str(observation.get("kind") or "") != "provider_error":
+            continue
+        raw_details = observation.get("payload")
+        details = (
+            raw_details.get("provider_failure")
+            if isinstance(raw_details, Mapping)
+            else None
+        )
+        if isinstance(details, Mapping):
+            return bool(details.get("retryable", observation.get("retryable")))
+        return bool(observation.get("retryable"))
+    return False
+
+
 def latest_ephemeral_target_handle(
     events: tuple[Any, ...],
 ) -> dict[str, Any] | None:
@@ -214,9 +250,19 @@ def complete_headless_resume(
             mark_resumed = True
         elif latest_state.event_type == RunEventType.RUN_FINISHED:
             finished_status = str(latest_state.payload.get("status") or "")
+            finished_reason = str(latest_state.payload.get("reason") or "")
             if finished_status == RunStatus.SUCCEEDED.value:
                 mark_resumed = False
             elif finished_status == RunStatus.PARTIAL.value:
+                mark_resumed = True
+            elif (
+                finished_status == RunStatus.FAILED.value
+                and finished_reason == "provider_failed"
+                and _resumable_provider_failure(
+                    prepared.resume_events,
+                    latest_state,
+                )
+            ):
                 mark_resumed = True
             else:
                 raise ValueError("headless run is terminal and cannot be resumed")

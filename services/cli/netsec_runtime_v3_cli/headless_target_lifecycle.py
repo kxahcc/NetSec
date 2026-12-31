@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -40,6 +41,7 @@ from .headless_config import ExternalTargetLifecycleSpec
 
 
 TARGET_LIFECYCLE_RESET_CAPABILITY_ID = "target.lifecycle.reset"
+_EXTERNAL_TARGET_PROBE_TTL_SECONDS = 15.0
 _IPV4_ENDPOINT = re.compile(
     r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?![\w.])"
 )
@@ -370,6 +372,8 @@ class ExternalTargetResetToolAdapter:
         self._generation = 1
         self._endpoints: tuple[str, ...] = ()
         self._retired_endpoints: frozenset[str] = frozenset()
+        self._last_health_probe_at = 0.0
+        self._last_health_result: dict[str, Any] = {}
         self._refresh_binding()
 
     def __getattr__(self, name: str) -> Any:
@@ -399,6 +403,8 @@ class ExternalTargetResetToolAdapter:
         return (*capabilities, TARGET_LIFECYCLE_RESET_CAPABILITY)
 
     def _refresh_binding(self) -> None:
+        self._last_health_probe_at = 0.0
+        self._last_health_result = {}
         try:
             state = json.loads(self._state_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -580,6 +586,80 @@ class ExternalTargetResetToolAdapter:
         payload["target_generation"] = self._generation
         return observation.model_copy(update={"payload": payload})
 
+    def _platform_health(
+        self,
+        task: TaskSpec,
+        *,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        checker = getattr(self._manager, "probe_health", None)
+        if not callable(checker):
+            return {"healthy": True, "reason": "health probe unavailable"}
+        now = time.monotonic()
+        if (
+            not force
+            and self._last_health_result
+            and now - self._last_health_probe_at
+            < _EXTERNAL_TARGET_PROBE_TTL_SECONDS
+        ):
+            return dict(self._last_health_result)
+        try:
+            result = checker(
+                run_id=self._run_id,
+                task=task,
+                state_path=self._state_path,
+            )
+        except Exception as exc:  # noqa: BLE001 - probe failure is not health
+            result = {
+                "healthy": False,
+                "reason": f"external target health probe failed: {type(exc).__name__}: {exc}",
+                "remote_state": "unknown",
+                "endpoint_matches": False,
+            }
+        if not isinstance(result, Mapping):
+            result = {
+                "healthy": False,
+                "reason": "external target health probe returned no typed result",
+                "remote_state": "unknown",
+                "endpoint_matches": False,
+            }
+        self._last_health_probe_at = now
+        self._last_health_result = dict(result)
+        return dict(self._last_health_result)
+
+    def _blocked_target_observation(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        action: Any,
+        reason: str,
+    ) -> Observation:
+        return Observation(
+            observation_id=f"obs-{run_id}-{step}-external-target-unavailable",
+            run_id=run_id,
+            step=step,
+            kind="target_unavailable",
+            status="blocked",
+            error_code=ActionErrorCode.POLICY_BLOCKED,
+            retryable=False,
+            side_effect_possible=False,
+            source_capability=str(action.tool_id or ""),
+            trust_level="platform",
+            target=str(self._endpoints[0] if self._endpoints else ""),
+            summary=(
+                "The external target is not verified ready for this generation. "
+                "Target-affecting actions are blocked; no reset contract is "
+                f"declared. Reason: {reason}"
+            )[:4000],
+            payload={
+                "target_generation": self._generation,
+                "target_state": self._state,
+                "blocked_capability": str(action.tool_id or ""),
+                "reason": str(reason)[:500],
+            },
+        )
+
     def execute(
         self,
         run_id: str,
@@ -596,6 +676,32 @@ class ExternalTargetResetToolAdapter:
                 assessment=None,
                 supplied_arguments=dict(action.arguments or {}),
             )
+        capability = self._capability_for(action.tool_id, task)
+        local_read_only = _is_local_read_only_capability(capability)
+        if self._state == "ready" and capability is not None and not local_read_only:
+            health = self._platform_health(
+                task,
+                force=capability.effect_class is not EffectClass.READ_ONLY,
+            )
+            if health.get("healthy") is not True:
+                if not self._manager.supports_reset:
+                    self._state = "unhealthy"
+                    self._endpoints = ()
+                    return self._blocked_target_observation(
+                        run_id=run_id,
+                        step=step,
+                        action=action,
+                        reason=str(health.get("reason") or "target health unknown"),
+                    )
+                return self._execute_reset(
+                    run_id=run_id,
+                    step=step,
+                    task=task,
+                    trigger="platform_health_probe",
+                    assessment=None,
+                    deferred_action=str(action.tool_id or ""),
+                    health_probe=health,
+                )
         assessment = self._auto_recovery_assessment(action, task)
         if assessment is not None and (
             self._state != "ready" or assessment.recommendation == "reset"
@@ -648,6 +754,7 @@ class ExternalTargetResetToolAdapter:
         assessment: TargetRecoveryAssessment | None,
         supplied_arguments: Mapping[str, Any] | None = None,
         deferred_action: str = "",
+        health_probe: Mapping[str, Any] | None = None,
     ) -> Observation:
         if (
             self._root_agent_instance_id
@@ -670,6 +777,8 @@ class ExternalTargetResetToolAdapter:
         )
         self._state = "resetting"
         self._endpoints = ()
+        self._last_health_probe_at = 0.0
+        self._last_health_result = {}
         disposal = self._manager.dispose(
             run_id=self._run_id,
             target_key=self._target_key,
@@ -710,6 +819,8 @@ class ExternalTargetResetToolAdapter:
             raise
         generation = materialization.generation
         self._state = "ready"
+        self._last_health_probe_at = 0.0
+        self._last_health_result = {}
         self._generation = generation
         self._endpoints = tuple(materialization.endpoints)
         self._retired_endpoints = frozenset(
@@ -767,6 +878,7 @@ class ExternalTargetResetToolAdapter:
                 "target_state": "target-state.json",
                 "trigger": trigger,
                 "deferred_action": deferred_action,
+                "platform_health": dict(health_probe or {}),
                 "recovery_assessment": (
                     assessment.as_dict() if assessment is not None else {}
                 ),

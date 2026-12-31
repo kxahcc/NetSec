@@ -58,6 +58,7 @@ from .headless_providers import (  # noqa: E402
     ScriptedModel,
     build_provider_bundle,
 )
+from .headless_provider_state import provider_failure_from_observations  # noqa: E402
 from .headless_target_lifecycle import (  # noqa: E402
     attach_target_reset_adapter,
     prepare_runner_headless_target,
@@ -532,6 +533,7 @@ class HeadlessRunner:
                 target_context.dispose_unfinished(config.run_id, task)
                 raise
             view = RuntimeV3ViewModelProjector().project(config.run_id, store)
+            provider_failure = provider_failure_from_observations(result.observations)
             preserve_user_reports(workspace, artifact_dir)
             result_path = artifact_dir / "result.json"
             report_path = artifact_dir / "report.md"
@@ -550,6 +552,7 @@ class HeadlessRunner:
                 "answer_present": bool(result.answer),
                 "answer": result.answer,
                 "step": result.step,
+                "provider_failure": provider_failure,
             }
             if execution_budget_ledger is not None:
                 payload["execution_budget"] = execution_budget_ledger.snapshot(
@@ -579,6 +582,7 @@ class HeadlessRunner:
                 work_session_id=(
                     publication_state.work_session_id if publication_state else ""
                 ),
+                provider_failure=provider_failure,
             )
         except Exception:
             target_context.dispose_unfinished(config.run_id, materialized_task)

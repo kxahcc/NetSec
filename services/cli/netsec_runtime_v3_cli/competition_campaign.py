@@ -56,6 +56,11 @@ from .competition_scheduler import (
 )
 from .headless import LoadedHeadlessChallenge, load_challenge
 from .headless_budget import persisted_budget_state
+from .provider_recovery import (
+    ProviderCircuitBreaker,
+    ProviderCircuitEvent,
+    ProviderRecoveryPolicy,
+)
 
 
 COMPETITION_CAMPAIGN_SCHEMA_VERSION = (
@@ -147,6 +152,13 @@ class CompetitionCampaignSpec(_CampaignModel):
             "It cannot change scope, permissions, models or task budgets."
         ),
     )
+    provider_recovery: ProviderRecoveryPolicy = Field(
+        default_factory=ProviderRecoveryPolicy,
+        description=(
+            "Shared provider circuit breaker and bounded recovery for transient "
+            "429/5xx/timeout failures during unattended campaigns."
+        ),
+    )
     tasks: tuple[CompetitionCampaignTaskSpec, ...] = Field(
         min_length=1,
         max_length=256,
@@ -229,6 +241,9 @@ class CompetitionCampaignResult(_CampaignModel):
     scheduler_fallback_decisions: int = 0
     scheduler_usage: dict[str, Any] = Field(default_factory=dict)
     scheduler_decision_log: str = ""
+    provider_pauses: int = 0
+    provider_circuits: dict[str, Any] = Field(default_factory=dict)
+    provider_circuit_log: str = ""
     limits: dict[str, int | float] = Field(default_factory=dict)
     results: tuple[CompetitionCampaignTaskResult, ...]
     result_path: str = ""
@@ -318,6 +333,32 @@ def _effective_time_slice(spec: CompetitionCampaignSpec, task_count: int) -> flo
     waves = max(1, math.ceil(max(1, task_count) / max(1, spec.max_parallel)))
     fair_slice = max(0.05, float(spec.wall_time_seconds) / waves)
     return round(min(requested, fair_slice), 6)
+
+
+def _provider_circuit_key(item: LoadedCompetitionCampaignTask) -> str:
+    raw = item.challenge.config.provider
+    if not isinstance(raw, Mapping):
+        return ProviderCircuitBreaker.binding()
+    provider_type = str(raw.get("type") or "openai_compatible").strip().casefold()
+    provider_identity = str(raw.get("provider_name") or "").strip()
+    if not provider_identity:
+        provider_identity = (
+            "openai"
+            if provider_type == "openai"
+            else provider_type or "unknown"
+        )
+    return ProviderCircuitBreaker.binding(
+        provider_identity,
+        str(raw.get("model") or ""),
+    )
+
+
+def _provider_failure_details(
+    outcome: CompetitionCampaignTaskResult,
+) -> dict[str, Any]:
+    payload = outcome.result if isinstance(outcome.result, Mapping) else {}
+    raw = payload.get("provider_failure")
+    return dict(raw) if isinstance(raw, Mapping) else {}
 
 
 def _progress_metrics(outcome: CompetitionCampaignTaskResult) -> dict[str, int | float]:
@@ -721,6 +762,26 @@ class CompetitionCampaignHarness:
             if spec.wall_time_seconds is not None
             else None
         )
+        provider_circuit = ProviderCircuitBreaker(spec.provider_recovery)
+        provider_circuit_log = (
+            self.sessions.root / f"{spec.campaign_id}.provider-circuit.jsonl"
+        )
+        provider_circuit_sequence = self._existing_log_lines(provider_circuit_log)
+        provider_pauses = 0
+
+        def record_provider_event(event: ProviderCircuitEvent) -> None:
+            nonlocal provider_circuit_sequence
+            provider_circuit_sequence += 1
+            self._append_decision(
+                provider_circuit_log,
+                {
+                    "schema_version": "netsec.runtime_v3_provider_circuit/1",
+                    "sequence": provider_circuit_sequence,
+                    "campaign_id": spec.campaign_id,
+                    **event.as_payload(),
+                },
+            )
+
         verified_progress_mode = bool(
             spec.budget_policy is not None
             and spec.budget_policy.mode == "verified_progress"
@@ -921,6 +982,32 @@ class CompetitionCampaignHarness:
                 # fail closed if no valid state exists.
                 pass
 
+        def finalize_result(
+            item: LoadedCompetitionCampaignTask,
+            outcome: CompetitionCampaignTaskResult,
+        ) -> None:
+            final_results[item.entry_id] = outcome
+            remaining.pop(item.entry_id, None)
+            progress_scores.pop(item.entry_id, None)
+            progress_metrics.pop(item.entry_id, None)
+            next_ready.pop(item.entry_id, None)
+            continuation_waiting.discard(item.entry_id)
+            if (
+                outcome.status == "partial"
+                and outcome.terminal_reason == "budget_exhausted"
+            ):
+                try:
+                    CompetitionHarness(self.sessions).release_budget_resumable(
+                        session_id_for(item)
+                    )
+                except Exception:  # noqa: BLE001 - retain truthful result on cleanup error
+                    pass
+            if self.task_finalized is not None:
+                try:
+                    self.task_finalized(item, outcome)
+                except Exception:  # noqa: BLE001 - observer cannot change result truth
+                    pass
+
         # Recover durable progress before the first resumed scheduling wave so
         # a model director does not treat previously worked tasks as fresh.
         for item in campaign.tasks:
@@ -932,6 +1019,9 @@ class CompetitionCampaignHarness:
                 record = self.sessions.get(session_id)
             except Exception:  # noqa: BLE001 - corrupt manifests fail in the runner
                 continue
+            prior_payload = (
+                dict(record.result) if isinstance(record.result, dict) else {}
+            )
             if verified_progress_mode and budget_pool is not None:
                 saved = saved_progress_entries.get(item.entry_id)
                 if progress_state_invalid:
@@ -951,13 +1041,22 @@ class CompetitionCampaignHarness:
                         usage_baseline=saved.usage_baseline,
                     )
             status_value = str(getattr(record.status, "value", record.status))
-            prior_payload = dict(record.result) if isinstance(record.result, dict) else {}
             if not prior_payload:
                 continue
             run_id = str(prior_payload.get("run_id") or "")
+            runtime_database_path = Path(
+                str(
+                    prior_payload.get("database_path")
+                    or (
+                        Path(record.isolation_root)
+                        / "state"
+                        / "runtime-v3.sqlite3"
+                    )
+                )
+            )
             budget_state = (
                 persisted_budget_state(
-                    Path(record.isolation_root) / "state" / "runtime-v3.sqlite3",
+                    runtime_database_path,
                     run_id,
                 )
                 if run_id
@@ -1014,13 +1113,57 @@ class CompetitionCampaignHarness:
                     exhausted_fields_by_entry[item.entry_id] = tuple(
                         str(field) for field in raw_exhausted
                     )
+            if (
+                verified_progress_mode
+                and budget_pool is not None
+                and spec.budget_policy is not None
+                and progress_signal_available.get(item.entry_id, False)
+            ):
+                entry_id = item.entry_id
+                progress_gain = max(
+                    0.0,
+                    progress_scores.get(entry_id, 0.0)
+                    - continuation_baselines.get(entry_id, 0.0),
+                )
+                verified_priorities[entry_id] = continuation_priority(
+                    verified_gain=progress_gain,
+                    min_verified_gain=float(spec.budget_policy.min_progress_gain),
+                    productive_posterior=budget_pool.posterior_productive(entry_id),
+                    productive_uncertainty=budget_pool.posterior_uncertainty(entry_id),
+                    exploration_coefficient=float(
+                        spec.budget_policy.exploration_coefficient
+                    ),
+                    official_progress=float(
+                        progress_metrics.get(entry_id, {}).get("official_progress")
+                        or 0.0
+                    ),
+                    normalized_cost=budget_pool.normalized_usage_cost(entry_id),
+                )
             terminal_budget_partial = bool(
                 budget_pool is not None
                 and status_value == "partial"
                 and str(prior_payload.get("run_reason") or "")
                 == "budget_exhausted"
             )
-            if status_value not in {"queued", "running", "paused"} and not terminal_budget_partial:
+            raw_provider_failure = prior_payload.get("provider_failure")
+            prior_provider_failure = (
+                dict(raw_provider_failure)
+                if isinstance(raw_provider_failure, Mapping)
+                else {}
+            )
+            provider_failed = (
+                str(prior_payload.get("run_reason") or "") == "provider_failed"
+                and bool(prior_provider_failure)
+            )
+            resumable_provider_failure = bool(
+                provider_failed
+                and prior_provider_failure.get("retryable") is True
+            )
+            if (
+                status_value not in {"queued", "running", "paused"}
+                and not terminal_budget_partial
+                and not resumable_provider_failure
+            ):
                 continue
             prior = CompetitionCampaignTaskResult(
                 entry_id=item.entry_id,
@@ -1042,6 +1185,59 @@ class CompetitionCampaignHarness:
                 result=prior_payload,
             )
             latest_results[item.entry_id] = prior
+            if provider_failed:
+                circuit_key = ProviderCircuitBreaker.binding(
+                    str(prior_provider_failure.get("provider_identity") or ""),
+                    str(prior_provider_failure.get("model_identity") or ""),
+                )
+                if circuit_key == "unknown":
+                    circuit_key = _provider_circuit_key(item)
+                if resumable_provider_failure:
+                    raw_retry_after = _finite_float(
+                        prior_provider_failure.get("retry_after_seconds")
+                    )
+                    retry_after = (
+                        min(
+                            max(0.0, float(raw_retry_after)),
+                            float(spec.provider_recovery.max_retry_after_seconds),
+                        )
+                        if raw_retry_after is not None
+                        else 0.0
+                    )
+                    opened, delay, event = provider_circuit.record_failure(
+                        item.entry_id,
+                        circuit_key,
+                        retryable=True,
+                        retry_after_seconds=retry_after,
+                    )
+                    record_provider_event(event)
+                    attempts[item.entry_id] = prior.attempt_count
+                    resume_at = time.monotonic() + max(delay, retry_after)
+                    next_ready[item.entry_id] = resume_at
+                    provider_pauses += 1
+                    if opened:
+                        retry_at = provider_circuit.retry_at(circuit_key)
+                        for other in remaining.values():
+                            if _provider_circuit_key(other) == circuit_key:
+                                next_ready[other.entry_id] = max(
+                                    next_ready.get(other.entry_id, 0.0),
+                                    retry_at,
+                                )
+                    continue
+                opened, delay, event = provider_circuit.record_failure(
+                    item.entry_id,
+                    circuit_key,
+                    retryable=False,
+                )
+                record_provider_event(event)
+                finalize_result(item, prior)
+                continue
+            if not exhausted_fields_by_entry.get(item.entry_id):
+                raw_prior_exhausted = prior_payload.get("budget_exhausted_fields")
+                if isinstance(raw_prior_exhausted, (list, tuple)):
+                    exhausted_fields_by_entry[item.entry_id] = tuple(
+                        str(field) for field in raw_prior_exhausted
+                    )
             if verified_progress_mode and budget_pool is not None:
                 entry_id = item.entry_id
                 saved = saved_progress_entries.get(entry_id)
@@ -1067,9 +1263,16 @@ class CompetitionCampaignHarness:
                     )
                 else:
                     snapshot = estimate_verified_progress(
-                        Path(record.isolation_root)
-                        / "state"
-                        / "runtime-v3.sqlite3",
+                        Path(
+                            str(
+                                prior_payload.get("database_path")
+                                or (
+                                    Path(record.isolation_root)
+                                    / "state"
+                                    / "runtime-v3.sqlite3"
+                                )
+                            )
+                        ),
                         run_id,
                         after_sequence=0,
                     )
@@ -1128,32 +1331,6 @@ class CompetitionCampaignHarness:
                 entry_id, 0.0
             )
             return gain + 1e-9 >= spec.budget_policy.min_progress_gain
-
-        def finalize_result(
-            item: LoadedCompetitionCampaignTask,
-            outcome: CompetitionCampaignTaskResult,
-        ) -> None:
-            final_results[item.entry_id] = outcome
-            remaining.pop(item.entry_id, None)
-            progress_scores.pop(item.entry_id, None)
-            progress_metrics.pop(item.entry_id, None)
-            next_ready.pop(item.entry_id, None)
-            continuation_waiting.discard(item.entry_id)
-            if (
-                outcome.status == "partial"
-                and outcome.terminal_reason == "budget_exhausted"
-            ):
-                try:
-                    CompetitionHarness(self.sessions).release_budget_resumable(
-                        session_id_for(item)
-                    )
-                except Exception:  # noqa: BLE001 - retain truthful result on cleanup error
-                    pass
-            if self.task_finalized is not None:
-                try:
-                    self.task_finalized(item, outcome)
-                except Exception:  # noqa: BLE001 - observer cannot change result truth
-                    pass
 
         for item in recovered_budget_partials_to_release:
             prior = final_results.get(item.entry_id)
@@ -1539,6 +1716,38 @@ class CompetitionCampaignHarness:
                     ):
                         item = ready[next_ready_index]
                         next_ready_index += 1
+                        circuit_key = _provider_circuit_key(item)
+                        if provider_circuit.is_fatal(circuit_key):
+                            finalize_result(
+                                item,
+                                CompetitionCampaignTaskResult(
+                                    entry_id=item.entry_id,
+                                    challenge_id=item.task.spec.challenge_id,
+                                    session_id=session_id_for(item),
+                                    status="failed",
+                                    exit_code=20,
+                                    terminal_reason="provider_failed",
+                                    error=(
+                                        "provider circuit is permanently open for "
+                                        f"{circuit_key}"
+                                    )[:4000],
+                                    attempt_count=attempts[item.entry_id],
+                                    effective_limits=current_limits[
+                                        item.entry_id
+                                    ].model_dump(mode="json"),
+                                ),
+                            )
+                            continue
+                        allowed, _circuit_reason = provider_circuit.claim_launch(
+                            item.entry_id,
+                            circuit_key,
+                        )
+                        if not allowed:
+                            next_ready[item.entry_id] = max(
+                                time.monotonic() + 0.05,
+                                provider_circuit.retry_at(circuit_key),
+                            )
+                            continue
                         attempts[item.entry_id] += 1
                         session_exists = (
                             self.sessions.root
@@ -1602,6 +1811,74 @@ class CompetitionCampaignHarness:
                                 exhausted_fields_by_entry[item.entry_id] = tuple(
                                     str(field) for field in raw_exhausted
                                 )
+                        failure_details = _provider_failure_details(outcome)
+                        circuit_key = ProviderCircuitBreaker.binding(
+                            str(failure_details.get("provider_identity") or ""),
+                            str(failure_details.get("model_identity") or ""),
+                        )
+                        if circuit_key == "unknown":
+                            circuit_key = _provider_circuit_key(item)
+                        if (
+                            outcome.terminal_reason == "provider_failed"
+                            and failure_details
+                        ):
+                            retryable = failure_details.get("retryable") is True
+                            raw_retry_after = _finite_float(
+                                failure_details.get("retry_after_seconds")
+                            )
+                            retry_after = (
+                                min(
+                                    max(0.0, float(raw_retry_after)),
+                                    float(
+                                        spec.provider_recovery.max_retry_after_seconds
+                                    ),
+                                )
+                                if raw_retry_after is not None
+                                else 0.0
+                            )
+                            opened, provider_delay, event = (
+                                provider_circuit.record_failure(
+                                    item.entry_id,
+                                    circuit_key,
+                                    retryable=retryable,
+                                    retry_after_seconds=retry_after,
+                                )
+                            )
+                            record_provider_event(event)
+                            latest_results[item.entry_id] = outcome
+                            if not retryable:
+                                finalize_result(item, outcome)
+                                continue
+                            provider_pauses += 1
+                            requeued_count += 1
+                            resume_at = time.monotonic() + max(
+                                provider_delay,
+                                retry_after,
+                            )
+                            next_ready[item.entry_id] = resume_at
+                            if opened:
+                                retry_at = provider_circuit.retry_at(circuit_key)
+                                for other in remaining.values():
+                                    if _provider_circuit_key(other) == circuit_key:
+                                        next_ready[other.entry_id] = max(
+                                            next_ready.get(other.entry_id, 0.0),
+                                            retry_at,
+                                        )
+                            continue
+                        if outcome.status == "error":
+                            released = provider_circuit.release_attempt(
+                                item.entry_id,
+                                circuit_key,
+                            )
+                            if released is not None:
+                                record_provider_event(released)
+                        else:
+                            closed_event = provider_circuit.record_success(
+                                item.entry_id,
+                                circuit_key,
+                            )
+                            if closed_event is not None:
+                                record_provider_event(closed_event)
                         if verified_progress_mode and budget_pool is not None:
                             entry_id = item.entry_id
                             result_payload = (
@@ -1864,6 +2141,13 @@ class CompetitionCampaignHarness:
             scheduler_usage=dict(scheduler.usage()),
             scheduler_decision_log=(
                 str(decision_log_path) if scheduler_waves > 0 else ""
+            ),
+            provider_pauses=provider_pauses,
+            provider_circuits=provider_circuit.snapshot(),
+            provider_circuit_log=(
+                str(provider_circuit_log)
+                if provider_circuit_sequence > 0
+                else ""
             ),
             limits={
                 key: value

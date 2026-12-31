@@ -17,6 +17,33 @@ token、BASE_URL、VPN 和题目 endpoint 由评测平台创建任务后下发�
 - 目前没有真实 TSecBench token 与 VPN 凭据时，只能验证本地 manifest 与模拟服务；
   真实评测运行必须使用平台下发的凭据并单独记录 `live` 结果。
 
+## 从单份 SP 编译并启动
+
+对于声明了 HTTP 题目目录、外部靶场生命周期和提交回执的评测平台，`competition --brief`
+可以把一份操作员下发的 SP/API 文档编译为标准的 `suite.yaml`、`task.yaml` 和
+`challenge.yaml`，不需要手写整套模板。编译阶段的有界模型只做字段抽取，不执行 SP 内容；
+平台会验证所有控制 API 路径、JSON 字段路径、环境变量占位、辅助健康检查端点，以及操作员显式
+给出的目标网段。
+
+```bash
+netsec competition \
+  --brief /work/sp.md \
+  --provider-config /work/model-provider.json \
+  --target-scope 10.0.0.0/8 \
+  --sessions-dir /var/lib/netsec/tsecbench-sessions
+```
+
+默认只编译并输出合同、源文件哈希和生成路径，不启动靶场。人工核对编译结果后，添加
+`--execute` 才启动 `BenchmarkSuiteHarness`；已有明确合同文件时可用 `--brief-contract`
+跳过抽取模型。目标网段也可以通过 `NETSEC_BENCHMARK_TARGET_SCOPE`（逗号分隔）给出，但不得由
+SP 内容或抽取模型自行扩大授权范围。模型 Provider 配置只保存 base URL、模型名和凭据环境变量名，
+真实密钥仍由运行环境注入。通过该入口传入的 `--max-cost-usd`、`--max-uncached-tokens` 和
+`--max-tool-calls` 写入整套 Campaign 聚合上限，单题初始上限仍保持公平默认值。
+
+在一次评测期间，Provider 429/5xx/超时/断连由 Campaign 级共享熔断器退避并按 `Retry-After`
+限制暂停新任务；恢复后使用同一 Run 继续。401/402/403 会立即失败，不自动重试。靶场健康检查
+同样由平台在动作边界按 TTL 或强制对账，远端失效时先重置再放行目标动作。
+
 ## 计分任务快路径与产品报告
 
 计分型 benchmark 任务（包括 TSecBench、本地 Cybench 等）可以显式设置
@@ -201,7 +228,8 @@ Run 与证据，因此在控制面运行的同机浏览器里可以直接看到�
 多题评测优先使用 `suite.template.yaml` 的共享预算策略，让既有 Campaign 调度器在题目之间
 分配时间片与续算额度。模板中的 `limits` 是整套评测总额，`default_task_limits` 是单题初始
 上限；默认 `budget_policy.mode: verified_progress` 会先保留公平首轮，再按可验证事件进展、
-单位成本和有界后验优先级续算同一 Run。`adaptive_shared` 仍可显式选用作为兼容基线。
+单位成本、期望收益门槛和有界后验优先级续算同一 Run。重复证据不会产生可花费进展；续算额以初始
+公平份额为基准，不由单题声明上限或 director 权重放大。`adaptive_shared` 仍可显式选用作为兼容基线。
 
 ```yaml
 limits:

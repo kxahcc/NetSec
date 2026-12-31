@@ -22,6 +22,14 @@ from .benchmark_campaign import (
     BenchmarkSuiteHarness,
     benchmark_suite_result_payload,
 )
+from .benchmark_brief import (
+    brief_digest,
+    compile_benchmark_brief,
+    compiled_brief_payload,
+    load_benchmark_brief_contract,
+    plan_benchmark_brief_contract,
+    resolve_brief_provider_config,
+)
 from .competition import (
     CompetitionHarness,
     CompetitionLimits,
@@ -340,6 +348,36 @@ def build_parser() -> argparse.ArgumentParser:
         "--benchmark",
         help="Catalog-driven benchmark suite YAML",
     )
+    target.add_argument(
+        "--brief",
+        help="Operator benchmark brief (SP markdown) to compile into a suite",
+    )
+    competition.add_argument(
+        "--provider-config",
+        default="",
+        help="Optional non-secret model provider JSON/YAML for brief compilation",
+    )
+    competition.add_argument(
+        "--brief-contract",
+        default="",
+        help="Pre-extracted benchmark brief contract JSON/YAML",
+    )
+    competition.add_argument(
+        "--compile-dir",
+        default="",
+        help="Directory for compiled benchmark brief artifacts",
+    )
+    competition.add_argument(
+        "--target-scope",
+        action="append",
+        default=[],
+        help="Explicit authorized benchmark target CIDR; may be repeated",
+    )
+    competition.add_argument(
+        "--execute",
+        action="store_true",
+        help="Execute the compiled brief suite after validation",
+    )
     competition.add_argument(
         "--sessions-dir",
         default="runtime-v3-competition-sessions",
@@ -370,6 +408,7 @@ def _headless_result_payload(result: HeadlessResult) -> dict[str, object]:
         "answer": result.answer,
         "project_id": result.project_id,
         "work_session_id": result.work_session_id,
+        "provider_failure": dict(result.provider_failure),
     }
 
 
@@ -500,7 +539,73 @@ def main(argv: list[str] | None = None) -> int:
             return_code = result.exit_code
         elif args.command == "competition":
             publication_overrides = _publication_overrides(args)
-            if args.benchmark:
+            if args.brief:
+                if args.session_id:
+                    raise ValueError("--session-id is only valid with a single --task")
+                brief_path = Path(args.brief).expanduser().resolve()
+                if not brief_path.is_file():
+                    raise ValueError("benchmark brief file does not exist")
+                brief_text = brief_path.read_text(encoding="utf-8")
+                provider_config = resolve_brief_provider_config(
+                    args.provider_config or None
+                )
+                if args.brief_contract:
+                    contract = load_benchmark_brief_contract(args.brief_contract)
+                    planner_usage: dict[str, object] = {}
+                else:
+                    contract, planner_usage = plan_benchmark_brief_contract(
+                        brief_text,
+                        provider_config=provider_config,
+                    )
+                target_scopes = list(args.target_scope or [])
+                if not target_scopes:
+                    environment_scopes = os.environ.get(
+                        "NETSEC_BENCHMARK_TARGET_SCOPE", ""
+                    )
+                    target_scopes = [
+                        item.strip()
+                        for item in environment_scopes.split(",")
+                        if item.strip()
+                    ]
+                compile_dir = (
+                    Path(args.compile_dir).expanduser().resolve()
+                    if args.compile_dir
+                    else Path(args.sessions_dir).expanduser().resolve()
+                    / ".benchmark-briefs"
+                    / f"{contract.benchmark_id}-{brief_digest(brief_text)[:12]}"
+                )
+                compiled = compile_benchmark_brief(
+                    brief_path=brief_path,
+                    contract=contract,
+                    provider_config=provider_config,
+                    target_scopes=target_scopes,
+                    output_dir=compile_dir,
+                    budget_overrides=_budget_override_values(
+                        args,
+                        include_steps=True,
+                    ),
+                )
+                payload = {
+                    "schema_version": "netsec.runtime_v3_benchmark_brief_execution/1",
+                    "compilation": compiled_brief_payload(compiled),
+                    "planner_usage": planner_usage,
+                    "executed": False,
+                }
+                return_code = 0
+                if args.execute:
+                    publication_overrides.pop("work_session_title", None)
+                    result = BenchmarkSuiteHarness(
+                        args.sessions_dir,
+                        recover_on_start=args.resume,
+                    ).run(
+                        compiled.suite_path,
+                        resume=args.resume,
+                        publication_overrides=publication_overrides,
+                    )
+                    payload["executed"] = True
+                    payload["result"] = benchmark_suite_result_payload(result)
+                    return_code = result.exit_code
+            elif args.benchmark:
                 if _budget_override_values(args, include_steps=True):
                     raise ValueError(
                         "budget overrides are only supported with --task"

@@ -243,9 +243,12 @@ Preset/Role 不能通过提示词隐藏或删除常驻工具；项目/运行策�
 - 只读/独立分析可以在预算内并行创建多个子 AgentInstance；是否需要并行由 Preset/委派策略决定；
 - 模型可用一次批量 `delegate` 发起并行只读/独立分析；平台确有 `delegate_many` 生产调用路径，
   而不是保留未被调用的内部方法；
-- 当某道题的预算因可验证进展被续算、且此前没有任何委派时，任务可声明通用
-  `auto_delegate_role`。平台在恢复后的第一步只触发一次有界独立复核子实例（使用同一模型边界、
-  同一 Run 证据和拆分的剩余预算）；模型不是被迫放弃主路径，子结果只作为证据回执进入上下文；
+- 当某道题的预算因可验证进展被续算时，任务可声明通用 `auto_delegate_role`。平台只在官方
+  Evaluator 明确 rejected、连续失败达到停滞门槛或存在竞争性证明分支时触发有界独立复核；
+  没有真实停滞信号时不无条件消耗预算。初始子预算只取剩余额度的 12%，模型不是被迫放弃主路径，
+  子结果只作为证据回执进入上下文；
+- 每次委派回执记录新证据/artifact 数量、子实例成本、单位新证据成本和是否产生实际贡献；后续自动
+  续投必须有上一轮有效贡献，且仍受 `max_delegations`、深度、总预算和模型/目标边界约束；
 - 同目标写操作、审批绑定和清理必须受 per-target mutation lock、lease 和幂等约束；
 - 并发子实例不能互相覆盖 artifact/evidence/working memory；共享项目状态只能通过平台合并；
 - 取消/超时从父实例向下传播；已完成子实例不能因父级取消被重写为成功；
@@ -267,6 +270,11 @@ Preset/Role 不能通过提示词隐藏或删除常驻工具；项目/运行策�
 6. 根据官方反馈修订、重试或在预算/时限/终态条件下真实结束；最终只输出官方判定支持的
    答案/flag/solution 和完整 trace/report/artifacts；
 7. 同一 Run 可由专业模式/项目任务展示；headless 入口输出标准化结果 bundle，不依赖 UI。
+8. 操作员可把一份评测说明（SP/API 文档）交给 `competition --brief`：有界模型只抽取严格类型的
+   HTTP 目录、Target Lifecycle、提交回执和字段映射，平台验证相对路径、字段路径、环境变量占位、
+   显式目标 scope 和辅助健康检查端点后生成标准 `suite.yaml`/`task.yaml`/`challenge.yaml`；
+   默认只编译，`--execute` 才启动 BenchmarkSuiteHarness。模型抽取结果不包含命令、凭据或任意 URL，
+   新增 benchmark 仍只走声明式 Adapter/Evaluator/Lifecycle 合同，不修改 Kernel。
 
 该路径必须遵守已有
 [Challenge Session](../runtime-v3-contracts/24-challenge-session.md) 和

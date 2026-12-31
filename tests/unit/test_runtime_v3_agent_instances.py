@@ -21,6 +21,14 @@ from agent.runtime import (  # noqa: E402
     native_action_tools,
 )
 from agent.kernel import kernel as kernel_module  # noqa: E402
+from agent.kernel.execution_budget import (  # noqa: E402
+    ExecutionBudgetLedger,
+    ExecutionBudgetLimits,
+)
+from agent.kernel.delegation_dispatch import (  # noqa: E402
+    _delegation_contribution,
+)
+from agent.verification.evidence import EvidenceLedger  # noqa: E402
 from agent.harness.context_compaction import context_window_tokens  # noqa: E402
 from agent.providers.model_tools import (  # noqa: E402
     ProviderToolInvocation,
@@ -760,6 +768,7 @@ def test_budget_resume_triggers_one_bounded_auto_delegation(tmp_path: Path) -> N
     task = TaskSpec(
         task_id="auto-delegation",
         objective="Independently solve the current challenge.",
+        agent_instance_id="run-auto-root",
         agent_profile=profile,
         metadata={"auto_delegate_role": "web_specialist"},
     )
@@ -778,6 +787,93 @@ def test_budget_resume_triggers_one_bounded_auto_delegation(tmp_path: Path) -> N
             },
             idempotency_key="budget-resume-auto",
         )
+        store.append_event(
+            "run-auto",
+            RunEventType.EVALUATOR_FEEDBACK,
+            {
+                "feedback": {
+                    "status": "rejected",
+                    "message": "official submission rejected",
+                }
+            },
+            idempotency_key="auto-delegation-rejected",
+        )
+        port = _RecordingDelegationPort()
+        ledger = ExecutionBudgetLedger(
+            run_limits=ExecutionBudgetLimits(
+                max_total_tokens=10_000,
+                max_cost_usd=1.0,
+            ),
+            root_instance_id="run-auto-root",
+        )
+        ledger.register_instance("run-auto-root")
+
+        class FinishModel:
+            def decide(self, context, capabilities):
+                del context, capabilities
+                return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+        result = AgentKernel(
+            model=FinishModel(),
+            tools=None,
+            capabilities=(),
+            verifier=_AcceptedVerifier(),
+            delegation_port=port,
+            event_store=store,
+            execution_budget=ledger,
+            max_steps=4,
+        ).run(task, run_id="run-auto")
+    finally:
+        store.close()
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert len(port.calls) == 1
+    assert port.calls[0]["request"].role == "web_specialist"
+    delegation = next(
+        item for item in result.observations if item.kind == "delegation_result"
+    )
+    assert delegation.payload["delegation_origin"] == "budget_resume_policy"
+    assert port.calls[0]["request"].max_tokens == 1_200
+    assert port.calls[0]["request"].max_cost_usd == pytest.approx(0.12)
+    assert "marginal_contribution" in delegation.payload
+
+
+def test_budget_resume_without_failure_or_competing_signal_skips_auto_delegation(
+    tmp_path: Path,
+) -> None:
+    profile = AgentProfileSpec(
+        profile_id="lead",
+        role="lead_security_agent",
+        delegation_policy=DelegationPolicy(
+            enabled=True,
+            allowed_roles=("web_specialist",),
+            allowed_presets=("assessment",),
+            max_depth=1,
+            max_delegations=4,
+            max_steps_per_delegation=6,
+        ),
+    )
+    task = TaskSpec(
+        task_id="auto-delegation-no-signal",
+        objective="Continue the current approach without unnecessary delegation.",
+        agent_profile=profile,
+        metadata={"auto_delegate_role": "web_specialist"},
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    try:
+        store.create_run("run-auto-no-signal", task)
+        store.append_event(
+            "run-auto-no-signal",
+            RunEventType.RUN_RESUMED,
+            {
+                "event_cursor": 0,
+                "budget_extension": {
+                    "previous": {"max_cost_usd": 0.10},
+                    "effective": {"max_cost_usd": 0.15},
+                },
+            },
+            idempotency_key="budget-resume-no-signal",
+        )
         port = _RecordingDelegationPort()
 
         class FinishModel:
@@ -793,17 +889,177 @@ def test_budget_resume_triggers_one_bounded_auto_delegation(tmp_path: Path) -> N
             delegation_port=port,
             event_store=store,
             max_steps=4,
-        ).run(task, run_id="run-auto")
+        ).run(task, run_id="run-auto-no-signal")
     finally:
         store.close()
 
     assert result.status == RunStatus.SUCCEEDED
-    assert len(port.calls) == 1
-    assert port.calls[0]["request"].role == "web_specialist"
-    delegation = next(
-        item for item in result.observations if item.kind == "delegation_result"
+    assert port.calls == []
+    assert not any(
+        item.kind == "delegation_result" for item in result.observations
     )
-    assert delegation.payload["delegation_origin"] == "budget_resume_policy"
+
+
+def test_budget_resume_does_not_refund_unproductive_auto_delegation(
+    tmp_path: Path,
+) -> None:
+    profile = AgentProfileSpec(
+        profile_id="lead",
+        role="lead_security_agent",
+        delegation_policy=DelegationPolicy(
+            enabled=True,
+            allowed_roles=("web_specialist",),
+            allowed_presets=("assessment",),
+            max_depth=1,
+            max_delegations=4,
+            max_steps_per_delegation=6,
+        ),
+    )
+    task = TaskSpec(
+        task_id="auto-delegation-unproductive",
+        objective="Avoid repeating an unproductive specialist.",
+        agent_profile=profile,
+        metadata={"auto_delegate_role": "web_specialist"},
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    try:
+        store.create_run("run-auto-unproductive", task)
+        store.append_event(
+            "run-auto-unproductive",
+            RunEventType.OBSERVATION_RECORDED,
+            {
+                "observation": {
+                    "observation_id": "obs-prior-auto",
+                    "run_id": "run-auto-unproductive",
+                    "step": 0,
+                    "kind": "delegation_result",
+                    "status": "ok",
+                    "source_capability": "delegation",
+                    "trust_level": "platform",
+                    "summary": "previous specialist produced no novel evidence",
+                    "payload": {
+                        "delegation_attempt": True,
+                        "delegation_origin": "budget_resume_policy",
+                        "marginal_contribution": {
+                            "productive": False,
+                            "novel_evidence_count": 0,
+                            "novel_artifact_count": 0,
+                        },
+                    },
+                }
+            },
+            idempotency_key="prior-auto-unproductive",
+        )
+        store.append_event(
+            "run-auto-unproductive",
+            RunEventType.EVALUATOR_FEEDBACK,
+            {
+                "feedback": {
+                    "status": "rejected",
+                    "message": "official submission rejected",
+                }
+            },
+            idempotency_key="unproductive-rejected",
+        )
+        store.append_event(
+            "run-auto-unproductive",
+            RunEventType.RUN_RESUMED,
+            {
+                "event_cursor": 0,
+                "budget_extension": {
+                    "previous": {"max_cost_usd": 0.10},
+                    "effective": {"max_cost_usd": 0.15},
+                },
+            },
+            idempotency_key="budget-resume-unproductive",
+        )
+        port = _RecordingDelegationPort()
+
+        class FinishModel:
+            def decide(self, context, capabilities):
+                del context, capabilities
+                return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+        AgentKernel(
+            model=FinishModel(),
+            tools=None,
+            capabilities=(),
+            verifier=_AcceptedVerifier(),
+            delegation_port=port,
+            event_store=store,
+            max_steps=4,
+        ).run(task, run_id="run-auto-unproductive")
+    finally:
+        store.close()
+
+    assert port.calls == []
+
+
+def test_delegation_contribution_tracks_novel_evidence_and_marginal_cost() -> None:
+    ledger = EvidenceLedger()
+    record = ledger.record_observation(
+        Observation(
+            observation_id="obs-child-artifact",
+            run_id="run-child",
+            step=1,
+            kind="tool_result",
+            status="ok",
+            summary="new response",
+            evidence_refs=(
+                EvidenceRef(
+                    evidence_id="evidence-child-new",
+                    observation_id="obs-child-artifact",
+                    artifact=ArtifactRef(
+                        artifact_id="artifact-child",
+                        uri="artifact://child",
+                        sha256="b" * 64,
+                    ),
+                ),
+            ),
+        )
+    )[0]
+    owner = SimpleNamespace(
+        evidence_ledger=ledger,
+        execution_budget=SimpleNamespace(
+            snapshot=lambda _instance_id: {
+                "agents": {
+                    "child-instance": {
+                        "usage": {"estimated_cost_usd": 0.03},
+                    }
+                }
+            }
+        ),
+    )
+    result = DelegationResult(
+        status="completed",
+        summary="found one new artifact",
+        evidence_refs=(record.evidence_id,),
+        artifact_refs=("artifact-child",),
+        agent_instance_id="child-instance",
+        steps_used=2,
+    )
+    seen_evidence: set[str] = set()
+    seen_artifacts: set[str] = set()
+    contribution = _delegation_contribution(
+        owner,
+        result,
+        seen_evidence=seen_evidence,
+        seen_artifacts=seen_artifacts,
+    )
+    assert contribution["productive"] is True
+    assert contribution["novel_evidence_count"] == 1
+    assert contribution["novel_artifact_count"] == 1
+    assert contribution["estimated_cost_usd"] == pytest.approx(0.03)
+    assert contribution["cost_per_novel_evidence_usd"] == pytest.approx(0.03)
+
+    duplicate = _delegation_contribution(
+        owner,
+        result,
+        seen_evidence=seen_evidence,
+        seen_artifacts=seen_artifacts,
+    )
+    assert duplicate["productive"] is False
+    assert duplicate["novel_evidence_count"] == 0
 
 
 def test_child_agent_instance_inherits_project_and_work_session_scope() -> None:

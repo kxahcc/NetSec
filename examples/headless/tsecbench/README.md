@@ -13,6 +13,23 @@ idempotent target close after each Run. The planner can select only declared
 route IDs, falls back per challenge on invalid or unavailable output, and its
 actual usage is debited from the suite aggregate budget.
 
+To start from one issued SP instead of editing the three templates, compile it
+through the validated brief entry point first (without `--execute` it only
+produces reviewable contracts):
+
+```bash
+./entrypoint.sh competition \
+  --brief /work/sp.md \
+  --provider-config /work/model-provider.json \
+  --target-scope 10.0.0.0/8 \
+  --sessions-dir /var/lib/netsec/tsecbench-sessions
+```
+
+After reviewing the generated `suite.yaml`, `task.yaml`, and `challenge.yaml`,
+add `--execute` to launch the same benchmark suite harness. The model planner
+only maps documented API fields; it cannot add commands, credentials, arbitrary
+URLs or target scope.
+
 1. Copy the official TSecBench SP to `sp.md` beside `task.template.yaml`.
 2. Replace the `scope_targets` placeholders in `challenge.template.yaml` with
    the exact TSecBench API origin and VPN target networks issued for the run.

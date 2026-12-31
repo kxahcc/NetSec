@@ -6,6 +6,7 @@ from typing import Any
 from urllib.request import Request
 
 from agent.providers.http_transport import urlopen_with_address_fallback
+from agent.providers.provider_errors import classify_provider_exception
 from agent.providers.model_runtime import (
     CostEstimator,
     metered_usage,
@@ -78,11 +79,18 @@ class PortableOpenAIProvider:
             headers=headers,
             method="POST",
         )
-        with urlopen_with_address_fallback(
-            request,
-            timeout=self.timeout_seconds,
-        ) as response:
-            decoded = json.loads(response.read().decode("utf-8", errors="replace"))
+        try:
+            with urlopen_with_address_fallback(
+                request,
+                timeout=self.timeout_seconds,
+            ) as response:
+                decoded = json.loads(response.read().decode("utf-8", errors="replace"))
+        except Exception as exc:
+            raise classify_provider_exception(
+                exc,
+                provider_identity=self.provider_identity,
+                model_identity=self.model,
+            ) from exc
         choices = decoded.get("choices")
         choice = choices[0] if isinstance(choices, list) and choices else {}
         message = choice.get("message") if isinstance(choice, Mapping) else {}

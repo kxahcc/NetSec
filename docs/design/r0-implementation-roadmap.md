@@ -96,8 +96,8 @@ V3.1.3 的设计、失败模式、非目标和离线验收见
 
 | V3.1.3 当前切片 | 状态 | 退出范围 |
 | --- | --- | --- |
-| 可验证进展驱动的共享预算续算 | VERIFIED（离线） | 事件游标、官方结果/多 flag 进度强信号、归一化成本、可配置 Beta 先验与 UCB、自适应续算、Director 有界权重、恢复状态和模型不可越权；claim/artifact 不再单独构成续算进展；fast gate 通过 |
-| 外部动态靶场生命周期与恢复 | VERIFIED（离线） | 声明式 status/start/stop、幂等/对账、单调代次、清理证明、root-only reset、重复失败健康信念、自动恢复建议与有界 reset；Docker ephemeral reset 真正删除并重建容器/固定地址，外部与 ephemeral 均接入 Headless Runner；真实托管 live 仍留给 3.1.5 |
+| 可验证进展驱动的共享预算续算 | VERIFIED（离线） | 事件游标、官方结果/多 flag 进度强信号、内容指纹去重、活动证据与可花费进展分离、归一化成本、Beta 先验/UCB、按初始公平份额限额、期望收益门槛、Director 仅影响排序不放大预算、恢复状态和模型不可越权；claim/artifact/重复证据不再单独构成续算进展 |
+| 外部动态靶场生命周期与恢复 | VERIFIED（离线） | 声明式 status/start/stop、幂等/对账、单调代次、清理证明、root-only reset、重复失败健康信念与动作前平台 status 对账；远端停止/缺失/端点漂移先阻断原动作再 reset；Docker ephemeral reset 真正删除重建并由 Docker 分配地址，外部与 ephemeral 均接入 Headless Runner；真实托管 live 仍留给 3.1.5 |
 
 V3.1.4 的设计、失败模式和非目标见
 [证明图上下文与证明义务搜索设计](v3.1.4-proof-graph-context-and-obligation-search-design.md)。
@@ -123,7 +123,9 @@ V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 | --- | --- | --- |
 | 挑战级目录展开、隔离会话与并行 Campaign | VERIFIED | 一题一 Session/Run、声明式专业 Role、共享预算、结果与清理边界 |
 | 有界模型辅助 Role 路由 | VERIFIED | 不透明题号可按声明路由分类，越界/遗漏回退确定性规则且用量计入总预算 |
-| 挑战内批量/续跑多 Agent 委派 | VERIFIED（离线） | 单次 `delegate` 支持多目标任务并走 `delegate_many` 并行入口；预算续算且此前无委派时，按任务声明的合法角色触发一次有界独立复核；不把离线验证冒充真实分数收益 |
+| 挑战内批量/续跑多 Agent 委派 | VERIFIED（离线） | 单次 `delegate` 支持多目标任务并走 `delegate_many` 并行入口；自动委派只在官方拒绝、连续失败或竞争性证明分支时触发，初始 12% 剩余额度，并记录新证据/成本/单位新证据成本；无有效贡献不继续自动拨款 |
+| Provider 共享熔断与可恢复暂停 | VERIFIED（离线） | 结构化 401/402/403 立即失败；429/5xx/超时/断连按共享熔断器退避并尊重 `Retry-After`；half-open 单探测、同 Run 恢复、沉默审计日志；离线故障注入通过 |
+| 单份评测说明（SP）编译入口 | VERIFIED（离线） | `competition --brief` 只做严格类型字段抽取与验证，生成标准 suite/task/challenge；默认只编译、`--execute` 才运行；目标 scope 必须显式授权，不修改 Kernel/Judge/前端业务分支 |
 | 官方提交回执、canonical Finding 与结果展示 | VERIFIED | 多 flag 进度、重复/拒绝语义、已验证结果、双语报告与前端展示链闭合 |
 | 真实托管基线复测前校准 | PLANNED | 在明确授权的新 live 窗口中验证平台状态、并发、预算与结果对账；不得以离线门禁冒充 |
 

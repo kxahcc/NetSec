@@ -892,3 +892,177 @@ def test_campaign_model_scheduler_requires_priced_openai_compatible_provider(
     priced_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="max_cost_usd requires provider.pricing"):
         load_competition_campaign(priced_path)
+
+
+def test_campaign_requeues_transient_provider_failure_on_same_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    campaign_path = _write_campaign(
+        tmp_path,
+        campaign_id="provider-recovery",
+        total_cost=0.24,
+        max_parallel=1,
+        fail_first=False,
+    )
+    payload = yaml.safe_load(campaign_path.read_text(encoding="utf-8"))
+    payload["provider_recovery"] = {
+        "failure_threshold": 1,
+        "initial_backoff_seconds": 0.01,
+        "max_backoff_seconds": 0.02,
+        "backoff_multiplier": 2.0,
+    }
+    campaign_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    calls: list[tuple[str, bool]] = []
+    failed_once: set[str] = set()
+
+    def fake_run(
+        self,
+        task_path,
+        *,
+        session_id="",
+        resume=False,
+        limit_overrides=None,
+    ):
+        del task_path, limit_overrides
+        session_dir = self.sessions.root / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        (session_dir / "session.json").write_text("{}", encoding="utf-8")
+        calls.append((session_id, bool(resume)))
+        entry = session_id.rsplit("-", 1)[-1]
+        if entry == "first" and entry not in failed_once:
+            failed_once.add(entry)
+            return CompetitionRunResult(
+                challenge_id="first-challenge",
+                session_id=session_id,
+                status="paused",
+                accepted=False,
+                answer="",
+                exit_code=10,
+                target="",
+                database_path="",
+                result_path="",
+                report_path="",
+                artifact_paths=(),
+                attachment_paths=(),
+                run_id="first-run",
+                terminal_reason="provider_failed",
+                execution_budget=None,
+                provider_failure={
+                    "retryable": True,
+                    "status_code": 503,
+                    "failure_kind": "server",
+                    "provider_identity": "plugin",
+                    "model_identity": "",
+                },
+            )
+        return CompetitionRunResult(
+            challenge_id=f"{entry}-challenge",
+            session_id=session_id,
+            status="succeeded",
+            accepted=True,
+            answer=f"FLAG{{{entry}}}",
+            exit_code=0,
+            target="",
+            database_path="",
+            result_path="",
+            report_path="",
+            artifact_paths=(),
+            attachment_paths=(),
+            run_id=f"{entry}-run",
+            terminal_reason="evaluator_accepted",
+            execution_budget=None,
+        )
+
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign.CompetitionHarness.run",
+        fake_run,
+    )
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=1,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path)
+    finally:
+        manager.close()
+
+    assert result.succeeded_count == 2
+    assert result.provider_pauses == 1
+    assert any(session == "provider-recovery-first" and resumed for session, resumed in calls)
+    assert Path(result.provider_circuit_log).is_file()
+    assert result.provider_circuits["plugin"]["status"] == "closed"
+
+
+def test_campaign_fatal_provider_failure_blocks_same_provider_tasks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    campaign_path = _write_campaign(
+        tmp_path,
+        campaign_id="provider-fatal",
+        total_cost=0.24,
+        max_parallel=1,
+        fail_first=False,
+    )
+    calls: list[str] = []
+
+    def fake_run(
+        self,
+        task_path,
+        *,
+        session_id="",
+        resume=False,
+        limit_overrides=None,
+    ):
+        del task_path, resume, limit_overrides
+        session_dir = self.sessions.root / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        (session_dir / "session.json").write_text("{}", encoding="utf-8")
+        calls.append(session_id)
+        return CompetitionRunResult(
+            challenge_id="first-challenge",
+            session_id=session_id,
+            status="failed",
+            accepted=False,
+            answer="",
+            exit_code=20,
+            target="",
+            database_path="",
+            result_path="",
+            report_path="",
+            artifact_paths=(),
+            attachment_paths=(),
+            run_id="first-run",
+            terminal_reason="provider_failed",
+            execution_budget=None,
+            provider_failure={
+                "retryable": False,
+                "status_code": 401,
+                "failure_kind": "authentication",
+                "provider_identity": "plugin",
+                "model_identity": "",
+            },
+        )
+
+    monkeypatch.setattr(
+        "netsec_runtime_v3_cli.competition_campaign.CompetitionHarness.run",
+        fake_run,
+    )
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=1,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionCampaignHarness(manager).run(campaign_path)
+    finally:
+        manager.close()
+
+    assert len(calls) == 1
+    by_entry = {item.entry_id: item for item in result.results}
+    assert by_entry["first"].terminal_reason == "provider_failed"
+    assert by_entry["second"].status == "failed"
+    assert "permanently open" in by_entry["second"].error
+    assert result.provider_pauses == 0

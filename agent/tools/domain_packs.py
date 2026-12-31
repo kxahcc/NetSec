@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import inspect
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -386,8 +387,14 @@ def _process_handler(
         resolved = workspace_path(workspace, cwd or ".")
         assert resolved is not None
         cwd = str(resolved)
+    requested_timeout = arguments.get("timeout")
     try:
-        result = active_runner.run(argv, cwd=cwd)
+        result = _bounded_process_run(
+            active_runner,
+            argv,
+            cwd=cwd,
+            timeout_seconds=requested_timeout,
+        )
     except ToolTimeoutError as exc:
         return {
             "kind": "process_error",
@@ -415,6 +422,7 @@ def _process_handler(
     return {
         "kind": "process_result",
         "status": "ok" if result.exit_code == 0 else "error",
+        **({"error_code": "tool_crashed"} if result.exit_code != 0 else {}),
         "summary": summary,
         "payload": {
             "stdout": result.stdout,
@@ -428,6 +436,35 @@ def _process_handler(
             ),
         },
     }
+
+
+def _bounded_process_run(
+    runner: Any,
+    argv: Sequence[str],
+    *,
+    cwd: str | None,
+    timeout_seconds: Any = None,
+):
+    timeout: float | None = None
+    if timeout_seconds is not None and not isinstance(timeout_seconds, bool):
+        try:
+            parsed = float(timeout_seconds)
+        except (TypeError, ValueError, OverflowError):
+            parsed = 0.0
+        if parsed > 0:
+            timeout = parsed
+    kwargs: dict[str, Any] = {"cwd": cwd}
+    if timeout is not None:
+        try:
+            parameters = inspect.signature(runner.run).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if "timeout_seconds" in parameters or any(
+            item.kind is inspect.Parameter.VAR_KEYWORD
+            for item in parameters.values()
+        ):
+            kwargs["timeout_seconds"] = timeout
+    return runner.run(argv, **kwargs)
 
 
 def _directory_handler(directory_query=None):
@@ -883,10 +920,13 @@ def build_domain_pack_registry(
     def python_execute(arguments, task, provider):
         del task, provider
         runner = active_process_runner or LocalProcessRunner()
+        requested_timeout = arguments.get("timeout")
         try:
-            result = runner.run(
+            result = _bounded_process_run(
+                runner,
                 [python_binary, "-c", str(arguments["script"])],
                 cwd=str(workspace),
+                timeout_seconds=requested_timeout,
             )
         except ToolTimeoutError as exc:
             return {
@@ -907,6 +947,7 @@ def build_domain_pack_registry(
         return {
             "kind": "python_result",
             "status": "ok" if result.exit_code == 0 else "error",
+            **({"error_code": "tool_crashed"} if result.exit_code != 0 else {}),
             "summary": readable_excerpt(
                 result.stdout
                 or result.stderr
@@ -960,7 +1001,19 @@ def build_domain_pack_registry(
                 )
                 process_sessions[key] = session
         try:
-            output = session.run_line(str(arguments["command"]))
+            requested_timeout = arguments.get("timeout")
+            run_line_kwargs: dict[str, Any] = {}
+            if requested_timeout is not None and not isinstance(requested_timeout, bool):
+                try:
+                    parsed_timeout = float(requested_timeout)
+                except (TypeError, ValueError, OverflowError):
+                    parsed_timeout = 0.0
+                if parsed_timeout > 0:
+                    run_line_kwargs["timeout_seconds"] = parsed_timeout
+            output = session.run_line(
+                str(arguments["command"]),
+                **run_line_kwargs,
+            )
         except ToolTimeoutError as exc:
             return {
                 "kind": "shell_error",
@@ -988,6 +1041,7 @@ def build_domain_pack_registry(
         return {
             "kind": "shell_result",
             "status": "ok" if exit_code == 0 else "error",
+            **({"error_code": "tool_crashed"} if exit_code != 0 else {}),
             "summary": readable_excerpt(
                 output if exit_code == 0 else failed_summary + output,
                 limit=500,
