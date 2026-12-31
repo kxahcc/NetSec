@@ -2634,6 +2634,32 @@ live benchmark/A-B 仍待授权窗口**。代码提交为 `1f56df6b1e`，仅本�
   与 `tests/guard` 共 `61 passed`；受影响 Python 文件 Ruff 与 `git diff --check` 通过；
   未启动 live 评测、未移动发布标签、未修改版本号。
 
+### V3.1.5 稳定基线发布
+
+状态：**v3.1.5 稳定基线收口；小修与发布门禁通过，不宣称榜单优势**。发布代码包含
+`defcb7d8e`（委派预算/Deadline 与 benchmark 路由解析修复）、`edfc056c1`（版本与发布文档）
+和 `e5fa457fa`（headless 模块边界整理）；`v3.1.5` annotated tag 指向包含本账本更新的收口提交。
+
+- 修复 headless 委派子 Agent 未共享 Run 执行预算账本和墙钟 Deadline 的问题；子 Agent 模型调用
+  现在计入总预算并受同一硬上限约束；角色预算解析由 core 共享；
+- 统一 scheduler、角色规划器和 brief 规划器的 JSON 对象提取，容忍 Markdown 代码块与前后说明
+  文字；Director 在大任务集上只返回优先前缀、平台确定性补齐，benchmark brief 的 Director
+  输出上限提升到 2048；
+- 机械边界重构：`headless.py` 585 行；配置/路径/退出码辅助迁至 `headless_config.py`，委派预算
+  绑定迁至 `headless_budget.py`；不降低现有门禁；
+- 完整 release gate（提交 `e5fa457fa66db97b320f9a832eb29474f16bbd7d`，`dirty=false`）：
+  unit `1949 passed, 6 skipped`、guard `48 passed`、R1 `388 passed`、前端 typecheck/build/
+  bundle budget 通过，`failures=[]`；
+- holdout gate：`160 passed`（最低 153），`dirty=false`；
+- 8 个独立 wheel 均为 `3.1.5`；便携包 709,991 bytes、234 个组件、SHA-256
+  `8f806d7e0ca634f99bfcb72f0437491b9491908fab96f67ac691af1d6792cf70`；隔离 venv 从本地
+  wheel 安装 `netsec-runtime-v3-cli==3.1.5`，`netsec --help`、`init --home` 与 `doctor --home`
+  通过；doctor 仅因未安装可选 control-plane 报非必需 warning；
+- TSecBench 受控接入观测：真实 VPN/preflight、目录读取、角色路由、外部靶标生命周期、提交与
+  官方对账已跑通；因预算配置与路由/调度缺陷在观察窗口停止，停止时数据库读到官方完成 10/37、
+  得分 4200/22210，累计估算成本约 `$3.2`。该结果不作为竞争力结论；角色规划器/Director 解析与
+  子 Agent 预算归并已在本次修复，单题 375K uncached token 上限与竞赛级预算策略留待 V3.2。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
