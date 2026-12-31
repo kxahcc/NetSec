@@ -30,8 +30,8 @@ Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 | G5.5B | VERIFIED | 发布冻结、manifest/SBOM、升级回滚与最终 Kali 回读完成 | release design、W4 release audit、closure ledger |
 | V3.0.0 | VERIFIED（不可变基线） | 稳定运行时、产品面、部署与门禁已冻结 | `v3.0.0` 标签、v3.0.0 baseline audit |
 | V3.1 产品化 | VERIFIED（v3.1.0 基线） | Diátaxis 文档、版本/构建元数据、贡献、安全与发布入口 | 产品文档、构建/分发、仓库治理、产品 UI 与发布门禁已收口；`v3.1.0` 为不可变基线 |
-| V3.1.1 | VERIFIED（当前稳定版本） | Portable headless benchmark 基线、TSecBench 接入模板、用户报告保留与通用 Scope/环境边界 | `v3.1.1` 发布标签与 [headless benchmark audit](../audit/v3.1-headless-benchmark-baseline-audit.md) |
-| V3.1.2 | IN PROGRESS | 基础能力性能修复、挑战级任务建模、角色路由与并行多会话编排 | 当前离线回归与待完成阶段门禁 |
+| V3.1.1 | VERIFIED（上一不可变基线） | Portable headless benchmark 基线、TSecBench 接入模板、用户报告保留与通用 Scope/环境边界 | `v3.1.1` 发布标签与 [headless benchmark audit](../audit/v3.1-headless-benchmark-baseline-audit.md) |
+| V3.1.5 | VERIFIED（当前稳定版本） | V3.1.2–3.1.5 的挑战级编排、验证进展预算、证明图上下文、受控 A/B、预算/委派小修与分发收口 | `v3.1.5` 发布标签、[closure ledger](../audit/runtime-v3-closure-ledger.md) 与 TSecBench 接入/受控观测证据 |
 
 R4.0–R4.2 的提前页面接入与旧设置语义已退场；R4 主线保持 V4.1–V4.7 原编号。
 R5 的本地扩展 live 证据不能替代真实外部 live；本次 G5.4B 仅在操作员明确接受真实外部
@@ -79,17 +79,17 @@ W0/W1/W3/W4 的执行细节和证据由 `docs/how-to/maintain-repository.md`、�
 | 任务 | 当前状态 | 当前范围与退出条件 |
 | --- | --- | --- |
 | E1 Headless 打包与最小 benchmark | VERIFIED | portable bundle + Dockerfile、确定性与真实模型闭环、用户报告保留、本地精确 Evaluator |
-| E2 TSecBench 托管接入 | IN PROGRESS | 已具备单份 SP 的 CLI/控制面/Web 编译与启动入口、确定性 TSecBench brief 合同、typed VPN preflight、通用 request/hint 合同、正式 Kali 准备目录与编译演练；真实 TSecBench 复测仍待 VPN 连通和新任务凭据 |
+| E2 TSecBench 托管接入 | VERIFIED（接入与受控运行；不宣称榜单优势） | 已具备单份 SP 的 CLI/控制面/Web 编译与启动入口、确定性 TSecBench brief 合同、typed VPN preflight、通用 request/hint 合同、目录读取、角色路由、靶场生命周期、提交与对账；真实 TSecBench 受控运行已接入，完整竞争力仍由后续版本优化验证 |
 | E3 能力与性能专项优化 | PENDING | 依据真实 benchmark 的得分、预算、缓存、轮次、工具失败和延迟数据决定，不针对单一 benchmark 写 Kernel 特判 |
 
 ## V3.1.2–V3.1.5 版本迭代路线
 
 | 版本 | 当前状态 | 范围与退出条件 |
 | --- | --- | --- |
-| V3.1.2 基础能力、题目建模与并行编排 | IN PROGRESS | 修复已知产品/运行缺陷；把外部题目目录展开为隔离的挑战级会话，让专业 Role 真正参与并按共享预算并行运行；补齐结构化外部状态、清理与可复现回归，不引入概率调度或证明搜索算法 |
-| V3.1.3 验证进展预算与可恢复性 | IN PROGRESS | 在现有客观进展证据、共享预算和动态靶场边界上实现校准的进展/成本信号、预算续算与切题决策，以及部分可观测、不可逆副作用条件下的恢复/停止后重开策略；以离线故障注入和同模型 A/B 验收 |
-| V3.1.4 证明图上下文与证明义务搜索 | IN PROGRESS | 3.1.4-A 已离线实现确定性证明图工作记忆、自然语言义务和 bounded 选择；3.1.4-B 再设计与验证模型提出的 AND-OR 证明义务搜索、分支隔离、可恢复性与预算约束 |
-| V3.1.5 稳定收口与下一轮评测 | IN PROGRESS | 受控 A/B 工具、完整门禁、八 wheel 构建、隔离安装与便携包 smoke 已完成；等待明确授权窗口重跑受控 benchmark 并冻结比较数据，live 未跑前不得宣称优势 |
+| V3.1.2 基础能力、题目建模与并行编排 | VERIFIED（离线，纳入 v3.1.5） | 修复已知产品/运行缺陷；把外部题目目录展开为隔离的挑战级会话，让专业 Role 真正参与并按共享预算并行运行；补齐结构化外部状态、清理与可复现回归，不引入概率调度或证明搜索算法 |
+| V3.1.3 验证进展预算与可恢复性 | VERIFIED（离线，纳入 v3.1.5） | 在现有客观进展证据、共享预算和动态靶场边界上实现校准的进展/成本信号、预算续算与切题决策，以及部分可观测、不可逆副作用条件下的恢复/停止后重开策略；以离线故障注入和同模型 A/B 验收 |
+| V3.1.4 证明图上下文与证明义务搜索 | VERIFIED（离线，纳入 v3.1.5） | 3.1.4-A 实现确定性证明图工作记忆、自然语言义务和 bounded 选择；3.1.4-B 实现模型提出的 AND-OR 证明义务搜索、分支隔离、可恢复性与预算约束 |
+| V3.1.5 稳定收口与下一轮评测 | VERIFIED（稳定基线；v3.1.5） | 受控 A/B 工具、完整门禁、八 wheel 构建、隔离安装、便携包 smoke 与预算/委派小修已完成；真实 TSecBench 受控运行仅作基线观测，不宣称榜单优势 |
 
 V3.1.3 的设计、失败模式、非目标和离线验收见
 [可验证进展预算与远程靶场恢复设计](v3.1.3-verified-progress-and-target-recovery-design.md)。

@@ -4,7 +4,7 @@
 
 **面向授权安全测试的统一自主 Agent Runtime 与操作控制台。**
 
-`V3.1.1`（当前稳定版本） · 兼容基线 [`v3.0.0`](CHANGELOG.md) · Python 3.13+ · Node.js 22+
+`V3.1.5`（当前稳定版本） · 兼容基线 [`v3.0.0`](CHANGELOG.md) · Python 3.13+ · Node.js 22+
 
 ![NetSec Agent V3 操作控制台](docs/assets/v3-agent-chat.png)
 
@@ -136,7 +136,8 @@ python tests/gates/holdout_gate.py --output artifacts/release-holdout-gate.json
 ## 项目状态与路线
 
 - `v3.0.0`：上一不可变稳定基线；
-- `v3.1.1`：当前稳定发布版本，补齐 portable headless benchmark 基线、TSecBench 接入模板、双语报告保留与通用 Scope/环境边界；
+- `v3.1.5`：当前稳定发布版本，收口 V3.1.2–3.1.5 的挑战级编排、验证进展预算、证明图上下文与受控 benchmark 基线；
+- `v3.1.1`：上一不可变基线，补齐 portable headless benchmark、TSecBench 接入模板与通用 Scope/环境边界；
 - `v3.1.0`：上一不可变基线，完成 Diátaxis 文档、版本/构建元数据、仓库治理、产品 UI 与真实浏览器走查；
 - 历史版本变化见 [CHANGELOG.md](CHANGELOG.md)，分支与标签规则见 [版本与发布](docs/how-to/release-and-versioning.md)。
 

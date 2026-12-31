@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netsec-runtime-v3-capabilities"
-version = "3.1.1"
+version = "3.1.5"
 description = "Declarative Runtime V3 capability packs and tool-runtime implementations"
 license = { text = "Apache-2.0" }
 classifiers = ["License :: OSI Approved :: Apache Software License"]
 requires-python = ">=3.13"
 dependencies = [
-  "netsec-runtime-v3-core==3.1.1",
+  "netsec-runtime-v3-core==3.1.5",
   "pydantic>=2",
 ]
 

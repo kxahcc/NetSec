@@ -31,7 +31,7 @@ def test_release_version_is_aligned_across_root_and_distribution_units() -> None
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     root_project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
-    assert version == "3.1.1"
+    assert version == "3.1.5"
     assert root_project["project"]["version"] == version
     assert agent_version == version
     assert PRODUCT_VERSION == version
@@ -74,7 +74,7 @@ def test_core_distribution_stays_minimal_and_services_depend_downward() -> None:
     assert (ROOT / "agent" / "providers" / "model_tools.py").is_file()
 
     capabilities = _project("netsec-runtime-v3-capabilities")["project"]
-    assert "netsec-runtime-v3-core==3.1.1" in capabilities["dependencies"]
+    assert "netsec-runtime-v3-core==3.1.5" in capabilities["dependencies"]
     assert "tree-sitter-language-pack>=0.10.0" in capabilities["optional-dependencies"]["parsers"]
 
     core_data = _project("netsec-runtime-v3-core")["tool"]["setuptools"]["data-files"]
@@ -94,12 +94,12 @@ def test_core_distribution_stays_minimal_and_services_depend_downward() -> None:
 
     control = _project("netsec-control-plane")["project"]
     for dependency in (
-        "netsec-runtime-v3-core==3.1.1",
-        "netsec-runtime-v3-capabilities==3.1.1",
-        "netsec-runtime-v3-execution==3.1.1",
-        "netsec-web-intel-service==3.1.1",
-        "netsec-skill-service==3.1.1",
-        "netsec-knowledge-service==3.1.1",
+        "netsec-runtime-v3-core==3.1.5",
+        "netsec-runtime-v3-capabilities==3.1.5",
+        "netsec-runtime-v3-execution==3.1.5",
+        "netsec-web-intel-service==3.1.5",
+        "netsec-skill-service==3.1.5",
+        "netsec-knowledge-service==3.1.5",
         "cryptography>=42.0.0",
         "fastapi==0.139.2",
         "SQLAlchemy>=2.0.0",
@@ -113,8 +113,8 @@ def test_core_distribution_stays_minimal_and_services_depend_downward() -> None:
 
     cli = _project("netsec-runtime-v3-cli")
     assert cli["project"]["scripts"]["netsec"] == "netsec_runtime_v3_cli.cli:main"
-    assert "netsec-runtime-v3-core==3.1.1" in cli["project"]["dependencies"]
-    assert "netsec-runtime-v3-capabilities==3.1.1" in cli["project"]["dependencies"]
+    assert "netsec-runtime-v3-core==3.1.5" in cli["project"]["dependencies"]
+    assert "netsec-runtime-v3-capabilities==3.1.5" in cli["project"]["dependencies"]
 
 
 def test_knowledge_and_external_tool_profiles_remain_optional() -> None:

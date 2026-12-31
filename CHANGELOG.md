@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [3.1.5] - 2026-12-31
+
 ### Added
 
 - 项目列表、项目选择器、Agent 会话与专业任务会话统一支持搜索、排序和删除管理；项目上下文选择器
@@ -22,6 +24,8 @@
 
 ### Fixed
 
+- 修复 headless 委派子 Agent 未共享 Run 执行预算账本和墙钟 Deadline 的问题；子 Agent 模型调用现在计入总预算并受同一硬上限约束。
+- 统一 scheduler、角色规划器和 brief 规划器的 JSON 对象提取，容忍 Markdown 代码块与前后说明文字；Director 在大任务集上返回优先前缀并由平台确定性补齐，benchmark brief 的 Director 输出上限提升到 2048。
 - 修复补预算恢复时 `budget_extensions.effective` 丢失未变更上限，以及延长 `max_steps` 后
   恢复内存 TaskSpec 与持久快照不一致导致的 `RunIdentityConflict`。
 - Headless `run`、`resume` 与单任务 `competition` 增加显式补预算参数；恢复使用同一 Run/Session，
