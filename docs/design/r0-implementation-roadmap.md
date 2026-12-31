@@ -32,7 +32,7 @@ Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 | V3.1 产品化 | VERIFIED（v3.1.0 基线） | Diátaxis 文档、版本/构建元数据、贡献、安全与发布入口 | 产品文档、构建/分发、仓库治理、产品 UI 与发布门禁已收口；`v3.1.0` 为不可变基线 |
 | V3.1.1 | VERIFIED（上一不可变基线） | Portable headless benchmark 基线、TSecBench 接入模板、用户报告保留与通用 Scope/环境边界 | `v3.1.1` 发布标签与 [headless benchmark audit](../audit/v3.1-headless-benchmark-baseline-audit.md) |
 | V3.1.5 | VERIFIED（当前稳定版本） | V3.1.2–3.1.5 的挑战级编排、验证进展预算、证明图上下文、受控 A/B、预算/委派小修与分发收口 | `v3.1.5` 发布标签、[closure ledger](../audit/runtime-v3-closure-ledger.md) 与 TSecBench 接入/受控观测证据 |
-| V3.2 任务求解架构 | PLANNED | Planner–Dispatcher–Worker、Fact/Intent 图、确定性链、Tool RAG、预算与证明图升级 | [V3.2 蓝图](v3.2-task-solving-harness-blueprint.md) |
+| V3.2 任务求解架构 | PLANNED（蓝图已复核） | Planner–Dispatcher–Worker、Fact/Intent 图、确定性链、Tool RAG、预算与证明图升级 | [V3.2 蓝图](v3.2-task-solving-harness-blueprint.md)、[蓝图评审审计](../audit/v3.2-blueprint-review.md) |
 
 R4.0–R4.2 的提前页面接入与旧设置语义已退场；R4 主线保持 V4.1–V4.7 原编号。
 R5 的本地扩展 live 证据不能替代真实外部 live；本次 G5.4B 仅在操作员明确接受真实外部
@@ -134,6 +134,7 @@ V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 ## V3.2 任务求解架构升级路线（PLANNED）
 
 详细设计见 [V3.2 任务求解 Harness 与自主能力升级蓝图](v3.2-task-solving-harness-blueprint.md)。
+设计评审与启动前合同决策见 [V3.2 蓝图评审审计](../audit/v3.2-blueprint-review.md)。
 本路线以 V3.1.5 为兼容基线，先建设可调度、可并行、可恢复的任务求解能力，再叠加证据/预算/
 证明搜索算法；任何新路径都必须以 feature flag 和同模型/同预算/同墙钟 A/B 验证，不改变
 V3.1.5 默认行为，不引入 benchmark 特判。
