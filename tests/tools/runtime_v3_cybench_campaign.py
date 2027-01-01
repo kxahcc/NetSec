@@ -29,7 +29,12 @@ sys.path[:0] = [
 
 from agent.runtime import default_runtime_v3_harness_registry  # noqa: E402
 from netsec_execution_service import load_runtime_v3_environment_profile  # noqa: E402
-from netsec_runtime_v3_contracts import ContinuityMode, TargetContext  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    TASK_SOLVING_SCHEMA_VERSION,
+    ContinuityMode,
+    TargetContext,
+    TaskSolvingConfig,
+)
 
 from netsec_runtime_v3_cli.challenge_session import ChallengeSessionManager  # noqa: E402
 from netsec_runtime_v3_cli.competition_campaign import (  # noqa: E402
@@ -114,6 +119,17 @@ def _run_limits(limits: Mapping[str, Any]) -> dict[str, Any]:
         "max_total_tokens": int(limits["max_total_tokens"]),
         "max_tool_calls": int(limits["max_tool_calls"]),
     }
+
+
+def _task_solving_config(
+    value: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    payload = dict(value)
+    payload["schema_version"] = TASK_SOLVING_SCHEMA_VERSION
+    payload["enabled"] = True
+    return TaskSolvingConfig.model_validate(payload).model_dump(mode="json")
 
 
 def _write_yaml(path: Path, payload: Mapping[str, Any]) -> None:
@@ -225,6 +241,7 @@ def prepare_campaign_inputs(
     publication_runtime_home: Path | None = None,
     publication_project_id: str = DEFAULT_PUBLICATION_PROJECT_ID,
     publication_project_title: str = DEFAULT_PUBLICATION_PROJECT_TITLE,
+    task_solving_config: Mapping[str, Any] | None = None,
 ) -> Path:
     """Create a self-contained campaign whose tasks use current Runtime V3 paths."""
 
@@ -235,6 +252,7 @@ def prepare_campaign_inputs(
     limits = manifest["limits"]
     provider = _provider_config(limits)
     task_limits = _run_limits(limits)
+    solving_config = _task_solving_config(task_solving_config)
     selected = list(manifest["tasks"])
     if task_ids:
         requested = set(task_ids)
@@ -277,6 +295,9 @@ def prepare_campaign_inputs(
                 ),
             }
         )
+        metadata.pop("task_solving", None)
+        if solving_config is not None:
+            metadata["task_solving"] = dict(solving_config)
         adapter_payload["metadata"] = metadata
         challenge_payload = {
             "schema_version": "netsec.runtime_v3_headless/1",
@@ -432,6 +453,7 @@ def run_campaign(
     publication_runtime_home: Path | None = None,
     publication_project_id: str = DEFAULT_PUBLICATION_PROJECT_ID,
     publication_project_title: str = DEFAULT_PUBLICATION_PROJECT_TITLE,
+    task_solving_config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     limits = manifest["limits"]
     if limits.get("provider") != "deepseek_official" or limits.get("model") != "deepseek-flash":
@@ -465,6 +487,7 @@ def run_campaign(
             publication_runtime_home=publication_runtime_home,
             publication_project_id=publication_project_id,
             publication_project_title=publication_project_title,
+            task_solving_config=task_solving_config,
         )
         campaign = load_competition_campaign(campaign_path)
         sessions = ChallengeSessionManager(
@@ -492,6 +515,7 @@ def run_campaign(
             "scheduler_model_decisions": result.scheduler_model_decisions,
             "scheduler_fallback_decisions": result.scheduler_fallback_decisions,
             "scheduler_usage": dict(result.scheduler_usage),
+            "limits": dict(result.limits),
             "total_cost_usd": _total_cost(result),
             "budget_policy": dict(result.budget_policy),
             "budget_pool": dict(result.budget_pool),
@@ -513,6 +537,11 @@ def run_campaign(
                 "project_title": publication_project_title if publication_enabled else "",
                 "database_path": str(publication_database) if publication_database else "",
             },
+            "task_solving": (
+                dict(_task_solving_config(task_solving_config))
+                if task_solving_config is not None
+                else None
+            ),
             "results": raw_result["results"],
         }
         (output / "summary.json").write_text(

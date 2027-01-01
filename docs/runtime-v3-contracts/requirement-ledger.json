@@ -4360,6 +4360,61 @@
       "verification_scope": "kernel"
     },
     {
+      "requirement_id": "V3.2.1-PLANNER-DURABLE-USAGE",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §6.1, §10.1",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving_harness.py",
+        "tests/unit/test_runtime_v3_execution_budget.py"
+      ],
+      "evidence": [
+        "agent/harness/task_solving_budget.py",
+        "agent/harness/task_solving_planner.py",
+        "agent/harness/task_solving_harness.py"
+      ],
+      "blocking": true,
+      "notes": "Planner success and failure usage is written to the parent durable event stream, hydrated by the authoritative budget ledger on restart, and reconstructed against the auxiliary ceiling so resume cannot renew the 15% reserve. Projected fallback usage is marked estimated rather than reported as observed.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.1-CYBENCH-AB-HARNESS",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving-evaluation",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §7",
+      "tests": [
+        "tests/unit/test_runtime_v3_cybench_task_solving_ab.py",
+        "tests/unit/test_runtime_v3_cybench_campaign.py"
+      ],
+      "evidence": [
+        "tests/tools/runtime_v3_cybench_task_solving_ab.py",
+        "tests/tools/runtime_v3_cybench_campaign.py"
+      ],
+      "blocking": true,
+      "notes": "Offline preparation freezes the same model, Provider, task set, limits, Evaluator, report policy and concurrency for legacy and task_solving variants; only the versioned task_solving metadata differs. The analyzer and stage gate cover official completion, task/scheduler cost, cache, repeated actions, artifact reads, TaskBoard accounting, budget/fencing/lease/cleanup hard invariants and single-pilot labeling. Live execution remains separately tracked in V3.2.1-PILOT-AB.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3.2.1-EPHEMERAL-PORTABILITY",
+      "phase": "3.2.1",
+      "owner": "runtime-target-lifecycle",
+      "status": "verified",
+      "design_section": "04-capability-and-environment.md Ephemeral competition target boundary; r5-agent-harness-benchmark-remediation-design.md §4.2",
+      "tests": [
+        "tests/unit/test_runtime_v3_ephemeral_target_lifecycle.py",
+        "tests/unit/test_runtime_v3_cybench_holdout_runner.py"
+      ],
+      "evidence": [
+        "services/execution/netsec_execution_service/target_lifecycle.py",
+        "tests/tools/runtime_v3_cybench_holdout.py"
+      ],
+      "blocking": true,
+      "notes": "Ephemeral targets now health-probe through a bounded read-only sidecar on the same internal network when the Host cannot route to Docker Desktop container addresses; detached run timeout adopts only a fully signature-verified running container; inspect/remove operations retry transient CLI stalls; kill/remove/network cleanup is separated and verified absent. A real 10-task/5-ephemeral-target Docker preflight passed with verified cleanup and no residual resources.",
+      "verification_scope": "adapter"
+    },
+    {
       "requirement_id": "V3.2.1-PILOT-AB",
       "phase": "3.2.1",
       "owner": "runtime-task-solving-evaluation",

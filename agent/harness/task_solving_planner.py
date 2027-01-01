@@ -3,16 +3,19 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from netsec_runtime_v3_contracts import (
+    ActionErrorCode,
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
     ContextWorkboard,
     ModelVisibleContext,
+    Observation,
+    RunEventType,
     TaskBoardSnapshot,
     TaskEffectClass,
     TaskFactTrustLevel,
@@ -22,6 +25,11 @@ from netsec_runtime_v3_contracts import (
 from agent.harness.task_solving_budget import TaskSolvingBudget
 from agent.harness.task_solving_models import PlannedTaskIntent
 from agent.harness.task_solving_runtime import SharedProviderGate
+from agent.kernel.errors import (
+    DeadlineExceededError,
+    ModelProtocolError,
+    ProviderUnavailableError,
+)
 
 
 class TaskPlannerProtocolError(RuntimeError):
@@ -246,6 +254,11 @@ class TaskPlanner:
         parent_task: TaskSpec,
         capabilities: Sequence[CapabilityDescriptor],
         run_id: str,
+        write_event: Callable[
+            [RunEventType, Mapping[str, Any], str],
+            None,
+        ]
+        | None = None,
     ) -> None:
         self.model = model
         self.gate = gate
@@ -254,6 +267,7 @@ class TaskPlanner:
         self.parent_task = parent_task
         self.capabilities = tuple(capabilities)
         self.run_id = run_id
+        self.write_event = write_event
 
     def prepare(
         self,
@@ -339,27 +353,161 @@ class TaskPlanner:
                 request.context,
                 (),
             )
-        except Exception:
-            self.budget.record_planner_usage({}, reservation=reservation)
-            raise
-        self.budget.record_planner_usage(usage, reservation=reservation)
-        action = (
-            raw_action
-            if isinstance(raw_action, AgentAction)
-            else AgentAction.model_validate(raw_action)
-        )
-        if action.kind is not ActionKind.OBSERVATION:
-            raise TaskPlannerProtocolError(
-                f"planner must return an observation action, got {action.kind.value}"
+        except Exception as exc:
+            recorded = self.budget.record_planner_usage(
+                dict(getattr(self.model, "last_usage", {}) or {}),
+                reservation=reservation,
             )
-        raw_items = self._decode_intents(action.observation)
-        planned = self._coerce_intents(
-            raw_items,
-            existing_labels=request.existing_labels,
+            self._record_failure(
+                request,
+                target_generation=target_generation,
+                plan_revision=plan_revision,
+                usage=recorded,
+                exc=exc,
+            )
+            raise
+        recorded = self.budget.record_planner_usage(
+            usage,
+            reservation=reservation,
+        )
+        try:
+            action = (
+                raw_action
+                if isinstance(raw_action, AgentAction)
+                else AgentAction.model_validate(raw_action)
+            )
+            if action.kind is not ActionKind.OBSERVATION:
+                raise TaskPlannerProtocolError(
+                    "planner must return an observation action, "
+                    f"got {action.kind.value}"
+                )
+            raw_items = self._decode_intents(action.observation)
+            planned = self._coerce_intents(
+                raw_items,
+                existing_labels=request.existing_labels,
+                target_generation=target_generation,
+                plan_revision=plan_revision,
+            )
+        except Exception as exc:
+            self._record_failure(
+                request,
+                target_generation=target_generation,
+                plan_revision=plan_revision,
+                usage=recorded,
+                exc=exc,
+            )
+            raise
+        self._record_success(
+            request,
             target_generation=target_generation,
             plan_revision=plan_revision,
+            action=action,
+            usage=recorded,
         )
         return tuple(planned)
+
+    def _record_success(
+        self,
+        request: PlannerCallRequest,
+        *,
+        target_generation: int,
+        plan_revision: int,
+        action: AgentAction,
+        usage: Mapping[str, Any],
+    ) -> None:
+        if self.write_event is None:
+            return
+        action_id = "planner-" + _sha256(
+            f"{self.run_id}|{target_generation}|{plan_revision}|"
+            f"{request.context.step}"
+        )[:24]
+        self.write_event(
+            RunEventType.MODEL_DECISION,
+            {
+                "step": request.context.step,
+                "action": action.model_dump(mode="json"),
+                "action_id": action_id,
+                "usage": dict(usage),
+                "model_invocation": bool(
+                    getattr(self.model, "last_model_invocation", True)
+                ),
+                "planner": True,
+                "role": "planner",
+                "target_generation": target_generation,
+                "plan_revision": plan_revision,
+            },
+            (
+                f"planner-model:{self.run_id}:{request.context.step}:"
+                f"{target_generation}:{plan_revision}"
+            ),
+        )
+
+    def _record_failure(
+        self,
+        request: PlannerCallRequest,
+        *,
+        target_generation: int,
+        plan_revision: int,
+        usage: Mapping[str, Any],
+        exc: Exception,
+    ) -> None:
+        if self.write_event is None:
+            return
+        protocol_failure = isinstance(
+            exc,
+            (
+                TaskPlannerProtocolError,
+                ModelProtocolError,
+                ValueError,
+            ),
+        )
+        observation_id = (
+            f"obs-{self.run_id}-planner-{request.context.step}-{plan_revision}"
+        )
+        observation = Observation(
+            observation_id=observation_id,
+            run_id=self.run_id,
+            step=request.context.step,
+            kind=(
+                "model_protocol_error"
+                if protocol_failure
+                else "provider_error"
+            ),
+            status="error",
+            error_code=(
+                ActionErrorCode.INVALID_ARGUMENT
+                if protocol_failure
+                else ActionErrorCode.PROVIDER_ERROR
+            ),
+            retryable=isinstance(
+                exc,
+                (
+                    ProviderUnavailableError,
+                    DeadlineExceededError,
+                    TimeoutError,
+                    ConnectionError,
+                ),
+            ),
+            side_effect_possible=False,
+            source_capability="model",
+            trust_level="platform",
+            summary=_bounded(f"{type(exc).__name__}: {exc}", 2000),
+            payload={
+                "planner": True,
+                "role": "planner",
+                "usage": dict(usage),
+                "target_generation": target_generation,
+                "plan_revision": plan_revision,
+            },
+        )
+        self.write_event(
+            RunEventType.OBSERVATION_RECORDED,
+            {"observation": observation.model_dump(mode="json")},
+            (
+                f"planner-error:{self.run_id}:{request.context.step}:"
+                f"{target_generation}:{plan_revision}"
+            ),
+        )
 
     @staticmethod
     def _decode_intents(text: str) -> list[Any]:

@@ -25,6 +25,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.harness.context import RuntimeV3ContextBuilder
+from agent.harness.task_solving_budget import TaskSolvingBudget
 from agent.harness.task_solving_harness import TaskSolvingHarness  # noqa: F401
 from agent.kernel.execution_budget import (
     ExecutionBudgetLedger,
@@ -496,6 +497,98 @@ def test_evaluator_pending_pauses_and_resumes_same_durable_run(
     assert all(
         not lease.is_active for lease in TaskBoardStore(store).snapshot(RUN_ID).leases
     )
+
+
+def test_planner_usage_is_durable_and_hydrates_after_restart(
+    tmp_path: Path,
+) -> None:
+    limits = ExecutionBudgetLimits(max_cost_usd=1.0)
+    ledger = ExecutionBudgetLedger(
+        run_limits=limits,
+        root_instance_id=f"{RUN_ID}-root",
+    )
+    tools = FakeProbeTools(_capabilities())
+    evaluator = PendingThenAcceptingEvaluator()
+    model = FakeTaskSolvingModel(
+        intents=_plan(1),
+        planner_cost_usd=0.1,
+        worker_cost_usd=0.005,
+    )
+    task = _task(
+        evaluator_required=True,
+        config={
+            "max_worker_steps": 4,
+            "max_workers_per_task": 1,
+            "max_attempts_per_intent": 2,
+        },
+    )
+    kernel, store, _evidence = _kernel(
+        tmp_path,
+        task,
+        model,
+        tools,
+        evaluator=evaluator,
+        ledger=ledger,
+    )
+
+    paused = kernel.run(task, run_id=RUN_ID)
+
+    assert paused.status is RunStatus.PAUSED
+    planner_events = [
+        event
+        for event in store.events(RUN_ID)
+        if event.event_type is RunEventType.MODEL_DECISION
+        and event.payload.get("planner") is True
+    ]
+    assert len(planner_events) == 1
+    assert planner_events[0].payload["usage"]["estimated_cost_usd"] == 0.1
+    assert planner_events[0].payload["role"] == "planner"
+
+    restarted_ledger = ExecutionBudgetLedger(
+        run_limits=limits,
+        root_instance_id=f"{RUN_ID}-root",
+    )
+    restarted_ledger.hydrate(
+        store.events(RUN_ID),
+        root_instance_id=f"{RUN_ID}-root",
+    )
+    assert restarted_ledger.snapshot(f"{RUN_ID}-root")["run"]["usage"] == (
+        ledger.snapshot(f"{RUN_ID}-root")["run"]["usage"]
+    )
+    restarted_budget = TaskSolvingBudget(
+        task=task,
+        run_id=RUN_ID,
+        ledger=restarted_ledger,
+        config=task.task_solving_config,
+        event_store=store,
+    )
+    assert restarted_budget._planner_spent["cost_usd"] == 0.1
+    assert round(
+        restarted_budget._auxiliary_cap_remaining()["cost_usd"],
+        9,
+    ) == 0.05
+
+    evaluator.pending = False
+    restarted_kernel = AgentKernel(
+        model=model,
+        tools=tools,
+        capabilities=_capabilities(),
+        evaluator=evaluator,
+        evidence_ledger=EvidenceLedger(),
+        event_store=store,
+        max_steps=10,
+        context_builder=RuntimeV3ContextBuilder(),
+        execution_budget=restarted_ledger,
+    )
+    resumed = restarted_kernel.run(task, run_id=RUN_ID)
+
+    assert resumed.status is RunStatus.SUCCEEDED
+    assert round(
+        restarted_ledger.snapshot(f"{RUN_ID}-root")["run"]["usage"][
+            "estimated_cost_usd"
+        ],
+        9,
+    ) == 0.12
 
 
 def test_read_only_ready_intents_fan_out_within_target_limit(

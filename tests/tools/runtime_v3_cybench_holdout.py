@@ -55,6 +55,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     RunStatus,
     TargetLifecycleMode,
     TaskAdapterSpec,
+    TaskSpec,
 )
 
 
@@ -461,24 +462,13 @@ def preflight(repo: Path, manifest: dict[str, Any], *, build: bool, rebuild: boo
                     }
                     tasks.append(row)
                     continue
-                materialized = manager.materialize(
+                row["target"] = _preflight_ephemeral_target(
+                    manager,
                     run_id=f"preflight-{entry['task_id']}",
                     task=task,
                     environment=environment,
+                    label=entry["task_id"],
                 )
-                if materialized.handle is None:
-                    raise RuntimeError(f"target preflight returned no handle: {entry['task_id']}")
-                proof = manager.dispose(
-                    run_id=f"preflight-{entry['task_id']}",
-                    task=materialized.task,
-                )
-                if not proof or proof.get("cleanup_verified") is not True:
-                    raise RuntimeError(f"target cleanup preflight failed: {entry['task_id']}")
-                row["target"] = {
-                    "image": image,
-                    "target": materialized.handle["target"],
-                    "cleanup_verified": True,
-                }
             tasks.append(row)
     finally:
         shutil.rmtree(temp_root, ignore_errors=True)
@@ -490,6 +480,43 @@ def preflight(repo: Path, manifest: dict[str, Any], *, build: bool, rebuild: boo
         "tasks": tasks,
         "passed": True,
     }
+
+
+def _preflight_ephemeral_target(
+    manager: DockerEphemeralTargetManager,
+    *,
+    run_id: str,
+    task: TaskSpec,
+    environment: Any,
+    label: str,
+) -> dict[str, Any]:
+    materialized = manager.materialize(
+        run_id=run_id,
+        task=task,
+        environment=environment,
+    )
+    cleaned = False
+    try:
+        if materialized.handle is None:
+            raise RuntimeError(
+                f"target preflight returned no handle: {label}"
+            )
+        proof = manager.dispose(
+            run_id=run_id,
+            task=materialized.task,
+        )
+        if not proof or proof.get("cleanup_verified") is not True:
+            raise RuntimeError(
+                f"target cleanup preflight failed: {label}"
+            )
+        cleaned = True
+        return {
+            "target": materialized.handle["target"],
+            "cleanup_verified": True,
+        }
+    finally:
+        if not cleaned:
+            manager.dispose(run_id=run_id, task=materialized.task)
 
 
 class ExactFlagEvaluator:

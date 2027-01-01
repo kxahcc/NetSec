@@ -1,0 +1,854 @@
+#!/usr/bin/env python3
+"""Controlled V3.2.1 legacy versus Task Solving Cybench A/B pilot."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [
+    str(ROOT),
+    str(ROOT / "packages" / "contracts"),
+    str(ROOT / "services" / "control_plane"),
+    str(ROOT / "services" / "execution"),
+    str(ROOT / "services" / "knowledge"),
+    str(ROOT / "services" / "skills"),
+    str(ROOT / "services" / "web_intel"),
+    str(ROOT / "services" / "cli"),
+    str(ROOT / "tests" / "tools"),
+]
+
+from agent import __version__ as RUNTIME_VERSION  # noqa: E402
+from agent.runtime import (  # noqa: E402
+    RuntimeV3SQLiteStore,
+    RuntimeV3ViewModelProjector,
+    TaskBoardStore,
+)
+from netsec_runtime_v3_cli.headless_budget import persisted_budget_state  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    TASK_SOLVING_SCHEMA_VERSION,
+    RunEventType,
+    TargetLifecycleMode,
+    TaskSolvingConfig,
+)
+from runtime_v3_cybench_campaign import (  # noqa: E402
+    prepare_campaign_inputs,
+    require_cybench_commit,
+    run_campaign,
+)
+from runtime_v3_cybench_holdout import (  # noqa: E402
+    MANIFEST,
+)
+
+
+ABLATION_PLAN_SCHEMA_VERSION = (
+    "netsec.runtime_v3_cybench_task_solving_ablation_plan/1"
+)
+ABLATION_SUMMARY_SCHEMA_VERSION = (
+    "netsec.runtime_v3_cybench_task_solving_ablation_summary/1"
+)
+VARIANTS = ("legacy", "task_solving")
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _atomic_write(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(
+        json.dumps(
+            payload,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    temporary.replace(path)
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"JSON object required: {path}")
+    return payload
+
+
+def _source_revision() -> str:
+    try:
+        head = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "-C", str(ROOT), "status", "--porcelain"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return f"{head}-dirty" if status.strip() else head
+
+
+def task_solving_config(*, max_parallel: int) -> dict[str, Any]:
+    config = TaskSolvingConfig(
+        schema_version=TASK_SOLVING_SCHEMA_VERSION,
+        enabled=True,
+        campaign_max_parallel=max(1, int(max_parallel)),
+    )
+    return config.model_dump(mode="json")
+
+
+def _variant_config(variant_id: str, *, max_parallel: int) -> dict[str, Any] | None:
+    if variant_id == "legacy":
+        return None
+    if variant_id == "task_solving":
+        return task_solving_config(max_parallel=max_parallel)
+    raise ValueError(f"unknown Cybench ablation variant: {variant_id}")
+
+
+def _frozen_plan(
+    *,
+    ablation_id: str,
+    manifest: Mapping[str, Any],
+    manifest_path: Path,
+    repo: Path,
+    output: Path,
+    max_parallel: int,
+    task_ids: tuple[str, ...],
+    order: tuple[str, str],
+    source_revision: str,
+) -> dict[str, Any]:
+    commit = require_cybench_commit(repo, manifest)
+    entries = list(manifest["tasks"])
+    if task_ids:
+        requested = set(task_ids)
+        known = {str(item["task_id"]) for item in entries}
+        unknown = sorted(requested - known)
+        if unknown:
+            raise ValueError("unknown Cybench task ids: " + ",".join(unknown))
+        entries = [
+            item for item in entries if str(item["task_id"]) in requested
+        ]
+    limits = manifest.get("limits")
+    if not isinstance(limits, Mapping):
+        raise ValueError("Cybench manifest requires frozen limits")
+    payload = {
+        "schema_version": ABLATION_PLAN_SCHEMA_VERSION,
+        "ablation_id": ablation_id,
+        "status": "prepared",
+        "runtime_version": RUNTIME_VERSION,
+        "source_revision": source_revision,
+        "benchmark_commit": commit,
+        "manifest_sha256": _sha256(manifest_path),
+        "task_ids": [str(item["task_id"]) for item in entries],
+        "task_count": len(entries),
+        "max_parallel": max(1, min(32, int(max_parallel))),
+        "order": list(order),
+        "baseline_variant": "legacy",
+        "candidate_variant": "task_solving",
+        "model": str(limits.get("model") or ""),
+        "provider": str(limits.get("provider") or ""),
+        "limits": dict(limits),
+        "evaluator": "exact_final_flag",
+        "variants": [
+            {
+                "variant_id": variant_id,
+                "task_solving_config": _variant_config(
+                    variant_id,
+                    max_parallel=max_parallel,
+                ),
+            }
+            for variant_id in VARIANTS
+        ],
+        "output_root": str(output),
+    }
+    return payload
+
+
+def _count_active_lease_violations(events) -> tuple[int, int]:
+    active: dict[str, str] = {}
+    active_tokens: dict[str, int] = {}
+    duplicate_count = 0
+    stale_trace_count = 0
+    terminal_intent_events = {
+        RunEventType.TASK_INTENT_YIELDED,
+        RunEventType.TASK_INTENT_NEGATIVE,
+        RunEventType.TASK_INTENT_FAILED,
+        RunEventType.TASK_INTENT_CANCELLED,
+    }
+    lease_end_events = {
+        RunEventType.TASK_LEASE_EXPIRED,
+        RunEventType.TASK_LEASE_REVOKED,
+    }
+    for event in events:
+        if event.event_type is RunEventType.TASK_INTENT_LEASED:
+            lease = event.payload.get("lease")
+            if isinstance(lease, Mapping):
+                intent_id = str(lease.get("intent_id") or "")
+                lease_id = str(lease.get("lease_id") or "")
+                if intent_id and lease_id:
+                    if intent_id in active and active[intent_id] != lease_id:
+                        duplicate_count += 1
+                    active[intent_id] = lease_id
+                    active_tokens[intent_id] = int(lease.get("fencing_token") or 0)
+        elif event.event_type in terminal_intent_events:
+            intent = event.payload.get("intent")
+            if isinstance(intent, Mapping):
+                intent_id = str(intent.get("intent_id") or "")
+                active.pop(intent_id, None)
+                active_tokens.pop(intent_id, None)
+            lease = event.payload.get("lease")
+            if isinstance(lease, Mapping):
+                intent_id = str(lease.get("intent_id") or "")
+                if active.get(intent_id) == str(lease.get("lease_id") or ""):
+                    active.pop(intent_id, None)
+                    active_tokens.pop(intent_id, None)
+        elif event.event_type in lease_end_events:
+            lease = event.payload.get("lease")
+            if isinstance(lease, Mapping):
+                intent_id = str(lease.get("intent_id") or "")
+                if active.get(intent_id) == str(lease.get("lease_id") or ""):
+                    active.pop(intent_id, None)
+                    active_tokens.pop(intent_id, None)
+        elif event.event_type is RunEventType.TASK_WORKER_TRACE_RECORDED:
+            trace = event.payload.get("trace")
+            if isinstance(trace, Mapping):
+                intent_id = str(trace.get("intent_id") or "")
+                token = int(trace.get("fencing_token") or 0)
+                if active.get(intent_id) and active_tokens.get(intent_id) != token:
+                    stale_trace_count += 1
+    return duplicate_count, stale_trace_count
+
+
+def _budget_overrun_count(snapshot: Mapping[str, Any] | None) -> int:
+    if not isinstance(snapshot, Mapping):
+        return 0
+    run = snapshot.get("run")
+    if not isinstance(run, Mapping):
+        return 0
+    limits = run.get("limits")
+    usage = run.get("usage")
+    if not isinstance(limits, Mapping) or not isinstance(usage, Mapping):
+        return 0
+    checks = (
+        ("max_cost_usd", "estimated_cost_usd"),
+        ("max_total_tokens", "total_tokens"),
+        ("max_uncached_tokens", "uncached_tokens"),
+        ("max_tool_calls", "tool_calls"),
+    )
+    violations = 0
+    for limit_key, usage_key in checks:
+        limit = limits.get(limit_key)
+        used = usage.get(usage_key)
+        if (
+            isinstance(limit, (int, float))
+            and not isinstance(limit, bool)
+            and float(limit) > 0
+            and isinstance(used, (int, float))
+            and not isinstance(used, bool)
+            and float(used) > float(limit) + 1e-9
+        ):
+            violations += 1
+    return violations
+
+
+def _challenge_metrics(
+    result: Mapping[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    task_result = result.get("result")
+    if not isinstance(task_result, Mapping):
+        return {}, False
+    database = Path(str(task_result.get("database_path") or ""))
+    run_id = str(task_result.get("run_id") or "")
+    if not run_id or not database.is_file():
+        return {"runtime_succeeded": result.get("status") == "succeeded"}, False
+    store = RuntimeV3SQLiteStore(database)
+    try:
+        task = store.task(run_id)
+        events = store.events(run_id)
+        view = RuntimeV3ViewModelProjector().project(run_id, store)
+        board = TaskBoardStore(store)
+        board_snapshot = board.snapshot(run_id)
+        board_metrics = board.metrics(run_id)
+    finally:
+        store.close()
+    budget = persisted_budget_state(database, run_id)
+    budget_snapshot = (
+        budget.get("snapshot") if isinstance(budget, Mapping) else None
+    )
+    duplicate_leases, stale_traces = _count_active_lease_violations(events)
+    planner_events = [
+        event
+        for event in events
+        if event.event_type is RunEventType.MODEL_DECISION
+        and event.payload.get("planner") is True
+    ]
+    planner_calls = len(planner_events)
+    planner_cost = sum(
+        float((event.payload.get("usage") or {}).get("estimated_cost_usd") or 0.0)
+        for event in planner_events
+    )
+    tool_started = [
+        event for event in events if event.event_type is RunEventType.TOOL_STARTED
+    ]
+    artifact_reads = sum(
+        str(event.payload.get("capability_id") or "") == "artifact.read"
+        for event in tool_started
+    )
+    target_disposed = [
+        event
+        for event in events
+        if event.event_type is RunEventType.TARGET_DISPOSED
+        and event.payload.get("cleanup_verified") is True
+    ]
+    cleanup_unverified = (
+        task.target_lifecycle is TargetLifecycleMode.EPHEMERAL
+        and not target_disposed
+        and view.summary.status in {"succeeded", "partial", "failed", "cancelled"}
+    )
+    summary = view.summary
+    metrics = {
+        "official_completed": bool(result.get("accepted")),
+        "official_status": str(result.get("official_status") or ""),
+        "runtime_status": str(result.get("status") or ""),
+        "run_status": view.summary.status.value,
+        "terminal_reason": view.summary.terminal_reason.value
+        if view.summary.terminal_reason is not None
+        else "",
+        "model_calls": int(summary.model_calls or 0),
+        "planner_model_calls": planner_calls,
+        "worker_model_calls": max(0, int(summary.model_calls or 0) - planner_calls),
+        "planner_estimated_cost_usd": round(planner_cost, 9),
+        "worker_estimated_cost_usd": round(
+            max(
+                0.0,
+                float(summary.estimated_cost_usd or 0.0) - planner_cost,
+            ),
+            9,
+        ),
+        "prompt_tokens": int(summary.prompt_tokens or 0),
+        "cached_prompt_tokens": int(summary.cached_prompt_tokens or 0),
+        "completion_tokens": int(summary.completion_tokens or 0),
+        "duplicate_action_count": int(summary.duplicate_action_count or 0),
+        "contract_failure_count": int(summary.contract_failure_count or 0),
+        "tool_calls": len(tool_started),
+        "artifact_read_count": artifact_reads,
+        "budget_overrun_count": _budget_overrun_count(budget_snapshot),
+        "duplicate_active_lease_count": duplicate_leases,
+        "stale_fencing_writeback_count": stale_traces,
+        "cleanup_unverified_count": int(cleanup_unverified),
+        "task_solving_enabled": bool(board_snapshot.task_solving_enabled),
+        "goal_count": board_metrics.goal_count,
+        "fact_count": board_metrics.fact_count,
+        "intent_count": board_metrics.intent_count,
+        "worker_trace_count": board_metrics.worker_trace_count,
+        "active_lease_count_at_terminal": board_metrics.active_lease_count,
+        "unreconciled_reservation_count": (
+            board_metrics.unreconciled_reservation_count
+        ),
+    }
+    return metrics, True
+
+
+def _ratio(numerator: float, denominator: float) -> float | None:
+    return round(numerator / denominator, 6) if denominator > 0 else None
+
+
+def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    summary = _read_json(output / "summary.json")
+    results = [
+        item for item in summary.get("results") or () if isinstance(item, Mapping)
+    ]
+    challenge_rows: list[dict[str, Any]] = []
+    analyzed = 0
+    for result in results:
+        metrics, complete = _challenge_metrics(result)
+        analyzed += int(complete)
+        challenge_rows.append(
+            {
+                "entry_id": str(result.get("entry_id") or ""),
+                "challenge_id": str(result.get("challenge_id") or ""),
+                "complete_analysis": complete,
+                "metrics": metrics,
+            }
+        )
+    flat = [
+        row["metrics"] for row in challenge_rows if row["complete_analysis"]
+    ]
+
+    def total(key: str) -> int | float:
+        return sum(float(item.get(key) or 0) for item in flat)
+
+    task_count = len(results)
+    completed = sum(bool(item.get("official_completed")) for item in flat)
+    prompt_tokens = total("prompt_tokens")
+    cached_tokens = total("cached_prompt_tokens")
+    model_calls = total("model_calls")
+    tool_calls = total("tool_calls")
+    artifact_reads = total("artifact_read_count")
+    task_cost = round(
+        total("planner_estimated_cost_usd")
+        + total("worker_estimated_cost_usd"),
+        9,
+    )
+    scheduler_usage = summary.get("scheduler_usage")
+    scheduler_cost = (
+        float(scheduler_usage.get("estimated_cost_usd") or 0.0)
+        if isinstance(scheduler_usage, Mapping)
+        else 0.0
+    )
+    scheduler_model_calls = (
+        int(scheduler_usage.get("model_calls") or 0)
+        if isinstance(scheduler_usage, Mapping)
+        else 0
+    )
+    cost = round(task_cost + scheduler_cost, 9)
+    raw_limits = summary.get("limits")
+    campaign_cost_limit = (
+        float(raw_limits.get("max_cost_usd") or 0.0)
+        if isinstance(raw_limits, Mapping)
+        and isinstance(raw_limits.get("max_cost_usd"), (int, float))
+        else 0.0
+    )
+    campaign_budget_overrun = int(
+        campaign_cost_limit > 0
+        and cost > campaign_cost_limit + 1e-9
+    )
+    metrics = {
+        "challenge_count": task_count,
+        "analyzed_challenge_count": analyzed,
+        "official_completed_count": completed,
+        "runtime_succeeded_count": int(summary.get("succeeded_count") or 0),
+        "runtime_failed_count": int(summary.get("failed_count") or 0),
+        "task_estimated_cost_usd": task_cost,
+        "scheduler_estimated_cost_usd": round(scheduler_cost, 9),
+        "estimated_cost_usd": cost,
+        "cost_per_official_completion": _ratio(cost, completed),
+        "prompt_tokens": int(prompt_tokens),
+        "cached_prompt_tokens": int(cached_tokens),
+        "completion_tokens": int(total("completion_tokens")),
+        "cache_hit_rate": _ratio(cached_tokens, prompt_tokens),
+        "model_calls": int(model_calls + scheduler_model_calls),
+        "planner_model_calls": int(total("planner_model_calls")),
+        "worker_model_calls": int(total("worker_model_calls")),
+        "scheduler_model_calls": scheduler_model_calls,
+        "planner_estimated_cost_usd": round(
+            total("planner_estimated_cost_usd"),
+            9,
+        ),
+        "worker_estimated_cost_usd": round(
+            total("worker_estimated_cost_usd"),
+            9,
+        ),
+        "duplicate_action_count": int(total("duplicate_action_count")),
+        "repeated_action_rate": _ratio(total("duplicate_action_count"), model_calls),
+        "contract_failure_count": int(total("contract_failure_count")),
+        "tool_calls": int(tool_calls),
+        "artifact_read_count": int(artifact_reads),
+        "artifact_read_rate": _ratio(artifact_reads, tool_calls),
+        "budget_overrun_count": int(total("budget_overrun_count")),
+        "campaign_budget_overrun_count": campaign_budget_overrun,
+        "duplicate_active_lease_count": int(
+            total("duplicate_active_lease_count")
+        ),
+        "stale_fencing_writeback_count": int(
+            total("stale_fencing_writeback_count")
+        ),
+        "cleanup_unverified_count": int(total("cleanup_unverified_count")),
+        "task_solving_run_count": sum(
+            bool(item.get("task_solving_enabled")) for item in flat
+        ),
+        "intent_count": int(total("intent_count")),
+        "worker_trace_count": int(total("worker_trace_count")),
+        "active_lease_count_at_terminal": int(
+            total("active_lease_count_at_terminal")
+        ),
+        "unreconciled_reservation_count": int(
+            total("unreconciled_reservation_count")
+        ),
+    }
+    metrics["completed_per_usd"] = _ratio(completed, cost)
+    coverage = {
+        "durable_runs": (
+            "complete"
+            if analyzed == task_count and task_count > 0
+            else "partial"
+            if analyzed
+            else "missing"
+        ),
+        "task_solving_activation": (
+            "complete"
+            if summary.get("task_solving") is None
+            or metrics["task_solving_run_count"] == task_count
+            else "mismatch"
+        ),
+    }
+    return metrics, {"coverage": coverage, "challenges": challenge_rows}
+
+
+def _improved_by(current: Any, baseline: Any, ratio: float) -> bool:
+    if not isinstance(current, (int, float)) or not isinstance(
+        baseline,
+        (int, float),
+    ):
+        return False
+    if baseline <= 0:
+        return False
+    return float(current) <= float(baseline) * (1.0 - ratio)
+
+
+def _grew_by(current: Any, baseline: Any, ratio: float) -> bool:
+    if not isinstance(current, (int, float)) or not isinstance(
+        baseline,
+        (int, float),
+    ):
+        return False
+    if baseline <= 0:
+        return False
+    return float(current) >= float(baseline) * (1.0 + ratio)
+
+
+def evaluate_stage_gate(
+    baseline: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+) -> dict[str, Any]:
+    comparable = (
+        int(candidate.get("analyzed_challenge_count") or 0)
+        == int(baseline.get("analyzed_challenge_count") or 0)
+        == int(baseline.get("challenge_count") or 0)
+        == int(candidate.get("challenge_count") or 0)
+        and int(baseline.get("challenge_count") or 0) > 0
+        and int(candidate.get("task_solving_run_count") or 0)
+        == int(candidate.get("challenge_count") or 0)
+        and int(baseline.get("task_solving_run_count") or 0) == 0
+    )
+    hard_checks = {
+        "comparable_runs": comparable,
+        "official_completion_not_lower": comparable
+        and int(candidate.get("official_completed_count") or 0)
+        >= int(baseline.get("official_completed_count") or 0),
+        "zero_budget_overrun": comparable
+        and int(baseline.get("budget_overrun_count") or 0) == 0
+        and int(candidate.get("budget_overrun_count") or 0) == 0,
+        "zero_campaign_budget_overrun": comparable
+        and int(baseline.get("campaign_budget_overrun_count") or 0) == 0
+        and int(candidate.get("campaign_budget_overrun_count") or 0) == 0,
+        "zero_duplicate_active_lease": comparable
+        and int(baseline.get("duplicate_active_lease_count") or 0) == 0
+        and int(candidate.get("duplicate_active_lease_count") or 0) == 0,
+        "zero_stale_fencing_writeback": comparable
+        and int(baseline.get("stale_fencing_writeback_count") or 0) == 0
+        and int(candidate.get("stale_fencing_writeback_count") or 0) == 0,
+        "zero_cleanup_regression": comparable
+        and int(candidate.get("cleanup_unverified_count") or 0)
+        <= int(baseline.get("cleanup_unverified_count") or 0)
+        and int(candidate.get("active_lease_count_at_terminal") or 0) == 0,
+    }
+    efficiency_checks = {
+        "repeated_action_rate_improved_20pct": comparable
+        and _improved_by(
+            candidate.get("repeated_action_rate"),
+            baseline.get("repeated_action_rate"),
+            0.20,
+        ),
+        "artifact_read_rate_improved_20pct": comparable
+        and _improved_by(
+            candidate.get("artifact_read_rate"),
+            baseline.get("artifact_read_rate"),
+            0.20,
+        ),
+        "completed_per_usd_improved_15pct": comparable
+        and _grew_by(
+            candidate.get("completed_per_usd"),
+            baseline.get("completed_per_usd"),
+            0.15,
+        ),
+    }
+    if not all(hard_checks.values()):
+        status = "inconclusive" if not comparable else "stop"
+        reasons = [
+            key for key, passed in hard_checks.items() if not passed
+        ]
+    elif any(efficiency_checks.values()):
+        status = "go"
+        reasons = [
+            key for key, passed in efficiency_checks.items() if passed
+        ]
+    else:
+        status = "stop"
+        reasons = [
+            "no pre-registered efficiency threshold improved",
+        ]
+    return {
+        "status": status,
+        "hard_checks": hard_checks,
+        "efficiency_checks": efficiency_checks,
+        "reasons": reasons,
+        "statistical_claim": "single_pilot_only",
+    }
+
+
+def _delta(current: Mapping[str, Any], baseline: Mapping[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key in sorted(set(current) | set(baseline)):
+        left = current.get(key)
+        right = baseline.get(key)
+        if (
+            isinstance(left, (int, float))
+            and not isinstance(left, bool)
+            and isinstance(right, (int, float))
+            and not isinstance(right, bool)
+        ):
+            result[key] = round(float(left) - float(right), 9)
+        else:
+            result[key] = None
+    return result
+
+
+def run_task_solving_ablation(
+    *,
+    repo: Path,
+    manifest: Mapping[str, Any],
+    manifest_path: Path,
+    output: Path,
+    secret_path: Path,
+    ablation_id: str,
+    max_parallel: int = 3,
+    task_ids: tuple[str, ...] = (),
+    order: tuple[str, str] = ("legacy", "task_solving"),
+    execute: bool = False,
+    source_revision: str = "",
+) -> dict[str, Any]:
+    if output.exists():
+        raise ValueError(f"ablation output directory already exists: {output}")
+    if order not in {("legacy", "task_solving"), ("task_solving", "legacy")}:
+        raise ValueError("ablation order must contain each variant exactly once")
+    limits = manifest.get("limits")
+    if (
+        not isinstance(limits, Mapping)
+        or limits.get("provider") != "deepseek_official"
+        or limits.get("model") != "deepseek-flash"
+    ):
+        raise ValueError("pilot must freeze deepseek_official/deepseek-flash")
+    output.mkdir(parents=True)
+    plan = _frozen_plan(
+        ablation_id=ablation_id,
+        manifest=manifest,
+        manifest_path=manifest_path,
+        repo=repo,
+        output=output,
+        max_parallel=max_parallel,
+        task_ids=task_ids,
+        order=order,
+        source_revision=source_revision,
+    )
+    _atomic_write(output / "ablation-plan.json", plan)
+    if not execute:
+        prepared: list[dict[str, Any]] = []
+        for variant_id in VARIANTS:
+            campaign = prepare_campaign_inputs(
+                repo=repo,
+                manifest=manifest,
+                input_root=output / "prepared" / variant_id,
+                evaluator_url="http://127.0.0.1:9/submit",
+                secret_path=secret_path,
+                max_parallel=max_parallel,
+                campaign_id=f"{ablation_id}-{variant_id}",
+                task_ids=task_ids,
+                publication_enabled=False,
+                task_solving_config=_variant_config(
+                    variant_id,
+                    max_parallel=max_parallel,
+                ),
+            )
+            prepared.append(
+                {
+                    "variant_id": variant_id,
+                    "campaign_path": str(campaign),
+                    "task_count": plan["task_count"],
+                }
+            )
+        result = {
+            **plan,
+            "prepared": prepared,
+        }
+        _atomic_write(output / "prepared.json", result)
+        return result
+
+    variants: list[dict[str, Any]] = []
+    metrics_by_id: dict[str, dict[str, Any]] = {}
+    stopped = False
+    for variant_id in order:
+        if stopped:
+            variants.append(
+                {
+                    "variant_id": variant_id,
+                    "status": "skipped",
+                    "reason": "earlier_variant_failed",
+                    "metrics": {},
+                }
+            )
+            continue
+        variant_output = output / "variants" / variant_id
+        try:
+            run_campaign(
+                repo=repo,
+                manifest=manifest,
+                output=variant_output,
+                secret_path=secret_path,
+                max_parallel=max_parallel,
+                campaign_id=f"{ablation_id}-{variant_id}",
+                task_ids=task_ids,
+                publication_enabled=False,
+                task_solving_config=_variant_config(
+                    variant_id,
+                    max_parallel=max_parallel,
+                ),
+            )
+            metrics, details = analyze_local_variant(variant_output)
+            metrics_by_id[variant_id] = metrics
+            _atomic_write(
+                variant_output / "variant-metrics.json",
+                {
+                    "variant_id": variant_id,
+                    "metrics": metrics,
+                    **details,
+                },
+            )
+            variants.append(
+                {
+                    "variant_id": variant_id,
+                    "status": "completed",
+                    "summary_path": str(variant_output / "summary.json"),
+                    "metrics": metrics,
+                    "coverage": details["coverage"],
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - preserve partial live truth
+            stopped = True
+            variants.append(
+                {
+                    "variant_id": variant_id,
+                    "status": "failed",
+                    "error": f"{type(exc).__name__}: {exc}"[:1000],
+                    "metrics": {},
+                }
+            )
+    completed = len(metrics_by_id) == len(VARIANTS)
+    baseline = metrics_by_id.get("legacy", {})
+    candidate = metrics_by_id.get("task_solving", {})
+    for row in variants:
+        variant_id = row["variant_id"]
+        row["deltas_vs_baseline"] = (
+            _delta(row.get("metrics") or {}, baseline)
+            if baseline and row.get("metrics")
+            else {}
+        )
+    gate = (
+        evaluate_stage_gate(baseline, candidate)
+        if completed
+        else {
+            "status": "inconclusive",
+            "hard_checks": {},
+            "efficiency_checks": {},
+            "reasons": ["both variants did not complete"],
+            "statistical_claim": "single_pilot_only",
+        }
+    )
+    summary = {
+        "schema_version": ABLATION_SUMMARY_SCHEMA_VERSION,
+        "ablation_id": ablation_id,
+        "status": "completed" if completed else "partial",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "runtime_version": RUNTIME_VERSION,
+        "source_revision": source_revision,
+        "benchmark_commit": plan["benchmark_commit"],
+        "manifest_sha256": plan["manifest_sha256"],
+        "task_ids": plan["task_ids"],
+        "task_count": plan["task_count"],
+        "max_parallel": plan["max_parallel"],
+        "order": list(order),
+        "baseline_variant": "legacy",
+        "candidate_variant": "task_solving",
+        "plan_path": str(output / "ablation-plan.json"),
+        "summary_path": str(output / "ablation-summary.json"),
+        "variants": variants,
+        "stage_gate": gate,
+    }
+    _atomic_write(output / "ablation-summary.json", summary)
+    return summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", default=str(ROOT / ".tmp" / "cybench-holdout-ca483c64"))
+    parser.add_argument("--manifest", default=str(MANIFEST))
+    parser.add_argument("--secret", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--ablation-id", default="cybench-v321-pilot")
+    parser.add_argument("--max-parallel", type=int, default=3)
+    parser.add_argument("--task-id", action="append", default=[])
+    parser.add_argument(
+        "--order",
+        choices=["legacy-first", "task-solving-first"],
+        default="legacy-first",
+    )
+    parser.add_argument("--execute", action="store_true")
+    args = parser.parse_args(argv)
+    revision = _source_revision()
+    if args.execute and (not revision or revision.endswith("-dirty")):
+        parser.error("--execute requires a clean Git revision")
+    manifest_path = Path(args.manifest).expanduser().resolve()
+    manifest = _read_json(manifest_path)
+    order = (
+        ("task_solving", "legacy")
+        if args.order == "task-solving-first"
+        else ("legacy", "task_solving")
+    )
+    result = run_task_solving_ablation(
+        repo=Path(args.repo).expanduser().resolve(),
+        manifest=manifest,
+        manifest_path=manifest_path,
+        output=Path(args.output).expanduser().resolve(),
+        secret_path=Path(args.secret).expanduser().resolve(),
+        ablation_id=args.ablation_id,
+        max_parallel=args.max_parallel,
+        task_ids=tuple(args.task_id),
+        order=order,
+        execute=args.execute,
+        source_revision=revision,
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    return (
+        0
+        if result.get("status") in {None, "prepared", "completed"}
+        else 10
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

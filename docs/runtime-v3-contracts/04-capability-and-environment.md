@@ -241,6 +241,22 @@ no host environment inheritance, dropped capabilities, `no-new-privileges` and
 bounded memory/CPU/PID/tmpfs limits. Disposal requires both container and
 network inspect to report absence.
 
+Healthy TCP/HTTP probing may use the same internal network when the Host cannot
+route directly to the container-private address (for example Docker Desktop on
+Windows). The fallback launches a one-shot, no-mount, read-only, `CAP_DROP ALL`,
+`no-new-privileges`, resource-bounded probe from the fixed
+`netsec-runtime-v3-sandbox:latest` image. The probe image is referenced with
+`--pull=never`, receives only the target address/protocol/path, and is removed
+after success or timeout. This does not publish target ports on a Host interface
+and does not widen the target network.
+
+Detached `docker run` timeout is recoverable only by inspecting the deterministic
+container name and adopting a running container whose complete signature,
+labels, generation, network and security fields still pass the normal
+verification. Container cleanup uses bounded separate kill/removal attempts and
+network removal retries; command success is never the cleanup proof—both
+resources must still be inspected absent.
+
 For an ephemeral target action, ToolRuntime still records scope, effect class,
 evidence and possible side effects, but assigns cleanup authority to the
 platform Run boundary. Persistent targets keep per-action baseline, mutation,

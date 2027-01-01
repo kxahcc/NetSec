@@ -306,6 +306,23 @@ These are initial pilot gates, not statistical claims. Final conclusions need
 repeated runs, alternated/randomized variant order, fresh credentials/state for
 stateful platforms, and official evaluator results as the only score truth.
 
+The controlled local Cybench pilot uses the same frozen manifest, model,
+Provider, task files, limits, Evaluator, report policy and concurrency for two
+sequential variants. The only variant difference is the versioned
+`TaskSpec.metadata["task_solving"]` configuration: `legacy` has no Task Solving
+metadata and `task_solving` enables it. Each variant has an independent session
+root and fresh local target lifecycle, does not publish to the product database,
+records its order in the frozen plan, and never copies secret content.
+
+The pilot summary separates Task Runner cost from campaign-scheduler cost and
+keeps missing coverage as missing rather than zero. It reports official
+completion, completed-per-USD, cache, repeated-action and artifact-read rates,
+Planner/Worker cost, TaskBoard counts, budget overruns, duplicate active leases,
+accepted stale-fencing writebacks, active terminal leases and verified cleanup.
+The stage decision is derived only after both variants complete and all hard
+invariants hold; a single pilot result is marked `single_pilot_only` and is not
+reported as a statistical benchmark conclusion.
+
 ## 8. Compatibility, feature flag, and migration
 
 Task-solving is disabled by default. V3.2.0 introduces a versioned optional
@@ -374,8 +391,13 @@ deterministic bootstrap `unknown`/serialized intent so exploration can begin
 without inventing a target-specific workflow. Planner calls reserve and account
 against the auxiliary ceiling before invocation. Under any finite budget, an
 auxiliary call without a projected usage bound is rejected before model
-invocation. Protocol, provider or deadline failures are recorded as honest Run
-outcomes.
+invocation. A completed Planner call is persisted in the parent Run event stream
+as a `model.decision` with explicit `planner=true`, role, usage and plan
+revision; a failed protocol/provider call is persisted with the same usage
+accounting as an error Observation. On resume the auxiliary spend is rebuilt
+from these events before any new Planner capacity is computed, so restarting
+cannot grant a second auxiliary reserve. Protocol, provider or deadline failures
+remain honest Run outcomes.
 
 ### 10.2 Dispatcher and Worker contract
 

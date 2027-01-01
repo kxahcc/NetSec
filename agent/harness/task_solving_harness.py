@@ -115,6 +115,7 @@ class TaskSolvingHarness:
             run_id=run_id,
             ledger=self.kernel.execution_budget,
             config=config,
+            event_store=self.kernel.event_store,
         )
         self.gate = SharedProviderGate()
         self.control = TaskSolvingControlState()
@@ -137,6 +138,7 @@ class TaskSolvingHarness:
             parent_task=task,
             capabilities=self.parent_capabilities,
             run_id=run_id,
+            write_event=self._write_planner_event,
         )
         self.worker_runner = TaskWorkerRunner(
             kernel=self.kernel,
@@ -392,6 +394,20 @@ class TaskSolvingHarness:
         if checker is None:
             return None
         return checker(self.run_id, step)
+
+    def _write_planner_event(
+        self,
+        event_type,
+        payload,
+        idempotency_key: str,
+    ) -> None:
+        self.kernel._append_event(
+            self.run_id,
+            event_type,
+            payload,
+            actor="model",
+            idempotency_key=idempotency_key,
+        )
 
     def _budget_exhausted(self) -> bool:
         ledger = self.kernel.execution_budget

@@ -86,9 +86,16 @@ Role/Skill guidance 同样补充上述通用进度和委派原则，不包含 be
 - 启动后从 Docker inspect 逐项验证：非 privileged、只读根文件系统、`CAP_DROP ALL`、
   `no-new-privileges`、不共享 PID/network namespace、无 host/volume mount、唯一内部网络；
 - 只有容器真实运行且目标健康探测通过后，才向 Runtime 暴露目标端点；
+- Host 无法路由到 Docker Desktop internal-network 容器地址时，健康探测可从同一 internal
+  network 启动固定 sandbox 镜像的一次性只读 sidecar；sidecar 不挂载 host/volume、不发布
+  Host 端口、drop all capabilities、启用 no-new-privileges，并受资源与 15 秒命令上限约束，
+  成功或失败都清理确定性 probe 容器；
+- detached `docker run` CLI 偶发在 daemon 已启动后继续等待时，只允许按确定性容器名 inspect
+  并接管 Running 容器，随后仍执行完整签名/标签/网络/安全参数校验；不可读或不匹配继续
+  fail closed；
 - 支持暂停恢复时对同 Run 容器、网络、标签、spec digest 与地址的一致性恢复；容器缺失或地址
   变化时拒绝不安全恢复；
-- `dispose` 删除容器与网络，并分别 inspect 确认两者均不存在，返回
+- `dispose` 使用有界 kill/remove 和网络删除重试，并分别 inspect 确认两者均不存在，返回
   `netsec.runtime_v3_target_lifecycle_proof/1`。删除命令成功本身不等于清理成功；
 - `reset` 使用平台控制的容器重启并重新做健康验证，为后续显式 reset 策略保留统一入口。
 

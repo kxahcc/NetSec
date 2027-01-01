@@ -49,6 +49,29 @@ class TargetResetResult:
 
 DockerCommandRunner = Callable[[Sequence[str], float], DockerCommandResult]
 HealthProbe = Callable[[ManagedTargetSpec, str], bool]
+DEFAULT_HEALTH_PROBE_IMAGE = "netsec-runtime-v3-sandbox:latest"
+_NETWORK_PROBE_SCRIPT = """
+import socket
+import sys
+from urllib import error, request
+from urllib.parse import urlsplit
+
+url = urlsplit(sys.argv[1])
+host = url.hostname
+port = url.port
+if not host or not port:
+    raise SystemExit(2)
+if sys.argv[2] == "tcp":
+    with socket.create_connection((host, port), timeout=1.0):
+        pass
+    raise SystemExit(0)
+health = f"http://{host}:{port}{sys.argv[3]}"
+try:
+    with request.urlopen(health, timeout=1.5) as response:
+        raise SystemExit(0 if response.status < 500 else 1)
+except error.HTTPError as exc:
+    raise SystemExit(0 if exc.code < 500 else 1)
+""".strip()
 
 
 class TargetLifecycleError(RuntimeError):
@@ -134,6 +157,7 @@ class DockerEphemeralTargetManager:
         self._which = which
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._latest_handles: dict[str, dict[str, Any]] = {}
+        self._probe_is_default = health_probe is None
 
     def materialize(
         self,
@@ -442,7 +466,11 @@ class DockerEphemeralTargetManager:
         errors: list[str] = []
         network_info: Mapping[str, Any] | None = None
         run_network_preserved = False
-        remove_container = self._safe_run([engine, "rm", "-f", container_name], 60.0)
+        remove_container = self._kill_and_remove(
+            engine,
+            container_name,
+            timeout=60.0,
+        )
         if remove_container.returncode != 0:
             errors.append(
                 f"container remove: {remove_container.stderr.strip()[:300]}"
@@ -462,9 +490,10 @@ class DockerEphemeralTargetManager:
                 errors.append("preserved internal network is unavailable for reset")
             network_absent = False
         else:
-            remove_network = self._safe_run(
+            remove_network = self._remove_resource(
                 [engine, "network", "rm", network_name],
-                60.0,
+                timeout=15.0,
+                attempts=3,
             )
             if remove_network.returncode != 0:
                 errors.append(
@@ -698,13 +727,35 @@ class DockerEphemeralTargetManager:
             command.extend(("-e", f"{key}={spec.environment[key]}"))
         command.append(spec.image)
         command.extend(spec.command)
-        started = self._run(command, float(spec.startup_timeout_seconds + 30))
-        if started.returncode != 0:
-            self._cleanup_names(engine, container_name, network_name)
-            raise TargetLifecycleError(
-                f"target container failed to start: {started.stderr.strip()[:500]}"
+        inspected: Mapping[str, Any] | None = None
+        try:
+            started = self._run(
+                command,
+                min(30.0, float(spec.startup_timeout_seconds + 30)),
             )
-        info = self._inspect_container(engine, container_name)
+        except TargetLifecycleError:
+            # Docker Desktop can occasionally keep the detached `docker run`
+            # CLI waiting after the daemon has already started the container.
+            # Adopt only a running deterministic container; the full runtime
+            # signature verification below still gates every security field.
+            try:
+                inspected = self._inspect_container(engine, container_name)
+            except Exception:  # noqa: BLE001 - unreadable state is not adoption
+                inspected = None
+            if (
+                inspected is None
+                or not isinstance(inspected.get("State"), Mapping)
+                or inspected["State"].get("Running") is not True
+            ):
+                self._cleanup_names(engine, container_name, network_name)
+                raise
+        else:
+            if started.returncode != 0:
+                self._cleanup_names(engine, container_name, network_name)
+                raise TargetLifecycleError(
+                    f"target container failed to start: {started.stderr.strip()[:500]}"
+                )
+        info = inspected or self._inspect_container(engine, container_name)
         if info is None:
             self._cleanup_names(engine, container_name, network_name)
             raise TargetLifecycleError("started target container vanished before verification")
@@ -934,10 +985,70 @@ class DockerEphemeralTargetManager:
                 return False
             if self._probe(spec, target):
                 return True
+            if self._probe_is_default and self._probe_from_isolated_network(
+                engine,
+                handle,
+                spec=spec,
+            ):
+                return True
             remaining = deadline - time.monotonic()
             if remaining > 0:
                 self._sleep(min(0.5, remaining))
         return False
+
+    def _probe_from_isolated_network(
+        self,
+        engine: str,
+        handle: Mapping[str, Any],
+        *,
+        spec: ManagedTargetSpec,
+    ) -> bool:
+        container_name = str(handle.get("container_name") or "")
+        network_name = str(handle.get("network_name") or "")
+        target = str(handle.get("target") or "")
+        if not container_name or not network_name or not target:
+            return False
+        probe_name = f"{container_name}-probe"
+        command = [
+            engine,
+            "run",
+            "--rm",
+            "--pull=never",
+            "--name",
+            probe_name,
+            "--network",
+            network_name,
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--pids-limit",
+            "64",
+            "--memory",
+            "128m",
+            "--cpus",
+            "0.5",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,nodev,size=16m",
+            "--user",
+            "65532:65532",
+            DEFAULT_HEALTH_PROBE_IMAGE,
+            "python",
+            "-S",
+            "-c",
+            _NETWORK_PROBE_SCRIPT,
+            target,
+            spec.protocol,
+            spec.health_path,
+        ]
+        result = self._safe_run(command, 15.0)
+        if result.returncode != 0:
+            # A foreground `docker run --rm` can time out just before the
+            # container exits. Remove the deterministic probe name so a
+            # timeout cannot accumulate helper containers across retries.
+            self._kill_and_remove(engine, probe_name, timeout=10.0)
+        return result.returncode == 0
 
     def _task_with_handle(
         self,
@@ -1079,7 +1190,22 @@ class DockerEphemeralTargetManager:
         kind: str,
         name: str,
     ) -> Mapping[str, Any] | None:
-        result = self._run([engine, kind, "inspect", name], 30.0)
+        result: DockerCommandResult | None = None
+        last_error: TargetLifecycleError | None = None
+        for attempt in range(3):
+            try:
+                result = self._run(
+                    [engine, kind, "inspect", name],
+                    15.0,
+                )
+                break
+            except TargetLifecycleError as exc:
+                last_error = exc
+                if attempt < 2:
+                    self._sleep(0.25 * (attempt + 1))
+        if result is None:
+            assert last_error is not None
+            raise last_error
         if result.returncode != 0:
             return None
         try:
@@ -1095,8 +1221,64 @@ class DockerEphemeralTargetManager:
         raise TargetLifecycleError(f"invalid docker {kind} inspect payload")
 
     def _cleanup_names(self, engine: str, container_name: str, network_name: str) -> None:
-        self._safe_run([engine, "rm", "-f", container_name], 30.0)
-        self._safe_run([engine, "network", "rm", network_name], 30.0)
+        # Separate stop and removal avoids Docker Desktop's combined
+        # `rm -f` path hanging while a live challenge process ignores the
+        # first termination signal. `_safe_run` keeps cleanup bounded when
+        # the container is already absent or already stopped.
+        self._kill_and_remove(engine, container_name, timeout=30.0)
+        self._remove_resource(
+            [engine, "network", "rm", network_name],
+            timeout=15.0,
+            attempts=3,
+        )
+
+    def _kill_and_remove(
+        self,
+        engine: str,
+        container_name: str,
+        *,
+        timeout: float,
+    ) -> DockerCommandResult:
+        kill = self._safe_run(
+            [engine, "kill", container_name],
+            min(15.0, timeout),
+        )
+        removal = self._remove_resource(
+            [engine, "rm", container_name],
+            timeout=min(15.0, timeout),
+            attempts=3,
+        )
+        if removal.returncode == 0:
+            return removal
+        if kill.returncode != 0:
+            return DockerCommandResult(
+                returncode=1,
+                stdout=removal.stdout,
+                stderr=(
+                    f"container kill: {kill.stderr.strip()[:300]}; "
+                    f"container remove: {removal.stderr.strip()[:300]}"
+                ),
+            )
+        return removal
+
+    def _remove_resource(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout: float,
+        attempts: int,
+    ) -> DockerCommandResult:
+        last = DockerCommandResult(returncode=1, stderr="remove was not attempted")
+        for attempt in range(max(1, int(attempts))):
+            last = self._safe_run(argv, timeout)
+            if last.returncode == 0:
+                return last
+            detail = last.stderr.casefold()
+            if "no such" in detail or "not found" in detail:
+                return last
+            if attempt + 1 < attempts:
+                self._sleep(0.5 * (attempt + 1))
+        return last
 
     def _safe_run(
         self,

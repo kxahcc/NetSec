@@ -16,10 +16,12 @@ sys.path.insert(0, str(ROOT / "services" / "execution"))
 sys.path.insert(0, str(ROOT / "services" / "cli"))
 
 from netsec_execution_service.target_lifecycle import (  # noqa: E402
+    DEFAULT_HEALTH_PROBE_IMAGE,
     DockerCommandResult,
     DockerEphemeralTargetManager,
     TargetLifecycleError,
 )
+import netsec_execution_service.target_lifecycle as target_lifecycle  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
     CapabilityDescriptor,
@@ -53,6 +55,9 @@ class FakeDocker:
         self._next_ip = 5
         self.insecure_container = False
         self.fail_next_run = ""
+        self.timeout_next_run_after_create = False
+        self.inspect_timeouts_remaining = 0
+        self.rm_timeouts_remaining = 0
 
     def __call__(self, argv: list[str], _timeout: float) -> DockerCommandResult:
         args = [str(item) for item in argv]
@@ -64,14 +69,33 @@ class FakeDocker:
         if resource == "network":
             return self._network(args)
         if resource == "run":
+            if self.timeout_next_run_after_create:
+                self.timeout_next_run_after_create = False
+                self._run(args)
+                raise TargetLifecycleError(
+                    "detached docker run CLI timed out after daemon start"
+                )
             return self._run(args)
+        if resource == "kill":
+            name = args[-1]
+            if name not in self.containers:
+                return DockerCommandResult(1, "", f"No such container: {name}")
+            return DockerCommandResult(0, name)
         if resource == "rm":
+            if self.rm_timeouts_remaining > 0:
+                self.rm_timeouts_remaining -= 1
+                raise TargetLifecycleError("transient docker rm CLI timeout")
             name = args[-1]
             self.containers.pop(name, None)
             return DockerCommandResult(0, name)
         if resource == "restart":
             return DockerCommandResult(0, args[-1])
         if resource == "container" and args[2] == "inspect":
+            if self.inspect_timeouts_remaining > 0:
+                self.inspect_timeouts_remaining -= 1
+                raise TargetLifecycleError(
+                    "transient docker inspect CLI timeout"
+                )
             name = args[-1]
             item = self.containers.get(name)
             return (
@@ -117,6 +141,8 @@ class FakeDocker:
         raise AssertionError(f"unexpected network argv: {args}")
 
     def _run(self, args: list[str]) -> DockerCommandResult:
+        if "--pull=never" in args:
+            return DockerCommandResult(0, "probe completed")
         if self.fail_next_run:
             message = self.fail_next_run
             self.fail_next_run = ""
@@ -338,6 +364,128 @@ def test_ephemeral_target_is_provisioned_inside_isolated_network_and_disposed() 
     assert proof["network_absent"] is True
     assert not fake.containers
     assert not fake.networks
+    sample_cleanup_calls = [
+        call
+        for call in fake.calls
+        if call[:2] in (["docker", "kill"], ["docker", "rm"])
+    ]
+    assert sample_cleanup_calls[-2][:3] == [
+        "docker",
+        "kill",
+        handle["container_name"],
+    ]
+    assert sample_cleanup_calls[-1][:3] == [
+        "docker",
+        "rm",
+        handle["container_name"],
+    ]
+
+
+def test_default_health_probe_uses_bounded_network_sidecar_when_host_cannot_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeDocker()
+    monkeypatch.setattr(
+        target_lifecycle,
+        "_default_health_probe",
+        lambda _spec, _target: False,
+    )
+    manager = DockerEphemeralTargetManager(
+        command_runner=fake,
+        which=lambda _engine: "/usr/bin/docker",
+        clock=lambda: FIXED_NOW,
+        sleeper=lambda _seconds: None,
+    )
+
+    materialized = manager.materialize(
+        run_id="run-sidecar-probe",
+        task=_task(),
+        environment=_environment(),
+    )
+
+    assert materialized.handle is not None
+    probe = next(
+        call
+        for call in fake.calls
+        if call[1] == "run" and "--pull=never" in call
+    )
+    assert "--network" in probe
+    assert probe[probe.index("--network") + 1] == materialized.handle["network_name"]
+    assert "--cap-drop" in probe and "ALL" in probe
+    assert "no-new-privileges" in probe
+    assert "--read-only" in probe
+    assert "--mount" not in probe and "--volume" not in probe
+    assert DEFAULT_HEALTH_PROBE_IMAGE in probe
+    assert materialized.handle["target"] == "http://172.30.0.5:8080"
+
+    proof = manager.dispose(run_id="run-sidecar-probe", task=materialized.task)
+    assert proof is not None and proof["cleanup_verified"] is True
+
+
+def test_detached_run_timeout_adopts_only_verified_running_container() -> None:
+    fake = FakeDocker()
+    fake.timeout_next_run_after_create = True
+    manager = _manager(fake)
+
+    materialized = manager.materialize(
+        run_id="run-run-cli-timeout",
+        task=_task(),
+        environment=_environment(),
+    )
+
+    assert materialized.provisioned is True
+    assert materialized.handle is not None
+    assert materialized.handle["target"] == "http://172.30.0.5:8080"
+
+    proof = manager.dispose(run_id="run-run-cli-timeout", task=materialized.task)
+    assert proof is not None and proof["cleanup_verified"] is True
+
+
+def test_transient_inspect_timeout_retries_without_discarding_target() -> None:
+    fake = FakeDocker()
+    fake.inspect_timeouts_remaining = 1
+    manager = _manager(fake)
+
+    materialized = manager.materialize(
+        run_id="run-inspect-retry",
+        task=_task(),
+        environment=_environment(),
+    )
+
+    assert materialized.provisioned is True
+    assert materialized.handle is not None
+    inspect_calls = [
+        call
+        for call in fake.calls
+        if call[:3] == ["docker", "container", "inspect"]
+    ]
+    assert len(inspect_calls) >= 2
+
+    proof = manager.dispose(run_id="run-inspect-retry", task=materialized.task)
+    assert proof is not None and proof["cleanup_verified"] is True
+
+
+def test_transient_remove_timeout_retries_until_cleanup_is_verified() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    materialized = manager.materialize(
+        run_id="run-remove-retry",
+        task=_task(),
+        environment=_environment(),
+    )
+    fake.rm_timeouts_remaining = 1
+
+    proof = manager.dispose(
+        run_id="run-remove-retry",
+        task=materialized.task,
+    )
+
+    remove_calls = [
+        call for call in fake.calls if call[:2] == ["docker", "rm"]
+    ]
+    assert len(remove_calls) >= 2
+    assert proof is not None
+    assert proof["cleanup_verified"] is True
 
 
 def test_ephemeral_target_recovers_running_container_for_resume() -> None:

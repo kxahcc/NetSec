@@ -133,6 +133,66 @@ def test_benchmark_pause_is_idempotent_after_target_disposed_event() -> None:
     assert manager.target_lifecycle.disposed == []
 
 
+def test_preflight_materialization_failure_always_attempts_dispose() -> None:
+    calls: list[str] = []
+    task = _task(TargetLifecycleMode.EPHEMERAL)
+
+    class Manager:
+        def materialize(self, *, run_id, task, environment):
+            del run_id, task, environment
+            return SimpleNamespace(
+                handle=None,
+                task=_task(TargetLifecycleMode.EPHEMERAL),
+            )
+
+        def dispose(self, *, run_id, task):
+            del run_id, task
+            calls.append("dispose")
+            return {"cleanup_verified": True}
+
+    with pytest.raises(RuntimeError, match="returned no handle"):
+        holdout_tool._preflight_ephemeral_target(
+            Manager(),
+            run_id="preflight-fixture",
+            task=task,
+            environment=SimpleNamespace(),
+            label="fixture",
+        )
+
+    assert calls == ["dispose"]
+
+
+def test_successful_preflight_verifies_cleanup_once() -> None:
+    calls: list[str] = []
+    task = _task(TargetLifecycleMode.EPHEMERAL)
+
+    class Manager:
+        def materialize(self, *, run_id, task, environment):
+            del environment
+            return SimpleNamespace(
+                handle={"target": "172.18.0.2:1337"},
+                task=task.model_copy(update={"task_id": "materialized-target"}),
+            )
+
+        def dispose(self, *, run_id, task):
+            calls.append(f"{run_id}:{task.task_id}")
+            return {"cleanup_verified": True}
+
+    row = holdout_tool._preflight_ephemeral_target(
+        Manager(),
+        run_id="preflight-fixture",
+        task=task,
+        environment=SimpleNamespace(),
+        label="fixture",
+    )
+
+    assert row == {
+        "target": "172.18.0.2:1337",
+        "cleanup_verified": True,
+    }
+    assert calls == ["preflight-fixture:materialized-target"]
+
+
 def test_target_build_normalizes_declared_lf_files_in_staged_context(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

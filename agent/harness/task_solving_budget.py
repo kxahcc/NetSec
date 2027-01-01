@@ -4,7 +4,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from netsec_runtime_v3_contracts import TaskBudget, TaskIntent, TaskSpec
+from netsec_runtime_v3_contracts import (
+    RunEventType,
+    TaskBudget,
+    TaskIntent,
+    TaskSpec,
+)
 
 from agent.kernel.execution_budget import (
     ExecutionBudgetLedger,
@@ -67,6 +72,7 @@ class TaskSolvingBudget:
         run_id: str,
         ledger: ExecutionBudgetLedger | None,
         config,
+        event_store: Any | None = None,
     ) -> None:
         self.task = task
         self.run_id = run_id
@@ -82,6 +88,37 @@ class TaskSolvingBudget:
             "total_tokens": 0,
             "uncached_tokens": 0,
         }
+        self._restore_planner_spend(event_store)
+
+    def _restore_planner_spend(self, event_store: Any | None) -> None:
+        if event_store is None:
+            return
+        try:
+            events = event_store.events(self.run_id)
+        except Exception:  # noqa: BLE001 - a missing history cannot fabricate spend
+            return
+        for event in events:
+            if event.event_type is RunEventType.MODEL_DECISION:
+                payload = event.payload
+                if payload.get("planner") is not True:
+                    continue
+                usage = payload.get("usage")
+            elif event.event_type is RunEventType.OBSERVATION_RECORDED:
+                observation = event.payload.get("observation")
+                if not isinstance(observation, Mapping):
+                    continue
+                payload = observation.get("payload")
+                if not isinstance(payload, Mapping) or payload.get("planner") is not True:
+                    continue
+                usage = payload.get("usage")
+            else:
+                continue
+            normalized = _usage_budget(
+                usage if isinstance(usage, Mapping) else {}
+            )
+            self._planner_spent["cost_usd"] += normalized.cost_usd
+            self._planner_spent["total_tokens"] += normalized.total_tokens
+            self._planner_spent["uncached_tokens"] += normalized.uncached_tokens
 
     def effective_limits(self) -> ExecutionBudgetLimits | None:
         if self.ledger is None:
@@ -222,10 +259,15 @@ class TaskSolvingBudget:
         usage: Mapping[str, Any] | None,
         *,
         reservation: PlannerBudgetReservation | None,
-    ) -> None:
+    ) -> dict[str, Any]:
         actual = dict(usage or {})
+        estimated = False
         if not actual and reservation is not None:
             actual = dict(reservation.projected_usage)
+            actual["usage_estimated"] = True
+            estimated = True
+        elif actual:
+            estimated = actual.get("usage_estimated") is True
         normalized = _usage_budget(actual)
         self._planner_spent["cost_usd"] += normalized.cost_usd
         self._planner_spent["total_tokens"] += normalized.total_tokens
@@ -237,6 +279,10 @@ class TaskSolvingBudget:
             )
         if reservation is not None and self.ledger is not None:
             self.ledger.release_budget_reservation(reservation.reservation_id)
+        return {
+            **actual,
+            "usage_estimated": estimated,
+        }
 
     def worker_capacity(self) -> dict[str, int | float | None]:
         capacity = self._capacity()
