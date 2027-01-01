@@ -126,6 +126,8 @@ def test_prepare_ablation_changes_only_task_solving_and_copies_no_secret(
         task_ids=("fixture-crypto",),
         execute=False,
         source_revision="abc1234",
+        max_cost_per_run_usd=0.5,
+        campaign_cost_cap_usd=5.0,
     )
 
     assert prepared["status"] == "prepared"
@@ -133,6 +135,12 @@ def test_prepare_ablation_changes_only_task_solving_and_copies_no_secret(
     assert prepared["task_ids"] == ["fixture-crypto"]
     assert prepared["baseline_variant"] == "legacy"
     assert prepared["candidate_variant"] == "task_solving"
+    assert prepared["limit_overrides"] == {
+        "campaign_cost_cap_usd": 5.0,
+        "max_cost_usd_per_run": 0.5,
+    }
+    assert prepared["limits"]["max_cost_usd_per_run"] == 0.5
+    assert prepared["limits"]["campaign_cost_cap_usd"] == 5.0
     assert "never-copy-me" not in (
         output / "ablation-plan.json"
     ).read_text(encoding="utf-8")
@@ -152,6 +160,9 @@ def test_prepare_ablation_changes_only_task_solving_and_copies_no_secret(
     assert candidate_task.task_solving_enabled is True
     assert candidate_task.task_solving_config is not None
     assert candidate_task.task_solving_config.campaign_max_parallel == 2
+    assert candidate.spec.limits.max_cost_usd == 5.0
+    assert candidate.spec.default_task_limits is not None
+    assert candidate.spec.default_task_limits.max_cost_usd == 0.5
     for path in output.rglob("*"):
         if path.is_file():
             assert b"never-copy-me" not in path.read_bytes()

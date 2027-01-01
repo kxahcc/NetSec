@@ -169,7 +169,8 @@ Phase B 完成后必须继续：
   sandbox 固定 UID/GID 65532、可用 `HOME=/tmp`，并固定提供 `unzip`、`ROPgadget==7.7` 和
   `uncompyle6==3.9.3`；challenge 镜像从 Git archive 原始 blob 重建，保留可执行位与 LF。
 - **调用前预算**：主模型、Judge、Verifier 统一在 provider 请求前规划动态 `max_tokens` 和
-  usage 投影；投影不写账本，实际 usage 返回后才入账；成本投影保留 5% headroom，并按
+  usage 投影；投影不写账本，实际 usage 返回后才入账；成本投影保留 5% headroom 与额外
+  `$0.005` 的绝对末次调用缓冲（两者均不可花），并按
   fallback chain 中最贵已配置 route 估算。无法覆盖下一次调用时直接
   `partial/budget_exhausted`，不发 provider 请求。成本 ledger 不再被临时估算污染。
 - **上下文与 Evaluator**：原生模型投影同时接受 typed evaluator feedback 和序列化后的

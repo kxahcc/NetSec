@@ -26,6 +26,7 @@ from netsec_runtime_v3_contracts import (
 
 from agent.harness.context import RuntimeV3ContextBuilder
 from agent.harness.task_solving_budget import TaskSolvingBudget
+from agent.harness.task_solving_dispatcher import TaskDispatcher
 from agent.harness.task_solving_harness import TaskSolvingHarness  # noqa: F401
 from agent.kernel.execution_budget import (
     ExecutionBudgetLedger,
@@ -44,8 +45,12 @@ from netsec_runtime_v3_contracts import (
     RecordTaskFact,
     TaskBudget,
     TaskAdapterSpec,
+    TaskBoardSnapshot,
+    TaskEffectClass,
     TaskFactTrustLevel,
+    TaskIntent,
 )
+from agent.runtime.task_board_errors import TaskBudgetConflict
 
 
 TARGET = "http://task-solving.test"
@@ -1187,6 +1192,52 @@ def test_planner_provider_failure_is_durable_and_keeps_terminal_cause(
         "estimated_cost_usd"
     ] == 0.002
     assert tools.executions == 0
+
+
+def test_dispatcher_exposes_budget_denial_separately_from_platform_failure() -> None:
+    task = _task(evaluator_required=False)
+    intent = TaskIntent(
+        run_id=RUN_ID,
+        intent_id="intent-budget-denied",
+        goal_id="goal-budget-denied",
+        title="Bounded branch",
+        hypothesis="Exercise a rejected TaskBoard budget reservation.",
+        target=TARGET,
+        effect_class=TaskEffectClass.READ_ONLY,
+        priority=50,
+    )
+    snapshot = TaskBoardSnapshot(
+        run_id=RUN_ID,
+        task_solving_enabled=True,
+        intents=(intent,),
+    )
+
+    class Board:
+        def apply(self, *_args, **_kwargs):
+            raise TaskBudgetConflict("fixture reservation denied")
+
+    class Budget:
+        def below_single_worker_threshold(self) -> bool:
+            return False
+
+        def grant_for_intent(self, *_args, **_kwargs) -> TaskBudget:
+            return TaskBudget(cost_usd=0.01, wall_seconds=60)
+
+        def register_worker(self, *_args, **_kwargs) -> None:
+            return None
+
+    dispatcher = TaskDispatcher(
+        board=Board(),
+        budget=Budget(),
+        config=task.task_solving_config,
+        run_id=RUN_ID,
+    )
+
+    outcome = dispatcher.dispatch(snapshot, remaining_steps=4)
+
+    assert outcome.leased == ()
+    assert outcome.budget_denied is True
+    assert "fixture reservation denied" in outcome.failures[0]
 
 
 def test_task_adapter_metadata_is_the_headless_enable_surface() -> None:

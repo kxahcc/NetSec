@@ -313,6 +313,10 @@ sequential variants. The only variant difference is the versioned
 metadata and `task_solving` enables it. Each variant has an independent session
 root and fresh local target lifecycle, does not publish to the product database,
 records its order in the frozen plan, and never copies secret content.
+An operator may explicitly freeze sufficient cost/test limits in that pilot
+plan without changing model, Provider, task content, scope, Evaluator, report
+policy or concurrency; the effective limits and overrides remain in the plan
+and summary rather than hidden in variant behavior.
 
 The pilot summary separates Task Runner cost from campaign-scheduler cost and
 keeps missing coverage as missing rather than zero. It reports official
@@ -451,6 +455,13 @@ requested or configured single-intent ceilings. Every Worker usage is
 reconciled back to its TaskBoard lease; an instance with no observed usage is
 reported as unknown rather than fabricated as zero. Unknown orphan reservations
 remain conservative until explicit reconciliation.
+
+Execution-budget model projection withholds both the configured percentage
+headroom and an absolute `$0.005` last-call buffer before submitting a provider
+request. If the remaining budget cannot cover that conservative spend, the Run
+stops as `partial/budget_exhausted` before the call. A Dispatcher TaskBoard
+budget denial is classified as budget exhaustion rather than platform failure;
+only a non-budget reservation failure remains `platform_failed`.
 
 `pause` stops new leases and revokes active leases with reconciled usage;
 non-terminal intents return to the scheduler unless dependencies or target

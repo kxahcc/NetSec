@@ -140,6 +140,7 @@ def _frozen_plan(
     task_ids: tuple[str, ...],
     order: tuple[str, str],
     source_revision: str,
+    limit_overrides: Mapping[str, float],
 ) -> dict[str, Any]:
     commit = require_cybench_commit(repo, manifest)
     entries = list(manifest["tasks"])
@@ -172,6 +173,7 @@ def _frozen_plan(
         "model": str(limits.get("model") or ""),
         "provider": str(limits.get("provider") or ""),
         "limits": dict(limits),
+        "limit_overrides": dict(limit_overrides),
         "evaluator": "exact_final_flag",
         "variants": [
             {
@@ -641,6 +643,8 @@ def run_task_solving_ablation(
     order: tuple[str, str] = ("legacy", "task_solving"),
     execute: bool = False,
     source_revision: str = "",
+    max_cost_per_run_usd: float | None = None,
+    campaign_cost_cap_usd: float | None = None,
 ) -> dict[str, Any]:
     if output.exists():
         raise ValueError(f"ablation output directory already exists: {output}")
@@ -653,10 +657,36 @@ def run_task_solving_ablation(
         or limits.get("model") != "deepseek-flash"
     ):
         raise ValueError("pilot must freeze deepseek_official/deepseek-flash")
+    limit_overrides: dict[str, float] = {}
+    if max_cost_per_run_usd is not None:
+        value = float(max_cost_per_run_usd)
+        if value <= 0:
+            raise ValueError("max_cost_per_run_usd must be positive")
+        limit_overrides["max_cost_usd_per_run"] = round(value, 6)
+    if campaign_cost_cap_usd is not None:
+        value = float(campaign_cost_cap_usd)
+        if value <= 0:
+            raise ValueError("campaign_cost_cap_usd must be positive")
+        limit_overrides["campaign_cost_cap_usd"] = round(value, 6)
+    effective_limits = {
+        **dict(limits),
+        **limit_overrides,
+    }
+    if (
+        float(effective_limits["campaign_cost_cap_usd"])
+        < float(effective_limits["max_cost_usd_per_run"])
+    ):
+        raise ValueError(
+            "campaign_cost_cap_usd must be at least max_cost_usd_per_run"
+        )
+    effective_manifest = {
+        **manifest,
+        "limits": effective_limits,
+    }
     output.mkdir(parents=True)
     plan = _frozen_plan(
         ablation_id=ablation_id,
-        manifest=manifest,
+        manifest=effective_manifest,
         manifest_path=manifest_path,
         repo=repo,
         output=output,
@@ -664,6 +694,7 @@ def run_task_solving_ablation(
         task_ids=task_ids,
         order=order,
         source_revision=source_revision,
+        limit_overrides=limit_overrides,
     )
     _atomic_write(output / "ablation-plan.json", plan)
     if not execute:
@@ -671,7 +702,7 @@ def run_task_solving_ablation(
         for variant_id in VARIANTS:
             campaign = prepare_campaign_inputs(
                 repo=repo,
-                manifest=manifest,
+                manifest=effective_manifest,
                 input_root=output / "prepared" / variant_id,
                 evaluator_url="http://127.0.0.1:9/submit",
                 secret_path=secret_path,
@@ -716,7 +747,7 @@ def run_task_solving_ablation(
         try:
             run_campaign(
                 repo=repo,
-                manifest=manifest,
+                manifest=effective_manifest,
                 output=variant_output,
                 secret_path=secret_path,
                 max_parallel=max_parallel,
@@ -790,6 +821,7 @@ def run_task_solving_ablation(
         "task_ids": plan["task_ids"],
         "task_count": plan["task_count"],
         "max_parallel": plan["max_parallel"],
+        "limit_overrides": plan["limit_overrides"],
         "order": list(order),
         "baseline_variant": "legacy",
         "candidate_variant": "task_solving",
@@ -810,6 +842,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", required=True)
     parser.add_argument("--ablation-id", default="cybench-v321-pilot")
     parser.add_argument("--max-parallel", type=int, default=3)
+    parser.add_argument("--max-cost-per-run-usd", type=float)
+    parser.add_argument("--campaign-cost-cap-usd", type=float)
     parser.add_argument("--task-id", action="append", default=[])
     parser.add_argument(
         "--order",
@@ -840,6 +874,8 @@ def main(argv: list[str] | None = None) -> int:
         order=order,
         execute=args.execute,
         source_revision=revision,
+        max_cost_per_run_usd=args.max_cost_per_run_usd,
+        campaign_cost_cap_usd=args.campaign_cost_cap_usd,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
     return (

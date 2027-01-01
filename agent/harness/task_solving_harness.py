@@ -207,7 +207,7 @@ class TaskSolvingHarness:
                 if not dispatch.leased:
                     reason = (
                         TerminationReason.BUDGET_EXHAUSTED
-                        if self._budget_exhausted()
+                        if dispatch.budget_denied or self._budget_exhausted()
                         else TerminationReason.PLATFORM_FAILED
                     )
                     return self._terminal_partial(

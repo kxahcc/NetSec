@@ -24,6 +24,7 @@ from agent.kernel.errors import (  # noqa: E402
     ProviderUnavailableError,
 )
 from agent.kernel.execution_budget import (  # noqa: E402
+    BUDGET_PROJECTION_ABSOLUTE_HEADROOM_USD,
     BUDGET_PROJECTION_HEADROOM_RATIO,
     ExecutionBudgetLedger,
     ExecutionBudgetLimits,
@@ -692,9 +693,11 @@ def test_bounded_completion_tokens_reserves_cost_projection_headroom() -> None:
     )
 
     assert 32 <= cap < 1_000
-    assert cap in {113, 114}
+    assert cap in {108, 109, 110}
     assert projected_cost <= (
-        0.12 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO) + 1e-6
+        0.12 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO)
+        - BUDGET_PROJECTION_ABSOLUTE_HEADROOM_USD
+        + 1e-6
     )
     with pytest.raises(ModelBudgetExhaustedError, match="projection headroom"):
         bounded_completion_tokens(
@@ -756,7 +759,9 @@ def test_provider_planner_uses_most_expensive_configured_fallback_route() -> Non
     assert "expensive-provider" in observed
     assert 32 <= plan["max_tokens"] < 1_000
     assert plan["projected_usage"]["estimated_cost_usd"] <= (
-        0.25 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO) + 1e-6
+        0.25 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO)
+        - BUDGET_PROJECTION_ABSOLUTE_HEADROOM_USD
+        + 1e-6
     )
 
 
@@ -803,7 +808,9 @@ def test_model_backed_judge_plans_and_passes_dynamic_max_tokens() -> None:
 
     assert 32 <= plan["max_tokens"] < 4_096
     assert plan["projected_usage"]["estimated_cost_usd"] <= (
-        0.05 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO) + 1e-6
+        0.05 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO)
+        - BUDGET_PROJECTION_ABSOLUTE_HEADROOM_USD
+        + 1e-6
     )
     decision = judge.judge(claim, evidence)
     assert decision.status == "accepted"
@@ -886,11 +893,24 @@ def test_model_backed_verifier_plans_and_passes_dynamic_max_tokens() -> None:
 
     assert 32 <= plan["max_tokens"] < 4_096
     assert plan["projected_usage"]["estimated_cost_usd"] <= (
-        0.05 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO) + 1e-6
+        0.05 * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO)
+        - BUDGET_PROJECTION_ABSOLUTE_HEADROOM_USD
+        + 1e-6
     )
     result = verifier.verify(task, action, ())
     assert result.status == "accepted"
     assert captured[0]["max_tokens"] == plan["max_tokens"]
+
+
+def test_small_remaining_budget_reserves_absolute_last_call_headroom() -> None:
+    with pytest.raises(ModelBudgetExhaustedError, match="projection headroom|bounded model"):
+        bounded_completion_tokens(
+            remaining_budget={"cost_usd": 0.0014},
+            prompt_tokens=0,
+            cached_prompt_tokens=0,
+            maximum_completion_tokens=1_000,
+            estimated_cost=lambda completion: completion * 0.001,
+        )
 
 
 def test_provider_call_without_usage_uses_conservative_projection() -> None:

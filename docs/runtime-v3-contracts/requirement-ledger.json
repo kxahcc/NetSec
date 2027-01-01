@@ -4166,7 +4166,7 @@
         "agent/runtime/task_board_recovery.py"
       ],
       "blocking": true,
-      "notes": "ExecutionBudgetLedger remains the hard-ceiling authority. TaskBoard reserves through it, enforces the 35% single-intent default and auxiliary ceilings, releases only after reconciled usage and retains orphaned reservations until explicit reconciliation.",
+      "notes": "ExecutionBudgetLedger remains the hard-ceiling authority. TaskBoard reserves through it, enforces the 35% single-intent default and auxiliary ceilings, releases only after reconciled usage and retains orphaned reservations until explicit reconciliation. Provider calls withhold percentage and absolute last-call headroom, and TaskBoard budget denial is classified separately from platform failure.",
       "verification_scope": "kernel"
     },
     {

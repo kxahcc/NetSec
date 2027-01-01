@@ -24,6 +24,7 @@ from agent.runtime.task_board_errors import (
 class DispatchOutcome:
     leased: tuple[LeasedTaskIntent, ...] = ()
     failures: tuple[str, ...] = ()
+    budget_denied: bool = False
 
 
 def _sha256(value: str) -> str:
@@ -123,6 +124,7 @@ class TaskDispatcher:
             return DispatchOutcome()
         leased: list[LeasedTaskIntent] = []
         failures: list[str] = []
+        budget_denied = False
         remaining_ready = len(ready)
         for intent in candidates:
             grant = self.budget.grant_for_intent(
@@ -144,6 +146,7 @@ class TaskDispatcher:
             except (TaskLeaseConflict, TaskBudgetConflict) as exc:
                 failures.append(f"{intent.intent_id}: {exc}")
                 if isinstance(exc, TaskBudgetConflict):
+                    budget_denied = True
                     remaining_ready = max(1, remaining_ready - 1)
                     continue
                 continue
@@ -175,6 +178,7 @@ class TaskDispatcher:
         return DispatchOutcome(
             leased=tuple(leased),
             failures=tuple(failures),
+            budget_denied=budget_denied,
         )
 
 

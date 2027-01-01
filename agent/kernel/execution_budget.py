@@ -20,6 +20,7 @@ from agent.kernel.errors import ModelBudgetExhaustedError
 
 FINALIZATION_RESERVE_RATIO = 0.05
 BUDGET_PROJECTION_HEADROOM_RATIO = 0.05
+BUDGET_PROJECTION_ABSOLUTE_HEADROOM_USD = 0.005
 CONVERGENCE_WARNING_RATIO = 0.25
 STEP_FINALIZATION_RESERVE_RATIO = 0.10
 STEP_CONVERGENCE_WARNING_RATIO = 0.35
@@ -1034,8 +1035,11 @@ def bounded_completion_tokens(
     remaining_cost = remaining.get("cost_usd")
     if isinstance(remaining_cost, (int, float)):
         remaining_cost = max(0.0, float(remaining_cost))
-        spendable_cost = remaining_cost * (
-            1.0 - BUDGET_PROJECTION_HEADROOM_RATIO
+        spendable_cost = max(
+            0.0,
+            remaining_cost
+            * (1.0 - BUDGET_PROJECTION_HEADROOM_RATIO)
+            - BUDGET_PROJECTION_ABSOLUTE_HEADROOM_USD,
         )
         if safe_estimate(0) > spendable_cost:
             raise ModelBudgetExhaustedError(
@@ -1339,6 +1343,7 @@ def record_model_context_usage(
 
 __all__ = [
     "BUDGET_PROJECTION_HEADROOM_RATIO",
+    "BUDGET_PROJECTION_ABSOLUTE_HEADROOM_USD",
     "budget_limits_for_role",
     "budget_instance_id",
     "bounded_completion_tokens",
