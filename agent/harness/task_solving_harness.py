@@ -159,6 +159,7 @@ class TaskSolvingHarness:
         planner_rounds = 0
         last_plan_signature = ""
         last_failure_hint: TerminationReason | None = None
+        needs_replanning = True
 
         snapshot = self.board.snapshot(run_id)
         snapshot, _recovered = self._recover_suspect_leases(snapshot)
@@ -192,7 +193,7 @@ class TaskSolvingHarness:
 
             snapshot = self._reconcile_target_generation()
             ready = self.dispatcher.ready_intents(snapshot)
-            if ready:
+            if ready and not needs_replanning:
                 remaining_steps = max(0, self.kernel.max_steps - steps_used)
                 if remaining_steps <= 0:
                     return self._terminal_partial(
@@ -285,6 +286,10 @@ class TaskSolvingHarness:
                         step=steps_used,
                         observations=tuple(observations),
                     )
+                # Worker traces and yielded/failed Intents changed the durable
+                # TaskBoard. Let the Planner re-evaluate priority before
+                # mechanically draining a stale initial plan.
+                needs_replanning = True
                 continue
 
             remaining_steps = max(0, self.kernel.max_steps - steps_used)
@@ -299,6 +304,9 @@ class TaskSolvingHarness:
                 planner_rounds >= self.config.max_planner_rounds
                 or signature == last_plan_signature
             ):
+                if ready:
+                    needs_replanning = False
+                    continue
                 reason = (
                     TerminationReason.BUDGET_EXHAUSTED
                     if self._budget_exhausted()
@@ -357,6 +365,7 @@ class TaskSolvingHarness:
                 steps_used = min(self.kernel.max_steps, steps_used + 1)
             planner_rounds += 1
             last_plan_signature = signature
+            needs_replanning = False
             if not planned and self._bootstrap_intent_allowed(snapshot):
                 planned = (
                     PlannedTaskIntent(

@@ -4257,7 +4257,7 @@
         "docs/runtime-v3-contracts/31-task-solving-harness.md"
       ],
       "blocking": true,
-      "notes": "The opt-in Kernel branch reaches a bounded same-model Planner and deterministic Dispatcher. Unchanged TaskBoard state is not replanned, priorities and dependency labels are bounded, and single-Worker fast-path plus read-only fan-out versus mutating/unknown serialization are covered by contract tests.",
+      "notes": "The opt-in Kernel branch reaches a bounded same-model Planner and deterministic Dispatcher. Unchanged TaskBoard state is not replanned, priorities and dependency labels are bounded, and the Planner wakes after Worker batch state changes instead of mechanically draining an initial plan. Single-Worker fast-path plus read-only fan-out versus mutating/unknown serialization are covered by contract tests.",
       "verification_scope": "kernel"
     },
     {
@@ -4394,6 +4394,28 @@
       ],
       "blocking": true,
       "notes": "Offline preparation freezes the same model, Provider, task set, limits, Evaluator, report policy and concurrency for legacy and task_solving variants; only the versioned task_solving metadata differs. The analyzer and stage gate cover official completion, task/scheduler cost, cache, repeated actions, artifact reads, TaskBoard accounting, budget/fencing/lease/cleanup hard invariants and single-pilot labeling. Live execution remains separately tracked in V3.2.1-PILOT-AB.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3.2.1-PILOT-FOUNDATION",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving-evaluation",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §7; 04-capability-and-environment.md Ephemeral competition target boundary; r5-agent-harness-benchmark-remediation-design.md §5.2",
+      "tests": [
+        "tests/unit/test_runtime_v3_provider_recovery.py",
+        "tests/unit/test_runtime_v3_ephemeral_target_lifecycle.py",
+        "tests/unit/test_runtime_v3_cybench_task_solving_ab.py",
+        "tests/unit/test_runtime_v3_competition_campaign.py"
+      ],
+      "evidence": [
+        "agent/providers/provider_errors.py",
+        "agent/providers/llm/openai_compatible.py",
+        "services/execution/netsec_execution_service/target_lifecycle.py",
+        "tests/tools/runtime_v3_cybench_task_solving_ab.py"
+      ],
+      "blocking": true,
+      "notes": "Offline foundation fixes for the stopped pilot: malformed/incomplete provider responses are retryable invalid_response/transport and can recover on the same durable Run; incomplete A/B coverage reports unknown aggregates rather than zero; Docker disposal repeats bounded kill/remove-to-inspect rounds before claiming absence. These fixes are verified offline; a new live pilot is still required and V3.2.1-PILOT-AB remains blocked.",
       "verification_scope": "adapter"
     },
     {

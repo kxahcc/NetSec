@@ -58,6 +58,7 @@ class FakeDocker:
         self.timeout_next_run_after_create = False
         self.inspect_timeouts_remaining = 0
         self.rm_timeouts_remaining = 0
+        self.kill_timeouts_remaining = 0
 
     def __call__(self, argv: list[str], _timeout: float) -> DockerCommandResult:
         args = [str(item) for item in argv]
@@ -80,12 +81,23 @@ class FakeDocker:
             name = args[-1]
             if name not in self.containers:
                 return DockerCommandResult(1, "", f"No such container: {name}")
+            if self.kill_timeouts_remaining > 0:
+                self.kill_timeouts_remaining -= 1
+                raise TargetLifecycleError("transient docker kill CLI timeout")
+            self.containers[name]["State"]["Running"] = False
             return DockerCommandResult(0, name)
         if resource == "rm":
             if self.rm_timeouts_remaining > 0:
                 self.rm_timeouts_remaining -= 1
                 raise TargetLifecycleError("transient docker rm CLI timeout")
             name = args[-1]
+            item = self.containers.get(name)
+            if item is not None and item["State"]["Running"] is True:
+                return DockerCommandResult(
+                    1,
+                    "",
+                    "container is running; remove it after stopping it",
+                )
             self.containers.pop(name, None)
             return DockerCommandResult(0, name)
         if resource == "restart":
@@ -486,6 +498,30 @@ def test_transient_remove_timeout_retries_until_cleanup_is_verified() -> None:
     assert len(remove_calls) >= 2
     assert proof is not None
     assert proof["cleanup_verified"] is True
+
+
+def test_transient_kill_timeout_retries_cleanup_round_until_absent() -> None:
+    fake = FakeDocker()
+    manager = _manager(fake)
+    materialized = manager.materialize(
+        run_id="run-kill-retry",
+        task=_task(),
+        environment=_environment(),
+    )
+    fake.kill_timeouts_remaining = 1
+
+    proof = manager.dispose(
+        run_id="run-kill-retry",
+        task=materialized.task,
+    )
+
+    kill_calls = [
+        call for call in fake.calls if call[:2] == ["docker", "kill"]
+    ]
+    assert len(kill_calls) >= 2
+    assert proof is not None
+    assert proof["cleanup_verified"] is True
+    assert proof["container_absent"] is True
 
 
 def test_ephemeral_target_recovers_running_container_for_resume() -> None:

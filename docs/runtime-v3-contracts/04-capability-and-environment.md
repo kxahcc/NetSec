@@ -256,6 +256,9 @@ labels, generation, network and security fields still pass the normal
 verification. Container cleanup uses bounded separate kill/removal attempts and
 network removal retries; command success is never the cleanup proof—both
 resources must still be inspected absent.
+Container disposal repeats the bounded kill/remove→inspect round before giving
+up; a delayed daemon stop is recovered by a later round. Persistent absence is
+still required before network cleanup and before `cleanup_verified=true`.
 
 For an ephemeral target action, ToolRuntime still records scope, effect class,
 evidence and possible side effects, but assigns cleanup authority to the

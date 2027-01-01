@@ -403,6 +403,14 @@ from these events before any new Planner capacity is computed, so restarting
 cannot grant a second auxiliary reserve. Protocol, provider or deadline failures
 remain honest Run outcomes.
 
+The Planner wakes initially and after each Worker batch when durable TaskBoard
+state (trace, yield/fail/cancel, target generation or guidance) changes. It is
+not bypassed merely because already-ready Intents remain: batch outcomes can
+change priorities or reveal a stronger direction. If the Planner round cap,
+quiet signature or auxiliary reserve prevents another call while ready Intents
+exist, the Dispatcher continues those Intent under the solving budget; it does
+not terminate solely because re-planning is unavailable.
+
 If the auxiliary reserve cannot fund a Planner invocation, the Harness does not
 terminate a fresh solvable task for that reason. It records no fabricated model
 call, uses its deterministic bootstrap/continuing policy inside the solving

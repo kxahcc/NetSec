@@ -30,6 +30,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
 )
 from runtime_v3_cybench_task_solving_ab import (  # noqa: E402
     _count_active_lease_violations,
+    analyze_local_variant,
     evaluate_stage_gate,
     run_task_solving_ablation,
     task_solving_config,
@@ -294,3 +295,68 @@ def test_stage_gate_fails_closed_on_runtime_invariant_violation(
     gate = evaluate_stage_gate(baseline, candidate)
 
     assert gate["status"] == "stop"
+
+
+def test_incomplete_ablation_coverage_is_unknown_not_zero(tmp_path: Path) -> None:
+    output = tmp_path / "variant"
+    output.mkdir()
+    (output / "summary.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.runtime_v3_cybench_campaign_run/1",
+                "challenge_count": 2,
+                "accepted_count": 0,
+                "succeeded_count": 0,
+                "failed_count": 2,
+                "total_cost_usd": 0.31,
+                "task_solving": None,
+                "scheduler_usage": {
+                    "estimated_cost_usd": 0.01,
+                    "model_calls": 1,
+                },
+                "limits": {"max_cost_usd": 5.0},
+                "results": [
+                    {
+                        "entry_id": "task-a",
+                        "challenge_id": "task-a",
+                        "status": "failed",
+                        "terminal_reason": "provider_failed",
+                        "accepted": False,
+                        "result": {
+                            "provider_failure": {
+                                "failure_kind": "provider",
+                                "retryable": False,
+                                "provider_identity": "fixture-provider",
+                                "model_identity": "fixture-model",
+                            }
+                        },
+                    },
+                    {
+                        "entry_id": "task-b",
+                        "challenge_id": "task-b",
+                        "status": "failed",
+                        "terminal_reason": "provider_failed",
+                        "accepted": False,
+                        "result": None,
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    metrics, details = analyze_local_variant(output)
+
+    assert metrics["challenge_count"] == 2
+    assert metrics["analyzed_challenge_count"] == 0
+    assert metrics["unanalyzed_challenge_count"] == 2
+    assert metrics["official_completed_count"] == 0
+    assert metrics["runtime_failed_count"] == 2
+    assert metrics["provider_failed_count"] == 2
+    assert metrics["estimated_cost_usd"] is None
+    assert metrics["task_estimated_cost_usd"] is None
+    assert metrics["model_calls"] is None
+    assert metrics["repeated_action_rate"] is None
+    assert metrics["campaign_reported_total_cost_usd"] == 0.31
+    assert details["coverage"]["durable_runs"] == "missing"
+    assert details["challenges"][0]["provider_failure"]["failure_kind"] == "provider"

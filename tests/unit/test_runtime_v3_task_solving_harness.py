@@ -1151,6 +1151,42 @@ def test_exhausted_auxiliary_budget_falls_back_to_deterministic_worker(
     assert all(intent.is_terminal for intent in snapshot.intents)
 
 
+def test_planner_rewakes_after_worker_trace_instead_of_draining_stale_plan(
+    tmp_path: Path,
+) -> None:
+    tools = FakeProbeTools(_capabilities())
+    model = FakeTaskSolvingModel(
+        intents=[],
+        worker_cost_usd=0.001,
+        planner_cost_usd=0.001,
+    )
+    model.plans = [
+        _plan(1, titles=["Initial direction"]),
+        _plan(1, titles=["Trace-informed follow-up"]),
+        [],
+    ]
+    task = _task(
+        evaluator_required=False,
+        config={
+            "max_worker_steps": 2,
+            "max_workers_per_task": 1,
+            "max_planner_rounds": 4,
+        },
+    )
+    kernel, store, _evidence = _kernel(tmp_path, task, model, tools)
+
+    kernel.run(task, run_id=RUN_ID)
+    snapshot = TaskBoardStore(store).snapshot(RUN_ID)
+
+    assert model.planner_calls >= 2
+    assert [intent.title for intent in snapshot.intents] == [
+        "Initial direction",
+        "Trace-informed follow-up",
+    ]
+    assert snapshot.worker_traces
+    assert all(not lease.is_active for lease in snapshot.leases)
+
+
 def test_planner_provider_failure_is_durable_and_keeps_terminal_cause(
     tmp_path: Path,
 ) -> None:

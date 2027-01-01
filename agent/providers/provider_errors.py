@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import http.client
+import json
 import socket
 import urllib.error
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from agent.kernel.errors import ProviderUnavailableError
+from agent.kernel.errors import ModelProtocolError, ProviderUnavailableError
 
 
 _RETRYABLE_STATUSES = frozenset({408, 425, 429})
@@ -102,6 +104,19 @@ def classify_provider_exception(
         retryable = False
     elif isinstance(exc, (TimeoutError, socket.timeout)):
         kind = "timeout"
+        retryable = True
+    elif isinstance(
+        exc,
+        (
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            ModelProtocolError,
+        ),
+    ):
+        kind = "invalid_response"
+        retryable = True
+    elif isinstance(exc, http.client.HTTPException):
+        kind = "transport"
         retryable = True
     elif isinstance(exc, (ConnectionError, OSError, urllib.error.URLError)):
         kind = "transport"

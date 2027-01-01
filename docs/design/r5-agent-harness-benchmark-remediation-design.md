@@ -176,6 +176,17 @@ Phase B 完成后必须继续：
 - **上下文与 Evaluator**：原生模型投影同时接受 typed evaluator feedback 和序列化后的
   mapping，修复 rejection 后下一轮因 `dict.model_dump` 崩溃；协议/provider 错误保留官方
   feedback；持续 provider 失败以 `PROVIDER_FAILED` 终止，不误报为协议失败。
+- **Provider 恢复语义**：provider 返回非法/截断 JSON、非标准 HTTP 响应或不完整响应时，
+  分类为可重试 `invalid_response`/`transport`；局部重试耗尽后由 campaign 在同一 durable
+  Run 上退避恢复，不把单次坏响应永久打开共享 circuit。认证、计费和有明确状态码的不可重试
+  4xx 仍保持 terminal/fatal。真实 provider failure 保留结构化 kind、status、retryability
+  与 usage，不伪装成协议成功或预算耗尽。
+- **A/B 缺失覆盖**：逐题 durable DB 缺失时，依赖该 DB 的成本、Token、缓存、重复动作、
+  lease 与清理聚合全部输出 `null`；只使用 campaign 官方摘要中的 completed/runtime/provider
+  failure 计数，不把未分析题当 0、也不以已分析子集冒充全套成本。
+- **终态清理复核**：Docker ephemeral disposal 执行有界多轮 kill/remove→inspect，只有容器
+  确实 absent 才进入网络清理；kill、rm 或 inspect 的瞬时 CLI 超时只能阻止证明，不能被解释为
+  清理成功。campaign 终态若仍有 `cleanup_verified=false`，A/B hard gate 保持失败。
 - **能力合同与稳健性**：`capability.search.operation` 声明 enum；非 Git 仓库的
   `workspace.git.*` 返回结构化结果；未知 evidence 和空 summary 复用返回明确合同错误；
   126/127 shell 结果带可操作原因；ZIP 权限恢复仅保留安全 `0644/0755`。

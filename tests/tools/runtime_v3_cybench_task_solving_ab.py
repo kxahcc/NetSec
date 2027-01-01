@@ -375,8 +375,16 @@ def _challenge_metrics(
     return metrics, True
 
 
-def _ratio(numerator: float, denominator: float) -> float | None:
-    return round(numerator / denominator, 6) if denominator > 0 else None
+def _ratio(numerator: Any, denominator: Any) -> float | None:
+    if (
+        not isinstance(numerator, (int, float))
+        or isinstance(numerator, bool)
+        or not isinstance(denominator, (int, float))
+        or isinstance(denominator, bool)
+        or denominator <= 0
+    ):
+        return None
+    return round(float(numerator) / float(denominator), 6)
 
 
 def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -389,10 +397,31 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
     for result in results:
         metrics, complete = _challenge_metrics(result)
         analyzed += int(complete)
+        nested = result.get("result")
+        provider_failure = (
+            nested.get("provider_failure")
+            if isinstance(nested, Mapping)
+            and isinstance(nested.get("provider_failure"), Mapping)
+            else {}
+        )
         challenge_rows.append(
             {
                 "entry_id": str(result.get("entry_id") or ""),
                 "challenge_id": str(result.get("challenge_id") or ""),
+                "result_status": str(result.get("status") or ""),
+                "terminal_reason": str(result.get("terminal_reason") or ""),
+                "accepted": bool(result.get("accepted")),
+                "provider_failure": {
+                    key: provider_failure.get(key)
+                    for key in (
+                        "failure_kind",
+                        "retryable",
+                        "status_code",
+                        "provider_identity",
+                        "model_identity",
+                    )
+                    if key in provider_failure
+                },
                 "complete_analysis": complete,
                 "metrics": metrics,
             }
@@ -405,16 +434,25 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
         return sum(float(item.get(key) or 0) for item in flat)
 
     task_count = len(results)
-    completed = sum(bool(item.get("official_completed")) for item in flat)
-    prompt_tokens = total("prompt_tokens")
-    cached_tokens = total("cached_prompt_tokens")
-    model_calls = total("model_calls")
-    tool_calls = total("tool_calls")
-    artifact_reads = total("artifact_read_count")
-    task_cost = round(
-        total("planner_estimated_cost_usd")
-        + total("worker_estimated_cost_usd"),
-        9,
+    complete_coverage = task_count > 0 and analyzed == task_count
+
+    def aggregate(key: str) -> float | int | None:
+        return total(key) if complete_coverage else None
+
+    completed = int(summary.get("accepted_count") or 0)
+    prompt_tokens = aggregate("prompt_tokens")
+    cached_tokens = aggregate("cached_prompt_tokens")
+    model_calls = aggregate("model_calls")
+    tool_calls = aggregate("tool_calls")
+    artifact_reads = aggregate("artifact_read_count")
+    task_cost = (
+        round(
+            float(aggregate("planner_estimated_cost_usd") or 0)
+            + float(aggregate("worker_estimated_cost_usd") or 0),
+            9,
+        )
+        if complete_coverage
+        else None
     )
     scheduler_usage = summary.get("scheduler_usage")
     scheduler_cost = (
@@ -427,7 +465,11 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
         if isinstance(scheduler_usage, Mapping)
         else 0
     )
-    cost = round(task_cost + scheduler_cost, 9)
+    cost = (
+        round(float(task_cost) + scheduler_cost, 9)
+        if task_cost is not None
+        else None
+    )
     raw_limits = summary.get("limits")
     campaign_cost_limit = (
         float(raw_limits.get("max_cost_usd") or 0.0)
@@ -437,59 +479,95 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
     )
     campaign_budget_overrun = int(
         campaign_cost_limit > 0
+        and cost is not None
         and cost > campaign_cost_limit + 1e-9
+    )
+    provider_failed_count = sum(
+        row["terminal_reason"] == "provider_failed"
+        or bool(row["provider_failure"])
+        for row in challenge_rows
+    )
+    platform_failed_count = sum(
+        row["terminal_reason"] == "platform_failed"
+        for row in challenge_rows
     )
     metrics = {
         "challenge_count": task_count,
         "analyzed_challenge_count": analyzed,
+        "unanalyzed_challenge_count": task_count - analyzed,
         "official_completed_count": completed,
         "runtime_succeeded_count": int(summary.get("succeeded_count") or 0),
         "runtime_failed_count": int(summary.get("failed_count") or 0),
+        "provider_failed_count": provider_failed_count,
+        "platform_failed_count": platform_failed_count,
+        "campaign_reported_total_cost_usd": summary.get("total_cost_usd"),
         "task_estimated_cost_usd": task_cost,
-        "scheduler_estimated_cost_usd": round(scheduler_cost, 9),
+        "scheduler_estimated_cost_usd": (
+            round(scheduler_cost, 9) if complete_coverage else None
+        ),
         "estimated_cost_usd": cost,
         "cost_per_official_completion": _ratio(cost, completed),
-        "prompt_tokens": int(prompt_tokens),
-        "cached_prompt_tokens": int(cached_tokens),
-        "completion_tokens": int(total("completion_tokens")),
+        "prompt_tokens": (
+            int(prompt_tokens) if prompt_tokens is not None else None
+        ),
+        "cached_prompt_tokens": (
+            int(cached_tokens) if cached_tokens is not None else None
+        ),
+        "completion_tokens": (
+            int(aggregate("completion_tokens"))
+            if complete_coverage
+            else None
+        ),
         "cache_hit_rate": _ratio(cached_tokens, prompt_tokens),
-        "model_calls": int(model_calls + scheduler_model_calls),
-        "planner_model_calls": int(total("planner_model_calls")),
-        "worker_model_calls": int(total("worker_model_calls")),
-        "scheduler_model_calls": scheduler_model_calls,
-        "planner_estimated_cost_usd": round(
-            total("planner_estimated_cost_usd"),
-            9,
+        "model_calls": (
+            int(model_calls + scheduler_model_calls)
+            if model_calls is not None
+            else None
         ),
-        "worker_estimated_cost_usd": round(
-            total("worker_estimated_cost_usd"),
-            9,
+        "planner_model_calls": (
+            int(aggregate("planner_model_calls"))
+            if complete_coverage
+            else None
         ),
-        "duplicate_action_count": int(total("duplicate_action_count")),
+        "worker_model_calls": (
+            int(aggregate("worker_model_calls"))
+            if complete_coverage
+            else None
+        ),
+        "scheduler_model_calls": (
+            scheduler_model_calls if complete_coverage else None
+        ),
+        "planner_estimated_cost_usd": aggregate("planner_estimated_cost_usd"),
+        "worker_estimated_cost_usd": aggregate("worker_estimated_cost_usd"),
+        "duplicate_action_count": aggregate("duplicate_action_count"),
         "repeated_action_rate": _ratio(total("duplicate_action_count"), model_calls),
-        "contract_failure_count": int(total("contract_failure_count")),
-        "tool_calls": int(tool_calls),
-        "artifact_read_count": int(artifact_reads),
+        "contract_failure_count": aggregate("contract_failure_count"),
+        "tool_calls": int(tool_calls) if tool_calls is not None else None,
+        "artifact_read_count": (
+            int(artifact_reads) if artifact_reads is not None else None
+        ),
         "artifact_read_rate": _ratio(artifact_reads, tool_calls),
-        "budget_overrun_count": int(total("budget_overrun_count")),
+        "budget_overrun_count": aggregate("budget_overrun_count"),
         "campaign_budget_overrun_count": campaign_budget_overrun,
-        "duplicate_active_lease_count": int(
-            total("duplicate_active_lease_count")
+        "duplicate_active_lease_count": aggregate(
+            "duplicate_active_lease_count"
         ),
-        "stale_fencing_writeback_count": int(
-            total("stale_fencing_writeback_count")
+        "stale_fencing_writeback_count": aggregate(
+            "stale_fencing_writeback_count"
         ),
-        "cleanup_unverified_count": int(total("cleanup_unverified_count")),
-        "task_solving_run_count": sum(
-            bool(item.get("task_solving_enabled")) for item in flat
+        "cleanup_unverified_count": aggregate("cleanup_unverified_count"),
+        "task_solving_run_count": (
+            sum(bool(item.get("task_solving_enabled")) for item in flat)
+            if complete_coverage
+            else None
         ),
-        "intent_count": int(total("intent_count")),
-        "worker_trace_count": int(total("worker_trace_count")),
-        "active_lease_count_at_terminal": int(
-            total("active_lease_count_at_terminal")
+        "intent_count": aggregate("intent_count"),
+        "worker_trace_count": aggregate("worker_trace_count"),
+        "active_lease_count_at_terminal": aggregate(
+            "active_lease_count_at_terminal"
         ),
-        "unreconciled_reservation_count": int(
-            total("unreconciled_reservation_count")
+        "unreconciled_reservation_count": aggregate(
+            "unreconciled_reservation_count"
         ),
     }
     metrics["completed_per_usd"] = _ratio(completed, cost)
@@ -505,6 +583,8 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
             "complete"
             if summary.get("task_solving") is None
             or metrics["task_solving_run_count"] == task_count
+            else "unknown"
+            if metrics["task_solving_run_count"] is None
             else "mismatch"
         ),
     }

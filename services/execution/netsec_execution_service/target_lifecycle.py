@@ -466,20 +466,34 @@ class DockerEphemeralTargetManager:
         errors: list[str] = []
         network_info: Mapping[str, Any] | None = None
         run_network_preserved = False
-        remove_container = self._kill_and_remove(
-            engine,
-            container_name,
-            timeout=60.0,
+        container_absent = False
+        remove_container = DockerCommandResult(
+            returncode=1,
+            stderr="container cleanup was not attempted",
         )
-        if remove_container.returncode != 0:
+        for cleanup_round in range(3):
+            remove_container = self._kill_and_remove(
+                engine,
+                container_name,
+                timeout=30.0,
+            )
+            try:
+                container_absent = (
+                    self._inspect_container(engine, container_name) is None
+                )
+            except Exception as exc:  # noqa: BLE001 - unreadable state is not absence
+                container_absent = False
+                errors.append(
+                    f"container verification: {type(exc).__name__}: {exc}"
+                )
+            if container_absent:
+                break
+            if cleanup_round < 2:
+                self._sleep(1.0 * (cleanup_round + 1))
+        if not container_absent and remove_container.returncode != 0:
             errors.append(
                 f"container remove: {remove_container.stderr.strip()[:300]}"
             )
-        try:
-            container_absent = self._inspect_container(engine, container_name) is None
-        except Exception as exc:  # noqa: BLE001 - unreadable state is not absence
-            container_absent = False
-            errors.append(f"container verification: {type(exc).__name__}: {exc}")
         if preserve_network:
             try:
                 network_present = self._inspect_network(engine, network_name) is not None

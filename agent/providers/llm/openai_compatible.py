@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import http.client
+import json
 import os
 import socket
 import time
@@ -48,6 +50,15 @@ def _is_transient_provider_error(exc: BaseException) -> bool:
         # A positive Retry-After is owned by the shared Campaign circuit. Do
         # not hide it behind an immediate in-process retry loop.
         return transient and (retry_after is None or retry_after <= 0)
+    if isinstance(
+        exc,
+        (
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            http.client.HTTPException,
+        ),
+    ):
+        return True
     return isinstance(exc, (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, OSError))
 
 

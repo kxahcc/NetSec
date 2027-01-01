@@ -142,7 +142,7 @@ V3.1.5 默认行为，不引入 benchmark 特判。
 | 阶段 | 当前状态 | 范围与退出条件 |
 | --- | --- | --- |
 | V3.2.0 任务求解合同与 Task Board | VERIFIED | Fact/Intent/Hint/Lease/WorkerTrace 合同、事件与持久化、投影与指标；合同、事务、恢复、租约 fencing、目标代次、事实信任、预算预留、兼容和 guard/holdout 门禁通过，默认路径保持兼容 |
-| V3.2.1 Planner–Dispatcher–Worker | BLOCKED（离线闭环 VERIFIED；pilot gate 未通过，失败覆盖、provider 恢复与求解效率需先修） | Planner loop、Dispatcher、单题内 N Worker、Intent-scoped Projection、暂停/steer/cancel；无重复租约、无预算越界、终态无活跃租约、同条件 pilot go/no-go |
+| V3.2.1 Planner–Dispatcher–Worker | BLOCKED（离线闭环 VERIFIED；pilot 未通过，provider/缺失覆盖/清理基础修复已实现，求解效率与重新 pilot 待完成） | Planner loop、Dispatcher、单题内 N Worker、Intent-scoped Projection、暂停/steer/cancel；无重复租约、无预算越界、终态无活跃租约、同条件 pilot go/no-go |
 | V3.2.2 确定性链、Tool RAG 与重评估 | PLANNED | ChainPerceptor、unlocked/gap chains、VariantSweep、Reassessment/Stagnation、Tool RAG、RecordingProxy/CleanRoomRetester；规则不含 benchmark 特判 |
 | V3.2.3 预算与自适应调度 | PLANNED | Intent 预算、PUCT/UCB/verified-progress、Planner/Worker 模型分工、成本上限与续算；不越界、不饿死未开始任务，有同条件 A/B |
 | V3.2.4 证明图上下文与义务搜索 | PLANNED | 最小充分证据子图、AND/OR 义务树、分支隔离、可恢复性约束与可选搜索；分支/回滚/代次/预算测试通过 |

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import io
+import json
+import http.client
 import sys
 import urllib.error
 from email.message import Message
@@ -70,6 +72,20 @@ def test_provider_error_classification_is_structured_and_safe() -> None:
     server = classify_provider_exception(_http_error(503))
     assert server.retryable is True
     assert server.failure_kind == "server"
+
+    invalid_json = classify_provider_exception(
+        json.JSONDecodeError("bad provider JSON", "", 0),
+        provider_identity="deepseek_official",
+    )
+    assert invalid_json.retryable is True
+    assert invalid_json.failure_kind == "invalid_response"
+
+    incomplete_http = classify_provider_exception(
+        http.client.BadStatusLine("bad upstream status line"),
+        provider_identity="deepseek_official",
+    )
+    assert incomplete_http.retryable is True
+    assert incomplete_http.failure_kind == "transport"
 
 
 def test_shared_circuit_opens_backs_off_and_recovers_through_one_probe() -> None:
