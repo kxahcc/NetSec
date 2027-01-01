@@ -31,6 +31,7 @@ from agent.kernel.execution_budget import (
     ExecutionBudgetLedger,
     ExecutionBudgetLimits,
 )
+from agent.kernel.errors import ProviderUnavailableError
 from agent.kernel.kernel import AgentKernel
 from agent.runtime import RuntimeV3SQLiteStore, TaskBoardStore
 from agent.verification.evidence import EvidenceLedger
@@ -266,6 +267,41 @@ class UnplannableTaskSolvingModel(FakeTaskSolvingModel):
     ) -> dict[str, Any]:
         del context, capabilities, remaining_budget
         return {}
+
+
+class OverAuxiliaryCapPlannerModel(FakeTaskSolvingModel):
+    def plan_invocation(
+        self,
+        context,
+        capabilities,
+        *,
+        remaining_budget=None,
+    ) -> dict[str, Any]:
+        projected = super().plan_invocation(
+            context,
+            capabilities,
+            remaining_budget=remaining_budget,
+        )
+        projected["projected_usage"]["estimated_cost_usd"] = 0.2
+        return projected
+
+
+class FailingPlannerModel(FakeTaskSolvingModel):
+    def decide(self, context, capabilities):
+        if ActionKind.TOOL not in context.allowed_actions:
+            self.last_usage = {
+                "prompt_tokens": 80,
+                "completion_tokens": 0,
+                "uncached_prompt_tokens": 80,
+                "estimated_cost_usd": 0.002,
+            }
+            raise ProviderUnavailableError(
+                "fixture planner provider authentication failed",
+                status_code=401,
+                failure_kind="authentication",
+                retryable=False,
+            )
+        return super().decide(context, capabilities)
 
 
 def _capabilities() -> tuple[CapabilityDescriptor, ...]:
@@ -1072,7 +1108,7 @@ def test_worker_construction_failure_settles_lease_instead_of_leaking(
     assert "fixture Worker construction failure" in snapshot.worker_traces[0].summary
 
 
-def test_finite_budget_rejects_unplannable_auxiliary_model_call(
+def test_exhausted_auxiliary_budget_falls_back_to_deterministic_worker(
     tmp_path: Path,
 ) -> None:
     ledger = ExecutionBudgetLedger(
@@ -1084,7 +1120,7 @@ def test_finite_budget_rejects_unplannable_auxiliary_model_call(
         root_instance_id=f"{RUN_ID}-root",
     )
     tools = FakeProbeTools(_capabilities())
-    model = UnplannableTaskSolvingModel(intents=_plan(1))
+    model = OverAuxiliaryCapPlannerModel(intents=_plan(1))
     task = _task(evaluator_required=False)
     kernel, store, _evidence = _kernel(
         tmp_path,
@@ -1101,11 +1137,56 @@ def test_finite_budget_rejects_unplannable_auxiliary_model_call(
     ).snapshot(RUN_ID)
 
     assert result.status is RunStatus.PARTIAL
-    assert result.reason is TerminationReason.BUDGET_EXHAUSTED
+    assert result.reason is TerminationReason.MODEL_FINISHED
     assert model.planner_calls == 0
-    assert tools.executions == 0
+    assert tools.executions == 1
+    assert snapshot.goals
+    assert snapshot.intents
     assert all(not lease.is_active for lease in snapshot.leases)
     assert all(intent.is_terminal for intent in snapshot.intents)
+
+
+def test_planner_provider_failure_is_durable_and_keeps_terminal_cause(
+    tmp_path: Path,
+) -> None:
+    ledger = ExecutionBudgetLedger(
+        run_limits=ExecutionBudgetLimits(max_cost_usd=1.0),
+        root_instance_id=f"{RUN_ID}-root",
+    )
+    tools = FakeProbeTools(_capabilities())
+    model = FailingPlannerModel(intents=_plan(1))
+    task = _task(evaluator_required=False)
+    kernel, store, _evidence = _kernel(
+        tmp_path,
+        task,
+        model,
+        tools,
+        ledger=ledger,
+    )
+
+    result = kernel.run(task, run_id=RUN_ID)
+    planner_errors = [
+        event
+        for event in store.events(RUN_ID)
+        if event.event_type is RunEventType.OBSERVATION_RECORDED
+        and isinstance(event.payload.get("observation"), dict)
+        and event.payload["observation"].get("payload", {}).get("planner") is True
+    ]
+
+    assert result.status is RunStatus.PARTIAL
+    assert result.reason is TerminationReason.PROVIDER_FAILED
+    assert len(planner_errors) == 1
+    assert planner_errors[0].payload["observation"]["kind"] == "provider_error"
+    assert (
+        planner_errors[0].payload["observation"]["payload"]["usage"][
+            "estimated_cost_usd"
+        ]
+        == 0.002
+    )
+    assert ledger.snapshot(f"{RUN_ID}-root")["run"]["usage"][
+        "estimated_cost_usd"
+    ] == 0.002
+    assert tools.executions == 0
 
 
 def test_task_adapter_metadata_is_the_headless_enable_surface() -> None:

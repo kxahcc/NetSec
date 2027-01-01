@@ -399,6 +399,13 @@ from these events before any new Planner capacity is computed, so restarting
 cannot grant a second auxiliary reserve. Protocol, provider or deadline failures
 remain honest Run outcomes.
 
+If the auxiliary reserve cannot fund a Planner invocation, the Harness does not
+terminate a fresh solvable task for that reason. It records no fabricated model
+call, uses its deterministic bootstrap/continuing policy inside the solving
+budget, and terminates honestly when no deterministic direction remains.
+Provider failure after an actual call remains `provider_failed`; auxiliary
+budget exhaustion cannot relabel it as a provider success or task completion.
+
 ### 10.2 Dispatcher and Worker contract
 
 Ready intents are ordered by priority descending, durable creation sequence and

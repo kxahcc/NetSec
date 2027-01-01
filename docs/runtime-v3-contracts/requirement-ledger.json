@@ -4375,7 +4375,7 @@
         "agent/harness/task_solving_harness.py"
       ],
       "blocking": true,
-      "notes": "Planner success and failure usage is written to the parent durable event stream, hydrated by the authoritative budget ledger on restart, and reconstructed against the auxiliary ceiling so resume cannot renew the 15% reserve. Projected fallback usage is marked estimated rather than reported as observed.",
+      "notes": "Planner success and failure usage is written to the parent durable event stream, hydrated by the authoritative budget ledger on restart, and reconstructed against the auxiliary ceiling so resume cannot renew the 15% reserve. Projected fallback usage is marked estimated rather than reported as observed. Auxiliary reserve exhaustion falls through to deterministic bootstrap/continuing policy instead of killing a fresh task; a real provider failure retains provider_failed with the durable error usage.",
       "verification_scope": "kernel"
     },
     {

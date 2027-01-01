@@ -321,6 +321,7 @@ class TaskSolvingHarness:
                 remaining_steps=remaining_steps,
                 target_generation=target_generation,
             )
+            planner_call_made = True
             try:
                 planned = self.planner.plan(
                     request,
@@ -328,11 +329,12 @@ class TaskSolvingHarness:
                     plan_revision=plan_revision,
                 )
             except PlannerBudgetExhausted:
-                return self._terminal_partial(
-                    TerminationReason.BUDGET_EXHAUSTED,
-                    steps_used,
-                    observations,
-                )
+                # The auxiliary reserve must never make a solvable task dead
+                # on arrival. Deterministic bootstrap/continuing policy uses
+                # Workers under the solving budget; it cannot borrow auxiliary
+                # money or pretend a Planner model call happened.
+                planned = ()
+                planner_call_made = False
             except ProviderUnavailableError:
                 return self._terminal_partial(
                     TerminationReason.PROVIDER_FAILED,
@@ -351,7 +353,8 @@ class TaskSolvingHarness:
                 ValueError,
             ):
                 planned = ()
-            steps_used = min(self.kernel.max_steps, steps_used + 1)
+            if planner_call_made:
+                steps_used = min(self.kernel.max_steps, steps_used + 1)
             planner_rounds += 1
             last_plan_signature = signature
             if not planned and self._bootstrap_intent_allowed(snapshot):
