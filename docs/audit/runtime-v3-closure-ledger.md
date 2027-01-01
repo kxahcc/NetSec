@@ -2698,6 +2698,45 @@ benchmark 能力已实现**。实现提交为
   Worker 执行、ChainPerceptor、Tool RAG、PUCT/UCB、proof search 或 live benchmark；下一门禁为
   V3.2.1。
 
+### V3.2.1 Planner–Dispatcher–Worker 离线闭环
+
+状态：**离线实现、契约/恢复/预算/并发门禁与真实浏览器产品走查 VERIFIED；同模型、同预算、
+同墙钟的小规模 pilot/A-B 未执行，不宣称 benchmark 竞争力或正式发布完成**。实现提交为
+`a2db511bb34438162afdacfdc7a3f1ee9009cade`；以下门禁在该提交的 clean 工作树上执行：
+
+- 完整 `tests/unit`：`1983 passed, 6 skipped`；
+- guard、docs layout、requirement ledger 与 production audit 合并：`70 passed`；
+- `npm --prefix apps/web run build`：typecheck、i18n/runtime-label/user-copy/分页/观测值/词表/
+  时间/数字/Runtime Analytics 合同、Vite build 与 bundle budget 全部通过；最终 46 个 JS
+  chunk，最大 `antd-CPny5ej7.js` 955.2 kB，在现有预算内；
+- Ruff（全部本轮 Python 改动）与 `git diff --check` 通过；Kernel 入口适配移至独立
+  `task_solving_entry.py`，`agent/kernel/kernel.py` 降至 3,459 行，未放宽 3,500 行守卫；
+- Task Solving / TaskBoard API / ExecutionBudget / Architecture / Kernel / AgentInstance /
+  Headless / Migration 定向集合：`135 passed`；
+- 新增契约回归覆盖：同模型 Planner 的有界 JSON/依赖标签/不变状态不重规划；单 Worker
+  快路径；只读并行与 mutating/unknown 串行；读租约拒绝真实写能力；Intent-scoped 投影上限；
+  pause/cancel/steer；无重复活跃租约；预算容量与终态结算；suspect lease 恢复；官方
+  pending 后同一 durable Run 暂停并以新 fenced attempt 续跑；Worker 构造失败隔离并释放
+  租约；未知孤儿预留无法恢复时 fail closed；有限预算下无投影的 Planner 调用在模型调用前
+  拒绝；
+- 真实浏览器（本地演示控制面 + Vite，Edge）走查：中文/英文，`390×844`、`1280×900`、
+  `1440×900`、`1920×1080`；四档宽度均 `documentElement.scrollWidth === innerWidth`，无水平
+  溢出；PagedItems 保持有界卡片；详情容器按实际宽度切为单列/双列，预算网格最终为
+  桌面 3×2、窄屏 2×3 完整排布，无空网格色带；操作员 steer 实际写入 TaskBoard 并刷新
+  timeline，方向取消确认/状态更新可用；
+- Markdown 走查确认标题、粗体与行内代码在引导卡中真实渲染为 `h3/strong/code`，不是纯文本；
+  中英文引导来源映射为“操作员/Operator”，浏览器 console 为 0 errors / 0 warnings；
+- 本轮审计修复的四个根机制：父 checkpoint 不再持有 Worker 子实例的恢复指针；未知孤儿
+  预留不能恢复时不再静默继续调度；Worker 构造/执行生命周期整体异常隔离并产出可对账
+  失败；有限预算下无法投影的辅助模型调用在调用前 fail closed；
+- 文档与产品边界：`31-task-solving-harness.md §10` 冻结 V3.2.1 的 Planner、Dispatcher、
+  WorkerProjection、预算、恢复 API/Web 规则；需求账本登记离线实现项为 verified，
+  `V3.2.1-PILOT-AB` 保持 deferred/live；路线图不把离线闭环写成能力成绩或正式 V3.2.1
+  收口；
+- 本提交未推送、未同步 release 分支、未移动或创建 tag，也未触碰远端 Kali/TSecBench。下一门
+  禁是在同一模型/预算/墙钟条件下的冻结小规模 pilot/A-B，核对官方得分、每美元得分、错误
+  放弃、恢复与缓存/上下文成本后，才能决定是否进入 V3.2.2 或宣称本阶段形成评测优势。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
