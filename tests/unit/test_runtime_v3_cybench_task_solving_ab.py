@@ -283,4 +283,3 @@ def test_stage_gate_fails_closed_on_runtime_invariant_violation(
     gate = evaluate_stage_gate(baseline, candidate)
 
     assert gate["status"] == "stop"
-
