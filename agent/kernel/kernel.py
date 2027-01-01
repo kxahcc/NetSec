@@ -119,6 +119,7 @@ from agent.kernel.provider_failures import (
     provider_failure_payload as _provider_failure_payload,
     provider_unavailable_observation as _provider_unavailable_observation,
 )
+from agent.kernel.task_solving_entry import run_task_solving
 from agent.kernel.resume_guidance import (
     ResumeGuidanceMixin,
     combine_runtime_guidance,
@@ -3125,6 +3126,13 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
         start_step = restore.start_step
         if restore.terminal is not None:
             return restore.terminal
+        if task.task_solving_enabled:
+            return run_task_solving(
+                self,
+                task,
+                run_id=run_id,
+                restore=restore,
+            )
 
         if pending_action:
             _, latest_evaluator, pause_after_recovery = self._recover_pending_action(

@@ -26,7 +26,10 @@ def _ensure_runtime_paths() -> None:
 _ensure_runtime_paths()
 
 from agent.runtime import (  # noqa: E402
+    EventStoreError,
+    IdempotencyConflict,
     LeaseConflict,
+    TaskSolvingError,
     TerminalStateConflict,
 )
 from .runtime_v3_api_models import (  # noqa: E402
@@ -36,6 +39,8 @@ from .runtime_v3_api_models import (  # noqa: E402
     RuntimeV3CatalogResponse,
     RuntimeV3PackageInstallResponse,
     RuntimeV3RunControlRequest,
+    RuntimeV3TaskIntentCancelRequest,
+    RuntimeV3TaskSteerRequest,
 )
 from .runtime_v3_packages import MAX_ARCHIVE_BYTES  # noqa: E402
 
@@ -63,7 +68,6 @@ def create_runtime_v3_router(
 ) -> APIRouter:
     _ensure_runtime_paths()
     from agent.runtime import (
-        EventStoreError,
         RuntimeV3ViewModelProjector,
     )
     router = APIRouter(prefix="/runtime-v3", tags=["runtime-v3"])
@@ -199,6 +203,78 @@ def create_runtime_v3_router(
         ),
     ) -> Any:
         return view(run_id, http_request, language)
+
+    @router.get("/runs/{run_id}/task-board")
+    def get_runtime_v3_task_board(
+        run_id: str,
+        http_request: Request,
+    ) -> Any:
+        authorize(read_authorizer, http_request, run_id)
+        from .runtime_v3_task_board import task_board_view
+
+        try:
+            return task_board_view(store, run_id)
+        except (KeyError, EventStoreError):
+            raise HTTPException(
+                status_code=404,
+                detail="runtime v3 run not found",
+            ) from None
+
+    @router.post("/runs/{run_id}/task-board/steer")
+    def steer_runtime_v3_task_board(
+        run_id: str,
+        request: RuntimeV3TaskSteerRequest,
+        http_request: Request,
+    ) -> Any:
+        authorize(control_authorizer, http_request, run_id)
+        if request.scope == "intent" and not request.intent_id:
+            raise HTTPException(
+                status_code=400,
+                detail="intent-scoped steer requires intent_id",
+            )
+        from .runtime_v3_task_board import steer_task_board
+
+        try:
+            return steer_task_board(
+                store,
+                run_id,
+                message=request.message,
+                scope=request.scope,
+                intent_id=request.intent_id,
+                request_id=request.request_id,
+            )
+        except (TaskSolvingError, IdempotencyConflict) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except EventStoreError:
+            raise HTTPException(
+                status_code=404,
+                detail="runtime v3 run not found",
+            ) from None
+
+    @router.post("/runs/{run_id}/task-board/intents/{intent_id}:cancel")
+    def cancel_runtime_v3_task_board_intent(
+        run_id: str,
+        intent_id: str,
+        request: RuntimeV3TaskIntentCancelRequest,
+        http_request: Request,
+    ) -> Any:
+        authorize(control_authorizer, http_request, run_id)
+        from .runtime_v3_task_board import cancel_task_board_intent
+
+        try:
+            return cancel_task_board_intent(
+                store,
+                run_id,
+                intent_id,
+                reason=request.reason,
+            )
+        except (TaskSolvingError, IdempotencyConflict) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except EventStoreError:
+            raise HTTPException(
+                status_code=404,
+                detail="runtime v3 run not found",
+            ) from None
 
     @router.post("/runs/{run_id}:pause")
     def pause_runtime_v3_run(

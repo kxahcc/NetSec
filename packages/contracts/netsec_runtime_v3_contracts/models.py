@@ -14,7 +14,7 @@ from .base import V3Model, utc_now
 from .base_tools import is_resident_base_capability
 from .harness_metrics_contracts import HarnessMetricsReport
 from .live_context_contracts import LiveContextPolicy, ModelVisibleLiveContext
-from .task_solving import parse_task_solving_config
+from .task_solving import TaskSolvingConfig, parse_task_solving_config
 
 
 _WORKFLOW_METADATA_KEYS = frozenset(
@@ -1001,6 +1001,16 @@ class TaskSpec(V3Model):
             except ValueError as exc:
                 raise ValueError(f"invalid task_solving metadata: {exc}") from exc
         return self
+
+    @property
+    def task_solving_config(self) -> TaskSolvingConfig | None:
+        raw = self.metadata.get("task_solving")
+        return parse_task_solving_config(raw) if raw is not None else None
+
+    @property
+    def task_solving_enabled(self) -> bool:
+        config = self.task_solving_config
+        return bool(config and config.enabled)
 
 
 class SubmissionContract(V3Model):

@@ -90,6 +90,21 @@ class RuntimeV3RunControlRequest(BaseModel):
     max_total_tokens: int | None = Field(default=None, ge=1)
 
 
+class RuntimeV3TaskSteerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    message: str = Field(min_length=1, max_length=4000)
+    scope: Literal["run", "intent", "target"] = "run"
+    intent_id: str = Field(default="", max_length=160)
+    request_id: str = Field(default="", max_length=160)
+
+
+class RuntimeV3TaskIntentCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reason: str = Field(default="operator_request", min_length=1, max_length=800)
+
+
 class RuntimeV3CatalogCapability(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

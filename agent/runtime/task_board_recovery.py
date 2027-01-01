@@ -264,13 +264,6 @@ class TaskBoardRecoveryMixin:
         reconciled_total = TaskBudget()
         for lease in active_leases:
             reconciled = command.reconciled_usage_by_lease.get(lease.lease_id)
-            if (
-                lease.reservation_status is TaskReservationStatus.ACTIVE
-                and reconciled is None
-            ):
-                raise TaskSolvingValidationError(
-                    "cancel requires reconciled usage for reserved leases"
-                )
             if reconciled is not None:
                 reconciled_total = _budget_add(reconciled_total, reconciled)
                 if lease.reservation_status is TaskReservationStatus.ACTIVE:
@@ -344,8 +337,10 @@ class TaskBoardRecoveryMixin:
         idempotency_key,
         releases,
     ):
-        if actor not in {"operator", "platform"}:
-            raise TaskBoardConflict("only operator or platform may revoke a lease")
+        if actor not in {"dispatcher", "operator", "platform"}:
+            raise TaskBoardConflict(
+                "only dispatcher, operator or platform may revoke a lease"
+            )
         lease = self._load_lease(connection, run_id, command.lease_id)
         if lease is None:
             raise TaskLeaseConflict(f"unknown lease: {command.lease_id}")
@@ -353,17 +348,13 @@ class TaskBoardRecoveryMixin:
             raise TaskLeaseConflict(
                 f"only an active lease can be revoked: {lease.status.value}"
             )
-        if (
-            lease.reservation_status is TaskReservationStatus.ACTIVE
-            and command.reconciled_usage is None
-        ):
-            raise TaskSolvingValidationError(
-                "reserved lease requires reconciled usage before revocation"
-            )
         intent = self._load_intent(connection, run_id, lease.intent_id)
         if intent is None:
             raise TaskLeaseConflict(f"unknown intent for lease: {lease.intent_id}")
-        if lease.reservation_status is TaskReservationStatus.ACTIVE:
+        if (
+            lease.reservation_status is TaskReservationStatus.ACTIVE
+            and command.reconciled_usage is not None
+        ):
             releases.append(lease.lease_id)
         revoked = self._revoked_lease(
             lease,

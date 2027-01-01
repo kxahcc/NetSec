@@ -794,4 +794,31 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  runtimeV3TaskBoard: (runId: string) =>
+    requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/task-board`,
+    ),
+  steerRuntimeV3TaskBoard: (
+    runId: string,
+    body: { message: string; scope?: string; intent_id?: string; request_id?: string },
+  ) =>
+    requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/task-board/steer`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
+  cancelRuntimeV3TaskIntent: (
+    runId: string,
+    intentId: string,
+    body: { reason?: string } = { reason: "operator_request" },
+  ) =>
+    requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/task-board/intents/${encodeURIComponent(intentId)}:cancel`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
 };

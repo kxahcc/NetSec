@@ -55,7 +55,14 @@ def _redacted_mapping(value: Mapping[str, object]) -> dict[str, Any]:
 
 
 def _budget_zero(budget: TaskBudget) -> bool:
-    return budget.is_zero
+    return not any(
+        (
+            budget.cost_usd,
+            budget.total_tokens,
+            budget.uncached_tokens,
+            budget.tool_calls,
+        )
+    )
 
 
 def _budget_add(left: TaskBudget, right: TaskBudget) -> TaskBudget:

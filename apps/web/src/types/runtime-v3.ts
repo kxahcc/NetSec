@@ -471,6 +471,131 @@ export interface RuntimeV3RunViewModel {
   workspace_sync?: RuntimeV3WorkspaceSync | null;
 }
 
+export interface TaskSolvingBudget {
+  cost_usd: number;
+  total_tokens: number;
+  uncached_tokens?: number;
+  tool_calls: number;
+  wall_seconds?: number;
+}
+
+export interface TaskSolvingMetrics {
+  schema_version: string;
+  run_id: string;
+  task_solving_enabled: boolean;
+  goal_count: number;
+  fact_count: number;
+  facts_by_trust: Record<string, number>;
+  intent_count: number;
+  intents_by_status: Record<string, number>;
+  active_lease_count: number;
+  expired_lease_count: number;
+  revoked_lease_count: number;
+  unreconciled_reservation_count: number;
+  reserved_cost_usd: number;
+  reserved_total_tokens: number;
+  reserved_uncached_tokens: number;
+  reserved_tool_calls: number;
+  pending_hint_count: number;
+  worker_trace_count: number;
+}
+
+export interface TaskSolvingIntentView {
+  intent_id: string;
+  title: string;
+  hypothesis: string;
+  status: string;
+  effect_class: "read_only" | "mutating" | "unknown" | string;
+  target: string;
+  target_generation: number;
+  priority: number;
+  attempts: number;
+  max_attempts: number;
+  blocked_reason: string;
+  current_worker_slot: number;
+  depends_on_count: number;
+  reserved_budget: TaskSolvingBudget;
+  reconciled_usage: TaskSolvingBudget;
+  updated_at: string;
+}
+
+export interface TaskSolvingWorkerView {
+  slot: number;
+  status: string;
+  intent_id: string;
+  intent_title: string;
+  effect_class: string;
+  attempt: number;
+  target_generation: number;
+  started_at: string | null;
+  heartbeat_at: string | null;
+  expires_at: string | null;
+  reserved_budget: TaskSolvingBudget;
+  reconciled_usage: TaskSolvingBudget;
+  reservation_status: string;
+  tool_calls: number;
+  model_calls: number;
+  last_summary: string;
+  unresolved_questions: string[];
+}
+
+export interface TaskSolvingGoalView {
+  title: string;
+  description: string;
+  status: string;
+  scope_targets: string[];
+  acceptance_conditions: string[];
+  constraints: Array<{
+    kind: string;
+    statement: string;
+    immutable: boolean;
+  }>;
+}
+
+export interface TaskSolvingFactView {
+  trust_level: string;
+  kind: string;
+  summary: string;
+  target: string;
+  target_generation: number;
+  stale: boolean;
+  evidence_count: number;
+  artifact_count: number;
+  created_at: string;
+}
+
+export interface TaskSolvingHintView {
+  source: string;
+  message: string;
+  scope: string;
+  kind: string;
+  intent_id: string;
+  drained: boolean;
+  created_at: string;
+}
+
+export interface RuntimeV3TaskBoardView {
+  schema_version: string;
+  run_id: string;
+  enabled: boolean;
+  mode?: string;
+  target_generations?: Array<{ target: string; generation: number }>;
+  metrics?: TaskSolvingMetrics;
+  overview?: {
+    goal_count: number;
+    fact_count: number;
+    intent_count: number;
+    active_worker_count: number;
+    blocking_reasons: string[];
+    target_health: string;
+  };
+  goals?: TaskSolvingGoalView[];
+  facts?: TaskSolvingFactView[];
+  intents?: TaskSolvingIntentView[];
+  workers?: TaskSolvingWorkerView[];
+  hints?: TaskSolvingHintView[];
+}
+
 export interface RuntimeV3CatalogCapability {
   capability_id: string;
   description: string;

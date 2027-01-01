@@ -13,6 +13,7 @@ import { V44_RESOURCES_EN, V44_RESOURCES_ZH } from "./locales/v44Resources";
 import { G54P_EXPERIENCE_EN, G54P_EXPERIENCE_ZH } from "./locales/g54pExperience";
 import { G54C_RESULTS_EN, G54C_RESULTS_ZH } from "./locales/g54cResults";
 import { OPERATOR_TOOLS_EN, OPERATOR_TOOLS_ZH } from "./locales/operatorTools";
+import { TASK_SOLVING_EN, TASK_SOLVING_ZH } from "./locales/taskSolving";
 // Stage prefixes are pipeline proper nouns: declared once, never localized
 // (see product/stage-labels.ts and scripts/check-stage-labels.mjs).
 
@@ -38,6 +39,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...G54P_EXPERIENCE_ZH,
     ...G54C_RESULTS_ZH,
     ...OPERATOR_TOOLS_ZH,
+    ...TASK_SOLVING_ZH,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "新建授权项目",
     "scope.projectCount": "项目数",
@@ -2420,6 +2422,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...G54P_EXPERIENCE_EN,
     ...G54C_RESULTS_EN,
     ...OPERATOR_TOOLS_EN,
+    ...TASK_SOLVING_EN,
     "app.title": "NetSec Agent V3",
     "scope.createTitle": "Create authorized project",
     "scope.projectCount": "Projects",

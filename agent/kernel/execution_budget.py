@@ -678,6 +678,17 @@ class ExecutionBudgetLedger:
         with self._lock:
             return self._usage.get(key, _Usage()).as_dict()
 
+    def instance_usage(
+        self,
+        instance_id: str,
+    ) -> dict[str, int | float] | None:
+        """Return observed usage only when this ledger knows the instance."""
+
+        key = str(instance_id or self.root_instance_id or "")
+        with self._lock:
+            usage = self._usage.get(key)
+            return usage.as_dict() if usage is not None else None
+
     def remaining(self, instance_id: str) -> dict[str, int | float | None]:
         """Return the tightest remaining run/agent limits for model planning."""
 
@@ -725,6 +736,137 @@ class ExecutionBudgetLedger:
                         (
                             float(limits.max_uncached_tokens or 0),
                             local.uncached_tokens,
+                        ),
+                    ),
+                    integer=True,
+                ),
+            }
+
+    def capacity_remaining(
+        self,
+        instance_id: str,
+        *,
+        reserve_ratio: float = 0.0,
+    ) -> dict[str, int | float | None]:
+        """Return capacity available for new reservations after usage/floor."""
+
+        key = str(instance_id or self.root_instance_id or "")
+        floor_ratio = max(0.0, min(1.0, float(reserve_ratio)))
+        with self._lock:
+            local = self._usage.get(key, _Usage())
+            run = self._run_usage
+            limits = self._limits.get(key, ExecutionBudgetLimits())
+            run_reserved = _BudgetReservation(instance_id="")
+            local_reserved = _BudgetReservation(instance_id=key)
+            for item in self._reservations.values():
+                run_reserved = _BudgetReservation(
+                    instance_id="",
+                    max_total_tokens=(
+                        run_reserved.max_total_tokens + item.max_total_tokens
+                    ),
+                    max_uncached_tokens=(
+                        run_reserved.max_uncached_tokens
+                        + item.max_uncached_tokens
+                    ),
+                    max_cost_usd=run_reserved.max_cost_usd + item.max_cost_usd,
+                    max_tool_calls=(
+                        run_reserved.max_tool_calls + item.max_tool_calls
+                    ),
+                )
+                if item.instance_id == key:
+                    local_reserved = _BudgetReservation(
+                        instance_id=key,
+                        max_total_tokens=(
+                            local_reserved.max_total_tokens
+                            + item.max_total_tokens
+                        ),
+                        max_uncached_tokens=(
+                            local_reserved.max_uncached_tokens
+                            + item.max_uncached_tokens
+                        ),
+                        max_cost_usd=(
+                            local_reserved.max_cost_usd + item.max_cost_usd
+                        ),
+                        max_tool_calls=(
+                            local_reserved.max_tool_calls + item.max_tool_calls
+                        ),
+                    )
+
+            def available(
+                pairs: tuple[tuple[float, float, float], ...],
+                *,
+                integer: bool,
+            ) -> int | float | None:
+                values: list[float] = []
+                for limit, used, reserved in pairs:
+                    if limit <= 0:
+                        continue
+                    floor = limit * floor_ratio
+                    values.append(
+                        max(0.0, limit - used - reserved - floor)
+                    )
+                if not values:
+                    return None
+                value = min(values)
+                return int(value) if integer else round(value, 9)
+
+            return {
+                "cost_usd": available(
+                    (
+                        (
+                            float(self.run_limits.max_cost_usd or 0),
+                            run.estimated_cost_usd,
+                            run_reserved.max_cost_usd,
+                        ),
+                        (
+                            float(limits.max_cost_usd or 0),
+                            local.estimated_cost_usd,
+                            local_reserved.max_cost_usd,
+                        ),
+                    ),
+                    integer=False,
+                ),
+                "total_tokens": available(
+                    (
+                        (
+                            float(self.run_limits.max_total_tokens or 0),
+                            run.total_tokens,
+                            run_reserved.max_total_tokens,
+                        ),
+                        (
+                            float(limits.max_total_tokens or 0),
+                            local.total_tokens,
+                            local_reserved.max_total_tokens,
+                        ),
+                    ),
+                    integer=True,
+                ),
+                "uncached_tokens": available(
+                    (
+                        (
+                            float(self.run_limits.max_uncached_tokens or 0),
+                            run.uncached_tokens,
+                            run_reserved.max_uncached_tokens,
+                        ),
+                        (
+                            float(limits.max_uncached_tokens or 0),
+                            local.uncached_tokens,
+                            local_reserved.max_uncached_tokens,
+                        ),
+                    ),
+                    integer=True,
+                ),
+                "tool_calls": available(
+                    (
+                        (
+                            float(self.run_limits.max_tool_calls or 0),
+                            run.tool_calls,
+                            run_reserved.max_tool_calls,
+                        ),
+                        (
+                            float(limits.max_tool_calls or 0),
+                            local.tool_calls,
+                            local_reserved.max_tool_calls,
                         ),
                     ),
                     integer=True,

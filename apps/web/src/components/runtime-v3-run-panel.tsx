@@ -29,6 +29,7 @@ import { ArtifactPreviewDrawer } from "./artifact-preview-drawer";
 import { EvidenceDrawer } from "./evidence-drawer";
 import { MarkdownExcerpt } from "./markdown-view";
 import { RuntimeV3RunControls } from "./runtime-v3-run-controls";
+import { TaskSolvingPanel } from "./task-solving-panel";
 import { RunCapabilityResultsPanel } from "./capability-results-workspace";
 import { ProductRunProvenance } from "./product-run-provenance";
 import { RuntimeV3WorkspaceSyncPanel } from "./runtime-v3-workspace-sync-panel";
@@ -754,6 +755,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
           </div>
         ))}
       </div>
+      <TaskSolvingPanel runId={runId} summary={summary} />
       <RuntimeV3WorkspaceSyncPanel sync={view.workspace_sync} />
 
       <Collapse

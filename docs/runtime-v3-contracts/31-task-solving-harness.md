@@ -1,6 +1,6 @@
 # Task-Solving Harness Contract
 
-Status: frozen for V3.2.0 implementation.  
+Status: active contract for V3.2.1 Planner–Dispatcher–Worker execution.
 Authority: [Runtime V3 design](../design/runtime-v3-authoritative-design.md),
 [V3.2 blueprint](../design/v3.2-task-solving-harness-blueprint.md), and this document.
 
@@ -341,3 +341,116 @@ Before V3.2.1 work starts, fail-first tests must cover:
 9. feature flag off preserves V3.1.5 behavior; V3.2 reader reads old events;
 10. guard/holdout checks reject benchmark-specific chain rules and hidden
     answer literals.
+
+## 10. V3.2.1 Planner–Dispatcher–Worker execution contract
+
+Task-solving remains opt-in through `TaskSpec.metadata["task_solving"]`.
+`TaskSpec.task_solving_enabled` is derived from that versioned configuration;
+an absent key, `enabled=false`, missing durable store, or missing active Run
+lease never enters this path. The Kernel contains only a single branch to the
+Task Solving entry adapter; planning, dispatch, execution, budget, recovery and
+projection live in the Harness rather than in Kernel business branches.
+
+### 10.1 Planner contract
+
+The Planner is a bounded role boundary using the same configured model/provider
+as Workers. It receives only a bounded TaskBoard projection and must return one
+`OBSERVATION` action containing either `{"intents": []}` or a bounded intent
+list. It cannot call target tools, finish the task, submit an answer, widen
+scope, change the model, raise a budget or inject hidden answers.
+
+The versioned defaults are:
+
+- `max_planner_rounds=6`;
+- `max_intents_per_plan=4`;
+- `priority` is clamped to `0..100`, with deterministic intent IDs derived
+  from Run, task, title, hypothesis, target generation and plan revision;
+- dependencies may refer only to existing intent labels or earlier new labels;
+  invalid or self/forward dependencies are dropped before TaskBoard validation.
+
+An unchanged TaskBoard state signature does not trigger another Planner call.
+If a fresh task has no intent or grounded fact, the Harness may create one
+deterministic bootstrap `unknown`/serialized intent so exploration can begin
+without inventing a target-specific workflow. Planner calls reserve and account
+against the auxiliary ceiling before invocation. Under any finite budget, an
+auxiliary call without a projected usage bound is rejected before model
+invocation. Protocol, provider or deadline failures are recorded as honest Run
+outcomes.
+
+### 10.2 Dispatcher and Worker contract
+
+Ready intents are ordered by priority descending, durable creation sequence and
+intent ID. The Dispatcher uses the single-Worker fast path when fewer than two
+ready independent intents are read-only, remaining task budget is below the
+configured threshold, or the next intent is mutating/unknown. Read-only intents
+may fan out only within target, Worker, campaign and budget limits. Mutating and
+unknown intents remain exclusive on the shared target.
+
+Each Worker is bound to exactly one Intent and receives the current target
+generation, Goal constraints, bounded verified facts, drained guidance,
+evidence-bound negative results, recent traces and open requirements. The
+versioned projection defaults are:
+
+- `max_worker_steps=32`;
+- `max_intent_wall_seconds=600`;
+- `worker_projection_max_facts=8`;
+- `worker_projection_max_hints=4`;
+- `worker_projection_max_traces=3`.
+
+A read-only lease rejects a capability whose authoritative resolved effect is
+not read-only before execution. Worker checkpoints and EvidenceLedger state are
+child-instance scoped. Worker outcomes remain durable through AgentInstance
+events and TaskBoard writeback; the parent Run ledger is rebuilt from the
+shared event stream after a batch. A parent checkpoint must not claim
+child-scoped observation/evidence/artifact pointers as its own recovery
+objects.
+
+Stateful model, Judge, Verifier and Evaluator ports are invoked through one
+shared serialization gate so concurrent Workers cannot corrupt `last_usage` or
+other provider-side state. Per-Intent wall time is enforced through the Worker
+model proxy and lease heartbeat; losing a lease cancels the Worker before its
+next decision. A failure during Worker construction or execution is isolated
+to that attempt as a reconciled platform/provider/deadline result; it cannot
+abort the concurrent batch and strand an active lease.
+
+### 10.3 Budget, pause, resume and terminal behavior
+
+Budget capacity is calculated from authoritative run and instance usage plus
+active reservations. The auxiliary reserve is withheld from Worker capacity,
+and grants are divided across remaining ready intents without exceeding
+requested or configured single-intent ceilings. Every Worker usage is
+reconciled back to its TaskBoard lease; an instance with no observed usage is
+reported as unknown rather than fabricated as zero. Unknown orphan reservations
+remain conservative until explicit reconciliation.
+
+`pause` stops new leases and revokes active leases with reconciled usage;
+non-terminal intents return to the scheduler unless dependencies or target
+generation prevent it. `cancel` revokes active leases and leaves no
+non-terminal intent. `DONE`/accepted official evidence stops further work and
+settles outstanding leases. An official `pending` verdict pauses the same
+durable Run with `EVALUATOR_PENDING`; resuming that Run reuses the TaskBoard
+and assigns a new fenced attempt without requiring a new Run.
+
+On restart, active leases are treated as suspect and expired before
+redispatch. Known instance usage reconciles the reservation; unknown usage is
+retained as `UNRECONCILED` and fenced from writeback. Terminal shutdown cancels
+remaining non-terminal intents and leaves no active TaskBoard lease. If an
+unreconciled reservation cannot be restored into the current budget ledger,
+the Harness fails closed as `partial/budget_exhausted` without dispatching new
+work; it never drops the reservation to regain capacity.
+
+### 10.4 Product projection and operator actions
+
+`GET /runtime-v3/runs/{run_id}/task-board` returns a user-facing additive view
+of Goals, grounded facts, directions/blockers, Worker slots, leases and budget
+reconciliation. It does not expose internal hashes, fencing tokens or
+implementation identifiers. When the feature is disabled it returns an
+additive `enabled=false` view and the Web panel renders nothing, leaving the
+V3.1.5 product surface unchanged.
+
+The Web panel uses Markdown rendering for Goals, hypotheses, guidance, Worker
+outputs and unresolved questions. It exposes bounded expensive-card paging, an
+operator steer action, per-intent cancellation with confirmation, and
+container-responsive 3/2-column budget/KPI layout at the detail pane's actual
+width. All labels, statuses and guidance sources are localized in both Chinese
+and English.

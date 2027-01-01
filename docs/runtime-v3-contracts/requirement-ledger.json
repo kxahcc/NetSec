@@ -4240,6 +4240,139 @@
       "blocking": true,
       "notes": "Guard and holdout fixtures reject benchmark identifiers and hidden answer literals while accepting generic capability rules; no benchmark-specific branch enters Agent core.",
       "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.1-PLANNER-DISPATCHER",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §4.1, §10.1-§10.2",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving_harness.py"
+      ],
+      "evidence": [
+        "agent/harness/task_solving_planner.py",
+        "agent/harness/task_solving_dispatcher.py",
+        "agent/harness/task_solving_harness.py",
+        "docs/runtime-v3-contracts/31-task-solving-harness.md"
+      ],
+      "blocking": true,
+      "notes": "The opt-in Kernel branch reaches a bounded same-model Planner and deterministic Dispatcher. Unchanged TaskBoard state is not replanned, priorities and dependency labels are bounded, and single-Worker fast-path plus read-only fan-out versus mutating/unknown serialization are covered by contract tests.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.1-WORKER-PROJECTION",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §4.1, §10.2",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving_harness.py"
+      ],
+      "evidence": [
+        "agent/harness/task_solving_worker.py",
+        "agent/harness/task_solving_runtime.py",
+        "agent/harness/task_solving_models.py"
+      ],
+      "blocking": true,
+      "notes": "Each Worker is bound to one Intent with current-generation facts, constraints, guidance, negative outcomes and traces within versioned projection limits. A read-only lease blocks an authoritative mutating capability before execution, and Worker evidence stays instance-scoped while TaskBoard and AgentInstance events remain durable.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.1-CONCURRENCY-BUDGET",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §4, §6, §10.2-§10.3",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving_harness.py",
+        "tests/unit/test_runtime_v3_task_solving.py",
+        "tests/unit/test_runtime_v3_execution_budget.py"
+      ],
+      "evidence": [
+        "agent/kernel/execution_budget.py",
+        "agent/harness/task_solving_budget.py",
+        "agent/harness/task_solving_runtime.py",
+        "agent/runtime/task_board_authoring.py"
+      ],
+      "blocking": true,
+      "notes": "Capacity projection includes usage and reservations, withholds the Planner auxiliary reserve and reconciles every Worker lease. Shared stateful model/Judge/Verifier/Evaluator ports are serialized. Contract tests assert no duplicate active lease, no budget ceiling overrun, no residual active lease at terminal state and honest unknown-instance reconciliation.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.1-LIFECYCLE-RECOVERY",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §3.3, §10.3",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving_harness.py",
+        "tests/unit/test_runtime_v3_agent_instances.py",
+        "tests/unit/test_runtime_v3_headless.py"
+      ],
+      "evidence": [
+        "agent/harness/task_solving_harness.py",
+        "agent/kernel/task_solving_entry.py",
+        "agent/harness/agent_instance_events.py"
+      ],
+      "blocking": true,
+      "notes": "Suspect leases recover before redispatch; pause, cancel, accepted completion and target-generation changes settle or block work correctly. An official pending verdict pauses the same durable Run, parent checkpoints do not claim child-scoped recovery pointers, and resume assigns a new fenced attempt to the existing TaskBoard intent.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.1-API-WEB",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving-product",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §10.4",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_board_api.py"
+      ],
+      "evidence": [
+        "services/control_plane/netsec_control_plane/runtime_v3_task_board.py",
+        "services/control_plane/netsec_control_plane/route_runtime_v3.py",
+        "apps/web/src/components/task-solving-panel.tsx",
+        "apps/web/src/locales/taskSolving.ts",
+        "apps/web/src/styles/runtime-v3-presentation.css"
+      ],
+      "blocking": true,
+      "notes": "The additive API exposes a localized, user-facing TaskBoard projection without internal hashes or fencing identifiers; operator steer and per-intent cancellation are bounded. Playwright walkthrough covers zh-CN/en-US, 390/1280/1440/1920 widths, no horizontal overflow, Markdown heading/bold/code rendering, source localization, budget grid cleanliness and zero browser console errors.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3.2.1-COMPAT",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §8, §10",
+      "tests": [
+        "tests/unit/test_runtime_v3_architecture_contract.py",
+        "tests/unit/test_runtime_v3_kernel.py",
+        "tests/unit/test_runtime_v3_task_solving_harness.py"
+      ],
+      "evidence": [
+        "agent/kernel/kernel.py",
+        "agent/kernel/task_solving_entry.py",
+        "packages/contracts/netsec_runtime_v3_contracts/models.py"
+      ],
+      "blocking": true,
+      "notes": "Task solving is enabled only by declarative TaskSpec metadata; absent or disabled runs keep the V3.1.5 path and UI. The Kernel keeps one entry branch and remains below the unchanged architecture line ceiling; the entry adapter owns projection without relaxing any guard.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.1-PILOT-AB",
+      "phase": "3.2.1",
+      "owner": "runtime-task-solving-evaluation",
+      "status": "deferred",
+      "design_section": "31-task-solving-harness.md §7",
+      "tests": [],
+      "evidence": [
+        "docs/design/v3.2-task-solving-harness-blueprint.md",
+        "docs/audit/runtime-v3-closure-ledger.md"
+      ],
+      "blocking": false,
+      "notes": "Offline implementation and browser quality are verified, but no same-model, same-budget, same-wall-clock small pilot or A/B result is claimed. Real score/cost/recovery comparison remains required before V3.2.1 can be reported as benchmark capability evidence.",
+      "verification_scope": "live"
     }
   ]
 }

@@ -97,6 +97,13 @@ class TaskSolvingConfig(V3Model):
     max_mutating_concurrency_per_target: Literal[1] = 1
     max_total_workers: int = Field(default=8, ge=1, le=64)
     campaign_max_parallel: int | None = Field(default=None, ge=1, le=32)
+    max_planner_rounds: int = Field(default=6, ge=1, le=64)
+    max_intents_per_plan: int = Field(default=4, ge=1, le=12)
+    max_worker_steps: int = Field(default=32, ge=1, le=256)
+    max_intent_wall_seconds: int = Field(default=600, ge=1, le=86400)
+    worker_projection_max_facts: int = Field(default=8, ge=1, le=32)
+    worker_projection_max_hints: int = Field(default=4, ge=1, le=16)
+    worker_projection_max_traces: int = Field(default=3, ge=0, le=12)
     auxiliary_budget_ratio: float = Field(default=0.15, ge=0.0, le=0.25)
     max_single_intent_budget_ratio: float = Field(default=0.35, ge=0.0, le=1.0)
     single_worker_budget_threshold_ratio: float = Field(

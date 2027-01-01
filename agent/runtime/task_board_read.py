@@ -21,6 +21,28 @@ from agent.runtime.task_board_rows import (
 
 
 class TaskBoardReadMixin:
+    def task_intent(self, run_id: str, intent_id: str):
+        with self.event_store._lock, self.event_store._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM runtime_v3_task_intents
+                WHERE run_id = ? AND intent_id = ?
+                """,
+                (run_id, intent_id),
+            ).fetchone()
+        return row_to_intent(row) if row is not None else None
+
+    def task_lease(self, run_id: str, lease_id: str):
+        with self.event_store._lock, self.event_store._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM runtime_v3_task_leases
+                WHERE run_id = ? AND lease_id = ?
+                """,
+                (run_id, lease_id),
+            ).fetchone()
+        return row_to_lease(row) if row is not None else None
+
     def snapshot(self, run_id: str) -> TaskBoardSnapshot:
         with self.event_store._lock, self.event_store._connection() as connection:
             connection.execute("BEGIN")
