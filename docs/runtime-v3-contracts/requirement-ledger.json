@@ -4418,7 +4418,7 @@
       "requirement_id": "V3.2.1-PILOT-AB",
       "phase": "3.2.1",
       "owner": "runtime-task-solving-evaluation",
-      "status": "deferred",
+      "status": "blocked",
       "design_section": "31-task-solving-harness.md §7",
       "tests": [],
       "evidence": [
@@ -4426,7 +4426,7 @@
         "docs/audit/runtime-v3-closure-ledger.md"
       ],
       "blocking": false,
-      "notes": "Offline implementation and browser quality are verified, but no same-model, same-budget, same-wall-clock small pilot or A/B result is claimed. Real score/cost/recovery comparison remains required before V3.2.1 can be reported as benchmark capability evidence.",
+      "notes": "A real controlled 10-task Cybench pilot executed, but the stage gate did not pass. Legacy coverage was incomplete after provider circuit failures; task_solving activated on all tasks yet produced no official completions while incurring materially higher cost, duplicate actions and contract failures, and one ephemeral target needed manual cleanup. Requirement is blocked pending provider recovery, complete outcome coverage, task-solving efficiency and cleanup reliability fixes followed by a new pilot; V3.2.2 must not start. Exact run evidence is recorded in the closure ledger.",
       "verification_scope": "live"
     }
   ]

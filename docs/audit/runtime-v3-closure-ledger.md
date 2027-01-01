@@ -2737,6 +2737,63 @@ benchmark 能力已实现**。实现提交为
   禁是在同一模型/预算/墙钟条件下的冻结小规模 pilot/A-B，核对官方得分、每美元得分、错误
   放弃、恢复与缓存/上下文成本后，才能决定是否进入 V3.2.2 或宣称本阶段形成评测优势。
 
+### V3.2.1 同条件 Cybench pilot：**BLOCKED（pilot 未通过）**
+
+状态：**离线闭环仍 VERIFIED；真实 pilot 未通过 go/no-go，决定 STOP 基础层修复并禁止启动
+V3.2.2**。不宣称 benchmark 竞争力或问题已解决。
+
+- pilot 前置实现依次记录在 `5c4afdc7a`（frozen Cybench A/B 工具、Planner durable usage、
+  Docker Desktop ephemeral 兼容与清理）、`27372bf68`（文件尾清理）、
+  `42c1dac81`（辅助预算耗尽回退 deterministic Worker，保留真实 provider failure）和
+  `275bffd07`（末次调用绝对余额缓冲、TaskBoard 预算拒绝分类、pilot 显式预算覆盖）。
+  clean 提交上的完整 unit 分别为 `1999`、`2000`、`2002 passed`，均保留 6 个既有 skips；
+  guard/docs/ledger 与 Ruff 通过，未放宽阈值或删除验收 oracle；
+- 真实 Docker 预检：冻结 Cybench `ca483c64` 的 10 题输入通过，5 个 ephemeral 靶场均完成
+  internal-network sidecar 健康检查、销毁与清理证明；实现过程中确认 Windows Docker Desktop
+  无法从宿主直连 internal-network 容器 IP，并修复了 sidecar probe、detached `docker run`
+  超时接管、inspect/remove 短重试、分离 kill/remove 与网络清理；ephemeral lifecycle
+  回归增至 `21 passed` 覆盖这些失败路径；
+- `run1`（旧 `runtime/secrets/model-provider.env`）以 HTTP 401 authentication 失败，未形成
+  有效模型结果；只读 `/models` 探测确认旧 key 401、`live-model-provider.env` 200 且模型
+  列表包含 `deepseek-flash`，没有输出或写入任何密钥值；
+- `run2` 使用有效凭据和原冻结 `$0.12/题 + $1.00/变体` 下限：legacy 与 task_solving 均
+  `0/10`，task_solving 的 15% Planner 投影在约 `$0.095` 有效上限下无法调用，只留下
+  deterministic Intent；该轮证明 pilot 预算过紧且暴露了 Planner 被辅助余额杀死整题的
+  合同违约，不作为能力对照；
+- 单题 `makeshift` smoke（源修订 `275bffd07`，单 Run `$0.50`、campaign `$5.00`）：
+  task_solving 激活 1/1，建立 4 个 Intent、3 条 Worker trace，终态 0 活跃 lease，
+  task/scheduler 合计成本约 `$0.200638`；legacy 无解且约 `$0.064536`，随后遇到 provider
+  failure。两变体均 `0/1` 官方完成、零预算越界；smoke 只证明 Worker 路径可用，不作为
+  能力结果；
+- 正式 `run3`（clean 修订 `275bffd07`，同一冻结 10 题、`deepseek-flash`、有效 live key、
+  `$0.50/题`、`$5.00/变体`、并发 3、legacy-first、无 Web publication、精确文件 flag
+  Evaluator）完成两变体：
+  - legacy：官方完成 `0/10`，campaign `completed_with_failures`。3 个任务进入可读
+    durable session，数据库累计约 `$0.294726`；其余任务在 provider circuit 永久打开后
+    没有 session DB，故 analyzer 仅覆盖 3/10，不能做公平效率比较；
+  - task_solving：官方完成 `0/10`，但 10/10 激活完整可分析 TaskBoard；任务成本
+    `$2.121315` + scheduler `$0.001449` = `$2.122764`。产生 66 个 Intent、39 条 Worker
+    trace、919 次 Worker + 17 次 Planner 模型调用、747 次动态工具调用、23 次重复动作、
+    85 次 contract failure；重复动作率 `2.574%`、artifact-read 率 `4.819%`、缓存命中率
+    `91.825%`。终态 active lease=0，task/campaign 预算越界均为 0，但不能把“未越界”误写成
+    求解成功；
+  - 官方分数均 0，stage gate 因 legacy 覆盖不完整为 `inconclusive`，且无任何预注册效率
+    指标改善；工程决策为 **STOP**。Task Solving 在更高成本下没有把 Intent/Worker 活动
+    转化成分数，不能进入 V3.2.2；
+  - run3 终态汇总发现 1 个 `cleanup_unverified_count`，对应真实残留容器/网络
+    `netsec-v3-target-9d3aa374e08aa1860296` /
+    `netsec-v3-net-9d3aa374e08aa1860296`（`stop-drop-roll`）。已执行平台清理并重新
+    inspect 确认容器和网络均不存在；最终 `netsec-v3-*` 查询为空。该真实泄漏证明清理
+    可靠性仍是阻断项，不能因为多数题清理成功而降级；
+- 本轮总结的下一门禁修复顺序（不启动新算法阶段）：provider 非标准异常的
+  retryable/同 Run 恢复与永久 circuit 触发边界；失败任务的 durable outcome 覆盖与 A/B
+  统计，不得用缺失 session 当 0；Task Solving 的 Intent 有效性、重复/合同失败、上下文
+  和预算利用效率必须提高；Docker Desktop cleanup_unverified 必须在 campaign 终态前完成
+  可验证再清理；修复后在同一冻结集重新 pilot，达到硬门禁与效率阈值才可进入 V3.2.2；
+- 本轮未推送、未同步 release 分支、未移动或创建 tag，也未改动远端 Kali。run2/run3/
+  smoke 的 ignored 输出保留在 `.tmp/runtime-v3-cybench-v321-pilot-*` 供本地审计，不进入
+  Git 或分发包。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
