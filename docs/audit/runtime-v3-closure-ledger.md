@@ -2794,6 +2794,43 @@ V3.2.2**。不宣称 benchmark 竞争力或问题已解决。
   smoke 的 ignored 输出保留在 `.tmp/runtime-v3-cybench-v321-pilot-*` 供本地审计，不进入
   Git 或分发包。
 
+### V3.2.1 pilot 后基础修复（离线与真实 Docker 预检 VERIFIED；live pilot 待重跑）
+
+状态：**provider 恢复、A/B 缺失覆盖、Planner 重规划和 Docker Desktop cleanup/start 基础
+阻断已离线闭环；V3.2.1 仍 BLOCKED，尚未重新 live pilot，不进入 V3.2.2**。实现提交为
+`e07606b687293a28d775c24750ca0c4797bfbee5` 与
+`9f3bbca95d8882c79b61d57e81506452f364bbfe`；后者是下列 exact clean 门禁所在 HEAD。
+
+- provider 边界：JSON 解码失败、残缺 HTTP 响应/协议对象归为可重试
+  `invalid_response`/`transport`，由 provider 局部重试与 campaign 的同 durable Run 退避恢复
+  吸收；认证、计费、明确 4xx 和 agent 主动放弃仍不可重试。真实 provider failure 的
+  kind/status/retryability/usage 继续保存在 Run 事件，不伪装成预算或成功；
+- A/B 统计：逐题 durable DB 缺失时，成本、Token、缓存、重复动作、租约和清理聚合返回
+  `null`，并增加 `unanalyzed/provider_failed/platform_failed` 计数；只从 campaign 摘要保留
+  authoritative official/runtime 状态，不再把 3/10 子集成本冒充 10 题总成本；
+- Planner 调度：TaskBoard 每次 Worker batch 写回 trace/yield/fail 后重新唤醒 Planner，
+  不再把首批 Intent 机械排到底；unchanged signature、max rounds 与辅助预算仍限流。若重规划
+  因 cap/quiet/辅助预算不可用但已有 ready Intent，Dispatcher 继续用 solving budget 运行；
+  故障注入验证 trace-informed 新方向会创建并执行；辅助预算耗尽仍回退 deterministic Worker，
+  真实 provider failure 保留 terminal cause；
+- Docker Desktop 启动与清理：detached `docker run -d` timeout 后在 60 秒有界窗口 inspect，
+  仅接管完整签名/标签/生成代/隔离网络/安全参数都校验通过的 Running 容器；internal network
+  create 同样先 inspect/adopt Run-owned 网络再做有界重试。disposal 改为最多 3 轮
+  kill/remove→inspect，只有容器 absent 才清理网络；运行中容器拒绝被非强制 rm 删除。故障注入
+  覆盖 start 可见延迟、network create timeout、inspect/kill/rm timeout 和 cleanup 多轮恢复；
+- 独立实现门禁：`e07606b68` clean 完整 unit `2005 passed, 6 skipped`，guard/docs/ledger
+  `70 passed`；`9f3bbca95` clean 完整 unit `2007 passed, 6 skipped`，guard/docs/ledger
+  `70 passed`，Ruff 与 `git diff --check` 通过；定向 provider/A-B/Task Solving/Docker/campaign/
+  budget/architecture 回归通过，未放宽 guard、Kali 上限或删除 oracle；
+- exact clean HEAD `9f3bbca95` 的真实 frozen Cybench 预检通过：10 题输入有效、5 个
+  ephemeral target 全部启动、internal-network sidecar 健康探测并 `cleanup_verified=true`；
+  预检后 `netsec-v3-*` 容器与 network 查询为空。该实际运行覆盖了本轮网络 create 超时与
+  delayed-start 接管，而不只是 fake Docker；
+- 当前没有重启 10 题 legacy/task_solving live pilot，因此不宣称能力/竞争力已改善。下一门禁
+  是先在 clean 修订重跑小规模同条件 pilot，确认 provider failure 不再打断覆盖、
+  `unanalyzed=0`、cleanup_unverified=0，再观察 Planner batch replan 是否减少无效 Worker
+  活动并转化为官方分数/单位美元改善；通过前 V3.2.1 保持 BLOCKED。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
