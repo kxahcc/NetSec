@@ -2660,6 +2660,44 @@ live benchmark/A-B 仍待授权窗口**。代码提交为 `1f56df6b1e`，仅本�
   得分 4200/22210，累计估算成本约 `$3.2`。该结果不作为竞争力结论；角色规划器/Director 解析与
   子 Agent 预算归并已在本次修复，单题 375K uncached token 上限与竞赛级预算策略留待 V3.2。
 
+### V3.2.0 任务求解合同与 Task Board 底座
+
+状态：**V3.2.0 合同、事务、恢复与兼容门禁 VERIFIED；不宣称 Planner/Dispatcher/Worker 或
+benchmark 能力已实现**。实现提交为
+`91460d669d7ee56c492c65317cec8fb9dc7ad2a8`，在干净工作树上完成下列回读；未移动发布标签、
+未推送远端、未改动 Kali 环境。
+
+- 新增 `TaskSpec.metadata["task_solving"]` 版本化可选配置，默认关闭；`enabled=false` 或键缺失
+  时 V3.1.5 路径、事件、预算和界面不变，旧 SQLite 数据库可被 V3.2 reader 读取；
+- 在同一 Runtime V3 SQLite 数据库内新增 7 张 additive TaskBoard 表：
+  goals、facts、intents、intent edges、hints、leases 与 worker traces；规范化行携带创建/更新
+  sequence 与 row version，Run event 仍是执行真值；
+- 新增版本化 `netsec.runtime_v3_task_board_event/1` payload 和 additive `task.*` 事件；
+  公共 EventStore 直接追加 TaskBoard 事件被拒绝，TaskBoard 行更新与事件追加在同一
+  `BEGIN IMMEDIATE` 事务内提交或回滚；
+- 实现 deterministic idempotency key、请求指纹冲突拒绝与多事件关联组回放；实现 Lease TTL、
+  monotonic fencing token、心跳无事件更新、active Run lease 前置、过期/撤销/取代写回拒绝、
+  进程重启强制回收和 attempt 上限，避免双 Worker 写回；
+- 实现目标代次派生与对账：旧代次 fact/intent/writeback 被拒绝，代次变化将旧 fact 标为 stale、
+  阻断受影响 intent、撤销活跃 lease，并保留未对账预算预留直到显式 usage reconciliation；
+- 实现 read-only 并行上限及 mutating/unknown 互斥；unknown 按 mutating 处理。实现 Observed、
+  Derived、Hypothesis、Negative 与 Finding reference 的信任边界；Hypothesis 不可解锁链，
+  Finding entry 只接受 accepted verdict 或 official result 事件背后的引用；
+- `ExecutionBudgetLedger` 增加只做容量预留的接口，TaskBoard 的 lease 通过同一账本预留并受
+  task/run、single-intent 与配置上限约束；余额仅在提交终态或显式对账后释放，失败事务补偿释放
+  新预留，孤儿预留保持保守并可通过 `task.lease_reconciled` 对账；
+- TaskBoard snapshot 可从已校验的完整 Run event 链确定性重建；metrics 暴露目标、事实/意图
+  分布、lease 与 active/unreconciled budget 预留；guard 与 holdout 样例拒绝 benchmark 标识与
+  隐藏答案字面量，同时接受通用能力规则；
+- 机械边界整理后，`TaskBoardStore` 门面 373 行，职责拆为 context、authoring、recovery、read、
+  row projection 等模块，未放宽既有 architecture/guard 阈值；
+- 独立提交门禁（`dirty=false`）：完整 `tests/unit` 为 `1966 passed, 6 skipped`；guard、docs
+  layout 与 requirement ledger 合并为 `67 passed`；`npm --prefix apps/web run typecheck`、
+  Ruff 与 `git diff --check` 通过；
+- 本切片只完成 V3.2.0 底座，不含 Planner–Dispatcher–Worker 接入、单 Worker 快路径、并行
+  Worker 执行、ChainPerceptor、Tool RAG、PUCT/UCB、proof search 或 live benchmark；下一门禁为
+  V3.2.1。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。
