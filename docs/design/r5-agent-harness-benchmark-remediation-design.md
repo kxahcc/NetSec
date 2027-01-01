@@ -91,8 +91,9 @@ Role/Skill guidance 同样补充上述通用进度和委派原则，不包含 be
   Host 端口、drop all capabilities、启用 no-new-privileges，并受资源与 15 秒命令上限约束，
   成功或失败都清理确定性 probe 容器；
 - detached `docker run` CLI 偶发在 daemon 已启动后继续等待时，只允许按确定性容器名 inspect
-  并接管 Running 容器，随后仍执行完整签名/标签/网络/安全参数校验；不可读或不匹配继续
-  fail closed；
+  并在有界可见窗口内等待后接管 Running 容器，随后仍执行完整签名/标签/网络/安全参数校验；
+  network create CLI 超时同样先 inspect/验证 Run-owned 网络，再决定是否重试 create；不可读或
+  不匹配继续 fail closed；
 - 支持暂停恢复时对同 Run 容器、网络、标签、spec digest 与地址的一致性恢复；容器缺失或地址
   变化时拒绝不安全恢复；
 - `dispose` 使用有界 kill/remove 和网络删除重试，并分别 inspect 确认两者均不存在，返回

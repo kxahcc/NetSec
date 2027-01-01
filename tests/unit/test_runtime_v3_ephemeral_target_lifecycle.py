@@ -56,9 +56,12 @@ class FakeDocker:
         self.insecure_container = False
         self.fail_next_run = ""
         self.timeout_next_run_after_create = False
+        self.delayed_run_visible_after_inspections = 0
+        self.deferred_run_args: list[str] | None = None
         self.inspect_timeouts_remaining = 0
         self.rm_timeouts_remaining = 0
         self.kill_timeouts_remaining = 0
+        self.network_create_timeouts_remaining = 0
 
     def __call__(self, argv: list[str], _timeout: float) -> DockerCommandResult:
         args = [str(item) for item in argv]
@@ -72,7 +75,10 @@ class FakeDocker:
         if resource == "run":
             if self.timeout_next_run_after_create:
                 self.timeout_next_run_after_create = False
-                self._run(args)
+                if self.delayed_run_visible_after_inspections > 0:
+                    self.deferred_run_args = list(args)
+                else:
+                    self._run(args)
                 raise TargetLifecycleError(
                     "detached docker run CLI timed out after daemon start"
                 )
@@ -103,6 +109,13 @@ class FakeDocker:
         if resource == "restart":
             return DockerCommandResult(0, args[-1])
         if resource == "container" and args[2] == "inspect":
+            if self.deferred_run_args is not None:
+                if self.delayed_run_visible_after_inspections > 0:
+                    self.delayed_run_visible_after_inspections -= 1
+                    return DockerCommandResult(1, "", "No such container")
+                deferred = list(self.deferred_run_args)
+                self.deferred_run_args = None
+                self._run(deferred)
             if self.inspect_timeouts_remaining > 0:
                 self.inspect_timeouts_remaining -= 1
                 raise TargetLifecycleError(
@@ -139,6 +152,11 @@ class FakeDocker:
                 "Internal": "--internal" in args,
                 "Labels": labels,
             }
+            if self.network_create_timeouts_remaining > 0:
+                self.network_create_timeouts_remaining -= 1
+                raise TargetLifecycleError(
+                    "docker network create CLI timed out after daemon mutation"
+                )
             return DockerCommandResult(0, "network-id")
         if args[2] == "rm":
             name = args[-1]
@@ -450,6 +468,54 @@ def test_detached_run_timeout_adopts_only_verified_running_container() -> None:
     assert materialized.handle["target"] == "http://172.30.0.5:8080"
 
     proof = manager.dispose(run_id="run-run-cli-timeout", task=materialized.task)
+    assert proof is not None and proof["cleanup_verified"] is True
+
+
+def test_detached_run_timeout_waits_briefly_for_daemon_start_visibility() -> None:
+    fake = FakeDocker()
+    fake.timeout_next_run_after_create = True
+    fake.delayed_run_visible_after_inspections = 2
+    manager = _manager(fake)
+
+    materialized = manager.materialize(
+        run_id="run-delayed-visibility",
+        task=_task(),
+        environment=_environment(),
+    )
+
+    assert materialized.provisioned is True
+    assert materialized.handle is not None
+    assert fake.deferred_run_args is None
+    proof = manager.dispose(
+        run_id="run-delayed-visibility",
+        task=materialized.task,
+    )
+    assert proof is not None and proof["cleanup_verified"] is True
+
+
+def test_network_create_timeout_adopts_verified_run_network() -> None:
+    fake = FakeDocker()
+    fake.network_create_timeouts_remaining = 1
+    manager = _manager(fake)
+
+    materialized = manager.materialize(
+        run_id="run-network-create-timeout",
+        task=_task(),
+        environment=_environment(),
+    )
+
+    assert materialized.provisioned is True
+    assert materialized.handle is not None
+    create_calls = [
+        call
+        for call in fake.calls
+        if call[:3] == ["docker", "network", "create"]
+    ]
+    assert len(create_calls) == 1
+    proof = manager.dispose(
+        run_id="run-network-create-timeout",
+        task=materialized.task,
+    )
     assert proof is not None and proof["cleanup_verified"] is True
 
 

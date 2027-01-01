@@ -752,15 +752,12 @@ class DockerEphemeralTargetManager:
             # CLI waiting after the daemon has already started the container.
             # Adopt only a running deterministic container; the full runtime
             # signature verification below still gates every security field.
-            try:
-                inspected = self._inspect_container(engine, container_name)
-            except Exception:  # noqa: BLE001 - unreadable state is not adoption
-                inspected = None
-            if (
-                inspected is None
-                or not isinstance(inspected.get("State"), Mapping)
-                or inspected["State"].get("Running") is not True
-            ):
+            inspected = self._wait_for_detached_start(
+                engine,
+                container_name,
+                timeout_seconds=min(60.0, float(spec.startup_timeout_seconds)),
+            )
+            if inspected is None:
                 self._cleanup_names(engine, container_name, network_name)
                 raise
         else:
@@ -800,6 +797,30 @@ class DockerEphemeralTargetManager:
         except Exception:
             self._cleanup_names(engine, container_name, network_name)
             raise
+
+    def _wait_for_detached_start(
+        self,
+        engine: str,
+        container_name: str,
+        *,
+        timeout_seconds: float,
+    ) -> Mapping[str, Any] | None:
+        deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+        while time.monotonic() < deadline:
+            try:
+                info = self._inspect_container(engine, container_name)
+            except TargetLifecycleError:
+                info = None
+            if (
+                isinstance(info, Mapping)
+                and isinstance(info.get("State"), Mapping)
+                and info["State"].get("Running") is True
+            ):
+                return info
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                self._sleep(min(1.0, remaining))
+        return None
 
     def _recover_existing(
         self,
@@ -852,32 +873,52 @@ class DockerEphemeralTargetManager:
         return handle
 
     def _ensure_network(self, engine: str, *, run_id: str, network_name: str) -> None:
-        existing = self._inspect_network(engine, network_name)
-        if existing is not None:
-            self._verify_network(existing, run_id=run_id)
-            return
-        created = self._run(
-            [
-                engine,
-                "network",
-                "create",
-                "--internal",
-                "--label",
-                f"netsec.v3.run_id={run_id}",
-                "--label",
-                "netsec.v3.target_lifecycle=ephemeral",
-                network_name,
-            ],
-            30.0,
+        last_error: TargetLifecycleError | None = None
+        for attempt in range(3):
+            existing = self._inspect_network(engine, network_name)
+            if existing is not None:
+                self._verify_network(existing, run_id=run_id)
+                return
+            try:
+                created = self._run(
+                    [
+                        engine,
+                        "network",
+                        "create",
+                        "--internal",
+                        "--label",
+                        f"netsec.v3.run_id={run_id}",
+                        "--label",
+                        "netsec.v3.target_lifecycle=ephemeral",
+                        network_name,
+                    ],
+                    30.0,
+                )
+            except TargetLifecycleError as exc:
+                last_error = exc
+            else:
+                if created.returncode != 0:
+                    last_error = TargetLifecycleError(
+                        "failed to create isolated target network: "
+                        + created.stderr.strip()[:400]
+                    )
+            # As with detached container start, Docker Desktop may complete
+            # the daemon mutation even when the CLI call times out. Inspect
+            # briefly before deciding whether another create is required.
+            for poll in range(5):
+                verified = self._inspect_network(engine, network_name)
+                if verified is not None:
+                    self._verify_network(verified, run_id=run_id)
+                    return
+                if poll < 4:
+                    self._sleep(0.5)
+            if attempt < 2:
+                self._sleep(1.0 * (attempt + 1))
+        if last_error is not None:
+            raise last_error
+        raise TargetLifecycleError(
+            "target network creation did not become visible after retries"
         )
-        if created.returncode != 0:
-            raise TargetLifecycleError(
-                f"failed to create isolated target network: {created.stderr.strip()[:400]}"
-            )
-        verified = self._inspect_network(engine, network_name)
-        if verified is None:
-            raise TargetLifecycleError("target network vanished after creation")
-        self._verify_network(verified, run_id=run_id)
 
     def _verify_network(self, info: Mapping[str, Any], *, run_id: str) -> None:
         labels = info.get("Labels") if isinstance(info.get("Labels"), Mapping) else {}
