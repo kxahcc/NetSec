@@ -151,6 +151,8 @@ V3.1.5 默认行为，不引入 benchmark 特判。
 前端与产品投影是每个 V3.2 阶段的退出条件：V3.2.1 起必须交付 Task Solving 概览、Intent/Worker/
 租约/阻塞/预算视图；后续阶段同步交付事实信任、链线索、证明图与 A-B 研究视图。前端只消费
 additive read model，Task-solving 关闭时保持 V3.1.5 现有界面和兜底行为。
+每个阶段的页面走查按 [前端全页面走查清单](../reference/frontend-walkthrough-checklist.md) 执行，
+包含桌面/移动、中英文、状态/空/错误/长内容、Markdown/报告/Flag/证据渲染和历史踩坑回归。
 
 ## V3 最终稳定收口（S1–S7）
 

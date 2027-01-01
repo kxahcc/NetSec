@@ -7,6 +7,9 @@ Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
 [`07-frontend-run-viewmodel.md`](../runtime-v3-contracts/07-frontend-run-viewmodel.md)
 
+可执行的页面走查矩阵、历史踩坑和阶段收口要求见
+[前端全页面走查清单](../reference/frontend-walkthrough-checklist.md)。
+
 ## 1. 体验目标
 
 前端不是协议字段展示器，也不是黑盒聊天窗口；它要让操作员在任何时刻清楚知道：
