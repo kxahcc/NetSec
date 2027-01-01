@@ -20,6 +20,16 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "RuntimeV3SQLiteStore",
         "TerminalStateConflict",
     ),
+    "agent.runtime.task_board_store": (
+        "StaleTargetGeneration",
+        "TaskBoardConflict",
+        "TaskBoardStore",
+        "TaskBudgetConflict",
+        "TaskLeaseConflict",
+        "TaskSolvingDisabled",
+        "TaskSolvingError",
+        "TaskSolvingValidationError",
+    ),
     "agent.kernel.errors": ("DeadlineExceededError",),
     "agent.kernel.action_contract": (
         "model_visible_capabilities",

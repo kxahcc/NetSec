@@ -66,6 +66,18 @@ types (or an equivalent additive enum revision):
 - `task.lease_expired`, `task.lease_revoked`, `task.steer_queued`
 - `task.worker_trace_recorded`
 
+V3.2.0 resolves the additive enum allowance above with the following
+audit/projection events without introducing another truth store:
+
+- `task.fact_hypothesis` and `task.fact_finding_reference` keep Hypothesis
+  distinct from ObservedFact/DerivedFact and keep a Finding entry as a reference
+  to evidence/proof authority;
+- `task.lease_recovery` anchors an idempotent restart/TTL recovery operation;
+- `task.target_reconciled` records stale fact IDs and blocked intents after a
+  verified target-generation change;
+- `task.lease_reconciled` releases an orphaned reservation only after explicit
+  reconciled usage is supplied.
+
 Every mutation uses a deterministic idempotency key. Examples:
 
 - `task-fact:{run_id}:{fact_id}`
@@ -80,6 +92,10 @@ Lease heartbeats update only `heartbeat_at`/`expires_at` operational fields in
 `runtime_v3_task_leases` and do not emit an event per heartbeat. Lease acquire,
 release, expiry, and revocation are evented. Heartbeat updates remain inside
 the same SQLite connection/transaction discipline.
+
+`TaskBoardStore.snapshot(...)` is the deterministic read projection and
+`TaskBoardStore.metrics(...)` projects bounded counts and active/unreconciled
+budget reservations from that snapshot for later Web and A/B consumers.
 
 ## 2. Fact, evidence, and trust levels
 

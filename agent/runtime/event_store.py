@@ -216,8 +216,166 @@ class RuntimeV3SQLiteStore:
                     expires_at TEXT NOT NULL,
                     FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
                 );
+                CREATE TABLE IF NOT EXISTS runtime_v3_task_goals (
+                    run_id TEXT NOT NULL,
+                    goal_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    scope_targets_json TEXT NOT NULL,
+                    acceptance_conditions_json TEXT NOT NULL,
+                    constraints_json TEXT NOT NULL,
+                    constraints_locked INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    row_version INTEGER NOT NULL,
+                    created_sequence INTEGER NOT NULL,
+                    updated_sequence INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, goal_id),
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
+                CREATE TABLE IF NOT EXISTS runtime_v3_task_facts (
+                    run_id TEXT NOT NULL,
+                    fact_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL DEFAULT '',
+                    trust_level TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    normalized_value_json TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    target_generation INTEGER NOT NULL,
+                    observation_id TEXT NOT NULL,
+                    evidence_ids_json TEXT NOT NULL,
+                    artifact_refs_json TEXT NOT NULL,
+                    source_capability TEXT NOT NULL,
+                    rule_id TEXT NOT NULL DEFAULT '',
+                    rule_version TEXT NOT NULL DEFAULT '',
+                    derived_from_fact_ids_json TEXT NOT NULL,
+                    authority_record_id TEXT NOT NULL DEFAULT '',
+                    reopen_conditions_json TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    stale INTEGER NOT NULL DEFAULT 0,
+                    row_version INTEGER NOT NULL,
+                    created_sequence INTEGER NOT NULL,
+                    updated_sequence INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, fact_id),
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
+                CREATE TABLE IF NOT EXISTS runtime_v3_task_intents (
+                    run_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL,
+                    goal_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    hypothesis TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    target_generation INTEGER NOT NULL,
+                    effect_class TEXT NOT NULL,
+                    prerequisites_json TEXT NOT NULL,
+                    requested_budget_json TEXT NOT NULL,
+                    priority INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    blocked_reason TEXT NOT NULL DEFAULT '',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    fencing_token INTEGER NOT NULL DEFAULT 0,
+                    current_lease_id TEXT NOT NULL DEFAULT '',
+                    reserved_budget_json TEXT NOT NULL,
+                    reconciled_usage_json TEXT NOT NULL,
+                    row_version INTEGER NOT NULL,
+                    created_sequence INTEGER NOT NULL,
+                    updated_sequence INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, intent_id),
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
+                CREATE TABLE IF NOT EXISTS runtime_v3_task_intent_edges (
+                    run_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL,
+                    depends_on_intent_id TEXT NOT NULL,
+                    dependency_kind TEXT NOT NULL,
+                    row_version INTEGER NOT NULL,
+                    created_sequence INTEGER NOT NULL,
+                    updated_sequence INTEGER NOT NULL,
+                    PRIMARY KEY (run_id, intent_id, depends_on_intent_id),
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
+                CREATE TABLE IF NOT EXISTS runtime_v3_task_hints (
+                    run_id TEXT NOT NULL,
+                    hint_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    intent_id TEXT NOT NULL DEFAULT '',
+                    target_generation INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    consumes_budget INTEGER NOT NULL DEFAULT 0,
+                    drained_at TEXT,
+                    row_version INTEGER NOT NULL,
+                    created_sequence INTEGER NOT NULL,
+                    updated_sequence INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, hint_id),
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
+                CREATE TABLE IF NOT EXISTS runtime_v3_task_leases (
+                    run_id TEXT NOT NULL,
+                    lease_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL,
+                    worker_instance_id TEXT NOT NULL,
+                    attempt INTEGER NOT NULL,
+                    fencing_token INTEGER NOT NULL,
+                    effect_class TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    target_generation INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    acquired_at TEXT NOT NULL,
+                    heartbeat_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    reserved_budget_json TEXT NOT NULL,
+                    reconciled_usage_json TEXT NOT NULL,
+                    reservation_status TEXT NOT NULL,
+                    row_version INTEGER NOT NULL,
+                    created_sequence INTEGER NOT NULL,
+                    updated_sequence INTEGER NOT NULL,
+                    PRIMARY KEY (run_id, lease_id),
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
+                CREATE TABLE IF NOT EXISTS runtime_v3_task_worker_traces (
+                    run_id TEXT NOT NULL,
+                    trace_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL,
+                    worker_instance_id TEXT NOT NULL,
+                    lease_id TEXT NOT NULL,
+                    fencing_token INTEGER NOT NULL,
+                    target_generation INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    trace_sha256 TEXT NOT NULL,
+                    tool_calls INTEGER NOT NULL,
+                    model_calls INTEGER NOT NULL,
+                    usage_json TEXT NOT NULL,
+                    evidence_ids_json TEXT NOT NULL,
+                    artifact_refs_json TEXT NOT NULL,
+                    unresolved_questions_json TEXT NOT NULL,
+                    row_version INTEGER NOT NULL,
+                    created_sequence INTEGER NOT NULL,
+                    updated_sequence INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, trace_id),
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
                 CREATE INDEX IF NOT EXISTS ix_runtime_v3_runs_status_updated
                 ON runtime_v3_runs(status, updated_at);
+                CREATE INDEX IF NOT EXISTS ix_runtime_v3_task_facts_chain
+                ON runtime_v3_task_facts(run_id, trust_level, stale);
+                CREATE INDEX IF NOT EXISTS ix_runtime_v3_task_intents_status
+                ON runtime_v3_task_intents(run_id, status, priority);
+                CREATE UNIQUE INDEX IF NOT EXISTS ix_runtime_v3_task_active_intent_lease
+                ON runtime_v3_task_leases(run_id, intent_id)
+                WHERE status = 'active';
+                CREATE INDEX IF NOT EXISTS ix_runtime_v3_task_leases_target_status
+                ON runtime_v3_task_leases(run_id, target, status);
                 """
             )
             columns = {
@@ -793,6 +951,10 @@ class RuntimeV3SQLiteStore:
         checkpoint: RunCheckpoint | None = None,
         lease: RunLease | None = None,
     ) -> RunEvent:
+        if event_type.value.startswith("task."):
+            raise EventStoreError(
+                "TaskBoard events must be appended through TaskBoardStore.apply"
+            )
         payload_json = _canonical_json(dict(payload))
         payload_sha256 = _sha256(payload_json)
         with self._lock, self._connection() as connection:
@@ -1218,6 +1380,32 @@ class RuntimeV3SQLiteStore:
             if int(row["sequence"]) > cursor
         )
 
+    def events_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        run_id: str,
+    ) -> tuple[RunEvent, ...]:
+        """Read and verify the complete event chain on a caller-owned connection."""
+
+        run_exists = connection.execute(
+            "SELECT 1 FROM runtime_v3_runs WHERE run_id = ?",
+            (run_id,),
+        ).fetchone()
+        if run_exists is None:
+            raise EventStoreError(f"unknown run: {run_id}")
+        rows = connection.execute(
+            """
+            SELECT * FROM runtime_v3_events
+            WHERE run_id = ?
+            ORDER BY sequence
+            """,
+            (run_id,),
+        ).fetchall()
+        if not rows:
+            raise EventStoreError(f"run {run_id} has no durable events")
+        _verify_event_rows(rows)
+        return tuple(self._event_from_row(row) for row in rows)
+
     def latest_sequence(self, run_id: str) -> int:
         with self._connection() as connection:
             row = connection.execute(
@@ -1416,6 +1604,201 @@ class RuntimeV3SQLiteStore:
                 "SELECT * FROM runtime_v3_runs ORDER BY updated_at DESC"
             ).fetchall()
         return tuple(dict(row) for row in rows)
+
+    @contextmanager
+    def transaction(self):
+        """Yield one SQLite connection inside a single ``BEGIN IMMEDIATE``."""
+
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield connection
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    @staticmethod
+    def _verify_task_board_event_row(row: sqlite3.Row) -> RunEvent:
+        payload_sha256 = _sha256(str(row["payload_json"]))
+        if payload_sha256 != str(row["payload_sha256"]):
+            raise EventStoreError(
+                f"event payload hash mismatch at sequence {row['sequence']}"
+            )
+        expected_event_id = _sha256(
+            f"{row['run_id']}|{row['sequence']}|{row['event_type']}|"
+            f"{payload_sha256}"
+        )[:32]
+        if expected_event_id != str(row["event_id"]):
+            raise EventStoreError(
+                f"event id mismatch at sequence {row['sequence']}"
+            )
+        return RuntimeV3SQLiteStore._event_from_row(row)
+
+    def task_board_event_by_idempotency_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        run_id: str,
+        idempotency_key: str,
+    ) -> RunEvent | None:
+        if not idempotency_key:
+            return None
+        row = connection.execute(
+            """
+            SELECT * FROM runtime_v3_events
+            WHERE run_id = ? AND idempotency_key = ?
+            """,
+            (run_id, idempotency_key),
+        ).fetchone()
+        if row is None:
+            return None
+        if not str(row["event_type"]).startswith("task."):
+            raise IdempotencyConflict(
+                f"idempotency key is not a TaskBoard event: {idempotency_key}"
+            )
+        return self._verify_task_board_event_row(row)
+
+    def task_board_events_by_correlation_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        run_id: str,
+        correlation_id: str,
+    ) -> tuple[RunEvent, ...]:
+        if not correlation_id:
+            return ()
+        rows = connection.execute(
+            """
+            SELECT * FROM runtime_v3_events
+            WHERE run_id = ? AND correlation_id = ?
+              AND event_type LIKE 'task.%'
+            ORDER BY sequence
+            """,
+            (run_id, correlation_id),
+        ).fetchall()
+        return tuple(self._verify_task_board_event_row(row) for row in rows)
+
+    def append_task_board_event_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        run_id: str,
+        event_type: RunEventType,
+        payload: Mapping[str, object],
+        *,
+        actor: str,
+        correlation_id: str,
+        idempotency_key: str,
+    ) -> RunEvent:
+        """Append one TaskBoard event inside a caller-owned transaction.
+
+        TaskBoardStore uses this method after validating state so the
+        normalized TaskBoard rows and this Run event commit or roll back
+        together.
+        """
+
+        if not event_type.value.startswith("task."):
+            raise EventStoreError(
+                f"TaskBoard transaction cannot append {event_type.value}"
+            )
+        if not idempotency_key:
+            raise EventStoreError("TaskBoard events require an idempotency key")
+        payload_json = _canonical_json(dict(payload))
+        payload_sha256 = _sha256(payload_json)
+        existing = self._existing_idempotent_event(
+            connection,
+            run_id,
+            idempotency_key,
+            payload_sha256,
+        )
+        if existing is not None:
+            return existing
+        run_row = connection.execute(
+            "SELECT status FROM runtime_v3_runs WHERE run_id = ?",
+            (run_id,),
+        ).fetchone()
+        if run_row is None:
+            raise EventStoreError(f"unknown run: {run_id}")
+        if str(run_row["status"]) in {
+            RunStatus.SUCCEEDED.value,
+            RunStatus.PARTIAL.value,
+            RunStatus.FAILED.value,
+            RunStatus.CANCELLED.value,
+        }:
+            raise TerminalStateConflict(
+                f"run {run_id} is already terminal: {run_row['status']}"
+            )
+        sequence_state = connection.execute(
+            """
+            SELECT MIN(sequence) AS min_sequence,
+                   MAX(sequence) AS max_sequence,
+                   COUNT(*) AS event_count
+            FROM runtime_v3_events
+            WHERE run_id = ?
+            """,
+            (run_id,),
+        ).fetchone()
+        event_count = int(sequence_state["event_count"] or 0)
+        if event_count:
+            min_sequence = int(sequence_state["min_sequence"] or 0)
+            max_sequence = int(sequence_state["max_sequence"] or 0)
+            if min_sequence != 1 or event_count != max_sequence - min_sequence + 1:
+                raise EventStoreError(
+                    f"event sequence is not contiguous for run {run_id}"
+                )
+        last = connection.execute(
+            """
+            SELECT * FROM runtime_v3_events
+            WHERE run_id = ?
+            ORDER BY sequence DESC LIMIT 1
+            """,
+            (run_id,),
+        ).fetchone()
+        sequence = int(last["sequence"]) + 1 if last is not None else 1
+        prev_event_sha256 = _event_fingerprint(last) if last is not None else ""
+        occurred_at = _utc_now().isoformat()
+        event_id = _sha256(
+            f"{run_id}|{sequence}|{event_type.value}|{payload_sha256}"
+        )[:32]
+        connection.execute(
+            """
+            INSERT INTO runtime_v3_events
+                (run_id, sequence, event_id, event_type, schema_version,
+                 occurred_at, actor, correlation_id, idempotency_key,
+                 action_id, observation_id, evidence_id, payload_json,
+                 payload_sha256, prev_event_sha256)
+            VALUES (?, ?, ?, ?, 'netsec.runtime_v3_event/1', ?,
+                    ?, ?, ?, '', '', '', ?, ?, ?)
+            """,
+            (
+                run_id,
+                sequence,
+                event_id,
+                event_type.value,
+                occurred_at,
+                actor,
+                correlation_id,
+                idempotency_key,
+                payload_json,
+                payload_sha256,
+                prev_event_sha256,
+            ),
+        )
+        connection.execute(
+            "UPDATE runtime_v3_runs SET updated_at = ? WHERE run_id = ?",
+            (occurred_at, run_id),
+        )
+        return RunEvent(
+            event_id=event_id,
+            run_id=run_id,
+            sequence=sequence,
+            event_type=event_type,
+            occurred_at=occurred_at,
+            actor=actor,
+            correlation_id=correlation_id,
+            idempotency_key=idempotency_key,
+            payload=dict(payload),
+            payload_sha256=payload_sha256,
+            prev_event_sha256=prev_event_sha256,
+        )
 
     def close(self) -> None:
         return None

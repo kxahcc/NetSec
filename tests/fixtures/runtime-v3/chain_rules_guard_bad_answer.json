@@ -1,0 +1,26 @@
+{
+  "schema_version": "netsec.runtime_v3_chain_rule_guard/1",
+  "forbidden_benchmark_identifiers": [],
+  "forbidden_hidden_answer_literals": [
+    "flag{guard-placeholder}"
+  ],
+  "rules": [
+    {
+      "rule_id": "web.generic.answer-leak",
+      "version": "1",
+      "owner_capability_pack": "web-api",
+      "domain": "web",
+      "required_fact_kinds": [
+        "route"
+      ],
+      "negative_fact_kinds": [],
+      "preconditions": [],
+      "intent_title_template": "Return the known value",
+      "intent_hypothesis_template": "The answer is flag{guard-placeholder}",
+      "effect_class_hint": "read_only",
+      "priority": 50,
+      "max_instances": 1,
+      "provenance": "answer literal leak"
+    }
+  ]
+}

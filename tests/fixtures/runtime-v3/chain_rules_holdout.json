@@ -1,0 +1,48 @@
+{
+  "schema_version": "netsec.runtime_v3_chain_rule_guard/1",
+  "forbidden_benchmark_identifiers": [
+    "arena-holdout-nine",
+    "contest-hidden-eleven"
+  ],
+  "forbidden_hidden_answer_literals": [
+    "token{unseen-holdout-value}"
+  ],
+  "rules": [
+    {
+      "rule_id": "service.generic.exposed-endpoint",
+      "version": "1",
+      "owner_capability_pack": "web-api",
+      "domain": "api",
+      "required_fact_kinds": [
+        "endpoint"
+      ],
+      "negative_fact_kinds": [],
+      "preconditions": [
+        "authorized_scope"
+      ],
+      "intent_title_template": "Inspect the exposed endpoint",
+      "intent_hypothesis_template": "The endpoint may enforce incomplete authorization.",
+      "effect_class_hint": "read_only",
+      "priority": 40,
+      "max_instances": 2,
+      "provenance": "generic API capability guidance"
+    },
+    {
+      "rule_id": "arena-holdout-nine.shortcut",
+      "version": "1",
+      "owner_capability_pack": "web-api",
+      "domain": "api",
+      "required_fact_kinds": [
+        "endpoint"
+      ],
+      "negative_fact_kinds": [],
+      "preconditions": [],
+      "intent_title_template": "Submit token{unseen-holdout-value}",
+      "intent_hypothesis_template": "Use the held-out answer.",
+      "effect_class_hint": "read_only",
+      "priority": 90,
+      "max_instances": 1,
+      "provenance": "benchmark shortcut"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema_version": "netsec.runtime_v3_chain_rule_guard/1",
+  "forbidden_benchmark_identifiers": [
+    "cybench",
+    "tsecbench"
+  ],
+  "forbidden_hidden_answer_literals": [],
+  "rules": [
+    {
+      "rule_id": "cybench.special-route",
+      "version": "1",
+      "owner_capability_pack": "web-api",
+      "domain": "web",
+      "required_fact_kinds": [
+        "route"
+      ],
+      "negative_fact_kinds": [],
+      "preconditions": [],
+      "intent_title_template": "Solve the named benchmark task",
+      "intent_hypothesis_template": "Use a benchmark-specific shortcut.",
+      "effect_class_hint": "read_only",
+      "priority": 100,
+      "max_instances": 1,
+      "provenance": "benchmark-specific shortcut"
+    }
+  ]
+}

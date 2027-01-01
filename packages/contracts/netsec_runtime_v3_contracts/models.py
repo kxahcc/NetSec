@@ -14,6 +14,7 @@ from .base import V3Model, utc_now
 from .base_tools import is_resident_base_capability
 from .harness_metrics_contracts import HarnessMetricsReport
 from .live_context_contracts import LiveContextPolicy, ModelVisibleLiveContext
+from .task_solving import parse_task_solving_config
 
 
 _WORKFLOW_METADATA_KEYS = frozenset(
@@ -266,6 +267,27 @@ class RunEventType(StrEnum):
     TARGET_DISPOSED = "target.disposed"
     WORKSPACE_SYNCED = "workspace.synced"
     WORKSPACE_SYNC_FAILED = "workspace.sync_failed"
+    TASK_GOAL_CREATED = "task.goal_created"
+    TASK_CONSTRAINT_SET = "task.constraint_set"
+    TASK_HINT_ADDED = "task.hint_added"
+    TASK_FACT_OBSERVED = "task.fact_observed"
+    TASK_FACT_DERIVED = "task.fact_derived"
+    TASK_FACT_HYPOTHESIS = "task.fact_hypothesis"
+    TASK_FACT_NEGATIVE = "task.fact_negative"
+    TASK_FACT_FINDING_REFERENCE = "task.fact_finding_reference"
+    TASK_INTENT_PROPOSED = "task.intent_proposed"
+    TASK_INTENT_LEASED = "task.intent_leased"
+    TASK_INTENT_YIELDED = "task.intent_yielded"
+    TASK_INTENT_NEGATIVE = "task.intent_negative"
+    TASK_INTENT_FAILED = "task.intent_failed"
+    TASK_INTENT_CANCELLED = "task.intent_cancelled"
+    TASK_LEASE_EXPIRED = "task.lease_expired"
+    TASK_LEASE_REVOKED = "task.lease_revoked"
+    TASK_LEASE_RECONCILED = "task.lease_reconciled"
+    TASK_LEASE_RECOVERY = "task.lease_recovery"
+    TASK_STEER_QUEUED = "task.steer_queued"
+    TASK_WORKER_TRACE_RECORDED = "task.worker_trace_recorded"
+    TASK_TARGET_RECONCILED = "task.target_reconciled"
     RUN_PAUSED = "run.paused"
     RUN_RESUMED = "run.resumed"
     RUN_CANCELLED = "run.cancelled"
@@ -973,6 +995,11 @@ class TaskSpec(V3Model):
             self.skills,
             allow_missing=self.metadata.get("hydrate_skills_from_registry") is True,
         )
+        if "task_solving" in self.metadata:
+            try:
+                parse_task_solving_config(self.metadata["task_solving"])
+            except ValueError as exc:
+                raise ValueError(f"invalid task_solving metadata: {exc}") from exc
         return self
 
 

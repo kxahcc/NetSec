@@ -129,6 +129,26 @@ class ExecutionBudgetViolation:
         }
 
 
+class ExecutionBudgetReservationError(RuntimeError):
+    """Raised when a TaskBoard reservation would exceed an execution ceiling."""
+
+    def __init__(self, violation: ExecutionBudgetViolation) -> None:
+        self.violation = violation
+        super().__init__(
+            f"{violation.scope} {violation.metric} reservation would exceed "
+            f"{violation.limit} (projected {violation.used})"
+        )
+
+
+@dataclass(frozen=True)
+class _BudgetReservation:
+    instance_id: str
+    max_total_tokens: int = 0
+    max_uncached_tokens: int = 0
+    max_cost_usd: float = 0.0
+    max_tool_calls: int = 0
+
+
 @dataclass
 class _Usage:
     prompt_tokens: int = 0
@@ -186,6 +206,7 @@ class ExecutionBudgetLedger:
         }
         self._usage: dict[str, _Usage] = {}
         self._run_usage = _Usage()
+        self._reservations: dict[str, _BudgetReservation] = {}
         self._lock = RLock()
 
     @classmethod
@@ -285,6 +306,221 @@ class ExecutionBudgetLedger:
             local = self._usage.setdefault(key, _Usage())
             local.tool_calls += 1
             self._run_usage.tool_calls += 1
+
+    def reserve_budget(
+        self,
+        reservation_id: str,
+        instance_id: str,
+        *,
+        max_cost_usd: float = 0.0,
+        max_total_tokens: int = 0,
+        max_uncached_tokens: int = 0,
+        max_tool_calls: int = 0,
+    ) -> None:
+        """Reserve future spend without changing actual usage counters."""
+
+        key = str(reservation_id or "").strip()
+        agent_id = str(instance_id or self.root_instance_id or "").strip()
+        if not key:
+            raise ValueError("reservation_id is required")
+        if not agent_id:
+            raise ValueError("instance_id is required")
+        cost = _optional_positive_float(max_cost_usd) or 0.0
+        total_tokens = _optional_positive_int(max_total_tokens) or 0
+        uncached_tokens = _optional_positive_int(max_uncached_tokens) or 0
+        tool_calls = _optional_positive_int(max_tool_calls) or 0
+        requested = _BudgetReservation(
+            instance_id=agent_id,
+            max_total_tokens=total_tokens,
+            max_uncached_tokens=uncached_tokens,
+            max_cost_usd=cost,
+            max_tool_calls=tool_calls,
+        )
+        with self._lock:
+            existing = self._reservations.get(key)
+            if existing is not None:
+                if existing == requested:
+                    return
+                raise ValueError(
+                    f"budget reservation {key} is already bound to a different request"
+                )
+            run_reserved = _BudgetReservation(instance_id="")
+            local_reserved = _BudgetReservation(instance_id=agent_id)
+            for item in self._reservations.values():
+                run_reserved = _BudgetReservation(
+                    instance_id="",
+                    max_total_tokens=(
+                        run_reserved.max_total_tokens + item.max_total_tokens
+                    ),
+                    max_uncached_tokens=(
+                        run_reserved.max_uncached_tokens + item.max_uncached_tokens
+                    ),
+                    max_cost_usd=run_reserved.max_cost_usd + item.max_cost_usd,
+                    max_tool_calls=run_reserved.max_tool_calls + item.max_tool_calls,
+                )
+                if item.instance_id == agent_id:
+                    local_reserved = _BudgetReservation(
+                        instance_id=agent_id,
+                        max_total_tokens=(
+                            local_reserved.max_total_tokens + item.max_total_tokens
+                        ),
+                        max_uncached_tokens=(
+                            local_reserved.max_uncached_tokens
+                            + item.max_uncached_tokens
+                        ),
+                        max_cost_usd=(
+                            local_reserved.max_cost_usd + item.max_cost_usd
+                        ),
+                        max_tool_calls=(
+                            local_reserved.max_tool_calls + item.max_tool_calls
+                        ),
+                    )
+            local = self._usage.get(agent_id, _Usage())
+            limits = self._limits.get(agent_id, ExecutionBudgetLimits())
+            checks: tuple[tuple[str, str, float, float, str], ...] = (
+                (
+                    "run",
+                    "total_tokens",
+                    float(self.run_limits.max_total_tokens or 0),
+                    float(
+                        self._run_usage.total_tokens
+                        + run_reserved.max_total_tokens
+                        + requested.max_total_tokens
+                    ),
+                    "task_campaign_budget",
+                ),
+                (
+                    "run",
+                    "uncached_tokens",
+                    float(self.run_limits.max_uncached_tokens or 0),
+                    float(
+                        self._run_usage.uncached_tokens
+                        + run_reserved.max_uncached_tokens
+                        + requested.max_uncached_tokens
+                    ),
+                    "task_campaign_budget",
+                ),
+                (
+                    "run",
+                    "cost_usd",
+                    float(self.run_limits.max_cost_usd or 0),
+                    float(
+                        self._run_usage.estimated_cost_usd
+                        + run_reserved.max_cost_usd
+                        + requested.max_cost_usd
+                    ),
+                    "task_campaign_budget",
+                ),
+                (
+                    "run",
+                    "tool_calls",
+                    float(self.run_limits.max_tool_calls or 0),
+                    float(
+                        self._run_usage.tool_calls
+                        + run_reserved.max_tool_calls
+                        + requested.max_tool_calls
+                    ),
+                    "task_campaign_budget",
+                ),
+                (
+                    "agent",
+                    "total_tokens",
+                    float(limits.max_total_tokens or 0),
+                    float(
+                        local.total_tokens
+                        + local_reserved.max_total_tokens
+                        + requested.max_total_tokens
+                    ),
+                    "intent_worker_budget",
+                ),
+                (
+                    "agent",
+                    "uncached_tokens",
+                    float(limits.max_uncached_tokens or 0),
+                    float(
+                        local.uncached_tokens
+                        + local_reserved.max_uncached_tokens
+                        + requested.max_uncached_tokens
+                    ),
+                    "intent_worker_budget",
+                ),
+                (
+                    "agent",
+                    "cost_usd",
+                    float(limits.max_cost_usd or 0),
+                    float(
+                        local.estimated_cost_usd
+                        + local_reserved.max_cost_usd
+                        + requested.max_cost_usd
+                    ),
+                    "intent_worker_budget",
+                ),
+                (
+                    "agent",
+                    "tool_calls",
+                    float(limits.max_tool_calls or 0),
+                    float(
+                        local.tool_calls
+                        + local_reserved.max_tool_calls
+                        + requested.max_tool_calls
+                    ),
+                    "intent_worker_budget",
+                ),
+            )
+            for scope, metric, limit, projected, source in checks:
+                if limit > 0 and projected > limit:
+                    raise ExecutionBudgetReservationError(
+                        ExecutionBudgetViolation(
+                            scope=scope,
+                            metric=metric,
+                            limit=limit,
+                            used=projected,
+                            source=source,
+                        )
+                    )
+            self._reservations[key] = requested
+
+    def release_budget_reservation(self, reservation_id: str) -> bool:
+        with self._lock:
+            return self._reservations.pop(str(reservation_id or ""), None) is not None
+
+    def reservation_ids(self) -> frozenset[str]:
+        with self._lock:
+            return frozenset(self._reservations)
+
+    def effective_limits(self, instance_id: str) -> ExecutionBudgetLimits:
+        """Return the tightest positive run/agent limits for planning."""
+
+        key = str(instance_id or self.root_instance_id or "")
+        with self._lock:
+            local = self._limits.get(key)
+        run = self.run_limits
+
+        def tight(primary: int | float | None, secondary: int | float | None):
+            values = [
+                float(value)
+                for value in (primary, secondary)
+                if value is not None and float(value) > 0
+            ]
+            if not values:
+                return None
+            return min(values)
+
+        cost = tight(local.max_cost_usd if local else None, run.max_cost_usd)
+        total = tight(local.max_total_tokens if local else None, run.max_total_tokens)
+        uncached = tight(
+            local.max_uncached_tokens if local else None,
+            run.max_uncached_tokens,
+        )
+        tools = tight(local.max_tool_calls if local else None, run.max_tool_calls)
+        return ExecutionBudgetLimits(
+            max_total_tokens=int(total) if total is not None else None,
+            max_uncached_tokens=(
+                int(uncached) if uncached is not None else None
+            ),
+            max_cost_usd=cost,
+            max_tool_calls=int(tools) if tools is not None else None,
+        )
 
     def check(self, instance_id: str) -> ExecutionBudgetViolation | None:
         key = str(instance_id or self.root_instance_id or "")
@@ -974,5 +1210,6 @@ __all__ = [
     "record_budget_model_usage",
     "ExecutionBudgetLedger",
     "ExecutionBudgetLimits",
+    "ExecutionBudgetReservationError",
     "ExecutionBudgetViolation",
 ]

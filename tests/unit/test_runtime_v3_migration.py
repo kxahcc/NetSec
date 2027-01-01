@@ -53,4 +53,11 @@ def test_v3_sqlite_schema_is_additive_and_has_no_dual_write_tables(
         "runtime_v3_operations",
         "runtime_v3_run_leases",
         "runtime_v3_runs",
+        "runtime_v3_task_facts",
+        "runtime_v3_task_goals",
+        "runtime_v3_task_hints",
+        "runtime_v3_task_intent_edges",
+        "runtime_v3_task_intents",
+        "runtime_v3_task_leases",
+        "runtime_v3_task_worker_traces",
     }

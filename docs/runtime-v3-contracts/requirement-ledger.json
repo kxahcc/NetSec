@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-21T22:55:00+08:00",
+  "updated_at": "2027-01-01T14:55:47+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -4004,6 +4004,241 @@
       ],
       "blocking": true,
       "notes": "On one exact clean commit, the full offline release regression, guard, R1 and frontend build gates pass; all eight independent wheels build; a new isolated virtual environment installs all wheels with dependencies and runs netsec --help, a temporary-home init and doctor with exit code zero and no required-not-ready checks; the portable bundle builds with expected entrypoint/manifest and contains no .env*, top-level runtime state, tests, .git or .tmp. Live external benchmark A/B was not executed and remains explicitly PLANNED; no version bump, tag movement, push or release-branch sync was performed by this slice.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-CONTRACT",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §1-§8",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py",
+        "tests/unit/test_runtime_v3_contracts.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/task_solving.py",
+        "docs/runtime-v3-contracts/31-task-solving-harness.md"
+      ],
+      "blocking": true,
+      "notes": "TaskSolvingConfig, TaskBoard records, commands, event types and defaults are frozen as additive V3.2.0 contracts with feature flag disabled by default.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-ATOMIC-STORE",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §1.1-§1.2",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py",
+        "tests/unit/test_runtime_v3_migration.py",
+        "tests/unit/test_runtime_v3_event_store.py"
+      ],
+      "evidence": [
+        "agent/runtime/event_store.py",
+        "agent/runtime/task_board_rows.py",
+        "agent/runtime/task_board_projection.py",
+        "agent/runtime/task_board_store.py",
+        "agent/runtime/task_board_context.py"
+      ],
+      "blocking": true,
+      "notes": "Seven additive TaskBoard tables share the Runtime V3 SQLite database. TaskBoard row projection and Run event append commit or roll back in one BEGIN IMMEDIATE transaction; direct event-store bypass is rejected.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-IDEMPOTENCY",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §1.2",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py"
+      ],
+      "evidence": [
+        "agent/runtime/task_board_context.py",
+        "agent/runtime/task_board_store.py",
+        "agent/runtime/event_store.py"
+      ],
+      "blocking": true,
+      "notes": "Deterministic mutation keys return the prior event group without duplicate rows; changed requests with the same key fail closed. Lease replay is resolved by request fingerprint before state-dependent attempt selection.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-LEASE-FENCING",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §3",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py"
+      ],
+      "evidence": [
+        "agent/runtime/task_board_authoring.py",
+        "agent/runtime/task_board_recovery.py",
+        "agent/runtime/task_board_context.py"
+      ],
+      "blocking": true,
+      "notes": "Lease acquisition requires a running Run and active Run lease. Expired, revoked, superseded leases and stale fencing tokens reject writeback; re-lease increments fencing monotonically.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-RESTART-RECOVERY",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §3.2",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py"
+      ],
+      "evidence": [
+        "agent/runtime/task_board_recovery.py",
+        "agent/runtime/task_board_read.py"
+      ],
+      "blocking": true,
+      "notes": "A restarted store expires all suspect active leases under a deterministic recovery id, persists recovered usage, rejects old workers and prevents double execution.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-TARGET-GENERATION",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §2, §3.2",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py"
+      ],
+      "evidence": [
+        "agent/runtime/task_board_context.py",
+        "agent/runtime/task_board_authoring.py",
+        "agent/runtime/task_board_recovery.py"
+      ],
+      "blocking": true,
+      "notes": "Target generation is derived from the latest durable target lifecycle events. Old-generation facts, intent proposals and lease writebacks are rejected; reconciliation marks facts stale, blocks affected intents and revokes active leases.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-EFFECT-CONCURRENCY",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §4",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py"
+      ],
+      "evidence": [
+        "agent/runtime/task_board_authoring.py"
+      ],
+      "blocking": true,
+      "notes": "Read-only intents obey per-target read concurrency; mutating and unknown effects are exclusive and unknown is treated as mutating. Worker, campaign and target concurrency limits are enforced before leasing.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-FACT-TRUST",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §2",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/task_solving.py",
+        "agent/runtime/task_board_authoring.py"
+      ],
+      "blocking": true,
+      "notes": "Observed and derived facts carry evidence provenance and deterministic fingerprints; Hypothesis never unlocks a chain; NegativeFact carries reopen conditions; Finding is only a reference verified against accepted verdict or official result events.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-BUDGET-RESERVATION",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §6",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py",
+        "tests/unit/test_runtime_v3_execution_budget.py"
+      ],
+      "evidence": [
+        "agent/kernel/execution_budget.py",
+        "agent/runtime/task_board_authoring.py",
+        "agent/runtime/task_board_recovery.py"
+      ],
+      "blocking": true,
+      "notes": "ExecutionBudgetLedger remains the hard-ceiling authority. TaskBoard reserves through it, enforces the 35% single-intent default and auxiliary ceilings, releases only after reconciled usage and retains orphaned reservations until explicit reconciliation.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-COMPAT-MIGRATION",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §8",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py",
+        "tests/unit/test_runtime_v3_migration.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "agent/runtime/event_store.py",
+        "agent/runtime/task_board_store.py"
+      ],
+      "blocking": true,
+      "notes": "task_solving is opt-in through TaskSpec.metadata and absent/disabled runs keep the V3.1.5 path. Tables and event types are additive, old databases migrate without rewriting old runs and V3.2 readers preserve V3.1.5 events.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-PROJECTION-METRICS",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §1, §6",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py"
+      ],
+      "evidence": [
+        "agent/runtime/task_board_projection.py",
+        "agent/runtime/task_board_read.py",
+        "agent/runtime/task_board_rows.py"
+      ],
+      "blocking": true,
+      "notes": "TaskBoard snapshot rebuilds deterministically from the verified Run event stream; metrics expose bounded counts, intent/fact state and active or unreconciled budget reservations for later product consumers.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-OPERATOR-LIFECYCLE",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §3.1-§3.3",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_solving.py"
+      ],
+      "evidence": [
+        "agent/runtime/task_board_authoring.py",
+        "agent/runtime/task_board_recovery.py"
+      ],
+      "blocking": true,
+      "notes": "Dependency-blocked intents unblock only after required intents yield; pause blocks new leases while allowing in-flight outcomes; steer cannot widen budgets; cancel revokes active leases; negative and failed outcomes are lease-bound terminal states.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.0-TASKBOARD-CHAIN-RULE-GUARD",
+      "phase": "3.2.0",
+      "owner": "runtime-task-solving",
+      "status": "verified",
+      "design_section": "31-task-solving-harness.md §5, §9",
+      "tests": [
+        "tests/guard/test_task_solving_chain_rule_guard.py"
+      ],
+      "evidence": [
+        "tests/tools/task_solving_chain_rule_guard.py",
+        "tests/fixtures/runtime-v3/chain_rules_guard.json",
+        "tests/fixtures/runtime-v3/chain_rules_holdout.json"
+      ],
+      "blocking": true,
+      "notes": "Guard and holdout fixtures reject benchmark identifiers and hidden answer literals while accepting generic capability rules; no benchmark-specific branch enters Agent core.",
       "verification_scope": "kernel"
     }
   ]
