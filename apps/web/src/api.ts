@@ -415,7 +415,8 @@ export const api = {
     const params = new URLSearchParams();
     if (options.unreadOnly) params.set("unread_only", "true");
     if (options.limit) params.set("limit", String(options.limit));
-    const suffix = params.size ? `?${params.toString()}` : "";
+    const search = params.toString();
+    const suffix = search ? `?${search}` : "";
     return requestJson(`/runtime-v3/notifications${suffix}`);
   },
   markRuntimeNotificationRead: (notificationId: string) =>
@@ -741,6 +742,73 @@ export const api = {
     const params = new URLSearchParams({ limit: String(limit) });
     if (projectId) params.set("project_id", projectId);
     return requestJson(`/runtime-v3/runs?${params.toString()}`);
+  },
+  runtimeV3TraceExchanges: (runId: string, query: Record<string, string | number | undefined> = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && String(value).trim() !== "") {
+        params.set(key, String(value));
+      }
+    }
+    const suffix = params.size ? `?${params.toString()}` : "";
+    return requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/trace-exchanges${suffix}`,
+    );
+  },
+  runtimeV3TraceExchange: (runId: string, exchangeId: string) =>
+    requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/trace-exchanges/${encodeURIComponent(exchangeId)}`,
+    ),
+  runtimeV3TraceRequest: (runId: string, exchangeId: string) =>
+    requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/trace-exchanges/${encodeURIComponent(exchangeId)}/request`,
+    ),
+  runtimeV3TraceResponse: (runId: string, exchangeId: string) =>
+    requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/trace-exchanges/${encodeURIComponent(exchangeId)}/response`,
+    ),
+  downloadRuntimeV3TraceExchange: (
+    runId: string,
+    exchangeId: string,
+    kind: "request" | "response",
+  ) =>
+    downloadFile(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/trace-exchanges/${encodeURIComponent(exchangeId)}/download?kind=${kind}`,
+      `trace-${exchangeId}-${kind}.json`,
+    ),
+  runtimeV3TraceFacets: (runId: string) =>
+    requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/trace-facets`,
+    ),
+  runtimeV3TraceTools: (
+    runId: string,
+    query: Record<string, string | number | undefined> = {},
+  ) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && String(value).trim() !== "") {
+        params.set(key, String(value));
+      }
+    }
+    const suffix = params.size ? `?${params.toString()}` : "";
+    return requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/trace-tools${suffix}`,
+    );
+  },
+  runtimeV3TraceLogs: (
+    runId: string,
+    query: Record<string, string | number | undefined> = {},
+  ) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && String(value).trim() !== "") {
+        params.set(key, String(value));
+      }
+    }
+    const suffix = params.size ? `?${params.toString()}` : "";
+    return requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/trace-logs${suffix}`,
+    );
   },
   runtimeV3Catalog: (projectId: string) =>
     requestJson(

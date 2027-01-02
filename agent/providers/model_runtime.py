@@ -13,9 +13,10 @@ from netsec_runtime_v3_contracts import (
     ActionKind,
     CapabilityDescriptor,
     ModelVisibleContext,
+    TraceInvocationContext,
 )
 
-from agent.kernel.errors import ModelProtocolError
+from agent.kernel.errors import ModelProtocolError, TraceCaptureError
 from agent.kernel.execution_budget import bounded_completion_tokens
 from agent.providers.llm.fallback import llm_route_metadata
 from agent.runtime.capabilities import resolve_effect_class
@@ -491,6 +492,7 @@ class ProviderNativeModelCall:
         cost_estimator: CostEstimator | None = None,
         temperature: float | None = None,
         max_output_tokens: int | None = None,
+        trace_recorder: Any | None = None,
     ) -> None:
         self.provider = provider
         self.provider_identity = provider_identity
@@ -500,6 +502,7 @@ class ProviderNativeModelCall:
         )
         self.temperature = temperature
         self.max_output_tokens = max(0, int(max_output_tokens or 0))
+        self.trace_recorder = trace_recorder
         self.last_usage: dict[str, Any] = {}
         self.last_model_invocation = True
         self._pending_actions: dict[str, deque[dict[str, Any]]] = {}
@@ -588,6 +591,8 @@ class ProviderNativeModelCall:
         self,
         context: ModelVisibleContext,
         capabilities: tuple[CapabilityDescriptor, ...],
+        *,
+        trace_context: TraceInvocationContext | None = None,
     ) -> dict[str, Any]:
         pending = self._pending_actions.get(context.run_id)
         if pending:
@@ -781,8 +786,11 @@ class ProviderNativeModelCall:
             "findings. As soon as accepted claims cover the objective, call finish "
             "immediately; do not continue optional exploration or re-verify static "
             "source facts against live endpoints. For a small workspace file or project "
-            "material, use whitebox.file.read; artifact.read only accepts an artifact_id "
-            "and never a workspace path. Use one discovery.source.search '^' when needed; "
+            "material, use whitebox.file.read; artifact.read accepts only the exact "
+            "persisted `ref` copied from an `artifact_ref`/evidence_pointer and never "
+            "a workspace path. Pass workspace-relative paths for cwd/path arguments; "
+            "any absolute path must still resolve inside the task workspace. "
+            "Use one discovery.source.search '^' when needed; "
             "avoid narrow searches. Before each tool call, compare it with recent_tool_calls and "
             "history; never repeat an "
             "identical capability_id and arguments pair within the same Run. A "
@@ -880,26 +888,78 @@ class ProviderNativeModelCall:
         planned_usage = dict(
             self._invocation_plan.get("projected_usage") or {}
         )
+        trace_exchange = None
+        if trace_context is not None and self.trace_recorder is not None:
+            try:
+                trace_exchange = self.trace_recorder.start_exchange(
+                    trace_context,
+                    messages=messages,
+                    request_options=request_kwargs,
+                    provider_identity=self.provider_identity,
+                    model_identity=self.model_identity,
+                    metadata={
+                        **dict(trace_context.metadata),
+                        "stable_prefix_sha256": system_sha256,
+                        "tools_sha256": tools_sha256,
+                        "history_sha256": history_sha256,
+                        "planned_usage": planned_usage,
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - fail closed before paid call
+                raise TraceCaptureError(
+                    "model request trace could not be persisted before provider call"
+                ) from exc
         try:
             result = self.provider.chat(messages, **request_kwargs)
         except Exception as exc:
             from agent.providers.provider_errors import classify_provider_exception
 
-            raise classify_provider_exception(
+            classified = classify_provider_exception(
                 exc,
                 provider_identity=self.provider_identity,
                 model_identity=self.model_identity,
-            ) from exc
+            )
+            if trace_exchange is not None:
+                try:
+                    self.trace_recorder.fail_exchange(
+                        trace_exchange.exchange_id,
+                        error_code=classified.failure_kind,
+                        error_summary=str(classified),
+                        retryable=classified.retryable,
+                    )
+                except Exception as trace_exc:  # noqa: BLE001
+                    raise TraceCaptureError(
+                        "model provider failure trace could not be persisted"
+                    ) from trace_exc
+            raise classified from exc
         route = llm_route_metadata(result)
+        actual_provider = str(
+            route.get("provider") or self.provider_identity
+        )
+        actual_model = str(route.get("model") or self.model_identity)
         self.last_usage = metered_usage(
             getattr(result, "usage", {}),
-            provider_identity=str(
-                route.get("provider") or self.provider_identity
-            ),
-            model_identity=str(route.get("model") or self.model_identity),
+            provider_identity=actual_provider,
+            model_identity=actual_model,
             cost_estimator=self.cost_estimator,
             estimated_usage=planned_usage,
         )
+        if trace_exchange is not None:
+            try:
+                self.trace_recorder.complete_exchange(
+                    trace_exchange.exchange_id,
+                    response=_trace_provider_response_payload(result),
+                    usage=self.last_usage,
+                    provider_request_id=_trace_provider_request_id(result),
+                    metadata={
+                        "actual_provider_identity": actual_provider,
+                        "actual_model_identity": actual_model,
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - never dispatch untraced action
+                raise TraceCaptureError(
+                    "model response trace could not be persisted"
+                ) from exc
         self._live_calls.add(context.run_id)
         raw_tool_calls = _result_tool_calls(result)
         if not raw_tool_calls:
@@ -928,6 +988,19 @@ class ProviderNativeModelCall:
             self._pending_actions[context.run_id] = deque(actions[1:])
         self._invocation_plan = {}
         return actions[0]
+
+    def decide_traced(
+        self,
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+        *,
+        trace_context: TraceInvocationContext,
+    ) -> dict[str, Any]:
+        return self(
+            context,
+            capabilities,
+            trace_context=trace_context,
+        )
 
 
 def metered_usage(
@@ -1040,3 +1113,85 @@ def _non_negative_float(value: object) -> float:
     except (TypeError, ValueError, OverflowError):
         return 0.0
     return parsed if math.isfinite(parsed) and parsed > 0 else 0.0
+
+
+def _trace_plain_value(value: Any, *, depth: int = 0) -> Any:
+    if depth > 10:
+        return "<max-depth>"
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    dumper = getattr(value, "model_dump", None)
+    if callable(dumper):
+        value = dumper(mode="json")
+    if isinstance(value, Mapping):
+        return {
+            str(key): _trace_plain_value(item, depth=depth + 1)
+            for key, item in value.items()
+        }
+    if isinstance(value, Sequence):
+        return [
+            _trace_plain_value(item, depth=depth + 1)
+            for item in value
+        ]
+    return str(value)
+
+
+def _trace_provider_response_payload(result: Any) -> dict[str, Any]:
+    message = getattr(result, "message", None)
+    tool_calls = getattr(result, "tool_calls", None)
+    usage = getattr(result, "usage", None)
+    raw = getattr(result, "raw", None)
+    if isinstance(result, Mapping):
+        message = result.get("message", message)
+        tool_calls = result.get("tool_calls", tool_calls)
+        usage = result.get("usage", usage)
+        raw = result.get("raw", raw)
+    payload: dict[str, Any] = {
+        "message": _trace_plain_value(message or {}),
+        "tool_calls": _trace_plain_value(tool_calls or ()),
+        "usage": _trace_plain_value(usage or {}),
+    }
+    if isinstance(raw, Mapping):
+        raw_response = {
+            key: _trace_plain_value(raw[key])
+            for key in (
+                "id",
+                "object",
+                "created",
+                "model",
+                "system_fingerprint",
+                "choices",
+                "usage",
+            )
+            if key in raw
+        }
+        if raw_response:
+            payload["raw_response"] = raw_response
+        if raw.get("finish_reason") is not None:
+            payload["finish_reason"] = _trace_plain_value(
+                raw.get("finish_reason")
+            )
+    request_id = _trace_provider_request_id(result)
+    if request_id:
+        payload["request_id"] = request_id
+    return payload
+
+
+def _trace_provider_request_id(result: Any) -> str:
+    for name in ("request_id", "response_id", "id"):
+        value = (
+            result.get(name)
+            if isinstance(result, Mapping)
+            else getattr(result, name, None)
+        )
+        if value is not None and value != "":
+            return str(value)[:240]
+    raw = getattr(result, "raw", None)
+    if isinstance(raw, Mapping):
+        for name in ("request_id", "response_id", "id"):
+            value = raw.get(name)
+            if value is not None and value != "":
+                return str(value)[:240]
+    return ""

@@ -31,6 +31,7 @@ def provider_unavailable_observation(
     exc: ProviderUnavailableError,
     source_capability: str,
     suffix: str,
+    model_invocation_attempted: bool = False,
 ) -> Observation:
     retryable = bool(getattr(exc, "retryable", True))
     failure = (
@@ -57,7 +58,14 @@ def provider_unavailable_observation(
         source_capability=source_capability,
         trust_level="platform",
         summary=f"{type(exc).__name__}: {exc}"[:4000],
-        payload={"provider_failure": failure},
+        payload={
+            "provider_failure": failure,
+            **(
+                {"model_invocation_attempted": True}
+                if model_invocation_attempted
+                else {}
+            ),
+        },
     )
 
 

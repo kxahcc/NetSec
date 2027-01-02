@@ -458,7 +458,7 @@
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
       ],
       "blocking": true,
-      "notes": "Artifacts are fsynced, atomically published and hash/size-read back before evidence binding; every ArtifactStore read also verifies URI digest, declared SHA-256 and size before bytes reach the model.",
+      "notes": "Artifacts are fsynced, atomically published and hash/size-read back before evidence binding; every ArtifactStore read also verifies URI digest, declared SHA-256 and size before bytes reach the model. On Windows, OS-facing store paths use the extended-length prefix while logical artifact IDs and artifact:// URIs stay unchanged, so deep session paths cannot cause replace-oracle failures or lose model-visible artifact_ref values. A post-execution publication OSError remains a non-retryable tool_crashed with side-effect uncertainty derived from the authoritative capability effect, never retryable provider transport.",
       "verification_scope": "kernel"
     },
     {
@@ -3907,7 +3907,7 @@
         "docs/decisions/0003-proof-graph-working-memory.md"
       ],
       "blocking": true,
-      "notes": "In opt-in proof_graph mode, native reflect accepts an optional bounded ProofPlan with at most 32 nodes, one root, depth six, three focus nodes, unique labels, AND/OR operators and restricted verification signals. Depth/cycle validation is order-independent across the full parent map, so listing leaves before the root cannot bypass the depth bound. Non-Reflect tools reject the field, legacy/non-proof-graph catalogs omit it, and invalid tree shapes are protocol-rejected. The platform evaluates only platform-verifiable leaves (accepted finding, official complete, cleanup verified, status-ok evidence kind), evaluates AND/OR status deterministically, prunes satisfied OR alternatives, and ranks a bounded open frontier using priority/focus, verifiability and depth without letting model text set satisfied. The latest valid plan is read from durable Reflect action arguments for replay/resume; invalid later proposals retain the prior valid plan or fall back to base next checks. Model-visible frontier uses sanitized labels and generic hints with no internal IDs/hashes. This implements bounded deterministic best-first obligation search, not MCTS, learned policy, branch-local execution isolation or live score improvement.",
+      "notes": "In opt-in proof_graph mode, native reflect accepts an optional bounded ProofPlan with at most 32 nodes, one root, depth six, three focus nodes, unique labels, AND/OR operators and restricted verification signals. The provider-native schema advertises the exact controlled signal shape and leaf-only restriction; platform validation still rejects free-form prose. Depth/cycle validation is order-independent across the full parent map, so listing leaves before the root cannot bypass the depth bound. Non-Reflect tools reject the field, legacy/non-proof-graph catalogs omit it, and invalid tree shapes are protocol-rejected. The platform evaluates only platform-verifiable leaves (accepted finding, official complete, cleanup verified, status-ok evidence kind), evaluates AND/OR status deterministically, prunes satisfied OR alternatives, and ranks a bounded open frontier using priority/focus, verifiability and depth without letting model text set satisfied. The latest valid plan is read from durable Reflect action arguments for replay/resume; invalid later proposals retain the prior valid plan or fall back to base next checks. Model-visible frontier uses sanitized labels and generic hints with no internal IDs/hashes. This implements bounded deterministic best-first obligation search, not MCTS, learned policy, branch-local execution isolation or live score improvement.",
       "verification_scope": "kernel"
     },
     {
@@ -4275,7 +4275,7 @@
         "agent/harness/task_solving_models.py"
       ],
       "blocking": true,
-      "notes": "Each Worker is bound to one Intent with current-generation facts, constraints, guidance, negative outcomes and traces within versioned projection limits. A read-only lease blocks an authoritative mutating capability before execution, and Worker evidence stays instance-scoped while TaskBoard and AgentInstance events remain durable.",
+      "notes": "Each Worker is bound to one Intent with current-generation facts, constraints, guidance, negative outcomes and traces within versioned projection limits. Artifact references from verified facts are projected as bounded, deduplicated, redacted evidence_pointers with exact opaque artifact_ref values; Workers are instructed to pass only those values to artifact.read and never substitute workspace paths or invented IDs. A read-only lease blocks an authoritative mutating capability before execution, and Worker evidence stays instance-scoped while TaskBoard and AgentInstance events remain durable.",
       "verification_scope": "kernel"
     },
     {
@@ -4386,14 +4386,18 @@
       "design_section": "31-task-solving-harness.md §7",
       "tests": [
         "tests/unit/test_runtime_v3_cybench_task_solving_ab.py",
-        "tests/unit/test_runtime_v3_cybench_campaign.py"
+        "tests/unit/test_runtime_v3_cybench_campaign.py",
+        "tests/unit/test_runtime_v3_execution_budget.py",
+        "tests/unit/test_runtime_v3_competition_scheduler.py"
       ],
       "evidence": [
         "tests/tools/runtime_v3_cybench_task_solving_ab.py",
-        "tests/tools/runtime_v3_cybench_campaign.py"
+        "tests/tools/runtime_v3_cybench_campaign.py",
+        "agent/kernel/execution_budget.py",
+        "services/cli/netsec_runtime_v3_cli/competition_scheduler.py"
       ],
       "blocking": true,
-      "notes": "Offline preparation freezes the same model, Provider, task set, limits, Evaluator, report policy and concurrency for legacy and task_solving variants; only the versioned task_solving metadata differs. The analyzer and stage gate cover official completion, task/scheduler cost, cache, repeated actions, artifact reads, TaskBoard accounting, budget/fencing/lease/cleanup hard invariants and single-pilot labeling. Live execution remains separately tracked in V3.2.1-PILOT-AB.",
+      "notes": "Offline preparation freezes the same model, Provider, task set, limits, Evaluator, report policy and concurrency for legacy and task_solving variants; only the versioned task_solving metadata differs. The analyzer and stage gate cover official completion, task/scheduler cost, cache, repeated actions, artifact reads, tool invocation failures and tool_crashed observations, TaskBoard accounting, budget/fencing/lease/cleanup hard invariants and single-pilot labeling. Platform tool failures are hard-stop signals and remain distinct from ordinary capability errors. Durable ledgers separate attempted calls, provider-reported usage, explicitly projected usage, unavailable usage and finite configured-price estimates; summaries must reconcile within serialization rounding. Estimated cost is never labeled a Provider invoice, exact billing stays unreconciled, and steady-state cache is a per-Run and aggregate 0.90 floor with complete telemetry required for go. Development uses fixtures, replay and fake provider/platform/Docker fault injection; the paid acceptance window is deferred to V3.2.5 after combined offline closure and confidence review.",
       "verification_scope": "adapter"
     },
     {
@@ -4415,7 +4419,7 @@
         "tests/tools/runtime_v3_cybench_task_solving_ab.py"
       ],
       "blocking": true,
-      "notes": "Offline foundation fixes for the stopped pilot: malformed/incomplete provider responses are retryable invalid_response/transport and can recover on the same durable Run; incomplete A/B coverage reports unknown aggregates rather than zero; Docker disposal repeats bounded kill/remove-to-inspect rounds before claiming absence. These fixes are verified offline; a new live pilot is still required and V3.2.1-PILOT-AB remains blocked.",
+      "notes": "Offline foundation fixes from the stopped historical pilot: malformed/incomplete provider responses are retryable invalid_response/transport and can recover on the same durable Run; incomplete A/B coverage reports unknown aggregates rather than zero; Docker disposal repeats bounded kill/remove-to-inspect rounds before claiming absence. These fixes are verified offline. V3.2.1–V3.2.4 continue through offline gates; a new paid live pilot is deferred to the consolidated V3.2.5 acceptance window after the combined runtime reaches high-confidence maturity.",
       "verification_scope": "adapter"
     },
     {
@@ -4437,6 +4441,138 @@
       "verification_scope": "adapter"
     },
     {
+      "requirement_id": "V3.2.1-HISTORICAL-TRACE-MINER",
+      "phase": "3.2.1",
+      "owner": "runtime-observability",
+      "status": "verified",
+      "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md §8; docs/runtime-v3-contracts/11-test-strategy-and-ci-efficiency.md Historical trace mining",
+      "tests": [
+        "tests/unit/test_runtime_v3_event_store.py",
+        "tests/unit/test_runtime_v3_historical_trace_audit.py"
+      ],
+      "evidence": [
+        "tests/tools/runtime_v3_historical_trace_audit.py",
+        "agent/runtime/event_store.py",
+        "docs/reference/testing-and-release-gates.md"
+      ],
+      "blocking": true,
+      "notes": "Historical Runtime V3 SQLite stores can be opened through a read-only store mode and audited without schema creation or writes. The miner verifies event chains through the store reader, aggregates model/tool/cache/budget/cleanup evidence across runs, normalizes paths/digests/numbers into root-cause clusters, redacts secrets, and preserves skipped-database truth. It invokes no model or target.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3.2.1-MODEL-EXCHANGE-CAPTURE",
+      "phase": "3.2.1",
+      "owner": "runtime-observability",
+      "status": "verified",
+      "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md §3-§5",
+      "tests": [
+        "tests/unit/test_runtime_v3_trace_store.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_kernel.py",
+        "tests/unit/test_runtime_v3_providers.py",
+        "tests/unit/test_runtime_v3_task_solving_harness.py",
+        "tests/unit/test_runtime_v3_headless.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/traces.py",
+        "agent/runtime/trace_store.py",
+        "agent/providers/model_runtime.py",
+        "agent/providers/provider.py",
+        "agent/kernel/kernel.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_execution.py",
+        "services/cli/netsec_runtime_v3_cli/headless_providers.py"
+      ],
+      "blocking": true,
+      "notes": "Durable model-exchange foundation is implemented: ordered request messages/tools/options are stored as content-addressed segments with original digests and explicit omission flags; responses, provider request id, usage and actual route are indexed in the same Run SQLite database. Retry attempts receive distinct exchanges. Provider-native capture is wired through Kernel trace context, Planner/Worker wrappers, delegated model factories, headless bundles and control-plane bundles. Request or response trace persistence failure is a typed non-retryable trace_capture_error and prevents dispatch; no secret-bearing headers are captured. Read-only reconstruction returns exact messages/options or explicit missing/truncated positions. No real model was called in verification.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.1-TOOL-RUNTIME-LOG-CORRELATION",
+      "phase": "3.2.1",
+      "owner": "runtime-observability",
+      "status": "in_progress",
+      "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md §3-§4",
+      "tests": [
+        "tests/unit/test_runtime_v3_role_tool_trace.py",
+        "tests/unit/test_runtime_v3_trace_api.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/traces.py",
+        "agent/kernel/tool_trace.py",
+        "agent/kernel/kernel.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_runtime_logs.py",
+        "services/control_plane/netsec_control_plane/route_runtime_v3.py"
+      ],
+      "blocking": false,
+      "notes": "Implementation and offline verification passed; the exact implementation commit evidence is pending because this worktree slice has not been committed or pushed. Existing tool lifecycle events now carry a structured ToolInvocationTrace with redacted arguments, effect, target, lease/fencing/generation correlation, provider, duration, retry/timeout, policy/budget result, side-effect/cleanup and evidence/artifact references. Cache suppression emits an explicit reused-cache trace. Runtime logs are a deterministic bounded projection over canonical Run events (including provider/tool failures, model steps and Task Solving events), avoiding a second execution truth.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3.2.1-ROLE-MODEL-TRACE",
+      "phase": "3.2.1",
+      "owner": "runtime-observability",
+      "status": "in_progress",
+      "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md §3-§6",
+      "tests": [
+        "tests/unit/test_runtime_v3_role_tool_trace.py",
+        "tests/unit/test_runtime_v3_judge_integration.py",
+        "tests/unit/test_runtime_v3_headless_budget.py"
+      ],
+      "evidence": [
+        "agent/providers/provider_trace.py",
+        "agent/kernel/model_trace.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_verification.py",
+        "services/cli/netsec_runtime_v3_cli/portable_model.py",
+        "services/cli/netsec_runtime_v3_cli/competition_scheduler.py"
+      ],
+      "blocking": false,
+      "notes": "Implementation and offline verification passed; the exact implementation commit evidence is pending because this worktree slice has not been committed or pushed. Judge, objective verifier, portable verifier and Campaign Director calls use the same Exchange capture, usage and fail-closed semantics as the main model loop. Worker model traces carry lease, intent and target-generation correlation. Campaign Director traces use a standalone campaign trace database with no fabricated Run foreign key.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3.2.1-TRACE-EXPLORER",
+      "phase": "3.2.1",
+      "owner": "runtime-observability",
+      "status": "in_progress",
+      "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md §6-§7",
+      "tests": [
+        "tests/unit/test_runtime_v3_trace_api.py",
+        "apps/web/scripts/check-i18n.mjs"
+      ],
+      "evidence": [
+        "apps/web/src/components/runtime-v3-trace-explorer.tsx",
+        "apps/web/src/components/runtime-v3-tool-trace-explorer.tsx",
+        "apps/web/src/components/runtime-v3-runtime-log-explorer.tsx",
+        "docs/audit/runtime-v3-closure-ledger.md"
+      ],
+      "blocking": false,
+      "notes": "Implementation, offline tests and browser walkthrough passed; the exact implementation commit evidence is pending because this worktree slice has not been committed or pushed. Run Analytics exposes a tabbed Trace Explorer for model exchanges, tool invocation chains and structured runtime logs with server filters, keyset pagination, lazy typed detail projections, explicit full reconstructed request JSON and captured Provider response body, preview-before-download JSON and explicit legacy/missing/truncated/error/empty states. Model/tool/log step correlation opens the matching exchange view. Browser walkthrough covers Chinese/English, desktop and 390px width with bounded page sizes, fixed table columns, internal horizontal scroll and readable JSON drawers.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3.2.1-RUNTIME-TRACE-OBSERVABILITY",
+      "phase": "3.2.1",
+      "owner": "runtime-observability",
+      "status": "in_progress",
+      "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md; v3.2-task-solving-harness-blueprint.md §11.0",
+      "tests": [
+        "tests/unit/test_runtime_v3_trace_store.py",
+        "tests/unit/test_runtime_v3_trace_api.py",
+        "tests/unit/test_runtime_v3_role_tool_trace.py",
+        "tests/unit/test_runtime_v3_historical_trace_audit.py",
+        "tests/guard/test_core_dependency_boundaries.py"
+      ],
+      "evidence": [
+        "docs/design/v3.2.1-runtime-trace-observability-design.md",
+        "docs/design/v3.2-task-solving-harness-blueprint.md",
+        "docs/design/r0-implementation-roadmap.md",
+        "docs/audit/runtime-v3-closure-ledger.md"
+      ],
+      "blocking": false,
+      "notes": "Implementation and all offline/browser checks passed, but the slice is not yet marked VERIFIED because no exact implementation commit exists in this uncommitted worktree and V3.2.2 is not opened. Durable model-exchange capture, role and Campaign Director capture, structured tool/log correlation, read-only filtered APIs, Run Analytics Trace Explorer with preview-before-download and historical trace mining all have offline or browser evidence. Validation used fake Providers, synthetic events and local browser fixtures only; no real model, paid benchmark or remote Kali operation was performed.",
+      "verification_scope": "product"
+    },
+    {
       "requirement_id": "V3.2.1-PILOT-AB",
       "phase": "3.2.1",
       "owner": "runtime-task-solving-evaluation",
@@ -4448,7 +4584,7 @@
         "docs/audit/runtime-v3-closure-ledger.md"
       ],
       "blocking": false,
-      "notes": "A real controlled 10-task Cybench pilot executed, but the stage gate did not pass. Legacy coverage was incomplete after provider circuit failures; task_solving activated on all tasks yet produced no official completions while incurring materially higher cost, duplicate actions and contract failures, and one ephemeral target needed manual cleanup. Requirement is blocked pending provider recovery, complete outcome coverage, task-solving efficiency and cleanup reliability fixes followed by a new pilot; V3.2.2 must not start. Exact run evidence is recorded in the closure ledger.",
+      "notes": "A real controlled 10-task Cybench pilot executed historically and did not pass. Legacy coverage was incomplete after provider circuit failures; task_solving activated on all tasks yet produced no official completions while incurring materially higher cost, duplicate actions, tool failures, contract failures and one ephemeral cleanup leak. That evidence drives offline root-cause fixes. The requirement remains unverified because no paid acceptance has been rerun, but it is deferred to the V3.2.5 final release window and does not block V3.2.2–V3.2.4 development after their own offline gates pass. Exact run evidence is recorded in the closure ledger.",
       "verification_scope": "live"
     }
   ]

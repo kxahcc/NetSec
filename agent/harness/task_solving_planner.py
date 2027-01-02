@@ -20,6 +20,7 @@ from netsec_runtime_v3_contracts import (
     TaskEffectClass,
     TaskFactTrustLevel,
     TaskSpec,
+    TraceInvocationContext,
 )
 
 from agent.harness.task_solving_budget import TaskSolvingBudget
@@ -348,10 +349,30 @@ class TaskPlanner:
             source_model=getattr(self.model, "model", self.model),
         )
         try:
+            trace_context = TraceInvocationContext(
+                trace_id=f"run:{self.run_id}",
+                run_id=self.run_id,
+                project_id=str(
+                    self.parent_task.metadata.get("project_id") or ""
+                ),
+                work_session_id=str(
+                    self.parent_task.metadata.get("work_session_id") or ""
+                ),
+                agent_instance_id=str(
+                    self.parent_task.agent_instance_id
+                    or f"{self.run_id}-root"
+                ),
+                parent_agent_instance_id="",
+                operation_id=f"planner.plan:{plan_revision}",
+                step=int(request.context.step),
+                attempt=1,
+                role="planner",
+            )
             raw_action, usage, _invoked = self.gate.model_decide(
                 self.model,
                 request.context,
                 (),
+                trace_context=trace_context,
             )
         except Exception as exc:
             recorded = self.budget.record_planner_usage(
@@ -496,6 +517,7 @@ class TaskPlanner:
                 "planner": True,
                 "role": "planner",
                 "usage": dict(usage),
+                "model_invocation_attempted": True,
                 "target_generation": target_generation,
                 "plan_revision": plan_revision,
             },

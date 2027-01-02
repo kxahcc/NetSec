@@ -185,6 +185,29 @@ Phase B 完成后必须继续：
 - **A/B 缺失覆盖**：逐题 durable DB 缺失时，依赖该 DB 的成本、Token、缓存、重复动作、
   lease 与清理聚合全部输出 `null`；只使用 campaign 官方摘要中的 completed/runtime/provider
   failure 计数，不把未分析题当 0、也不以已分析子集冒充全套成本。
+- **成本与缓存计量边界**：持久预算账本区分发起调用、Provider 报告 usage、显式标记的
+  投影 usage、无可用 usage 以及有有限价格估算的调用；分析器从 durable 账本重建 Task
+  Runner 与调度器估算并核对 campaign 摘要舍入误差。缺失 usage 或定价保持不完整，不写 0；
+  所有估算成本都不是 Provider 账单，余额差值也不作为归因证据。精确扣费声明必须取得
+  Provider 请求级 usage、账单或结算对账，并覆盖折扣、延迟计费与 Provider 舍入。
+- **缓存红线**：每个 measured Run 与聚合稳定期缓存命中率都必须不低于 `90%`，并按模型
+  决策携带的 Provider 缓存遥测判断完整度；缺失遥测是 `not_measured`，阻断 `go`，
+  不得以已测子集冒充全覆盖，也不能把无 usage 的失败尝试编进分子或分母。
+- **平台工具故障隔离**：A/B 结果分别统计逃离 Runtime 边界的工具调用失败和非重试的
+  `tool_crashed` Observation，两者都是 `go` 的硬阻断；普通能力输入负例仍按
+  `invalid_argument` 分类，不得与平台崩溃混算，也不得把平台 OSError 降格成可重试传输。
+- **低成本开发验收**：开发迭代只用 durable fixture、golden replay、fake Provider
+  （含 usage 缺失与 provider failure）、fake 平台传输和 fake target/Docker 生命周期
+  故障注入；真实模型或靶场只在受影响离线门禁全绿、进入显式阶段验收后才运行。
+- **深路径产物与 Worker 桥接**：Windows 上 ArtifactStore 的宿主路径必须通过扩展路径完成
+  原子发布、fsync 和回读，不得让超过 `MAX_PATH` 的会话目录把有效工具结果变成工具错误。
+  发布在工具已执行后仍失败时必须成为不可重试的 `tool_crashed`，保留与能力效果等级一致的
+  副作用不确定性，不能误报为可重试传输错误。
+  Worker 从当前代次已验证 Fact 中获得有界、去重、无秘密的 `evidence_pointers`，保留精确
+  `artifact_ref`，只允许原样传给 `artifact.read`；不得猜测引用或把 workspace path 当 artifact。
+- **证明计划 schema 可用性**：provider-native `reflect.proof_plan` schema 明确列出允许的
+  `verification_signal` 形状和叶节点限制，由平台解析继续拒绝自由文本，不以放宽验证器来减少
+  模型协议错误。
 - **终态清理复核**：Docker ephemeral disposal 执行有界多轮 kill/remove→inspect，只有容器
   确实 absent 才进入网络清理；kill、rm 或 inspect 的瞬时 CLI 超时只能阻止证明，不能被解释为
   清理成功。campaign 终态若仍有 `cleanup_verified=false`，A/B hard gate 保持失败。

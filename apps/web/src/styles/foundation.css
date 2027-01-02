@@ -4042,6 +4042,258 @@ h3 {
   min-height: 200px;
 }
 
+.runtime-v3-trace-explorer {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85rem;
+  min-width: 0;
+  padding: 0.95rem 1rem;
+  overflow: hidden;
+}
+
+.runtime-v3-trace-explorer > .ant-typography {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.runtime-v3-trace-primary-tabs,
+.runtime-v3-trace-primary-tabs .ant-tabs-content,
+.runtime-v3-trace-primary-tabs .ant-tabs-tabpane {
+  min-width: 0;
+}
+
+.runtime-v3-trace-primary-tabs .ant-tabs-nav {
+  margin-bottom: 0.9rem;
+}
+
+.runtime-v3-trace-model-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.runtime-v3-trace-tab-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  min-width: 0;
+}
+
+.runtime-v3-trace-tab-toolbar > .ant-typography {
+  flex: 1 1 320px;
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.runtime-v3-trace-primary-tabs .runtime-v3-tool-trace-explorer,
+.runtime-v3-trace-primary-tabs .runtime-v3-runtime-log-explorer {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.runtime-v3-trace-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.runtime-v3-trace-filters .ant-select,
+.runtime-v3-trace-filters .ant-input-number {
+  width: 100%;
+  min-width: 0;
+}
+
+.runtime-v3-trace-explorer .ant-table-wrapper,
+.runtime-v3-trace-explorer .ant-table-container {
+  width: 100%;
+  min-width: 0;
+}
+
+.runtime-v3-trace-explorer .ant-table-content {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.runtime-v3-trace-explorer th {
+  white-space: nowrap;
+}
+
+.runtime-v3-trace-explorer .ant-table-cell {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.runtime-v3-trace-two-line {
+  display: grid;
+  gap: 0.16rem;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.runtime-v3-trace-two-line > strong,
+.runtime-v3-trace-two-line > code,
+.runtime-v3-trace-two-line > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-v3-trace-two-line > strong,
+.runtime-v3-trace-two-line > code {
+  font-size: 0.72rem;
+}
+
+.runtime-v3-trace-two-line > span:not(:has(.ant-tag)) {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.runtime-v3-trace-two-line .ant-tag {
+  margin-inline-end: 0;
+  font-size: 0.64rem;
+  line-height: 1.25;
+}
+
+.runtime-v3-trace-row {
+  cursor: pointer;
+}
+
+.runtime-v3-trace-row.selected > td {
+  background: #eef6ff !important;
+}
+
+.runtime-v3-trace-row code {
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.runtime-v3-trace-pager {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+}
+
+.runtime-v3-trace-explorer .ant-empty {
+  margin-block: 1rem 1.35rem;
+}
+
+.runtime-v3-trace-explorer .ant-empty-description > span {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.runtime-v3-tool-trace-explorer,
+.runtime-v3-runtime-log-explorer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  min-width: 0;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(202, 214, 224, 0.82);
+}
+
+.runtime-v3-tool-trace-explorer > .runtime-v3-section-head-row h3,
+.runtime-v3-runtime-log-explorer > .runtime-v3-section-head-row h3 {
+  margin: 0.1rem 0 0.25rem;
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+
+.runtime-v3-tool-trace-explorer > .runtime-v3-section-head-row > div:first-child,
+.runtime-v3-runtime-log-explorer > .runtime-v3-section-head-row > div:first-child {
+  flex: 1 1 320px;
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.runtime-v3-tool-trace-explorer > .runtime-v3-section-head-row > .ant-space,
+.runtime-v3-runtime-log-explorer > .runtime-v3-section-head-row > .ant-space {
+  flex: 0 0 auto;
+  flex-wrap: nowrap !important;
+}
+
+.runtime-v3-tool-trace-explorer .ant-empty-description > span,
+.runtime-v3-runtime-log-explorer .ant-empty-description > span {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.runtime-v3-trace-detail,
+.runtime-v3-trace-detail-tabs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.72rem;
+  min-width: 0;
+}
+
+.runtime-v3-trace-detail > code {
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.runtime-v3-trace-detail .ant-tabs,
+.runtime-v3-trace-detail .ant-tabs-content,
+.runtime-v3-trace-detail .ant-tabs-tabpane {
+  min-width: 0;
+}
+
+.runtime-v3-trace-detail .ant-descriptions-view {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.runtime-v3-trace-detail .ant-descriptions-item-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.runtime-v3-trace-content-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.runtime-v3-trace-related-action {
+  justify-self: start;
+  height: auto;
+  padding-inline: 0;
+}
+
+.runtime-v3-trace-json {
+  width: 100%;
+  max-width: 100%;
+  max-height: min(58vh, 680px);
+  margin: 0;
+  padding: 0.85rem 0.9rem;
+  overflow: auto;
+  border: 1px solid rgba(188, 202, 214, 0.86);
+  border-radius: 13px;
+  background: #f6f9fc;
+  color: #243447;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.75rem;
+  line-height: 1.65;
+  tab-size: 2;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
 @media (max-width: 1120px) {
   .runtime-v3-analytics-layout,
   .runtime-v3-assets-layout {
@@ -4093,6 +4345,19 @@ h3 {
   .runtime-v3-assets-side {
     grid-template-columns: 1fr;
   }
+
+  .runtime-v3-trace-explorer {
+    padding: 0.8rem;
+  }
+
+  .runtime-v3-trace-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .runtime-v3-tool-trace-explorer > .runtime-v3-section-head-row > .ant-space,
+  .runtime-v3-runtime-log-explorer > .runtime-v3-section-head-row > .ant-space {
+    flex-wrap: wrap !important;
+  }
 }
 
 @media (max-width: 520px) {
@@ -4102,5 +4367,17 @@ h3 {
 
   .runtime-v3-run-harness-grid {
     grid-template-columns: 1fr;
+  }
+
+  .runtime-v3-trace-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .runtime-v3-trace-pager {
+    justify-content: stretch;
+  }
+
+  .runtime-v3-trace-pager .ant-btn {
+    flex: 1;
   }
 }

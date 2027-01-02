@@ -125,6 +125,11 @@ def test_model_scheduler_orders_wave_with_platform_clamps_and_sanitized_input() 
     assert scheduler.usage()["model_calls"] == 1
     assert scheduler.usage()["total_tokens"] == 150
     assert scheduler.usage()["estimated_cost_usd"] == 0.001
+    assert scheduler.usage()["usage_reported_calls"] == 1
+    assert scheduler.usage()["usage_estimated_calls"] == 0
+    assert scheduler.usage()["usage_unavailable_calls"] == 0
+    assert scheduler.usage()["cost_estimate_calls"] == 1
+    assert scheduler.usage()["cost_unavailable_calls"] == 0
     messages = provider.calls[0][0]
     assert messages[0]["role"] == "system"
     payload = json.loads(str(messages[1]["content"]))
@@ -194,6 +199,28 @@ def test_model_scheduler_invalid_output_falls_back_without_breaking_campaign() -
     assert "response rejected" in decision.warning
     assert scheduler.usage()["fallback_decisions"] == 1
     assert scheduler.usage()["total_tokens"] == 100
+
+
+def test_model_scheduler_records_unmetered_attempt_without_inventing_cost() -> None:
+    provider = FakeProvider([RuntimeError("provider response unavailable")])
+    scheduler = _scheduler(provider)
+
+    decision = scheduler.decide(
+        [_summary("first"), _summary("second")],
+        default_slice_seconds=300.0,
+        min_slice_seconds=30.0,
+        remaining_wall_seconds=600.0,
+    )
+
+    assert decision.source == "fallback"
+    usage = scheduler.usage()
+    assert usage["model_calls"] == 1
+    assert usage["usage_reported_calls"] == 0
+    assert usage["usage_estimated_calls"] == 0
+    assert usage["usage_unavailable_calls"] == 1
+    assert usage["estimated_cost_usd"] == 0.0
+    assert usage["cost_estimate_calls"] == 0
+    assert usage["cost_unavailable_calls"] == 1
 
 
 def test_model_scheduler_extracts_json_from_prose_and_fence() -> None:

@@ -8,6 +8,12 @@ from typing import Any
 from agent.kernel.arguments import CapabilityArgumentError
 
 
+WORKSPACE_PATH_ERROR = (
+    "path is outside the workspace; use a workspace-relative path without "
+    "'..' traversal, or an absolute path that resolves inside the task workspace"
+)
+
+
 def workspace_path(
     workspace: Path,
     value: Any,
@@ -30,8 +36,8 @@ def workspace_path(
     try:
         resolved.relative_to(root)
     except ValueError as exc:
-        raise CapabilityArgumentError("path is outside the task workspace") from exc
+        raise CapabilityArgumentError(WORKSPACE_PATH_ERROR) from exc
     return resolved
 
 
-__all__ = ["workspace_path"]
+__all__ = ["WORKSPACE_PATH_ERROR", "workspace_path"]

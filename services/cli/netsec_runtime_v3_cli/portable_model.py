@@ -7,6 +7,7 @@ from urllib.request import Request
 
 from agent.providers.http_transport import urlopen_with_address_fallback
 from agent.providers.provider_errors import classify_provider_exception
+from agent.providers.provider_trace import provider_chat_with_trace
 from agent.providers.model_runtime import (
     CostEstimator,
     metered_usage,
@@ -17,6 +18,7 @@ from netsec_runtime_v3_contracts import (
     AgentAction,
     Observation,
     TaskSpec,
+    TraceInvocationContext,
     VerificationResult,
 )
 
@@ -128,12 +130,14 @@ class PortableActionModel(ProviderNativeModelCall):
         provider: PortableOpenAIProvider,
         *,
         cost_estimator: CostEstimator | None = None,
+        trace_recorder: Any | None = None,
     ) -> None:
         super().__init__(
             provider,
             provider_identity=provider.provider_identity,
             model_identity=provider.model,
             cost_estimator=cost_estimator,
+            trace_recorder=trace_recorder,
         )
 
 
@@ -144,6 +148,7 @@ class PortableObjectiveVerifier:
         *,
         cost_estimator: CostEstimator | None = None,
         max_output_tokens: int = 4096,
+        trace_recorder: Any | None = None,
     ) -> None:
         self.provider = provider
         self.provider_identity = provider.provider_identity
@@ -152,6 +157,7 @@ class PortableObjectiveVerifier:
             lambda _provider, _model, _prompt, _completion, _cached: 0.0
         )
         self.max_output_tokens = max(256, int(max_output_tokens))
+        self.trace_recorder = trace_recorder
         self.last_usage: dict[str, Any] = {}
         self.last_decision: dict[str, Any] = {}
         self._invocation_plan: dict[str, Any] = {}
@@ -241,6 +247,36 @@ class PortableObjectiveVerifier:
         action: AgentAction,
         observations: tuple[Observation, ...],
     ) -> VerificationResult:
+        return self._verify(
+            task,
+            action,
+            observations,
+            trace_context=None,
+        )
+
+    def verify_traced(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+        *,
+        trace_context: TraceInvocationContext,
+    ) -> VerificationResult:
+        return self._verify(
+            task,
+            action,
+            observations,
+            trace_context=trace_context,
+        )
+
+    def _verify(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+        *,
+        trace_context: TraceInvocationContext | None,
+    ) -> VerificationResult:
         self.last_usage = {}
         self.last_decision = {}
         invocation_plan = dict(self._invocation_plan or {})
@@ -257,14 +293,24 @@ class PortableObjectiveVerifier:
         }
         if planned_max_tokens > 0:
             request_kwargs["max_tokens"] = planned_max_tokens
-        result = self.provider.chat(messages, **request_kwargs)
-        self.last_usage = metered_usage(
-            getattr(result, "usage", {}),
+        traced = provider_chat_with_trace(
+            provider=self.provider,
+            trace_recorder=self.trace_recorder,
+            trace_context=trace_context,
+            messages=messages,
+            request_kwargs=request_kwargs,
             provider_identity=self.provider_identity,
             model_identity=self.model_identity,
-            cost_estimator=self.cost_estimator,
-            estimated_usage=planned_usage,
+            meter_usage=lambda result, provider, model: metered_usage(
+                getattr(result, "usage", {}),
+                provider_identity=provider,
+                model_identity=model,
+                cost_estimator=self.cost_estimator,
+                estimated_usage=planned_usage,
+            ),
         )
+        result = traced.result
+        self.last_usage = traced.usage
         decoded = _json_object(str((result.message or {}).get("content") or ""))
         raw_status = str(decoded.get("status") or "inconclusive").casefold()
         status = (

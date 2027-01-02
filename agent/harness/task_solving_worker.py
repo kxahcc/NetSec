@@ -36,6 +36,7 @@ from agent.harness.task_solving_models import (
     TaskWorkerProjection,
     WorkerExecutionResult,
 )
+from agent.harness.context import redact_model_context_text
 from agent.harness.task_solving_runtime import (
     LeaseHeartbeat,
     SerializedEvaluatorPort,
@@ -83,6 +84,12 @@ def build_worker_task(
     metadata = dict(parent_task.metadata)
     metadata.pop("task_solving", None)
     metadata["require_user_reports"] = False
+    metadata["trace_correlation"] = {
+        "intent_id": intent.intent_id,
+        "lease_id": leased.lease.lease_id,
+        "fencing_token": leased.lease.fencing_token,
+        "target_generation": leased.lease.target_generation,
+    }
     parent_scope = _task_scope_targets(parent_task)
     if intent.target and parent_scope:
         narrowed_scope = (intent.target,)
@@ -157,6 +164,31 @@ def build_worker_projection(
     visible_facts = visible_facts[: config.worker_projection_max_facts]
     visible_facts.reverse()
     verified_facts = tuple(_bounded(fact.summary, 500) for fact in visible_facts)
+    artifact_pointers: list[dict[str, Any]] = []
+    seen_artifacts: set[str] = set()
+    for fact in reversed(visible_facts):
+        for raw_ref in fact.artifact_refs:
+            artifact_ref = str(raw_ref or "").strip()
+            if not artifact_ref or artifact_ref in seen_artifacts:
+                continue
+            seen_artifacts.add(artifact_ref)
+            artifact_pointers.append(
+                {
+                    "kind": _bounded(fact.kind, 120),
+                    "target": redact_model_context_text(
+                        _bounded(fact.target, 160)
+                    ),
+                    "summary": redact_model_context_text(
+                        _bounded(fact.summary, 160)
+                    ),
+                    "artifact_available": True,
+                    "artifact_ref": artifact_ref,
+                }
+            )
+            if len(artifact_pointers) >= 12:
+                break
+        if len(artifact_pointers) >= 12:
+            break
 
     negative_facts = sorted(
         (
@@ -215,6 +247,7 @@ def build_worker_projection(
         guidance=tuple(guidance),
         verified_facts=verified_facts,
         open_requirements=tuple(dict.fromkeys(open_requirements)),
+        artifact_pointers=tuple(artifact_pointers),
     )
 
 
@@ -252,10 +285,51 @@ class IntentProjectionContextBuilder:
                 "open_requirements": projection.open_requirements,
             }
         )
+        evidence_pointers: list[dict[str, Any]] = []
+        seen_pointers: set[tuple[str, ...]] = set()
+        for item in (*projection.artifact_pointers, *context.evidence_pointers):
+            if not isinstance(item, dict):
+                continue
+            artifact_ref = str(item.get("artifact_ref") or "")
+            identity = (
+                ("artifact", artifact_ref)
+                if artifact_ref
+                else (
+                    str(item.get("kind") or ""),
+                    str(item.get("target") or ""),
+                    str(item.get("summary") or ""),
+                )
+            )
+            if identity in seen_pointers:
+                continue
+            seen_pointers.add(identity)
+            evidence_pointers.append(dict(item))
+        limit = max(
+            1,
+            int(getattr(self.base_builder, "evidence_pointer_limit", 24)),
+        )
+        evidence_pointers = evidence_pointers[:limit]
+        workboard = workboard.model_copy(
+            update={
+                "evidence_pointer_count": len(evidence_pointers),
+            }
+        )
+        guidance = (*context.guidance, *projection.guidance)
+        if projection.artifact_pointers:
+            guidance = (
+                *guidance,
+                (
+                    "Persisted artifact_ref values from verified facts are "
+                    "available in evidence_pointers. Pass an exact artifact_ref "
+                    "unchanged to artifact.read; never invent one and never pass "
+                    "a workspace path."
+                ),
+            )
         return context.model_copy(
             update={
-                "guidance": (*context.guidance, *projection.guidance),
+                "guidance": guidance,
                 "workboard": workboard,
+                "evidence_pointers": tuple(evidence_pointers),
             }
         )
 

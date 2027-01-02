@@ -5,6 +5,7 @@
 | 目的 | 命令 | 典型耗时 |
 | --- | --- | --- |
 | 受影响单测 | `python -m pytest <files> -q` | 秒级 |
+| 历史 Trace 根因挖掘 | `python tests/tools/runtime_v3_historical_trace_audit.py --root <历史运行目录> --output .tmp/traces/audit.json` | 秒级 |
 | 快速 Runtime 门禁 | `python tests/gates/runtime_v3_fast_gate.py` | 分钟级 |
 | 完整发布回归 | `python tests/gates/release_regression_gate.py --output artifacts/release-regression-gate.json` | 较长 |
 | Holdout/反过拟合 | `python tests/gates/holdout_gate.py --output artifacts/release-holdout-gate.json` | 分钟级 |
@@ -13,6 +14,8 @@
 | 分发边界 | `python -m pytest tests/unit/test_runtime_v3_distribution_boundaries.py -q` | 秒级 |
 
 不要在 live 运行中调试集成问题；先用离线合同、golden replay、fault injection 和 holdout 收敛。
+历史 SQLite Trace 以只读方式挖掘，先定位归一化问题簇，再建立最小离线 fixture 或 replay；
+不要为了确认一个设计缺陷反复启动真实模型或官方靶场。
 
 ## 完整发布门禁包含
 

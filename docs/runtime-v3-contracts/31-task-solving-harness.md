@@ -272,13 +272,44 @@ existing frozen model bindings and explicit pricing; every call is counted and
 no model is treated as free. Provider outages use the existing shared circuit
 breaker and do not bypass budgets.
 
-## 7. Pilot benchmark and pre-registered go/no-go thresholds
+## 7. Development gates and final benchmark acceptance threshold
 
-The pilot uses a frozen small local benchmark for fast iteration (for example,
-the frozen Cybench 10-task campaign), followed by the 37-task TSecBench task
-for external validation. The pilot manifest freezes model/provider/version,
-task set, total budget, wall clock, concurrency, and per-task caps. No
-benchmark-specific code or rules are allowed.
+The V3.2.1–V3.2.4 implementation stages do **not** include paid model calls or
+real benchmark targets. Those stages are developed and closed with frozen
+durable traces, synthetic tasks, fake Providers, fake target platforms, real
+local tool runtimes, fault injection and deterministic budget/context
+simulators. A live micro-run cannot substitute for a missing contract test, and
+an unfinished intermediate stage does not run an official benchmark merely to
+observe whether it happens to score.
+
+Offline development gates are:
+
+- V3.2.1: zero duplicate active lease, zero stale fencing writeback, zero budget
+  overrun, zero tool invocation failure/tool_crashed Observation, truthful
+  ownership and recovery, and end-to-end artifact/evidence readback on the
+  affected execution path;
+- V3.2.2: deterministic chains, negative facts, reassessment and Tool RAG use
+  only trusted current-generation facts, contain no benchmark literals, reduce
+  repeated exploration on frozen traces and preserve the same zero-failure
+  invariants;
+- V3.2.3: deterministic scheduler simulation covers fixed-budget/round-robin,
+  verified-progress and continuation policies with no budget starvation,
+  overrun or unearned reward; metrics use only platform-verifiable progress;
+- V3.2.4: proof-graph selection and bounded obligation search pass branch,
+  rollback, generation, cleanup and budget faults; compaction preserves the
+  cache floor, stable prefix and bounded retained target.
+
+Passing an offline gate permits implementation to continue to the next V3.2
+development stage. It is not evidence of benchmark competitiveness and cannot
+be reported as official score improvement.
+
+Final benchmark acceptance is deferred to V3.2.5 after the combined runtime has
+passed full offline closure, independent audit and a confidence review. It uses
+a frozen small local benchmark (for example, the frozen Cybench 10-task
+campaign), followed by the 37-task TSecBench task for external validation. The
+final manifest freezes model/provider/version, task set, total budget, wall
+clock, concurrency, and per-task caps. No benchmark-specific code or rules are
+allowed.
 
 Primary metrics: official completed count/score, `score_per_usd`, and
 `solved@budget`. Secondary metrics: error abandonment, repeated-action rate,
@@ -286,46 +317,84 @@ artifact-read rate, target start/stop per task, hint use, recovery/cleanup
 failures, Worker contribution, Planner/Worker cost share, prompt tokens per
 decision, cache hit, and compaction count.
 
-Initial pilot gates:
+Final V3.2.5 live acceptance hard gates:
 
 - hard gates: zero budget overrun, zero duplicate active lease, zero stale
-  fencing writeback, zero target-race/cleanup regression, official
+  fencing writeback, zero target-race/cleanup regression, zero tool invocation
+  failure/tool_crashed Observation, complete usage/cache estimate provenance,
+  per-Run and aggregate steady-state cache at or above `90%`, and official
   score/completion not below the V3.1.5 baseline;
-- V3.2.1: at least one of repeated-action rate or artifact-read rate improves
-  by `20%`, or `score_per_usd`/`solved@budget` improves by `15%`; otherwise
-  stop and fix the foundation;
-- V3.2.2: deterministic chain/Tool RAG/reassessment must not increase error
-  abandonment or total cost materially and must show an efficiency improvement
-  without benchmark-specific rules;
-- V3.2.3: at least `15%` improvement in `score_per_usd` or `20%` reduction in
-  error abandonment versus V3.2.2, with no budget starvation;
-- V3.2.4: at least `20%` context-token reduction at the same official score or
-  an official-score improvement; otherwise stop and roll back the feature.
+- the pre-registered combined V3.2 improvement must be demonstrated on official
+  evaluator truth: higher official completion/score or `score_per_usd`/
+  `solved@budget`, lower repeated action and error abandonment, and no budget
+  starvation. Disabled-feature ablations may attribute the contribution of
+  deterministic chains, adaptive scheduling and proof-graph context; they are
+  evaluated in the final acceptance window rather than paid gates between
+  development stages.
 
-These are initial pilot gates, not statistical claims. Final conclusions need
+These are final acceptance gates, not intermediate development gates or
+statistical claims. Final conclusions need
 repeated runs, alternated/randomized variant order, fresh credentials/state for
 stateful platforms, and official evaluator results as the only score truth.
 
-The controlled local Cybench pilot uses the same frozen manifest, model,
+The final controlled local Cybench acceptance uses the same frozen manifest, model,
 Provider, task files, limits, Evaluator, report policy and concurrency for two
 sequential variants. The only variant difference is the versioned
 `TaskSpec.metadata["task_solving"]` configuration: `legacy` has no Task Solving
 metadata and `task_solving` enables it. Each variant has an independent session
 root and fresh local target lifecycle, does not publish to the product database,
 records its order in the frozen plan, and never copies secret content.
-An operator may explicitly freeze sufficient cost/test limits in that pilot
+An operator may explicitly freeze sufficient cost/test limits in that final
+acceptance
 plan without changing model, Provider, task content, scope, Evaluator, report
 policy or concurrency; the effective limits and overrides remain in the plan
 and summary rather than hidden in variant behavior.
 
-The pilot summary separates Task Runner cost from campaign-scheduler cost and
+The acceptance summary separates Task Runner cost from campaign-scheduler cost and
 keeps missing coverage as missing rather than zero. It reports official
 completion, completed-per-USD, cache, repeated-action and artifact-read rates,
-Planner/Worker cost, TaskBoard counts, budget overruns, duplicate active leases,
-accepted stale-fencing writebacks, active terminal leases and verified cleanup.
-The stage decision is derived only after both variants complete and all hard
-invariants hold; a single pilot result is marked `single_pilot_only` and is not
+tool invocation failures and tool_crashed observations, Planner/Worker cost,
+TaskBoard counts, budget overruns, duplicate active leases, accepted
+stale-fencing writebacks, active terminal leases and verified cleanup. A tool
+exception escaping the Runtime boundary or a non-retryable tool_crashed
+Observation is a hard stop because it indicates a platform or capability
+contract failure, not an ordinary model negative result.
+The final acceptance decision is derived only after both variants complete and all hard
+invariants hold; an early single run is marked `single_pilot_only` and is not
 reported as a statistical benchmark conclusion.
+
+Cost accounting is estimate-only. The durable execution-budget ledger counts
+every attempted model invocation and records calls with provider-reported token
+usage, explicitly marked projected usage for successful responses that omitted
+usage, unavailable usage, and finite configured-price cost estimates. The
+analyzer reconstructs Task Runner and campaign-scheduler estimates from those
+durable counters and checks that the campaign summary agrees within
+serialization rounding. Missing usage or pricing makes cost coverage incomplete
+rather than zero. An interrupted or provider-rejected call with no usage is
+shown as `usage_unavailable`, not as a free call or a proven zero charge.
+
+Estimated cost is not an itemized Provider invoice. Account-balance deltas are
+not attribution evidence because unrelated work can consume the same balance.
+Claims of exact real deduction require Provider request-level usage, invoice or
+settlement reconciliation, including discounts, delayed billing and Provider
+rounding. Product and benchmark summaries keep the estimate-only boundary
+visible until such reconciliation exists.
+
+The cache redline is a per-Run and aggregate steady-state floor of `0.90`.
+Steady-state samples exclude the first call of each agent stream. Missing
+Provider cache telemetry is `not_measured`, never a synthetic zero, and blocks a
+final `go` decision as incomplete cache coverage even when the measured subset
+is above the floor. Attempted calls with no usage remain visible in cost
+accounting but do not invent a cache numerator or denominator. Any measured Run
+below `0.90` is a hard stop rather than an inconclusive result.
+
+Development iterations are verified offline with durable fixtures, golden-event
+replay, fake Providers (including missing-usage and provider-failure
+responses), fake target platforms and Docker lifecycle fault injection. A live
+model or benchmark run is the V3.2.5 final release acceptance, not an integration
+debugger or an intermediate V3.2.1–V3.2.4 development gate: it starts only after
+the combined runtime and all affected offline gates pass a confidence review,
+and requires explicit operator authorization for the paid window.
 
 ## 8. Compatibility, feature flag, and migration
 
@@ -437,6 +506,14 @@ versioned projection defaults are:
 - `worker_projection_max_facts=8`;
 - `worker_projection_max_hints=4`;
 - `worker_projection_max_traces=3`.
+
+Artifact references carried by current-generation verified facts are projected
+as bounded `evidence_pointers` with the exact opaque `artifact_ref` value. The
+Worker may pass only those persisted values unchanged to `artifact.read`;
+workspace paths, guessed references and a caller-invented `artifact_id` field
+are never substituted. Worker-derived pointers are deduplicated and bounded
+before the global evidence-pointer limit, and their count is reflected in the
+workboard projection.
 
 A read-only lease rejects a capability whose authoritative resolved effect is
 not read-only before execution. Worker checkpoints and EvidenceLedger state are

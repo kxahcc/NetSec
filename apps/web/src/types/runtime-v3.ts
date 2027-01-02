@@ -763,3 +763,252 @@ export interface RuntimeV3ModelRoleCatalogResponse {
   roles: RuntimeV3ModelRoleDefinition[];
   role_profiles: RoleModelProviderStatus[];
 }
+
+export type RuntimeV3TraceExchangeStatus = "pending" | "completed" | "failed";
+export type RuntimeV3TraceCaptureStatus =
+  | "complete"
+  | "incomplete"
+  | "unavailable";
+
+export interface RuntimeV3TraceSegment {
+  schema_version: "netsec.runtime_v3_trace_exchange/1";
+  exchange_id: string;
+  position: number;
+  kind: "message" | "tool_catalog" | "request_options" | "provider_response";
+  label: string;
+  artifact: {
+    artifact_id: string;
+    uri: string;
+    sha256: string;
+    media_type: string;
+    size: number;
+    summary: string;
+  };
+  original_sha256: string;
+  original_size_bytes: number;
+  truncated: boolean;
+  omitted: boolean;
+  metadata: Record<string, unknown>;
+}
+
+export interface RuntimeV3ModelExchangeTrace {
+  schema_version: "netsec.runtime_v3_trace_exchange/1";
+  exchange_id: string;
+  trace_id: string;
+  run_id: string;
+  project_id: string;
+  work_session_id: string;
+  agent_instance_id: string;
+  parent_agent_instance_id: string;
+  operation_id: string;
+  step: number;
+  attempt: number;
+  role: string;
+  provider_identity: string;
+  model_identity: string;
+  status: RuntimeV3TraceExchangeStatus;
+  capture_status: RuntimeV3TraceCaptureStatus;
+  provider_request_id: string;
+  error_code: string;
+  error_summary: string;
+  retryable: boolean;
+  request_sha256: string;
+  response_sha256: string;
+  prompt_tokens: number;
+  cached_prompt_tokens: number;
+  completion_tokens: number;
+  estimated_cost_usd: number | null;
+  started_at: string;
+  completed_at: string | null;
+  segments: RuntimeV3TraceSegment[];
+  metadata: Record<string, unknown>;
+}
+
+export interface RuntimeV3TraceExchangeListResponse {
+  run_id: string;
+  schema_available: boolean;
+  exchanges: RuntimeV3ModelExchangeTrace[];
+  next_cursor: string;
+}
+
+export interface RuntimeV3TraceExchangeResponse {
+  run_id: string;
+  exchange: RuntimeV3ModelExchangeTrace;
+}
+
+export interface RuntimeV3TraceRequestView {
+  exchange_id: string;
+  messages: Record<string, unknown>[];
+  request_options: Record<string, unknown>;
+  complete: boolean;
+  truncated: boolean;
+  missing_positions: number[];
+}
+
+export interface RuntimeV3TraceRequestResponse {
+  run_id: string;
+  request: RuntimeV3TraceRequestView;
+}
+
+export interface RuntimeV3TraceResponseView {
+  exchange_id: string;
+  payload: Record<string, unknown> | null;
+  complete: boolean;
+  truncated: boolean;
+  missing_segment: boolean;
+}
+
+export interface RuntimeV3TraceResponseResponse {
+  run_id: string;
+  response: RuntimeV3TraceResponseView;
+}
+
+export interface RuntimeV3TraceFacetValue {
+  value: string | number;
+  count: number;
+}
+
+export interface RuntimeV3TraceFacetsResponse {
+  run_id: string;
+  schema_available: boolean;
+  agents: RuntimeV3TraceFacetValue[];
+  roles: RuntimeV3TraceFacetValue[];
+  providers: RuntimeV3TraceFacetValue[];
+  models: RuntimeV3TraceFacetValue[];
+  statuses: RuntimeV3TraceFacetValue[];
+  error_codes: RuntimeV3TraceFacetValue[];
+  steps: RuntimeV3TraceFacetValue[];
+}
+
+export interface RuntimeV3TraceQuery {
+  agent_instance_id?: string;
+  role?: string;
+  provider_identity?: string;
+  model_identity?: string;
+  status?: RuntimeV3TraceExchangeStatus;
+  error_code?: string;
+  step?: number;
+  cursor?: string;
+  limit?: number;
+}
+
+export type RuntimeV3ToolTraceOutcome =
+  | "running"
+  | "ok"
+  | "blocked"
+  | "error"
+  | "pending"
+  | "unknown"
+  | "crashed";
+
+export interface RuntimeV3ToolTrace {
+  schema_version: "netsec.runtime_v3_tool_invocation_trace/1";
+  trace_id: string;
+  run_id: string;
+  project_id: string;
+  work_session_id: string;
+  agent_instance_id: string;
+  step: number;
+  action_id: string;
+  tool_call_id: string;
+  capability_id: string;
+  provider: string;
+  provider_version: string;
+  effect_class: string;
+  target: string;
+  arguments_sha256: string;
+  argument_keys: string[];
+  arguments: Record<string, unknown>;
+  intent_id: string;
+  lease_id: string;
+  fencing_token: number | null;
+  target_generation: number | null;
+  outcome: RuntimeV3ToolTraceOutcome;
+  started_at: string | null;
+  completed_at: string | null;
+  duration_ms: number;
+  retry_count: number | null;
+  timeout: boolean;
+  reused_cache: boolean;
+  budget_decision: string;
+  policy_decision: string;
+  side_effect_possible: boolean;
+  cleanup_required: boolean;
+  cleanup_verified: boolean | null;
+  observation_id: string;
+  evidence_ids: string[];
+  artifact_ids: string[];
+  error_code: string | null;
+  error_summary: string;
+}
+
+export interface RuntimeV3ToolTraceItem {
+  sequence: number;
+  event_type: string;
+  trace: RuntimeV3ToolTrace;
+}
+
+export interface RuntimeV3ToolTraceListResponse {
+  run_id: string;
+  schema_available: boolean;
+  items: RuntimeV3ToolTraceItem[];
+  next_cursor: string;
+}
+
+export interface RuntimeV3ToolTraceQuery {
+  capability_id?: string;
+  outcome?: RuntimeV3ToolTraceOutcome;
+  agent_instance_id?: string;
+  error_code?: string;
+  before_sequence?: number;
+  limit?: number;
+}
+
+export type RuntimeV3RuntimeLogSeverity =
+  | "debug"
+  | "info"
+  | "warning"
+  | "error"
+  | "critical";
+
+export interface RuntimeV3RuntimeLog {
+  schema_version: "netsec.runtime_v3_runtime_log/1";
+  log_id: string;
+  trace_id: string;
+  run_id: string;
+  project_id: string;
+  work_session_id: string;
+  agent_instance_id: string;
+  sequence: number;
+  step: number | null;
+  occurred_at: string;
+  actor: string;
+  event_type: string;
+  severity: RuntimeV3RuntimeLogSeverity;
+  category: string;
+  error_code: string;
+  message_template: string;
+  summary: string;
+  action_id: string;
+  tool_call_id: string;
+  observation_id: string;
+  evidence_id: string;
+  lease_id: string;
+  target_generation: number | null;
+  arguments: Record<string, unknown>;
+}
+
+export interface RuntimeV3RuntimeLogListResponse {
+  run_id: string;
+  logs: RuntimeV3RuntimeLog[];
+  next_cursor: string;
+}
+
+export interface RuntimeV3RuntimeLogQuery {
+  severity?: RuntimeV3RuntimeLogSeverity;
+  category?: string;
+  error_code?: string;
+  agent_instance_id?: string;
+  before_sequence?: number;
+  limit?: number;
+}

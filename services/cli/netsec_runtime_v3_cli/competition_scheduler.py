@@ -18,6 +18,8 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent.providers.model_runtime import metered_usage, plan_chat_invocation
+from agent.providers.provider_trace import provider_chat_with_trace
+from netsec_runtime_v3_contracts import TraceInvocationContext
 
 from .portable_model import PortableOpenAIProvider
 from .portable_pricing import portable_cost_estimator
@@ -132,6 +134,7 @@ class CampaignSchedulerDecision(_Frozen):
     continuation_weights: dict[str, float] = Field(default_factory=dict)
     warning: str = Field(default="", max_length=500)
     usage: dict[str, Any] = Field(default_factory=dict)
+    trace_exchange_id: str = Field(default="", max_length=240)
 
 
 class CampaignScheduler(Protocol):
@@ -346,6 +349,8 @@ class ModelCampaignScheduler:
         provider_identity: str,
         model_identity: str,
         max_parallel: int,
+        trace_recorder: Any | None = None,
+        trace_context: TraceInvocationContext | None = None,
     ) -> None:
         self.provider = provider
         self.cost_estimator = cost_estimator
@@ -354,6 +359,9 @@ class ModelCampaignScheduler:
         self.provider_identity = provider_identity
         self.model_identity = model_identity
         self.max_parallel = max(1, int(max_parallel))
+        self.trace_recorder = trace_recorder
+        self.trace_context = trace_context
+        self._last_trace_exchange_id = ""
         self._waves = 0
         self._model_calls = 0
         self._model_decisions = 0
@@ -361,6 +369,9 @@ class ModelCampaignScheduler:
         self._total_tokens = 0
         self._uncached_tokens = 0
         self._cost_usd = 0.0
+        self._usage_reported_calls = 0
+        self._usage_estimated_calls = 0
+        self._cost_estimate_calls = 0
 
     def _remaining_budget(self) -> dict[str, int | float]:
         remaining: dict[str, int | float] = {
@@ -513,25 +524,48 @@ class ModelCampaignScheduler:
 
         self._model_calls += 1
         try:
-            result = self.provider.chat(
-                messages,
-                temperature=0,
-                response_format={"type": "json_object"},
-                max_tokens=int(plan.get("max_tokens") or 0),
-            )
-            usage = metered_usage(
-                getattr(result, "usage", {}),
+            traced = provider_chat_with_trace(
+                provider=self.provider,
+                trace_recorder=self.trace_recorder,
+                trace_context=(
+                    self.trace_context.model_copy(
+                        update={"step": max(0, self._waves - 1)}
+                    )
+                    if self.trace_context is not None
+                    else None
+                ),
+                messages=messages,
+                request_kwargs={
+                    "temperature": 0,
+                    "response_format": {"type": "json_object"},
+                    "max_tokens": int(plan.get("max_tokens") or 0),
+                },
                 provider_identity=self.provider_identity,
                 model_identity=self.model_identity,
-                cost_estimator=self.cost_estimator,
-                estimated_usage=plan.get("projected_usage"),
+                meter_usage=lambda result, provider, model: metered_usage(
+                    getattr(result, "usage", {}),
+                    provider_identity=provider,
+                    model_identity=model,
+                    cost_estimator=self.cost_estimator,
+                    estimated_usage=plan.get("projected_usage"),
+                ),
+                metadata={"campaign_id": self.campaign_id},
             )
+            result = traced.result
+            usage = traced.usage
+            self._last_trace_exchange_id = traced.exchange_id
             prompt_tokens = int(usage.get("prompt_tokens") or 0)
             completion_tokens = int(usage.get("completion_tokens") or 0)
             uncached_prompt = int(usage.get("uncached_prompt_tokens") or 0)
             self._total_tokens += max(0, prompt_tokens + completion_tokens)
             self._uncached_tokens += max(0, uncached_prompt + completion_tokens)
+            if usage.get("usage_estimated") is True:
+                self._usage_estimated_calls += 1
+            elif prompt_tokens > 0 or completion_tokens > 0:
+                self._usage_reported_calls += 1
             raw_cost = usage.get("estimated_cost_usd")
+            if raw_cost is not None:
+                self._cost_estimate_calls += 1
             if self.budget.max_cost_usd is not None and raw_cost is None:
                 return self._fallback(
                     summaries,
@@ -631,6 +665,7 @@ class ModelCampaignScheduler:
             continuation_weights=continuation_weights,
             warning=warning,
             usage=self.usage(),
+            trace_exchange_id=self._last_trace_exchange_id,
         )
 
     def usage(self) -> dict[str, Any]:
@@ -645,6 +680,20 @@ class ModelCampaignScheduler:
             "total_tokens": self._total_tokens,
             "uncached_tokens": self._uncached_tokens,
             "estimated_cost_usd": round(self._cost_usd, 6),
+            "usage_reported_calls": self._usage_reported_calls,
+            "usage_estimated_calls": self._usage_estimated_calls,
+            "usage_unavailable_calls": max(
+                0,
+                self._model_calls
+                - self._usage_reported_calls
+                - self._usage_estimated_calls,
+            ),
+            "cost_estimate_calls": self._cost_estimate_calls,
+            "cost_unavailable_calls": max(
+                0,
+                self._model_calls - self._cost_estimate_calls,
+            ),
+            "trace_exchange_id": self._last_trace_exchange_id,
             "limits": {
                 "max_decisions": self.budget.max_decisions,
                 "max_output_tokens": self.budget.max_output_tokens,
@@ -665,6 +714,18 @@ class ModelCampaignScheduler:
         self._uncached_tokens = max(
             0, int(usage.get("uncached_tokens") or 0)
         )
+        self._usage_reported_calls = min(
+            self._model_calls,
+            max(0, int(usage.get("usage_reported_calls") or 0)),
+        )
+        self._usage_estimated_calls = min(
+            self._model_calls - self._usage_reported_calls,
+            max(0, int(usage.get("usage_estimated_calls") or 0)),
+        )
+        self._cost_estimate_calls = min(
+            self._model_calls,
+            max(0, int(usage.get("cost_estimate_calls") or 0)),
+        )
         raw_cost = usage.get("estimated_cost_usd")
         if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool):
             self._cost_usd = round(max(0.0, float(raw_cost)), 6)
@@ -679,6 +740,8 @@ def build_model_campaign_scheduler(
     task_count: int,
     max_parallel: int,
     require_cost_pricing: bool = False,
+        trace_recorder: Any | None = None,
+        trace_context: TraceInvocationContext | None = None,
 ) -> ModelCampaignScheduler:
     provider_type = str(config.get("type") or "openai_compatible")
     provider_identity = str(
@@ -722,6 +785,8 @@ def build_model_campaign_scheduler(
         provider_identity=provider_identity,
         model_identity=model_identity,
         max_parallel=max_parallel,
+        trace_recorder=trace_recorder,
+        trace_context=trace_context,
     )
 
 

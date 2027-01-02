@@ -119,3 +119,5 @@ def test_workspace_scope_still_denies_relative_parent_escape(tmp_path: Path) -> 
     assert observation.status == "blocked"
     assert observation.error_code == ActionErrorCode.SCOPE_DENIED
     assert "workspace" in observation.summary
+    assert "workspace-relative path" in observation.summary
+    assert "absolute path that resolves inside" in observation.summary

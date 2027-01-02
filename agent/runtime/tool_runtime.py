@@ -36,6 +36,7 @@ from agent.kernel.arguments import (
     resolve_declared_target_argument,
     validate_capability_arguments,
 )
+from agent.kernel.errors import ToolArtifactPersistenceError
 from agent.runtime.approvals import ApprovalDecision, InMemoryApprovalGate
 from agent.kernel.action_contract import model_visible_capabilities
 from agent.runtime.artifacts import ArtifactStore
@@ -679,10 +680,22 @@ class ToolRuntime:
             target=observation_target,
         )
         restoration_fingerprint = self._restoration_fingerprint(observation)
-        observation = self._capture_artifact(
-            observation,
-            target=observation_target,
-        )
+        try:
+            observation = self._capture_artifact(
+                observation,
+                target=observation_target,
+            )
+        except OSError as exc:
+            # Artifact publication happens after the capability may already
+            # have changed the target. Do not present that platform failure as
+            # a retryable provider/transport error or clear side-effect
+            # uncertainty.
+            raise ToolArtifactPersistenceError(
+                f"artifact persistence failed: {type(exc).__name__}",
+                side_effect_possible=(
+                    effect_class is not EffectClass.READ_ONLY
+                ),
+            ) from exc
         payload = dict(observation.payload)
         payload["effect_class"] = effect_class.value
         if restoration_fingerprint is not None:

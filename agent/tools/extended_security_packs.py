@@ -28,6 +28,7 @@ from agent.tools.cloud_graph_pack import (
     inspect_cloud_inventory,
 )
 from agent.providers.providers import HttpAdapter
+from agent.runtime.workspace_safety import workspace_path
 
 
 PROCESS_CHAIN = (
@@ -64,20 +65,8 @@ def _descriptor(
 
 
 def _workspace_path(workspace: Path, value: Any) -> Path:
-    raw = str(value or "").strip()
-    if not raw:
-        raise ValueError("path is required")
-    root = workspace.resolve()
-    if raw.replace("\\", "/").startswith("/workspace/"):
-        raw = raw.replace("\\", "/").split("/workspace/", 1)[1]
-    candidate = Path(raw)
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    resolved = candidate.resolve()
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise ValueError("path is outside the task workspace") from exc
+    resolved = workspace_path(workspace, value, required=True)
+    assert resolved is not None
     return resolved
 
 

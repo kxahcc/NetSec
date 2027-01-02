@@ -22,6 +22,7 @@ import {
   RunHarnessMetricsCard,
   type AnalyticsCacheMode,
 } from "../../components/runtime-v3-analytics-insights";
+import { RuntimeV3TraceExplorer } from "../../components/runtime-v3-trace-explorer";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { ProjectQuickSelect } from "../../components/project-quick-select";
 import {
@@ -553,7 +554,7 @@ export function RuntimeV3AnalyticsPage({
                 <Text strong>{`${L("analytics.runScopeLabel")} · ${L("analytics.harnessTitle")}`}</Text>
                 <RunHarnessMetricsCard metrics={view.harness_metrics} />
               </section>
-              <Space direction="vertical" style={{ width: "100%" }}>
+              <Space orientation="vertical" style={{ width: "100%" }}>
                 <Button
                   block
                   onClick={() => {
@@ -583,6 +584,13 @@ export function RuntimeV3AnalyticsPage({
           )}
         </aside>
       </div>
+
+      {selectedRunId && selectedSummary ? (
+        <RuntimeV3TraceExplorer
+          runId={selectedRunId}
+          autoRefresh={["planned", "running", "paused"].includes(selectedSummary.status)}
+        />
+      ) : null}
     </div>
   );
 }

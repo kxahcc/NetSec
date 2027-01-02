@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from netsec_runtime_v3_contracts import (
     EvaluatorFeedback,
@@ -62,6 +63,7 @@ class TaskWorkerProjection:
     guidance: tuple[str, ...] = ()
     verified_facts: tuple[str, ...] = ()
     open_requirements: tuple[str, ...] = ()
+    artifact_pointers: tuple[dict[str, Any], ...] = field(default_factory=tuple)
 
 
 __all__ = [

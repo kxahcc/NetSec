@@ -52,6 +52,8 @@ _SECRET_KEY_SUFFIXES = (
     "_secret_key",
     "_token",
 )
+# Lease fencing values are monotonic concurrency markers, not credentials.
+_NON_SECRET_KEYS = frozenset({"fencing_token"})
 _SUBMISSION_KEYS = frozenset(
     {
         "answer",
@@ -81,6 +83,8 @@ _SECRET_VALUE_PATTERNS = (
 
 def _sensitive_key(key: str) -> bool:
     normalized = re.sub(r"[^a-z0-9]+", "_", str(key).casefold()).strip("_")
+    if normalized in _NON_SECRET_KEYS:
+        return False
     return (
         normalized in _SECRET_KEYS
         or normalized in _SUBMISSION_KEYS

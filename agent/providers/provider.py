@@ -8,6 +8,7 @@ from netsec_runtime_v3_contracts import (
     AgentAction,
     CapabilityDescriptor,
     ModelVisibleContext,
+    TraceInvocationContext,
 )
 from pydantic import ValidationError
 
@@ -34,6 +35,32 @@ class ModelProviderAdapter:
         context: ModelVisibleContext,
         capabilities: tuple[CapabilityDescriptor, ...],
     ) -> AgentAction:
+        return self._decide(
+            context,
+            capabilities,
+            trace_context=None,
+        )
+
+    def decide_traced(
+        self,
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+        *,
+        trace_context: TraceInvocationContext,
+    ) -> AgentAction:
+        return self._decide(
+            context,
+            capabilities,
+            trace_context=trace_context,
+        )
+
+    def _decide(
+        self,
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+        *,
+        trace_context: TraceInvocationContext | None,
+    ) -> AgentAction:
         self.last_usage = {}
         self.last_model_invocation = True
         accumulated_usage: dict[str, Any] = {}
@@ -43,7 +70,19 @@ class ModelProviderAdapter:
             if isinstance(current_usage, dict):
                 current_usage.clear()
             try:
-                raw = self.call(context, capabilities)
+                traced = getattr(self.call, "decide_traced", None)
+                if trace_context is not None and callable(traced):
+                    raw = traced(
+                        context,
+                        capabilities,
+                        trace_context=trace_context.model_copy(
+                            update={
+                                "attempt": trace_context.attempt + attempt,
+                            }
+                        ),
+                    )
+                else:
+                    raw = self.call(context, capabilities)
                 accumulated_usage = _merge_usage(
                     accumulated_usage,
                     dict(getattr(self.call, "last_usage", {}) or {}),

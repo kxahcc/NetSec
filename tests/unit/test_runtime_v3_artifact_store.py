@@ -4,6 +4,8 @@ import sys
 import os
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -77,3 +79,43 @@ def test_artifact_store_rejects_tampering_on_read(tmp_path: Path) -> None:
         assert "integrity" in str(exc).casefold()
     else:
         raise AssertionError("tampered artifact content was accepted")
+
+
+def test_read_only_artifact_store_reads_without_creating_or_writing(
+    tmp_path: Path,
+) -> None:
+    writable = ArtifactStore(tmp_path / "artifacts")
+    artifact = writable.write(
+        b"read-only fixture",
+        media_type="text/plain",
+        summary="fixture",
+    )
+    reader = ArtifactStore(tmp_path / "artifacts", read_only=True)
+    assert reader.read(artifact) == b"read-only fixture"
+    with pytest.raises(IOError, match="read-only"):
+        reader.write(
+            b"must not write",
+            media_type="text/plain",
+            summary="disabled",
+        )
+
+    ArtifactStore(tmp_path / "missing", read_only=True)
+    assert not (tmp_path / "missing").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows MAX_PATH regression")
+def test_artifact_store_handles_windows_paths_longer_than_max_path(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.joinpath(*(("segment-" + "a" * 54 + str(index)) for index in range(3)))
+    store = ArtifactStore(root)
+    content = b"long-path durable artifact"
+
+    artifact = store.write(
+        content,
+        media_type="text/plain",
+        summary="long path readback",
+    )
+
+    assert len(str(store.root / artifact.sha256)) > 260
+    assert store.read(artifact) == content

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import sys
 from pathlib import Path
@@ -32,6 +34,10 @@ from agent.runtime import (  # noqa: E402
     TaskSolvingError,
     TerminalStateConflict,
 )
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    RunEventType,
+    ToolInvocationTrace,
+)
 from .runtime_v3_api_models import (  # noqa: E402
     RuntimeV3ApprovalDecision,
     RuntimeV3AdapterPreflightRequest,
@@ -39,10 +45,20 @@ from .runtime_v3_api_models import (  # noqa: E402
     RuntimeV3CatalogResponse,
     RuntimeV3PackageInstallResponse,
     RuntimeV3RunControlRequest,
+    RuntimeV3RuntimeLogListResponse,
     RuntimeV3TaskIntentCancelRequest,
     RuntimeV3TaskSteerRequest,
+    RuntimeV3TraceExchangeListResponse,
+    RuntimeV3TraceExchangeResponse,
+    RuntimeV3TraceFacetValue,
+    RuntimeV3TraceFacetsResponse,
+    RuntimeV3TraceRequestResponse,
+    RuntimeV3TraceResponseResponse,
+    RuntimeV3ToolTraceItem,
+    RuntimeV3ToolTraceListResponse,
 )
 from .runtime_v3_packages import MAX_ARCHIVE_BYTES  # noqa: E402
+from .runtime_v3_runtime_logs import project_runtime_logs  # noqa: E402
 
 
 def create_runtime_v3_router(
@@ -65,6 +81,7 @@ def create_runtime_v3_router(
     list_filter: Callable[[Request, str, str | None], bool] | None = None,
     control_authorizer: Callable[[Request, str], None] | None = None,
     package_authorizer: Callable[[Request, str], None] | None = None,
+    trace_store_provider: Callable[[str], Any] | None = None,
 ) -> APIRouter:
     _ensure_runtime_paths()
     from agent.runtime import (
@@ -91,6 +108,49 @@ def create_runtime_v3_router(
             return projector.project(run_id, store, language=language)
         except (KeyError, EventStoreError):
             raise HTTPException(status_code=404, detail="runtime v3 run not found") from None
+
+    def trace_store(run_id: str, http_request: Request) -> Any:
+        authorize(read_authorizer, http_request, run_id)
+        try:
+            store.run_row(run_id)
+        except (KeyError, EventStoreError):
+            raise HTTPException(
+                status_code=404,
+                detail="runtime v3 run not found",
+            ) from None
+        if trace_store_provider is None:
+            raise HTTPException(
+                status_code=503,
+                detail="runtime trace store is unavailable",
+            )
+        return trace_store_provider(run_id)
+
+    def encode_trace_cursor(started_at: str, exchange_id: str) -> str:
+        encoded = json.dumps(
+            [started_at, exchange_id],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return base64.urlsafe_b64encode(encoded).decode("ascii").rstrip("=")
+
+    def decode_trace_cursor(cursor: str) -> tuple[str, str]:
+        try:
+            padding = "=" * (-len(cursor) % 4)
+            decoded = json.loads(
+                base64.urlsafe_b64decode(cursor + padding).decode("utf-8")
+            )
+        except (binascii.Error, ValueError, UnicodeDecodeError):
+            decoded = None
+        if (
+            not isinstance(decoded, list)
+            or len(decoded) != 2
+            or not all(isinstance(item, str) and item for item in decoded)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="invalid trace cursor",
+            ) from None
+        return decoded[0], decoded[1]
 
     @router.get("/runs", response_model=list[dict[str, Any]])
     def list_runtime_v3_runs(
@@ -454,6 +514,344 @@ def create_runtime_v3_router(
             "report": projected.report.model_dump(mode="json"),
         }
 
+    @router.get(
+        "/runs/{run_id}/trace-exchanges",
+        response_model=RuntimeV3TraceExchangeListResponse,
+    )
+    def list_runtime_v3_trace_exchanges(
+        run_id: str,
+        http_request: Request,
+        agent_instance_id: str | None = Query(default=None, max_length=240),
+        role: str | None = Query(default=None, max_length=160),
+        provider_identity: str | None = Query(default=None, max_length=240),
+        model_identity: str | None = Query(default=None, max_length=240),
+        status: str | None = Query(
+            default=None,
+            pattern="^(pending|completed|failed)$",
+        ),
+        error_code: str | None = Query(default=None, max_length=120),
+        step: int | None = Query(default=None, ge=0),
+        cursor: str | None = Query(default=None, max_length=1024),
+        limit: int = Query(default=100, ge=1, le=100),
+    ) -> RuntimeV3TraceExchangeListResponse:
+        trace = trace_store(run_id, http_request)
+        try:
+            if not bool(getattr(trace, "schema_available", False)):
+                return RuntimeV3TraceExchangeListResponse(
+                    run_id=run_id,
+                    schema_available=False,
+                )
+            before_started_at = ""
+            before_exchange_id = ""
+            if cursor:
+                (
+                    before_started_at,
+                    before_exchange_id,
+                ) = decode_trace_cursor(cursor)
+            exchanges = trace.list_exchanges(
+                run_id=run_id,
+                agent_instance_id=agent_instance_id,
+                role=role,
+                provider_identity=provider_identity,
+                model_identity=model_identity,
+                status=status,
+                error_code=error_code,
+                step=step,
+                before_started_at=before_started_at or None,
+                before_exchange_id=before_exchange_id or None,
+                limit=limit + 1,
+            )
+            has_more = len(exchanges) > limit
+            page = exchanges[:limit]
+            next_cursor = (
+                encode_trace_cursor(
+                    page[-1].started_at.isoformat(),
+                    page[-1].exchange_id,
+                )
+                if has_more and page
+                else ""
+            )
+            return RuntimeV3TraceExchangeListResponse(
+                run_id=run_id,
+                schema_available=True,
+                exchanges=page,
+                next_cursor=next_cursor,
+            )
+        finally:
+            trace.close()
+
+    @router.get(
+        "/runs/{run_id}/trace-tools",
+        response_model=RuntimeV3ToolTraceListResponse,
+    )
+    def list_runtime_v3_tool_traces(
+        run_id: str,
+        http_request: Request,
+        capability_id: str | None = Query(default=None, max_length=240),
+        outcome: str | None = Query(
+            default=None,
+            pattern="^(running|ok|blocked|error|pending|unknown|crashed)$",
+        ),
+        agent_instance_id: str | None = Query(default=None, max_length=240),
+        error_code: str | None = Query(default=None, max_length=120),
+        before_sequence: int | None = Query(default=None, ge=1),
+        limit: int = Query(default=100, ge=1, le=100),
+    ) -> RuntimeV3ToolTraceListResponse:
+        authorize(read_authorizer, http_request, run_id)
+        trace_types = {
+            RunEventType.TOOL_COMPLETED,
+            RunEventType.TOOL_FAILED,
+            RunEventType.ACTION_REJECTED,
+        }
+        events = store.events(run_id)
+        schema_available = any(
+            event.event_type in trace_types
+            and isinstance(event.payload.get("trace_json"), str)
+            for event in events
+        )
+        items: list[RuntimeV3ToolTraceItem] = []
+        for event in reversed(events):
+            if event.event_type not in trace_types:
+                continue
+            if before_sequence is not None and event.sequence >= before_sequence:
+                continue
+            raw_json = event.payload.get("trace_json")
+            if not isinstance(raw_json, str):
+                continue
+            try:
+                raw = json.loads(raw_json)
+                item_trace = ToolInvocationTrace.model_validate(raw)
+            except (TypeError, ValueError):
+                continue
+            if capability_id and item_trace.capability_id != capability_id:
+                continue
+            if outcome and item_trace.outcome != outcome:
+                continue
+            if agent_instance_id and item_trace.agent_instance_id != agent_instance_id:
+                continue
+            if (
+                error_code
+                and str(
+                    getattr(item_trace.error_code, "value", item_trace.error_code)
+                    or ""
+                )
+                != error_code
+            ):
+                continue
+            items.append(
+                RuntimeV3ToolTraceItem(
+                    sequence=event.sequence,
+                    event_type=event.event_type.value,
+                    trace=item_trace,
+                )
+            )
+            if len(items) > limit:
+                break
+        has_more = len(items) > limit
+        page = tuple(items[:limit])
+        return RuntimeV3ToolTraceListResponse(
+            run_id=run_id,
+            schema_available=schema_available,
+            items=page,
+            next_cursor=(
+                str(page[-1].sequence)
+                if has_more and page
+                else ""
+            ),
+        )
+
+    @router.get(
+        "/runs/{run_id}/trace-logs",
+        response_model=RuntimeV3RuntimeLogListResponse,
+    )
+    def list_runtime_v3_runtime_logs(
+        run_id: str,
+        http_request: Request,
+        severity: str | None = Query(
+            default=None,
+            pattern="^(debug|info|warning|error|critical)$",
+        ),
+        category: str | None = Query(default=None, max_length=120),
+        error_code: str | None = Query(default=None, max_length=120),
+        agent_instance_id: str | None = Query(default=None, max_length=240),
+        before_sequence: int | None = Query(default=None, ge=1),
+        limit: int = Query(default=100, ge=1, le=100),
+    ) -> RuntimeV3RuntimeLogListResponse:
+        authorize(read_authorizer, http_request, run_id)
+        logs = project_runtime_logs(
+            store.events(run_id),
+            store.task(run_id),
+        )
+        items = []
+        for item in reversed(logs):
+            if before_sequence is not None and item.sequence >= before_sequence:
+                continue
+            if severity and item.severity.value != severity:
+                continue
+            if category and item.category != category:
+                continue
+            if error_code and item.error_code != error_code:
+                continue
+            if agent_instance_id and item.agent_instance_id != agent_instance_id:
+                continue
+            items.append(item)
+            if len(items) > limit:
+                break
+        has_more = len(items) > limit
+        page = tuple(items[:limit])
+        return RuntimeV3RuntimeLogListResponse(
+            run_id=run_id,
+            logs=page,
+            next_cursor=(
+                str(page[-1].sequence)
+                if has_more and page
+                else ""
+            ),
+        )
+
+    @router.get(
+        "/runs/{run_id}/trace-exchanges/{exchange_id}",
+        response_model=RuntimeV3TraceExchangeResponse,
+    )
+    def get_runtime_v3_trace_exchange(
+        run_id: str,
+        exchange_id: str,
+        http_request: Request,
+    ) -> RuntimeV3TraceExchangeResponse:
+        trace = trace_store(run_id, http_request)
+        try:
+            exchange = trace.get_exchange(exchange_id)
+            if exchange is None or exchange.run_id != run_id:
+                raise HTTPException(
+                    status_code=404,
+                    detail="runtime trace exchange not found",
+                )
+            return RuntimeV3TraceExchangeResponse(
+                run_id=run_id,
+                exchange=exchange,
+            )
+        finally:
+            trace.close()
+
+    @router.get(
+        "/runs/{run_id}/trace-exchanges/{exchange_id}/request",
+        response_model=RuntimeV3TraceRequestResponse,
+    )
+    def get_runtime_v3_trace_request(
+        run_id: str,
+        exchange_id: str,
+        http_request: Request,
+    ) -> RuntimeV3TraceRequestResponse:
+        trace = trace_store(run_id, http_request)
+        try:
+            exchange = trace.get_exchange(exchange_id)
+            if exchange is None or exchange.run_id != run_id:
+                raise HTTPException(
+                    status_code=404,
+                    detail="runtime trace exchange not found",
+                )
+            return RuntimeV3TraceRequestResponse(
+                run_id=run_id,
+                request=trace.load_request(exchange_id),
+            )
+        finally:
+            trace.close()
+
+    @router.get(
+        "/runs/{run_id}/trace-exchanges/{exchange_id}/response",
+        response_model=RuntimeV3TraceResponseResponse,
+    )
+    def get_runtime_v3_trace_response(
+        run_id: str,
+        exchange_id: str,
+        http_request: Request,
+    ) -> RuntimeV3TraceResponseResponse:
+        trace = trace_store(run_id, http_request)
+        try:
+            exchange = trace.get_exchange(exchange_id)
+            if exchange is None or exchange.run_id != run_id:
+                raise HTTPException(
+                    status_code=404,
+                    detail="runtime trace exchange not found",
+                )
+            return RuntimeV3TraceResponseResponse(
+                run_id=run_id,
+                response=trace.load_response(exchange_id),
+            )
+        finally:
+            trace.close()
+
+    @router.get(
+        "/runs/{run_id}/trace-exchanges/{exchange_id}/download",
+    )
+    def download_runtime_v3_trace_exchange(
+        run_id: str,
+        exchange_id: str,
+        http_request: Request,
+        kind: str = Query(pattern="^(request|response)$"),
+    ) -> Response:
+        trace = trace_store(run_id, http_request)
+        try:
+            exchange = trace.get_exchange(exchange_id)
+            if exchange is None or exchange.run_id != run_id:
+                raise HTTPException(
+                    status_code=404,
+                    detail="runtime trace exchange not found",
+                )
+            view = (
+                trace.load_request(exchange_id)
+                if kind == "request"
+                else trace.load_response(exchange_id)
+            )
+            content = view.model_dump_json(indent=2).encode("utf-8")
+            filename = f"trace-{exchange_id}-{kind}.json"
+            return Response(
+                content=content,
+                media_type="application/json",
+                headers={
+                    "Content-Disposition": (
+                        f'attachment; filename="{filename}"'
+                    ),
+                    "Cache-Control": "private, no-store",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        finally:
+            trace.close()
+
+    @router.get(
+        "/runs/{run_id}/trace-facets",
+        response_model=RuntimeV3TraceFacetsResponse,
+    )
+    def get_runtime_v3_trace_facets(
+        run_id: str,
+        http_request: Request,
+    ) -> RuntimeV3TraceFacetsResponse:
+        trace = trace_store(run_id, http_request)
+        try:
+            if not bool(getattr(trace, "schema_available", False)):
+                return RuntimeV3TraceFacetsResponse(
+                    run_id=run_id,
+                    schema_available=False,
+                )
+            facets = trace.facets(run_id)
+            return RuntimeV3TraceFacetsResponse(
+                run_id=run_id,
+                schema_available=True,
+                **{
+                    key: tuple(
+                        RuntimeV3TraceFacetValue(
+                            value=item["value"],
+                            count=item["count"],
+                        )
+                        for item in values
+                    )
+                    for key, values in facets.items()
+                },
+            )
+        finally:
+            trace.close()
+
     @router.post("/runs/{run_id}/approvals/{approval_id}")
     def decide_runtime_v3_approval(
         run_id: str,
@@ -514,6 +912,7 @@ def register_runtime_v3_routes(
     from .runtime_v3_adapters import load_runtime_adapter_registry
     from netsec_execution_service import load_execution_environment
     from .runtime_v3_execution import RuntimeV3RunManager
+    from .runtime_v3_model_trace import model_exchange_trace_store
     from .runtime_v3_packages import install_task_package
 
     store = RuntimeV3SQLiteStore(database_path)
@@ -557,6 +956,16 @@ def register_runtime_v3_routes(
             )
 
         package_installer = install_package
+
+    def trace_store_for_run(run_id: str) -> Any:
+        task = store.task(run_id)
+        return model_exchange_trace_store(
+            store.path,
+            artifact_directory,
+            task.task_id,
+            read_only=True,
+        )
+
     router = create_runtime_v3_router(
         store,
         catalog_provider=catalog_provider,
@@ -572,6 +981,7 @@ def register_runtime_v3_routes(
         list_filter=list_filter,
         control_authorizer=control_authorizer,
         package_authorizer=package_authorizer,
+        trace_store_provider=trace_store_for_run,
     )
     # The control-plane app already owns a catch-all static route; extending the
     # router directly keeps these exact read-only API paths ahead of that fallback.

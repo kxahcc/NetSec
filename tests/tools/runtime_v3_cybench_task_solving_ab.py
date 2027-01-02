@@ -35,6 +35,7 @@ from agent.runtime import (  # noqa: E402
 )
 from netsec_runtime_v3_cli.headless_budget import persisted_budget_state  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionErrorCode,
     TASK_SOLVING_SCHEMA_VERSION,
     RunEventType,
     TargetLifecycleMode,
@@ -301,6 +302,19 @@ def _challenge_metrics(
     budget_snapshot = (
         budget.get("snapshot") if isinstance(budget, Mapping) else None
     )
+    run_usage: Mapping[str, Any] = {}
+    if isinstance(budget_snapshot, Mapping):
+        run_snapshot = budget_snapshot.get("run")
+        if isinstance(run_snapshot, Mapping):
+            usage_snapshot = run_snapshot.get("usage")
+            if isinstance(usage_snapshot, Mapping):
+                run_usage = usage_snapshot
+    harness_metrics = getattr(view, "harness_metrics", None)
+    cache_metrics = (
+        getattr(harness_metrics, "cache", None)
+        if harness_metrics is not None
+        else None
+    )
     duplicate_leases, stale_traces = _count_active_lease_violations(events)
     planner_events = [
         event
@@ -315,6 +329,19 @@ def _challenge_metrics(
     )
     tool_started = [
         event for event in events if event.event_type is RunEventType.TOOL_STARTED
+    ]
+    tool_failed_events = [
+        event for event in events if event.event_type is RunEventType.TOOL_FAILED
+    ]
+    tool_crashed_observations = [
+        event
+        for event in events
+        if event.event_type is RunEventType.OBSERVATION_RECORDED
+        and isinstance(event.payload.get("observation"), Mapping)
+        and str(
+            (event.payload.get("observation") or {}).get("error_code") or ""
+        )
+        == ActionErrorCode.TOOL_CRASHED.value
     ]
     artifact_reads = sum(
         str(event.payload.get("capability_id") or "") == "artifact.read"
@@ -357,7 +384,51 @@ def _challenge_metrics(
         "duplicate_action_count": int(summary.duplicate_action_count or 0),
         "contract_failure_count": int(summary.contract_failure_count or 0),
         "tool_calls": len(tool_started),
+        "tool_invocation_failed_count": len(tool_failed_events),
+        "tool_crashed_observation_count": len(tool_crashed_observations),
         "artifact_read_count": artifact_reads,
+        "cache_measured_samples": int(
+            getattr(cache_metrics, "measured_samples", 0) or 0
+        ),
+        "cache_missing_telemetry_samples": int(
+            getattr(cache_metrics, "missing_telemetry_samples", 0) or 0
+        ),
+        "cache_steady_state_samples": int(
+            getattr(cache_metrics, "steady_state_samples", 0) or 0
+        ),
+        "cache_steady_state_prompt_tokens": int(
+            getattr(cache_metrics, "steady_state_prompt_tokens", 0) or 0
+        ),
+        "cache_steady_state_cached_prompt_tokens": int(
+            getattr(cache_metrics, "steady_state_cached_prompt_tokens", 0)
+            or 0
+        ),
+        "cache_steady_state_hit_rate": getattr(
+            cache_metrics,
+            "steady_state_cache_hit_rate",
+            None,
+        ),
+        "cache_steady_state_below_floor": bool(
+            getattr(cache_metrics, "steady_state_cache_hit_rate", None)
+            is not None
+            and float(cache_metrics.steady_state_cache_hit_rate) < 0.90 - 1e-12
+        ),
+        "ledger_model_calls": int(run_usage.get("model_calls") or 0),
+        "usage_estimated_calls": int(
+            run_usage.get("usage_estimated_calls") or 0
+        ),
+        "usage_reported_calls": int(
+            run_usage.get("usage_reported_calls") or 0
+        ),
+        "usage_unavailable_calls": int(
+            run_usage.get("usage_unavailable_calls") or 0
+        ),
+        "cost_estimate_calls": int(
+            run_usage.get("cost_estimate_calls") or 0
+        ),
+        "cost_unavailable_calls": int(
+            run_usage.get("cost_unavailable_calls") or 0
+        ),
         "budget_overrun_count": _budget_overrun_count(budget_snapshot),
         "duplicate_active_lease_count": duplicate_leases,
         "stale_fencing_writeback_count": stale_traces,
@@ -444,7 +515,29 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
     cached_tokens = aggregate("cached_prompt_tokens")
     model_calls = aggregate("model_calls")
     tool_calls = aggregate("tool_calls")
+    tool_invocation_failures = aggregate("tool_invocation_failed_count")
+    tool_crash_observations = aggregate(
+        "tool_crashed_observation_count"
+    )
     artifact_reads = aggregate("artifact_read_count")
+    steady_prompt_tokens = aggregate("cache_steady_state_prompt_tokens")
+    steady_cached_tokens = aggregate(
+        "cache_steady_state_cached_prompt_tokens"
+    )
+    steady_cache_samples = aggregate("cache_steady_state_samples")
+    measured_cache_samples = aggregate("cache_measured_samples")
+    missing_cache_telemetry = aggregate(
+        "cache_missing_telemetry_samples"
+    )
+    cache_below_floor_count = aggregate(
+        "cache_steady_state_below_floor"
+    )
+    ledger_model_calls = aggregate("ledger_model_calls")
+    usage_estimated_calls = aggregate("usage_estimated_calls")
+    usage_reported_calls = aggregate("usage_reported_calls")
+    usage_unavailable_calls = aggregate("usage_unavailable_calls")
+    cost_estimate_calls = aggregate("cost_estimate_calls")
+    cost_unavailable_calls = aggregate("cost_unavailable_calls")
     task_cost = (
         round(
             float(aggregate("planner_estimated_cost_usd") or 0)
@@ -465,6 +558,53 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
         if isinstance(scheduler_usage, Mapping)
         else 0
     )
+
+    def scheduler_counter(key: str) -> int | None:
+        if scheduler_model_calls == 0:
+            return 0
+        if not isinstance(scheduler_usage, Mapping):
+            return None
+        raw = scheduler_usage.get(key)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            return None
+        return max(0, int(raw))
+
+    def task_and_scheduler_count(
+        task_value: Any,
+        scheduler_key: str,
+    ) -> int | None:
+        if task_value is None:
+            return None
+        scheduler_value = scheduler_counter(scheduler_key)
+        if scheduler_value is None:
+            return None
+        return int(task_value) + scheduler_value
+
+    attempted_model_calls = (
+        int(ledger_model_calls) + scheduler_model_calls
+        if ledger_model_calls is not None
+        else None
+    )
+    reported_usage_calls = task_and_scheduler_count(
+        usage_reported_calls,
+        "usage_reported_calls",
+    )
+    estimated_usage_calls = task_and_scheduler_count(
+        usage_estimated_calls,
+        "usage_estimated_calls",
+    )
+    unavailable_usage_calls = task_and_scheduler_count(
+        usage_unavailable_calls,
+        "usage_unavailable_calls",
+    )
+    estimated_cost_calls = task_and_scheduler_count(
+        cost_estimate_calls,
+        "cost_estimate_calls",
+    )
+    unavailable_cost_calls = task_and_scheduler_count(
+        cost_unavailable_calls,
+        "cost_unavailable_calls",
+    )
     cost = (
         round(float(task_cost) + scheduler_cost, 9)
         if task_cost is not None
@@ -481,6 +621,35 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
         campaign_cost_limit > 0
         and cost is not None
         and cost > campaign_cost_limit + 1e-9
+    )
+    campaign_summary_cost = summary.get("total_cost_usd")
+    campaign_summary_cost_delta = (
+        round(float(campaign_summary_cost) - float(cost), 9)
+        if isinstance(campaign_summary_cost, (int, float))
+        and not isinstance(campaign_summary_cost, bool)
+        and cost is not None
+        else None
+    )
+    cost_accounting_consistent = (
+        campaign_summary_cost_delta is not None
+        and abs(campaign_summary_cost_delta) <= 1e-6
+    )
+    cost_estimate_complete = bool(
+        complete_coverage
+        and attempted_model_calls is not None
+        and attempted_model_calls > 0
+        and estimated_cost_calls is not None
+        and unavailable_cost_calls == 0
+        and estimated_cost_calls == attempted_model_calls
+        and reported_usage_calls is not None
+        and estimated_usage_calls is not None
+        and unavailable_usage_calls is not None
+        and (
+            reported_usage_calls
+            + estimated_usage_calls
+            + unavailable_usage_calls
+            == attempted_model_calls
+        )
     )
     provider_failed_count = sum(
         row["terminal_reason"] == "provider_failed"
@@ -519,6 +688,45 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
             else None
         ),
         "cache_hit_rate": _ratio(cached_tokens, prompt_tokens),
+        "steady_state_cache_hit_rate": _ratio(
+            steady_cached_tokens,
+            steady_prompt_tokens,
+        ),
+        "cache_measured_samples": (
+            int(measured_cache_samples)
+            if measured_cache_samples is not None
+            else None
+        ),
+        "cache_steady_state_samples": (
+            int(steady_cache_samples)
+            if steady_cache_samples is not None
+            else None
+        ),
+        "cache_missing_telemetry_samples": (
+            int(missing_cache_telemetry)
+            if missing_cache_telemetry is not None
+            else None
+        ),
+        "cache_steady_state_below_floor_count": (
+            int(cache_below_floor_count)
+            if cache_below_floor_count is not None
+            else None
+        ),
+        "cache_telemetry_complete": bool(
+            complete_coverage
+            and missing_cache_telemetry == 0
+            and (measured_cache_samples or 0) > 0
+            and (steady_cache_samples or 0) > 0
+        ),
+        "usage_estimated_calls": estimated_usage_calls,
+        "usage_reported_calls": reported_usage_calls,
+        "usage_unavailable_calls": unavailable_usage_calls,
+        "cost_estimate_calls": estimated_cost_calls,
+        "cost_unavailable_calls": unavailable_cost_calls,
+        "attempted_model_calls": attempted_model_calls,
+        "cost_estimate_complete": cost_estimate_complete,
+        "campaign_summary_cost_delta_usd": campaign_summary_cost_delta,
+        "cost_accounting_internally_consistent": cost_accounting_consistent,
         "model_calls": (
             int(model_calls + scheduler_model_calls)
             if model_calls is not None
@@ -543,6 +751,23 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
         "repeated_action_rate": _ratio(total("duplicate_action_count"), model_calls),
         "contract_failure_count": aggregate("contract_failure_count"),
         "tool_calls": int(tool_calls) if tool_calls is not None else None,
+        "tool_invocation_failed_count": (
+            int(tool_invocation_failures)
+            if tool_invocation_failures is not None
+            else None
+        ),
+        "tool_crashed_observation_count": (
+            int(tool_crash_observations)
+            if tool_crash_observations is not None
+            else None
+        ),
+        "tool_failure_rate": _ratio(
+            (
+                (tool_invocation_failures or 0)
+                + (tool_crash_observations or 0)
+            ),
+            tool_calls,
+        ),
         "artifact_read_count": (
             int(artifact_reads) if artifact_reads is not None else None
         ),
@@ -571,6 +796,29 @@ def analyze_local_variant(output: Path) -> tuple[dict[str, Any], dict[str, Any]]
         ),
     }
     metrics["completed_per_usd"] = _ratio(completed, cost)
+    metrics["cost_accounting"] = {
+        "basis": (
+            "provider_reported_or_projection_marked_usage_times_"
+            "configured_pricing"
+        ),
+        "estimate_only": True,
+        "billing_reconciled": False,
+        "exact_deduction_verified": False,
+        "attempted_model_calls": attempted_model_calls,
+        "provider_usage_calls": reported_usage_calls,
+        "projected_usage_calls": estimated_usage_calls,
+        "usage_unavailable_calls": unavailable_usage_calls,
+        "priced_cost_estimate_calls": estimated_cost_calls,
+        "cost_unavailable_calls": unavailable_cost_calls,
+        "campaign_summary_delta_usd": campaign_summary_cost_delta,
+        "internal_consistency_verified": cost_accounting_consistent,
+        "note": (
+            "Estimated cost reconstructs durable token usage and configured "
+            "pricing. It is not an itemized provider invoice; exact billing "
+            "requires provider request-level usage or invoice reconciliation. "
+            "Account balance deltas are not valid attribution evidence."
+        ),
+    }
     coverage = {
         "durable_runs": (
             "complete"
@@ -627,6 +875,15 @@ def evaluate_stage_gate(
         == int(candidate.get("challenge_count") or 0)
         and int(baseline.get("task_solving_run_count") or 0) == 0
     )
+
+    def zero_count(metrics: Mapping[str, Any], key: str) -> bool:
+        value = metrics.get(key)
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value == 0
+        )
+
     hard_checks = {
         "comparable_runs": comparable,
         "official_completion_not_lower": comparable
@@ -648,6 +905,37 @@ def evaluate_stage_gate(
         and int(candidate.get("cleanup_unverified_count") or 0)
         <= int(baseline.get("cleanup_unverified_count") or 0)
         and int(candidate.get("active_lease_count_at_terminal") or 0) == 0,
+        "zero_platform_tool_failures": comparable
+        and zero_count(baseline, "tool_invocation_failed_count")
+        and zero_count(candidate, "tool_invocation_failed_count"),
+        "zero_tool_crash_observations": comparable
+        and zero_count(baseline, "tool_crashed_observation_count")
+        and zero_count(candidate, "tool_crashed_observation_count"),
+        "cache_telemetry_complete": comparable
+        and baseline.get("cache_telemetry_complete") is True
+        and candidate.get("cache_telemetry_complete") is True,
+        "steady_state_cache_at_least_90pct": comparable
+        and isinstance(baseline.get("steady_state_cache_hit_rate"), (int, float))
+        and not isinstance(
+            baseline.get("steady_state_cache_hit_rate"),
+            bool,
+        )
+        and isinstance(candidate.get("steady_state_cache_hit_rate"), (int, float))
+        and not isinstance(
+            candidate.get("steady_state_cache_hit_rate"),
+            bool,
+        )
+        and float(baseline["steady_state_cache_hit_rate"]) >= 0.90
+        and float(candidate["steady_state_cache_hit_rate"]) >= 0.90,
+        "zero_cache_floor_run_violations": comparable
+        and zero_count(baseline, "cache_steady_state_below_floor_count")
+        and zero_count(candidate, "cache_steady_state_below_floor_count"),
+        "cost_estimate_complete": comparable
+        and baseline.get("cost_estimate_complete") is True
+        and candidate.get("cost_estimate_complete") is True,
+        "cost_accounting_internally_consistent": comparable
+        and baseline.get("cost_accounting_internally_consistent") is True
+        and candidate.get("cost_accounting_internally_consistent") is True,
     }
     efficiency_checks = {
         "repeated_action_rate_improved_20pct": comparable
@@ -669,7 +957,62 @@ def evaluate_stage_gate(
             0.15,
         ),
     }
-    if not all(hard_checks.values()):
+    measured_cache_violation = comparable and any(
+        (
+            isinstance(metrics.get("steady_state_cache_hit_rate"), (int, float))
+            and not isinstance(
+                metrics.get("steady_state_cache_hit_rate"),
+                bool,
+            )
+            and float(metrics["steady_state_cache_hit_rate"]) < 0.90 - 1e-12
+        )
+        or (
+            isinstance(
+                metrics.get("cache_steady_state_below_floor_count"),
+                int,
+            )
+            and not isinstance(
+                metrics.get("cache_steady_state_below_floor_count"),
+                bool,
+            )
+            and int(metrics["cache_steady_state_below_floor_count"]) > 0
+        )
+        for metrics in (baseline, candidate)
+    )
+    measured_cost_mismatch = comparable and any(
+        isinstance(metrics.get("campaign_summary_cost_delta_usd"), (int, float))
+        and not isinstance(
+            metrics.get("campaign_summary_cost_delta_usd"),
+            bool,
+        )
+        and abs(float(metrics["campaign_summary_cost_delta_usd"])) > 1e-6
+        for metrics in (baseline, candidate)
+    )
+    incomplete_checks = [
+        (key, reason)
+        for key, reason in (
+            ("cache_telemetry_complete", "cache_telemetry_incomplete"),
+            ("cost_estimate_complete", "cost_estimate_incomplete"),
+        )
+        if comparable and not hard_checks[key]
+    ]
+    if measured_cache_violation:
+        status = "stop"
+        reasons = [
+            key
+            for key in (
+                "steady_state_cache_at_least_90pct",
+                "zero_cache_floor_run_violations",
+            )
+            if not hard_checks[key]
+        ]
+    elif measured_cost_mismatch:
+        status = "stop"
+        reasons = ["cost_accounting_internally_consistent"]
+    elif incomplete_checks:
+        status = "inconclusive"
+        reasons = [reason for _key, reason in incomplete_checks]
+    elif not all(hard_checks.values()):
         status = "inconclusive" if not comparable else "stop"
         reasons = [
             key for key, passed in hard_checks.items() if not passed

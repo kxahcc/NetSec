@@ -74,6 +74,41 @@ def test_events_are_ordered_hashed_and_idempotent(tmp_path: Path) -> None:
     assert [row.sequence for row in store.events("run-1", after=2)] == [3]
 
 
+def test_read_only_store_verifies_events_without_mutating_or_initializing(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "runtime-v3.sqlite3"
+    writer = _store(tmp_path)
+    writer.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"status": "running"},
+        idempotency_key="read-only-seed",
+    )
+    writer.close()
+
+    reader = RuntimeV3SQLiteStore(path, read_only=True)
+    try:
+        runs = reader.list_runs()
+        events = reader.events("run-1")
+        assert runs[0]["run_id"] == "run-1"
+        assert [event.sequence for event in events] == [1, 2]
+        with pytest.raises(sqlite3.OperationalError):
+            reader.append_event(
+                "run-1",
+                RunEventType.RUN_FINISHED,
+                {"status": "succeeded"},
+                idempotency_key="must-not-write",
+            )
+    finally:
+        reader.close()
+
+    missing = tmp_path / "missing.sqlite3"
+    with pytest.raises(FileNotFoundError):
+        RuntimeV3SQLiteStore(missing, read_only=True)
+    assert not missing.exists()
+
+
 def test_idempotency_key_cannot_change_payload(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.append_event(

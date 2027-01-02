@@ -72,6 +72,19 @@ def _capabilities() -> tuple[CapabilityDescriptor, ...]:
             metadata={"requires_cleanup": True},
             risk="high",
         ),
+        CapabilityDescriptor(
+            capability_id="artifact.read",
+            domains=("core", "artifact"),
+            description="Read one exact persisted artifact reference.",
+            input_schema={
+                "ref": {"type": "string", "required": True},
+                "offset": {"type": "integer", "required": False},
+                "limit": {"type": "integer", "required": False},
+            },
+            provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            scope_type="none",
+            requires_scope=False,
+        ),
     )
 
 
@@ -199,6 +212,40 @@ def test_runtime_auto_records_artifact_and_evidence_without_raw_body(
     ]
     assert "bounded stdout" in observation.payload["output_excerpt"]
     assert observation.payload["output_excerpt_truncated"] is False
+
+
+def test_deep_windows_artifact_round_trip_preserves_exact_ref(
+    tmp_path: Path,
+) -> None:
+    runtime = _runtime(tmp_path, [])
+    deep_root = tmp_path.joinpath(
+        *(("segment-" + "b" * 54 + str(index)) for index in range(3))
+    )
+    runtime.artifacts = ArtifactStore(deep_root)
+
+    observation = runtime.execute(
+        run_id="run-deep-artifact",
+        step=0,
+        task=_task(),
+        capability_id="fixture.read",
+        arguments={"target": "https://target.test/data"},
+    )
+
+    artifact = observation.artifact_refs[0]
+    assert len(str(deep_root / artifact.sha256)) > 260
+    readback = runtime.execute(
+        run_id="run-deep-artifact",
+        step=1,
+        task=_task(),
+        capability_id="artifact.read",
+        arguments={"ref": artifact.artifact_id, "limit": 512},
+    )
+
+    assert readback.status == "ok"
+    assert readback.kind == "artifact_slice"
+    assert readback.payload["ref"] == artifact.artifact_id
+    assert "large target body" in readback.payload["content"]
+    assert readback.payload["total_size"] > len(readback.payload["content"])
 
 
 def test_provider_response_target_cannot_override_the_policy_target(
@@ -1316,6 +1363,42 @@ def test_tool_runtime_is_the_kernel_execution_path(tmp_path: Path) -> None:
 
     assert result.status.value == "succeeded"
     assert len(result.observations[0].artifact_refs) == 1
+
+
+def test_artifact_persistence_failure_is_nonretryable_tool_crash(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls)
+
+    def fail_write(*_args, **_kwargs):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(runtime.artifacts, "write", fail_write)
+    task = _task()
+    result = AgentKernel(
+        model=QueueModel(
+            [
+                AgentAction(
+                    kind=ActionKind.TOOL,
+                    tool_id="fixture.read",
+                    arguments={"target": "https://target.test/data"},
+                ),
+                AgentAction(kind=ActionKind.FINISH, finish_reason="stop"),
+            ]
+        ),
+        tools=ToolRuntimeAdapter(runtime),
+        capabilities=runtime.registry.capabilities_for_task(task),
+        verifier=AcceptedVerifier(),
+        max_steps=2,
+    ).run(task, run_id="run-artifact-persistence-failure")
+
+    observation = result.observations[0]
+    assert observation.error_code is ActionErrorCode.TOOL_CRASHED
+    assert observation.retryable is False
+    assert observation.side_effect_possible is False
+    assert "artifact persistence failed: OSError" in observation.summary
 
 
 def test_ephemeral_target_defers_cleanup_to_platform_without_weakening_persistent_targets(

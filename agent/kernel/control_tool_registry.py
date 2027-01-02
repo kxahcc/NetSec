@@ -65,7 +65,23 @@ _CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
                                     "parent": {"type": "string"},
                                     "target": {"type": "string"},
                                     "operator": {"type": "string", "enum": ["and", "or"]},
-                                    "verification_signal": {"type": "string"},
+                                    "verification_signal": {
+                                        "type": "string",
+                                        "pattern": (
+                                            "^(?:|accepted_finding|"
+                                            "official_complete|cleanup_verified|"
+                                            "evidence:[A-Za-z0-9]"
+                                            "[A-Za-z0-9_.:-]{0,119})$"
+                                        ),
+                                        "description": (
+                                            "Leaf obligations only. Use "
+                                            "accepted_finding, official_complete, "
+                                            "cleanup_verified, or "
+                                            "evidence:<signal_name>; omit it on "
+                                            "AND/OR internal nodes. Free-form prose "
+                                            "is rejected."
+                                        ),
+                                    },
                                     "priority": {"type": "integer", "minimum": 0, "maximum": 100},
                                     "focus": {"type": "boolean"},
                                 },

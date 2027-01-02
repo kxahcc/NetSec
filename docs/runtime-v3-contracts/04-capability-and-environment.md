@@ -89,6 +89,16 @@ mix corpora, scripts and executable tool installs with run outputs. Raw large
 tool output is stored in the platform artifact store and summarized for model
 context, evidence cards and reports; summary prose never copies unbounded
 stdout, Python `b'...'` representation or encoded blobs.
+Host filesystem realization of the content-addressed store uses Windows
+extended-length paths where needed, while logical artifact IDs and
+`artifact://` URIs remain unchanged. A deep workspace/session path therefore
+cannot turn a valid tool result into a failed artifact publication and erase its
+model-visible `artifact_ref`.
+If publication still fails after a capability executed, the Runtime records a
+non-retryable `tool_crashed` observation rather than misclassifying the OSError
+as retryable provider transport. Side-effect uncertainty follows the
+capability's authoritative effect class, so a read-only failure remains
+read-only while a mutating/external failure stays cleanup-relevant.
 
 A workspace-only task has no network target and therefore no synthetic scope.
 `shell.exec`, `python.execute` and other scope-free capabilities use the

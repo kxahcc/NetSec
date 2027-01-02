@@ -232,6 +232,7 @@ class ActionErrorCode(StrEnum):
     EVALUATOR_PENDING = "evaluator_pending"
     EVALUATOR_REJECTED = "evaluator_rejected"
     CANCELLED = "cancelled"
+    TRACE_CAPTURE_FAILED = "trace_capture_failed"
 
 
 class RunEventType(StrEnum):

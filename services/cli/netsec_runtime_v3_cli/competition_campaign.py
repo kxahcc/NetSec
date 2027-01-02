@@ -18,6 +18,9 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from agent.runtime import ArtifactStore, ModelExchangeTraceStore
+from netsec_runtime_v3_contracts import TraceInvocationContext
+
 from .challenge_session import ChallengeSessionManager
 from .competition import (
     CompetitionHarness,
@@ -241,6 +244,7 @@ class CompetitionCampaignResult(_CampaignModel):
     scheduler_fallback_decisions: int = 0
     scheduler_usage: dict[str, Any] = Field(default_factory=dict)
     scheduler_decision_log: str = ""
+    trace_database_path: str = ""
     provider_pauses: int = 0
     provider_circuits: dict[str, Any] = Field(default_factory=dict)
     provider_circuit_log: str = ""
@@ -649,6 +653,28 @@ class CompetitionCampaignHarness:
         if spec.scheduler is None:
             return ProgressRoundRobinScheduler()
         config, secrets = resolve_scheduler_provider(spec.scheduler, campaign.tasks)
+        trace_database = (
+            self.sessions.root / f"{spec.campaign_id}.trace.sqlite3"
+        )
+        trace_recorder = ModelExchangeTraceStore(
+            trace_database,
+            artifacts=ArtifactStore(
+                self.sessions.root / f"{spec.campaign_id}.trace-artifacts"
+            ),
+            reference_runs=False,
+        )
+        trace_context = TraceInvocationContext(
+            trace_id=f"campaign:{spec.campaign_id}",
+            run_id=f"campaign:{spec.campaign_id}",
+            work_session_id=spec.campaign_id,
+            agent_instance_id=f"{spec.campaign_id}-director",
+            operation_id="campaign.director.decide",
+            role="campaign_director",
+            metadata={
+                "campaign_id": spec.campaign_id,
+                "trace_database": str(trace_database),
+            },
+        )
         return build_model_campaign_scheduler(
             spec=spec.scheduler,
             config=config,
@@ -659,6 +685,8 @@ class CompetitionCampaignHarness:
             require_cost_pricing=bool(
                 (_positive(spec.limits.max_cost_usd) or 0.0) > 0
             ),
+            trace_recorder=trace_recorder,
+            trace_context=trace_context,
         )
 
     @staticmethod
@@ -2198,6 +2226,14 @@ class CompetitionCampaignHarness:
             scheduler_usage=dict(scheduler.usage()),
             scheduler_decision_log=(
                 str(decision_log_path) if scheduler_waves > 0 else ""
+            ),
+            trace_database_path=(
+                str(
+                    self.sessions.root
+                    / f"{spec.campaign_id}.trace.sqlite3"
+                )
+                if scheduler_policy == "model_directed_round_robin"
+                else ""
             ),
             provider_pauses=provider_pauses,
             provider_circuits=provider_circuit.snapshot(),

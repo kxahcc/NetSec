@@ -30,6 +30,8 @@ from agent.kernel.execution_budget import (  # noqa: E402
     ExecutionBudgetLimits,
     bounded_completion_tokens,
     execution_budget_guidance,
+    record_budget_model_usage,
+    record_model_context_usage,
 )
 from netsec_control_plane.runtime_v3_budget_policy import (  # noqa: E402
     build_execution_budget_ledger,
@@ -302,7 +304,115 @@ def test_unreported_provider_usage_still_counts_the_model_call() -> None:
     usage = ledger.snapshot("run-unreported-usage")["run"]["usage"]
     assert usage["model_calls"] == 1
     assert usage["usage_reported_calls"] == 0
+    assert usage["usage_unavailable_calls"] == 1
+    assert usage["cost_estimate_calls"] == 0
+    assert usage["cost_unavailable_calls"] == 1
     assert usage["total_tokens"] == 0
+
+
+def test_hydrate_preserves_unmetered_model_attempt_without_inventing_cost() -> None:
+    ledger = ExecutionBudgetLedger(root_instance_id="root")
+    ledger.hydrate(
+        (
+            SimpleNamespace(
+                event_id="provider-failure-1",
+                event_type="observation.recorded",
+                payload={
+                    "observation": {
+                        "kind": "provider_error",
+                        "payload": {
+                            "model_invocation_attempted": True,
+                        },
+                    }
+                },
+            ),
+        ),
+        root_instance_id="root",
+    )
+
+    usage = ledger.snapshot("root")["run"]["usage"]
+    assert usage["model_calls"] == 1
+    assert usage["usage_reported_calls"] == 0
+    assert usage["usage_estimated_calls"] == 0
+    assert usage["usage_unavailable_calls"] == 1
+    assert usage["estimated_cost_usd"] == 0.0
+    assert usage["cost_estimate_calls"] == 0
+    assert usage["cost_unavailable_calls"] == 1
+
+
+def test_provider_free_pending_action_does_not_invent_model_call() -> None:
+    ledger = ExecutionBudgetLedger(root_instance_id="root")
+    task = TaskSpec(
+        task_id="pending-action",
+        objective="Drain a queued provider-native batch.",
+        task_type="general",
+    )
+    promoted = SimpleNamespace(last_model_invocation=False, last_usage={})
+    prompt_samples: dict[str, int] = {}
+
+    record_model_context_usage(
+        ledger,
+        promoted,
+        task=task,
+        run_id="run-pending",
+        prompt_samples=prompt_samples,
+    )
+    pending_usage = ledger.snapshot("root")["run"]["usage"]
+    assert pending_usage["model_calls"] == 0
+    assert pending_usage["usage_unavailable_calls"] == 0
+
+    promoted.last_model_invocation = True
+    promoted.last_usage = {
+        "prompt_tokens": 100,
+        "cached_prompt_tokens": 90,
+        "uncached_prompt_tokens": 10,
+        "completion_tokens": 5,
+        "estimated_cost_usd": 0.001,
+        "usage_estimated": False,
+    }
+    record_model_context_usage(
+        ledger,
+        promoted,
+        task=task,
+        run_id="run-pending",
+        prompt_samples=prompt_samples,
+    )
+    provider_usage = ledger.snapshot("root")["run"]["usage"]
+    assert provider_usage["model_calls"] == 1
+    assert provider_usage["usage_reported_calls"] == 1
+    assert provider_usage["cost_estimate_calls"] == 1
+
+
+def test_component_without_model_invocation_does_not_invent_model_call() -> None:
+    ledger = ExecutionBudgetLedger(root_instance_id="root")
+    task = TaskSpec(
+        task_id="deterministic-verifier",
+        objective="Verify without a model.",
+        task_type="general",
+    )
+    verifier = SimpleNamespace(last_model_invocation=False)
+
+    record_budget_model_usage(
+        ledger,
+        task=task,
+        run_id="run-deterministic",
+        usage={},
+        model=verifier,
+    )
+    assert ledger.snapshot("root")["run"]["usage"]["model_calls"] == 0
+
+    verifier.last_model_invocation = True
+    record_budget_model_usage(
+        ledger,
+        task=task,
+        run_id="run-deterministic",
+        usage={},
+        model=verifier,
+    )
+    usage = ledger.snapshot("root")["run"]["usage"]
+    assert usage["model_calls"] == 1
+    assert usage["usage_unavailable_calls"] == 1
+    assert usage["cost_unavailable_calls"] == 1
 
 
 def test_resumed_provider_plan_prices_first_call_as_uncached() -> None:
@@ -962,6 +1072,9 @@ def test_provider_call_without_usage_uses_conservative_projection() -> None:
     snapshot = ledger.usage("run-no-usage")
     assert snapshot["usage_estimated_calls"] == 1
     assert snapshot["usage_reported_calls"] == 0
+    assert snapshot["usage_unavailable_calls"] == 0
+    assert snapshot["cost_estimate_calls"] == 1
+    assert snapshot["cost_unavailable_calls"] == 0
 
 
 def test_failed_provider_retry_does_not_reuse_previous_usage() -> None:

@@ -30,7 +30,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "TaskSolvingError",
         "TaskSolvingValidationError",
     ),
-    "agent.kernel.errors": ("DeadlineExceededError",),
+    "agent.kernel.errors": ("DeadlineExceededError", "TraceCaptureError"),
     "agent.kernel.action_contract": (
         "model_visible_capabilities",
         "validate_action_registry",
@@ -47,6 +47,13 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "EvaluatorTransport",
     ),
     "agent.runtime.artifacts": ("ArtifactStore",),
+    "agent.runtime.trace_store": (
+        "DEFAULT_TRACE_SEGMENT_BYTES",
+        "ModelExchangeTraceStore",
+        "TraceExchangeConflict",
+        "TraceExchangeErrorState",
+        "TraceStoreError",
+    ),
     "agent.harness.context": ("RuntimeV3ContextBuilder",),
     "agent.kernel.kernel": ("AgentKernel",),
     "agent.kernel.outcomes": ("outcome_contract_for_task",),

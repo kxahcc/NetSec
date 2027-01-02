@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib
 import re
 import sys
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,7 +35,6 @@ from agent.runtime import (  # noqa: E402
     default_runtime_v3_harness_registry,
 )
 from agent.kernel.errors import (  # noqa: E402
-    DeadlineExceededError,
     ProviderUnavailableError,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
@@ -50,6 +48,10 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     TargetLifecycleMode,
     TaskSpec,
     VerificationResult,
+)
+from .headless_model_trace import (  # noqa: E402
+    DeadlineModel as DeadlineModel,
+    portable_model_trace_store,
 )
 from netsec_execution_service import (  # noqa: E402
     create_browser_driver,
@@ -112,26 +114,6 @@ class ScriptedModel:
         if not self.actions:
             raise ProviderUnavailableError("scripted action queue exhausted", retryable=False, failure_kind="scripted_exhausted")
         return self.actions.pop(0)
-
-
-class DeadlineModel:
-    def __init__(self, model: Any, *, deadline: float) -> None:
-        self.model = model
-        self.deadline = deadline
-        self.last_usage: dict[str, int] = {}
-
-    def decide(
-        self,
-        context: ModelVisibleContext,
-        capabilities: tuple[CapabilityDescriptor, ...],
-    ) -> AgentAction:
-        if time.monotonic() >= self.deadline:
-            raise DeadlineExceededError("headless wall-time limit exceeded")
-        action = self.model.decide(context, capabilities)
-        if time.monotonic() >= self.deadline:
-            raise DeadlineExceededError("headless wall-time limit exceeded")
-        self.last_usage = dict(getattr(self.model, "last_usage", {}) or {})
-        return action
 
 
 class ConstantVerifier:
@@ -275,6 +257,11 @@ def _openai_compatible_bundle(
     ).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     artifact_directory.mkdir(parents=True, exist_ok=True)
+    trace_recorder = portable_model_trace_store(
+        config,
+        task=task,
+        artifact_directory=artifact_directory,
+    )
     raw_environment = config.get("environment")
     environment = (
         ExecutionEnvironmentSpec.model_validate(raw_environment)
@@ -328,7 +315,11 @@ def _openai_compatible_bundle(
     )
     ledger = EvidenceLedger()
     model = ModelProviderAdapter(
-        call=PortableActionModel(provider, cost_estimator=cost_estimator),
+        call=PortableActionModel(
+            provider,
+            cost_estimator=cost_estimator,
+            trace_recorder=trace_recorder,
+        ),
         max_attempts=2,
     )
     tool_runtime = ToolRuntimeAdapter(runtime)
@@ -353,7 +344,11 @@ def _openai_compatible_bundle(
         model=model,
         tools=tool_runtime,
         capabilities=capabilities,
-        verifier=PortableObjectiveVerifier(provider, cost_estimator=cost_estimator),
+        verifier=PortableObjectiveVerifier(
+            provider,
+            cost_estimator=cost_estimator,
+            trace_recorder=trace_recorder,
+        ),
         evidence_ledger=ledger,
         delegation_port=delegation,
         memory=memory,

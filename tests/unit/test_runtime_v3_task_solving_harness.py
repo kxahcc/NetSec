@@ -865,13 +865,21 @@ def test_worker_receives_bounded_intent_projection_and_steer(
                 fact_id=f"fact-{index}",
                 trust_level=TaskFactTrustLevel.OBSERVED_FACT,
                 kind="fixture",
-                summary=f"Observed fixture fact {index}.",
+                summary=(
+                    "Observed fixture fact 4. password=do-not-leak"
+                    if index == 4
+                    else f"Observed fixture fact {index}."
+                ),
                 normalized_value={"index": index},
                 target=TARGET,
                 target_generation=1,
                 observation_id=f"seed-obs-{index}",
                 evidence_ids=(f"seed-evidence-{index}",),
-                artifact_refs=(),
+                 artifact_refs=(
+                    (f"artifact-seed-{index}",)
+                    if index >= 3
+                    else ()
+                 ),
                 source_capability="fixture.probe",
             ),
             actor="platform",
@@ -898,6 +906,20 @@ def test_worker_receives_bounded_intent_projection_and_steer(
     guidance_text = "\n".join(worker_context.guidance)
     assert "Operator steer 2" in guidance_text
     assert "Operator steer 0" not in guidance_text
+    assert {
+        item.get("artifact_ref")
+        for item in worker_context.evidence_pointers
+    } == {"artifact-seed-3", "artifact-seed-4"}
+    assert all(
+        "artifact_id" not in item
+        for item in worker_context.evidence_pointers
+    )
+    assert worker_context.workboard.evidence_pointer_count == 2
+    assert "never invent one" in guidance_text
+    assert "do-not-leak" not in json.dumps(
+        worker_context.evidence_pointers,
+        ensure_ascii=False,
+    )
 
 
 def test_task_solving_harness_recovers_suspect_lease_before_redispatch(

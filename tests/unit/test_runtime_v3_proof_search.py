@@ -225,6 +225,27 @@ def test_proof_plan_contract_rejects_invalid_or_model_satisfied_trees(
         ProofPlan.model_validate({"revision": 1, "nodes": nodes})
 
 
+def test_proof_plan_tool_schema_names_only_platform_verification_signals() -> None:
+    catalog = native_action_tools(
+        (ActionKind.REFLECT,),
+        (),
+        proof_plan_enabled=True,
+    )
+    reflect = next(
+        item for item in catalog.tools if item["function"]["name"] == "reflect"
+    )
+    signal_schema = reflect["function"]["parameters"]["properties"]["proof_plan"][
+        "properties"
+    ]["nodes"]["items"]["properties"]["verification_signal"]
+
+    assert "accepted_finding" in signal_schema["description"]
+    assert "official_complete" in signal_schema["description"]
+    assert "cleanup_verified" in signal_schema["description"]
+    assert "evidence:<signal_name>" in signal_schema["description"]
+    assert "Free-form prose is rejected" in signal_schema["description"]
+    assert "evidence:[A-Za-z0-9]" in signal_schema["pattern"]
+
+
 def test_proof_plan_depth_limit_is_independent_of_node_order() -> None:
     depth = 14
     names = [f"n{index}" for index in range(depth)]

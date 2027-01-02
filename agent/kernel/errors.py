@@ -69,6 +69,19 @@ class ToolTimeoutError(RuntimeV3Error):
         self.stderr_truncated = bool(stderr_truncated)
 
 
+class ToolArtifactPersistenceError(RuntimeV3Error):
+    """A successful tool result could not be durably published."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        side_effect_possible: bool,
+    ) -> None:
+        super().__init__(message)
+        self.side_effect_possible = bool(side_effect_possible)
+
+
 class PolicyBlockedError(RuntimeV3Error):
     """Platform policy rejected the proposed action."""
 
@@ -79,3 +92,7 @@ class ScopeDeniedError(RuntimeV3Error):
 
 class RecoveryConflict(RuntimeV3Error):
     """A checkpoint or recovery cursor does not match durable events."""
+
+
+class TraceCaptureError(RuntimeV3Error):
+    """A paid model exchange could not be durably recorded before/after call."""

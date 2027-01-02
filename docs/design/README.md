@@ -60,6 +60,7 @@
 | [v3.1.3-verified-progress-and-target-recovery-design.md](v3.1.3-verified-progress-and-target-recovery-design.md) | 可验证进展预算调度、远程靶场生命周期与恢复边界 |
 | [v3.1.4-proof-graph-context-and-obligation-search-design.md](v3.1.4-proof-graph-context-and-obligation-search-design.md) | 证明图工作记忆、义务投影与后续证明义务搜索边界 |
 | [v3.1.5-stable-closure-and-benchmark-ablation-design.md](v3.1.5-stable-closure-and-benchmark-ablation-design.md) | V3.1.2–3.1.4 稳定收口、受控 Benchmark A/B 与分发验收入口 |
+| [v3.2.1-runtime-trace-observability-design.md](v3.2.1-runtime-trace-observability-design.md) | V3.2.1 模型交互、工具日志、Trace Explorer 与历史 Trace 挖掘 |
 | [v3.2-task-solving-harness-blueprint.md](v3.2-task-solving-harness-blueprint.md) | V3.2 Planner–Dispatcher–Worker、Fact/Intent 图、确定性链、预算与证明搜索蓝图 |
 | [v4.0-r4-product-capability-experience-design.md](v4.0-r4-product-capability-experience-design.md) | 产品能力、评估体验、结果与可视化总体设计 |
 | [v4.1-assessment-plan-and-surface-foundation-design.md](v4.1-assessment-plan-and-surface-foundation-design.md) | 评估计划、WorkItem 与攻击面基础 |

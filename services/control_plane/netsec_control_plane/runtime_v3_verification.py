@@ -7,7 +7,8 @@ from typing import Any
 
 from agent.runtime import EvidenceLedger
 from agent.kernel.outcomes import outcome_contract_for_task
-from agent.providers.llm.fallback import llm_route_metadata
+from agent.kernel.errors import TraceCaptureError
+from agent.providers.provider_trace import provider_chat_with_trace
 from agent.providers.provider_errors import (
     classify_provider_exception,
     is_provider_failure_exception,
@@ -17,6 +18,7 @@ from netsec_runtime_v3_contracts import (
     Claim,
     JudgeDecision,
     TaskSpec,
+    TraceInvocationContext,
     VerificationResult,
 )
 
@@ -30,19 +32,6 @@ from .runtime_v3_model_runtime import (
 
 
 DEFAULT_VERIFICATION_MAX_OUTPUT_TOKENS = 4096
-
-
-def _actual_route_identity(
-    result: Any,
-    *,
-    provider_identity: str,
-    model_identity: str,
-) -> tuple[str, str]:
-    route = llm_route_metadata(result)
-    return (
-        str(route.get("provider") or provider_identity),
-        str(route.get("model") or model_identity),
-    )
 
 
 def _planned_request_kwargs(
@@ -71,6 +60,7 @@ class ModelBackedJudge:
         cost_estimator: CostEstimator = estimate_llm_cost,
         temperature: float = 0.0,
         max_output_tokens: int | None = None,
+        trace_recorder: Any | None = None,
     ) -> None:
         self.provider = provider
         self.provider_identity = provider_identity
@@ -81,7 +71,9 @@ class ModelBackedJudge:
             256,
             int(max_output_tokens or DEFAULT_VERIFICATION_MAX_OUTPUT_TOKENS),
         )
+        self.trace_recorder = trace_recorder
         self.last_usage: dict[str, Any] = {}
+        self.last_model_invocation = False
         self._invocation_plan: dict[str, Any] = {}
 
     @staticmethod
@@ -138,32 +130,62 @@ class ModelBackedJudge:
         claim: Claim,
         evidence: tuple[Mapping[str, Any], ...],
     ) -> JudgeDecision:
+        return self._judge(
+            claim,
+            evidence,
+            trace_context=None,
+        )
+
+    def judge_traced(
+        self,
+        claim: Claim,
+        evidence: tuple[Mapping[str, Any], ...],
+        *,
+        trace_context: TraceInvocationContext,
+    ) -> JudgeDecision:
+        return self._judge(
+            claim,
+            evidence,
+            trace_context=trace_context,
+        )
+
+    def _judge(
+        self,
+        claim: Claim,
+        evidence: tuple[Mapping[str, Any], ...],
+        *,
+        trace_context: TraceInvocationContext | None,
+    ) -> JudgeDecision:
         self.last_usage = {}
+        self.last_model_invocation = True
         messages, system, payload = self._messages(claim, evidence)
         invocation_plan = dict(self._invocation_plan or {})
         planned_max_tokens = int(invocation_plan.get("max_tokens") or 0)
         planned_usage = invocation_plan.get("projected_usage")
         self._invocation_plan = {}
         try:
-            result = self.provider.chat(
-                messages,
-                **_planned_request_kwargs(
+            traced = provider_chat_with_trace(
+                provider=self.provider,
+                trace_recorder=self.trace_recorder,
+                trace_context=trace_context,
+                messages=messages,
+                request_kwargs=_planned_request_kwargs(
                     temperature=self.temperature,
                     planned_max_tokens=planned_max_tokens,
                 ),
-            )
-            actual_provider, actual_model = _actual_route_identity(
-                result,
                 provider_identity=self.provider_identity,
                 model_identity=self.model_identity,
+                meter_usage=lambda result, provider, model: metered_usage(
+                    getattr(result, "usage", {}),
+                    provider_identity=provider,
+                    model_identity=model,
+                    cost_estimator=self.cost_estimator,
+                    estimated_usage=planned_usage,
+                ),
             )
-            self.last_usage = metered_usage(
-                getattr(result, "usage", {}),
-                provider_identity=actual_provider,
-                model_identity=actual_model,
-                cost_estimator=self.cost_estimator,
-                estimated_usage=planned_usage,
-            )
+            result = traced.result
+            self.last_usage = traced.usage
+            actual_model = traced.model_identity
             prompt_sha256 = hashlib.sha256(
                 (system + "\n" + payload).encode("utf-8")
             ).hexdigest()
@@ -179,6 +201,8 @@ class ModelBackedJudge:
                 model_identity=actual_model,
                 prompt_sha256=prompt_sha256,
             )
+        except TraceCaptureError:
+            raise
         except Exception as exc:  # noqa: BLE001 - judge failure is conservative
             if is_provider_failure_exception(exc):
                 raise classify_provider_exception(
@@ -208,6 +232,7 @@ class ModelBackedOutcomeVerifier:
         cost_estimator: CostEstimator = estimate_llm_cost,
         temperature: float = 0.0,
         max_output_tokens: int | None = None,
+        trace_recorder: Any | None = None,
     ) -> None:
         self.ledger = ledger
         self.provider = provider
@@ -219,7 +244,9 @@ class ModelBackedOutcomeVerifier:
             256,
             int(max_output_tokens or DEFAULT_VERIFICATION_MAX_OUTPUT_TOKENS),
         )
+        self.trace_recorder = trace_recorder
         self.last_usage: dict[str, Any] = {}
+        self.last_model_invocation = False
         self.last_decision: dict[str, Any] = {}
         self._invocation_plan: dict[str, Any] = {}
 
@@ -373,7 +400,38 @@ class ModelBackedOutcomeVerifier:
         action: AgentAction,
         observations: tuple[Any, ...],
     ) -> VerificationResult:
+        return self._verify(
+            task,
+            action,
+            observations,
+            trace_context=None,
+        )
+
+    def verify_traced(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Any, ...],
+        *,
+        trace_context: TraceInvocationContext,
+    ) -> VerificationResult:
+        return self._verify(
+            task,
+            action,
+            observations,
+            trace_context=trace_context,
+        )
+
+    def _verify(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Any, ...],
+        *,
+        trace_context: TraceInvocationContext | None,
+    ) -> VerificationResult:
         self.last_usage = {}
+        self.last_model_invocation = False
         self.last_decision = {}
         invocation_plan = dict(self._invocation_plan or {})
         planned_max_tokens = int(invocation_plan.get("max_tokens") or 0)
@@ -382,27 +440,32 @@ class ModelBackedOutcomeVerifier:
         prepared = self._prepare_verification(task, action, observations)
         if isinstance(prepared, VerificationResult):
             return prepared
+        self.last_model_invocation = True
         messages, system, payload, evidence_ids = prepared
         try:
-            result = self.provider.chat(
-                messages,
-                **_planned_request_kwargs(
+            traced = provider_chat_with_trace(
+                provider=self.provider,
+                trace_recorder=self.trace_recorder,
+                trace_context=trace_context,
+                messages=messages,
+                request_kwargs=_planned_request_kwargs(
                     temperature=self.temperature,
                     planned_max_tokens=planned_max_tokens,
                 ),
-            )
-            actual_provider, actual_model = _actual_route_identity(
-                result,
                 provider_identity=self.provider_identity,
                 model_identity=self.model_identity,
+                meter_usage=lambda result, provider, model: metered_usage(
+                    getattr(result, "usage", {}),
+                    provider_identity=provider,
+                    model_identity=model,
+                    cost_estimator=self.cost_estimator,
+                    estimated_usage=planned_usage,
+                ),
             )
-            self.last_usage = metered_usage(
-                getattr(result, "usage", {}),
-                provider_identity=actual_provider,
-                model_identity=actual_model,
-                cost_estimator=self.cost_estimator,
-                estimated_usage=planned_usage,
-            )
+            result = traced.result
+            self.last_usage = traced.usage
+            actual_provider = traced.provider_identity
+            actual_model = traced.model_identity
             parsed = parse_json_object(str((result.message or {}).get("content") or ""))
             raw_status = str(parsed.get("status") or "inconclusive").lower()
             status = (
@@ -427,6 +490,8 @@ class ModelBackedOutcomeVerifier:
                 message=reason,
                 evidence_refs=evidence_ids,
             )
+        except TraceCaptureError:
+            raise
         except Exception as exc:  # noqa: BLE001 - verifier failure is conservative
             if is_provider_failure_exception(exc):
                 raise classify_provider_exception(

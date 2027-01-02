@@ -10,6 +10,11 @@ from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentSpec,
     LiveContextPolicy,
     MemoryProfilePolicy,
+    ModelExchangeTrace,
+    StructuredRuntimeLog,
+    ToolInvocationTrace,
+    TraceRequestView,
+    TraceResponseView,
 )
 from .model_provider_types import ModelProviderRoute
 
@@ -103,6 +108,82 @@ class RuntimeV3TaskIntentCancelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     reason: str = Field(default="operator_request", min_length=1, max_length=800)
+
+
+class RuntimeV3TraceExchangeListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: str
+    schema_available: bool
+    exchanges: tuple[ModelExchangeTrace, ...] = ()
+    next_cursor: str = ""
+
+
+class RuntimeV3TraceExchangeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: str
+    exchange: ModelExchangeTrace
+
+
+class RuntimeV3TraceRequestResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: str
+    request: TraceRequestView
+
+
+class RuntimeV3TraceResponseResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: str
+    response: TraceResponseView
+
+
+class RuntimeV3TraceFacetValue(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    value: str | int
+    count: int = Field(ge=0)
+
+
+class RuntimeV3TraceFacetsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: str
+    schema_available: bool
+    agents: tuple[RuntimeV3TraceFacetValue, ...] = ()
+    roles: tuple[RuntimeV3TraceFacetValue, ...] = ()
+    providers: tuple[RuntimeV3TraceFacetValue, ...] = ()
+    models: tuple[RuntimeV3TraceFacetValue, ...] = ()
+    statuses: tuple[RuntimeV3TraceFacetValue, ...] = ()
+    error_codes: tuple[RuntimeV3TraceFacetValue, ...] = ()
+    steps: tuple[RuntimeV3TraceFacetValue, ...] = ()
+
+
+class RuntimeV3ToolTraceItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    sequence: int = Field(ge=1)
+    event_type: str
+    trace: ToolInvocationTrace
+
+
+class RuntimeV3ToolTraceListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: str
+    schema_available: bool
+    items: tuple[RuntimeV3ToolTraceItem, ...] = ()
+    next_cursor: str = ""
+
+
+class RuntimeV3RuntimeLogListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: str
+    logs: tuple[StructuredRuntimeLog, ...] = ()
+    next_cursor: str = ""
 
 
 class RuntimeV3CatalogCapability(BaseModel):

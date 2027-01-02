@@ -11,6 +11,8 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 
 from netsec_runtime_v3_contracts import CapabilityDescriptor
 
+from agent.runtime.workspace_safety import WORKSPACE_PATH_ERROR
+
 
 @dataclass(frozen=True)
 class PolicyDecision:
@@ -314,7 +316,7 @@ class PolicyEngine:
                 path = Path(target).resolve()
                 path.relative_to(self.workspace)
             except (OSError, ValueError):
-                return PolicyDecision(False, "path is outside the workspace")
+                return PolicyDecision(False, WORKSPACE_PATH_ERROR)
             return PolicyDecision(True, normalized_target=str(path))
         if capability.scope_type == "resource":
             return self.resource_scopes.authorize(target)

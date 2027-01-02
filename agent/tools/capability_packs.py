@@ -155,7 +155,10 @@ class CapabilityPackRegistry(CapabilityRegistry):
         artifact_read = CapabilityDescriptor(
             capability_id="artifact.read",
             domains=("core", "artifact"),
-            description="Read a bounded slice by persisted artifact_id; never a workspace path.",
+            description=(
+                "Read a bounded slice by the exact persisted `ref` copied from "
+                "an evidence pointer's `artifact_ref`; never a workspace path."
+            ),
             input_schema={
                 "ref": {
                     "type": "string",

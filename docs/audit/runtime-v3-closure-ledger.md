@@ -2831,6 +2831,46 @@ V3.2.2**。不宣称 benchmark 竞争力或问题已解决。
   `unanalyzed=0`、cleanup_unverified=0，再观察 Planner batch replan 是否减少无效 Worker
   活动并转化为官方分数/单位美元改善；通过前 V3.2.1 保持 BLOCKED。
 
+### V3.2.1 Trace Observatory 实现与离线/浏览器验收
+
+状态：**IN PROGRESS（实现、完整单元、guard、前端构建和真实浏览器走查均 passed；当前为未提交
+工作树，尚无 exact implementation commit，因此不宣称最终 VERIFIED、不进入 V3.2.2）**。本切片
+覆盖需求 `V3.2.1-MODEL-EXCHANGE-CAPTURE`、`V3.2.1-TOOL-RUNTIME-LOG-CORRELATION`、
+`V3.2.1-ROLE-MODEL-TRACE`、`V3.2.1-TRACE-EXPLORER` 与
+`V3.2.1-RUNTIME-TRACE-OBSERVABILITY`；不调用真实模型、不运行官方 benchmark、不改动远端
+Kali，不提交、推送或移动标签。
+
+- ModelExchange：同一 Run SQLite + ArtifactStore 保存请求 segment、Provider 实际响应、真实
+  route、usage/cache/cost、request id 和 `operation_id`；稳定前缀/工具 schema 按 digest 复用；
+  request/response trace 无法持久化时在付费调用前后 fail closed；旧库只读且不造 schema。
+- 角色与调度调用：Judge、ModelBacked/Portable objective verifier、Task Solving Worker 和
+  Campaign Director 使用同一 Exchange 合同；Worker 携带 intent/lease/fencing/target-generation
+  关联，Campaign Director 使用独立 campaign trace DB，不伪造 Run 外键；辅助模型调用 trace
+  失败产生 `trace_capture_error` 平台终态而不是模型/预算失败。
+- 工具与运行日志：既有 `tool.started/completed/failed` 与 cache suppression 事件嵌入有界
+  `ToolInvocationTrace`，包含脱敏参数、参数摘要、效果、目标、租约/代次、提供方、耗时、重试、
+  超时、策略/预算结果、副作用/清理、Observation/Evidence/Artifact 引用；Runtime 日志是对同一
+  canonical Run event 流的确定性结构化投影，不建立第二执行真值。`fencing_token` 作为非凭据
+  并发序号允许持久化，`access_token` 等凭据仍保持脱敏。
+- 只读查询：新增 keyset cursor/filter API 覆盖 model exchanges、tool chains 和 runtime logs；
+  exchange 详情按需加载重建请求与实际响应；preview 后下载 request/response JSON，响应声明
+  `private, no-store`、`nosniff` 与 attachment filename；legacy 状态显式返回。
+- Trace Explorer：Run Analytics 内提供“模型交互 / 工具调用链 / 结构化日志”三页签，表页大小
+  8–10 行、组合次要字段、固定列宽、长内容内部滚动；详情 Drawer 展示完整重建请求 JSON、
+  Provider 实际采集返回体、参数/关联/错误和下载；日志或工具链的具体 step 可一键切到同一
+  step 的模型交互。中英文文案完整，不再出现模型 ID 和相邻列覆盖。
+- 浏览器走查：本地 fake control plane + Vite，Edge；`1280×900` 与 `390×844`，中文和英文；
+  验证模型/工具/日志三个页签、严重度筛选、下一页/上一页、详情 Drawer、长请求 JSON 内部滚动、
+  Provider 返回体切换、模型 step 跳转和真实 request JSON 下载；页面 `scrollWidth <= innerWidth`，
+  无页面级水平溢出。截图保存在 ignored `output/playwright/`，不进入源码或发布包。
+- 最终本地门禁：`python -m pytest tests/unit -q` 为 `2041 passed, 6 skipped`；
+  `tests/guard + test_docs_layout` 为 `65 passed`；`npm --prefix apps/web run build` 全部合同
+  与 bundle budget 通过（46 个 JS chunk，最大 `antd-CPny5ej7.js` 955.2 kB）；
+  受影响 Python 文件 Ruff 与 `git diff --check` 通过。
+- 阻断与下一动作：按当前工作约束不提交/推送；待 owner 授权形成 clean implementation commit
+  后，把 exact commit、clean `git status` 与上述最终门禁回读写入本节并把相关 requirement 更新
+  为 verified。当前工作树与 ignored fixture 验证不能替代该提交证据。
+
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

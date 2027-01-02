@@ -26,9 +26,14 @@ from netsec_runtime_v3_cli.competition_campaign import (  # noqa: E402
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     TASK_SOLVING_SCHEMA_VERSION,
+    ActionKind,
+    AgentAction,
     RunEventType,
+    TaskSpec,
 )
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
 from runtime_v3_cybench_task_solving_ab import (  # noqa: E402
+    _challenge_metrics,
     _count_active_lease_violations,
     analyze_local_variant,
     evaluate_stage_gate,
@@ -220,6 +225,13 @@ def _passing_metrics() -> tuple[dict[str, object], dict[str, object]]:
         "cleanup_unverified_count": 0,
         "active_lease_count_at_terminal": 0,
         "task_solving_run_count": 0,
+        "tool_invocation_failed_count": 0,
+        "tool_crashed_observation_count": 0,
+        "cache_telemetry_complete": True,
+        "steady_state_cache_hit_rate": 0.92,
+        "cache_steady_state_below_floor_count": 0,
+        "cost_estimate_complete": True,
+        "cost_accounting_internally_consistent": True,
         "repeated_action_rate": 0.25,
         "artifact_read_rate": 0.3,
         "completed_per_usd": 0.5,
@@ -248,6 +260,20 @@ def test_stage_gate_requires_hard_invariants_and_measured_improvement() -> None:
     stopped = evaluate_stage_gate(baseline, bad_budget)
     assert stopped["status"] == "stop"
     assert stopped["hard_checks"]["zero_campaign_budget_overrun"] is False
+
+    platform_tool_failure = {
+        **candidate,
+        "tool_invocation_failed_count": 1,
+    }
+    stopped_tool_failure = evaluate_stage_gate(
+        baseline,
+        platform_tool_failure,
+    )
+    assert stopped_tool_failure["status"] == "stop"
+    assert (
+        stopped_tool_failure["hard_checks"]["zero_platform_tool_failures"]
+        is False
+    )
 
     missing_activation = {**candidate, "task_solving_run_count": 9}
     inconclusive = evaluate_stage_gate(baseline, missing_activation)
@@ -358,5 +384,168 @@ def test_incomplete_ablation_coverage_is_unknown_not_zero(tmp_path: Path) -> Non
     assert metrics["model_calls"] is None
     assert metrics["repeated_action_rate"] is None
     assert metrics["campaign_reported_total_cost_usd"] == 0.31
+    assert metrics["steady_state_cache_hit_rate"] is None
+    assert metrics["cache_telemetry_complete"] is False
+    assert metrics["cost_estimate_complete"] is False
+    assert metrics["cost_accounting_internally_consistent"] is False
+    assert metrics["cost_accounting"]["billing_reconciled"] is False
+    assert metrics["cost_accounting"]["exact_deduction_verified"] is False
+    assert metrics["cost_accounting"]["estimate_only"] is True
+    assert metrics["cost_accounting"]["usage_unavailable_calls"] is None
     assert details["coverage"]["durable_runs"] == "missing"
     assert details["challenges"][0]["provider_failure"]["failure_kind"] == "provider"
+
+
+def test_stage_gate_enforces_steady_cache_floor_and_telemetry() -> None:
+    baseline, candidate = _passing_metrics()
+    low_cache = {**candidate, "steady_state_cache_hit_rate": 0.89}
+
+    stopped = evaluate_stage_gate(baseline, low_cache)
+
+    assert stopped["status"] == "stop"
+    assert stopped["hard_checks"]["steady_state_cache_at_least_90pct"] is False
+
+    missing = {**candidate, "cache_telemetry_complete": False}
+    inconclusive = evaluate_stage_gate(baseline, missing)
+    assert inconclusive["status"] == "inconclusive"
+    assert "cache_telemetry_incomplete" in inconclusive["reasons"]
+
+    measured_violation_with_missing = evaluate_stage_gate(
+        baseline,
+        {**low_cache, "cache_telemetry_complete": False},
+    )
+    assert measured_violation_with_missing["status"] == "stop"
+
+    per_run = {
+        **candidate,
+        "cache_steady_state_below_floor_count": 1,
+    }
+    stopped_per_run = evaluate_stage_gate(baseline, per_run)
+    assert stopped_per_run["status"] == "stop"
+    assert (
+        stopped_per_run["hard_checks"]["zero_cache_floor_run_violations"]
+        is False
+    )
+
+
+def test_stage_gate_requires_complete_consistent_cost_accounting() -> None:
+    baseline, candidate = _passing_metrics()
+    incomplete = {**candidate, "cost_estimate_complete": False}
+
+    inconclusive = evaluate_stage_gate(baseline, incomplete)
+
+    assert inconclusive["status"] == "inconclusive"
+    assert "cost_estimate_incomplete" in inconclusive["reasons"]
+
+    mismatch = {**candidate, "cost_accounting_internally_consistent": False}
+    stopped = evaluate_stage_gate(baseline, mismatch)
+    assert stopped["status"] == "stop"
+    assert (
+        stopped["hard_checks"]["cost_accounting_internally_consistent"]
+        is False
+    )
+
+    incomplete_but_mismatched = {
+        **candidate,
+        "cost_estimate_complete": False,
+        "cost_accounting_internally_consistent": False,
+        "campaign_summary_cost_delta_usd": 0.01,
+    }
+    stopped_mismatch = evaluate_stage_gate(
+        baseline,
+        incomplete_but_mismatched,
+    )
+    assert stopped_mismatch["status"] == "stop"
+
+
+def test_durable_metrics_separate_reported_usage_and_cost_provenance(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "runtime.sqlite3"
+    run_id = "run-cost-provenance"
+    instance_id = "root-cost-provenance"
+    manifest = {
+        "schema_version": "netsec.runtime_v3_execution_budget/1",
+        "run_id": run_id,
+        "root_instance_id": instance_id,
+        "root_role": "main_agent",
+        "run_limits": {
+            "max_cost_usd": 1.0,
+            "max_tool_calls": 20,
+            "max_total_tokens": 100_000,
+            "max_uncached_tokens": 50_000,
+        },
+        "agent_limits_by_role": {},
+    }
+    task = TaskSpec(
+        task_id="task-cost-provenance",
+        objective="Verify durable usage and cache arithmetic.",
+        task_type="general",
+        agent_instance_id=instance_id,
+        metadata={"execution_budget": manifest},
+    )
+    store = RuntimeV3SQLiteStore(database)
+    try:
+        store.create_run(run_id, task)
+        for step, (prompt, cached, cost) in enumerate(
+            (
+                (1_000, 0, 0.0004),
+                (1_100, 1_000, 0.0005),
+                (1_200, 1_150, 0.0006),
+            )
+        ):
+            store.append_event(
+                run_id,
+                RunEventType.MODEL_DECISION,
+                {
+                    "step": step,
+                    "action_id": f"action-{step}",
+                    "action": AgentAction(
+                        kind=ActionKind.FINISH,
+                        finish_reason="done",
+                    ).model_dump(mode="json"),
+                    "usage": {
+                        "provider": "fixture-provider",
+                        "model": "fixture-model",
+                        "prompt_tokens": prompt,
+                        "cached_prompt_tokens": cached,
+                        "uncached_prompt_tokens": prompt - cached,
+                        "completion_tokens": 10,
+                        "estimated_cost_usd": cost,
+                        "cache_telemetry_reported": True,
+                        "usage_estimated": False,
+                    },
+                    "model_invocation": True,
+                    "agent_instance_id": instance_id,
+                },
+                idempotency_key=f"usage-{step}",
+            )
+    finally:
+        store.close()
+
+    metrics, complete = _challenge_metrics(
+        {
+            "status": "succeeded",
+            "accepted": False,
+            "result": {
+                "database_path": str(database),
+                "run_id": run_id,
+            },
+        }
+    )
+
+    assert complete is True
+    assert metrics["cache_measured_samples"] == 3
+    assert metrics["cache_missing_telemetry_samples"] == 0
+    assert metrics["cache_steady_state_samples"] == 2
+    assert metrics["cache_steady_state_prompt_tokens"] == 2_300
+    assert metrics["cache_steady_state_cached_prompt_tokens"] == 2_150
+    assert metrics["cache_steady_state_hit_rate"] == round(2_150 / 2_300, 6)
+    assert metrics["ledger_model_calls"] == 3
+    assert metrics["usage_reported_calls"] == 3
+    assert metrics["usage_estimated_calls"] == 0
+    assert metrics["usage_unavailable_calls"] == 0
+    assert metrics["cost_estimate_calls"] == 3
+    assert metrics["cost_unavailable_calls"] == 0
+    assert metrics["planner_estimated_cost_usd"] == 0.0
+    assert metrics["worker_estimated_cost_usd"] == 0.0015

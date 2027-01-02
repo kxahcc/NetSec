@@ -32,7 +32,7 @@ Authority: [总体设计与验收规范](runtime-v3-authoritative-design.md)、
 | V3.1 产品化 | VERIFIED（v3.1.0 基线） | Diátaxis 文档、版本/构建元数据、贡献、安全与发布入口 | 产品文档、构建/分发、仓库治理、产品 UI 与发布门禁已收口；`v3.1.0` 为不可变基线 |
 | V3.1.1 | VERIFIED（上一不可变基线） | Portable headless benchmark 基线、TSecBench 接入模板、用户报告保留与通用 Scope/环境边界 | `v3.1.1` 发布标签与 [headless benchmark audit](../audit/v3.1-headless-benchmark-baseline-audit.md) |
 | V3.1.5 | VERIFIED（当前稳定版本） | V3.1.2–3.1.5 的挑战级编排、验证进展预算、证明图上下文、受控 A/B、预算/委派小修与分发收口 | `v3.1.5` 发布标签、[closure ledger](../audit/runtime-v3-closure-ledger.md) 与 TSecBench 接入/受控观测证据 |
-| V3.2 任务求解架构 | BLOCKED（V3.2.1 pilot 未通过 go/no-go；先修基础，不启动 V3.2.2） | Planner–Dispatcher–Worker、Fact/Intent 图、确定性链、Tool RAG、预算与证明图升级 | [V3.2 蓝图](v3.2-task-solving-harness-blueprint.md)、[Task-Solving Harness 合同](../runtime-v3-contracts/31-task-solving-harness.md)、[蓝图评审审计](../audit/v3.2-blueprint-review.md) |
+| V3.2 任务求解架构 | IN PROGRESS（按离线阶段门禁持续建设；真实官方 A/B 集中推迟至 V3.2.5） | Planner–Dispatcher–Worker、Fact/Intent 图、确定性链、Tool RAG、预算与证明图升级 | [V3.2 蓝图](v3.2-task-solving-harness-blueprint.md)、[Task-Solving Harness 合同](../runtime-v3-contracts/31-task-solving-harness.md)、[蓝图评审审计](../audit/v3.2-blueprint-review.md) |
 
 R4.0–R4.2 的提前页面接入与旧设置语义已退场；R4 主线保持 V4.1–V4.7 原编号。
 R5 的本地扩展 live 证据不能替代真实外部 live；本次 G5.4B 仅在操作员明确接受真实外部
@@ -136,21 +136,29 @@ V3.1.2 的当前设计、失败模式和进入 live 前的验收标准见
 详细设计见 [V3.2 任务求解 Harness 与自主能力升级蓝图](v3.2-task-solving-harness-blueprint.md)。
 设计评审与启动前合同决策见 [V3.2 蓝图评审审计](../audit/v3.2-blueprint-review.md)。
 本路线以 V3.1.5 为兼容基线，先建设可调度、可并行、可恢复的任务求解能力，再叠加证据/预算/
-证明搜索算法；任何新路径都必须以 feature flag 和同模型/同预算/同墙钟 A/B 验证，不改变
-V3.1.5 默认行为，不引入 benchmark 特判。
+证明搜索算法；任何新路径都必须通过离线合同、回放、合成任务和故障注入门禁，不改变
+V3.1.5 默认行为，不引入 benchmark 特判。最终能力结论必须使用同模型/同预算/同墙钟 A/B，
+但该付费窗口只在 V3.2.5 组合系统完成全量离线收口与高置信度评审后显式授权运行；V3.2.1–
+V3.2.4 不以未成熟中间形态反复跑官方评测。
 
 | 阶段 | 当前状态 | 范围与退出条件 |
 | --- | --- | --- |
 | V3.2.0 任务求解合同与 Task Board | VERIFIED | Fact/Intent/Hint/Lease/WorkerTrace 合同、事件与持久化、投影与指标；合同、事务、恢复、租约 fencing、目标代次、事实信任、预算预留、兼容和 guard/holdout 门禁通过，默认路径保持兼容 |
-| V3.2.1 Planner–Dispatcher–Worker | BLOCKED（provider/缺失覆盖/清理与 Planner 重规划基础修复已离线验证；同条件重新 pilot 待完成） | Planner loop、Dispatcher、单题内 N Worker、Intent-scoped Projection、暂停/steer/cancel；无重复租约、无预算越界、终态无活跃租约、同条件 pilot go/no-go |
+| V3.2.1 Planner–Dispatcher–Worker + Trace Observatory | IN PROGRESS（ModelExchange/角色与 Campaign Director 采集、结构化工具与运行日志、只读 API、三页签 Frontend Trace Explorer、历史 Trace 挖掘、离线测试与 browser 走查均已通过；等待实现提交证据后进入 V3.2.2，真实 A/B 推迟至 V3.2.5） | Planner loop、Dispatcher、单题内 N Worker、Intent-scoped Projection、暂停/steer/cancel；无重复租约、无预算越界、无工具调用失败/tool_crashed、终态无活跃租约与 artifact 读回闭环；模型/工具/日志请求响应可重建且付费或辅助模型调用采集失败时 fail closed；Trace 查询 API、三页签 Explorer、完整请求/返回 JSON、step 关联、preview-before-download 与历史 Trace 挖掘回归通过后进入 V3.2.2 |
 | V3.2.2 确定性链、Tool RAG 与重评估 | PLANNED | ChainPerceptor、unlocked/gap chains、VariantSweep、Reassessment/Stagnation、Tool RAG、RecordingProxy/CleanRoomRetester；规则不含 benchmark 特判 |
-| V3.2.3 预算与自适应调度 | PLANNED | Intent 预算、PUCT/UCB/verified-progress、Planner/Worker 模型分工、成本上限与续算；不越界、不饿死未开始任务，有同条件 A/B |
-| V3.2.4 证明图上下文与义务搜索 | PLANNED | 最小充分证据子图、AND/OR 义务树、分支隔离、可恢复性约束与可选搜索；分支/回滚/代次/预算测试通过 |
+| V3.2.3 预算与自适应调度 | PLANNED | Intent 预算、PUCT/UCB/verified-progress、Planner/Worker 模型分工、成本上限与续算；离线调度模拟证明不越界、不饿死未开始任务，最终 live 对比留给 V3.2.5 |
+| V3.2.4 证明图上下文与义务搜索 | PLANNED | 最小充分证据子图、AND/OR 义务树、分支隔离、可恢复性约束与可选搜索；分支/回滚/代次/预算离线测试及合成上下文 Token/cache 门禁通过，最终 live 对比留给 V3.2.5 |
 | V3.2.5 同预算评测与稳定收口 | PLANNED | 完整门禁、8 wheel/便携包、同模型同预算同墙钟 A/B、TSecBench/Cybench 结果与发布；官方结果可回放，不宣称未验证优势 |
 
 前端与产品投影是每个 V3.2 阶段的退出条件：V3.2.1 起必须交付 Task Solving 概览、Intent/Worker/
 租约/阻塞/预算视图；后续阶段同步交付事实信任、链线索、证明图与 A-B 研究视图。前端只消费
 additive read model，Task-solving 关闭时保持 V3.1.5 现有界面和兜底行为。
+V3.2.1 进入 V3.2.2 前的
+[运行时 Trace、模型交互与历史证据挖掘设计](v3.2.1-runtime-trace-observability-design.md)：
+模型交互/工具/日志的可重建采集、Trace 查询 API、Run Analytics 内的 Trace Explorer，以及
+只读历史 SQLite 挖掘与 issue cluster 回归已通过离线合同和 browser fixture；实现尚未形成
+可审计的 clean commit，因此该切片保持 IN PROGRESS，不以工作区测试冒充最终收口。该切片不
+使用真实模型或官方靶场验收。
 每个阶段的页面走查按 [前端全页面走查清单](../reference/frontend-walkthrough-checklist.md) 执行，
 包含桌面/移动、中英文、状态/空/错误/长内容、Markdown/报告/Flag/证据渲染和历史踩坑回归。
 

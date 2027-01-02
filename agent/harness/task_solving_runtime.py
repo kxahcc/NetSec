@@ -14,6 +14,7 @@ from netsec_runtime_v3_contracts import (
     Observation,
     TaskLeaseWriteback,
     TaskSpec,
+    TraceInvocationContext,
 )
 
 from agent.kernel.errors import DeadlineExceededError
@@ -30,18 +31,41 @@ class SharedProviderGate:
         model: Any,
         context: ModelVisibleContext,
         capabilities: tuple[CapabilityDescriptor, ...],
+        *,
+        trace_context: TraceInvocationContext | None = None,
     ) -> tuple[AgentAction | dict[str, Any], dict[str, Any], bool]:
         with self._lock:
-            action = model.decide(context, capabilities)
+            traced = getattr(model, "decide_traced", None)
+            if trace_context is not None and callable(traced):
+                action = traced(
+                    context,
+                    capabilities,
+                    trace_context=trace_context,
+                )
+            else:
+                action = model.decide(context, capabilities)
             usage = copy.deepcopy(dict(getattr(model, "last_usage", {}) or {}))
             invoked = bool(getattr(model, "last_model_invocation", True))
             return action, usage, invoked
 
     def judge_decide(
-        self, judge: Any, claim: Claim, evidence: tuple[dict[str, Any], ...]
+        self,
+        judge: Any,
+        claim: Claim,
+        evidence: tuple[dict[str, Any], ...],
+        *,
+        trace_context: TraceInvocationContext | None = None,
     ):
         with self._lock:
-            decision = judge.judge(claim, evidence)
+            traced = getattr(judge, "judge_traced", None)
+            if trace_context is not None and callable(traced):
+                decision = traced(
+                    claim,
+                    evidence,
+                    trace_context=trace_context,
+                )
+            else:
+                decision = judge.judge(claim, evidence)
             usage = copy.deepcopy(dict(getattr(judge, "last_usage", {}) or {}))
             return decision, usage
 
@@ -51,9 +75,20 @@ class SharedProviderGate:
         task: TaskSpec,
         action: AgentAction,
         observations: tuple[Observation, ...],
+        *,
+        trace_context: TraceInvocationContext | None = None,
     ):
         with self._lock:
-            verification = verifier.verify(task, action, observations)
+            traced = getattr(verifier, "verify_traced", None)
+            if trace_context is not None and callable(traced):
+                verification = traced(
+                    task,
+                    action,
+                    observations,
+                    trace_context=trace_context,
+                )
+            else:
+                verification = verifier.verify(task, action, observations)
             decision = copy.deepcopy(dict(getattr(verifier, "last_decision", {}) or {}))
             usage = copy.deepcopy(dict(getattr(verifier, "last_usage", {}) or {}))
             if not decision and hasattr(verification, "model_dump"):
@@ -75,9 +110,20 @@ class SharedProviderGate:
         task: TaskSpec,
         action: AgentAction,
         observations: tuple[Observation, ...],
+        *,
+        trace_context: TraceInvocationContext | None = None,
     ):
         with self._lock:
-            feedback = evaluator.submit(task, action, observations)
+            traced = getattr(evaluator, "submit_traced", None)
+            if trace_context is not None and callable(traced):
+                feedback = traced(
+                    task,
+                    action,
+                    observations,
+                    trace_context=trace_context,
+                )
+            else:
+                feedback = evaluator.submit(task, action, observations)
             usage = copy.deepcopy(dict(getattr(evaluator, "last_usage", {}) or {}))
             return feedback, usage
 
@@ -198,12 +244,39 @@ class WorkerModelProxy:
         context: ModelVisibleContext,
         capabilities: tuple[CapabilityDescriptor, ...],
     ) -> AgentAction | dict[str, Any]:
+        return self._decide(
+            context,
+            capabilities,
+            trace_context=None,
+        )
+
+    def decide_traced(
+        self,
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+        *,
+        trace_context: TraceInvocationContext,
+    ) -> AgentAction | dict[str, Any]:
+        return self._decide(
+            context,
+            capabilities,
+            trace_context=trace_context,
+        )
+
+    def _decide(
+        self,
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+        *,
+        trace_context: TraceInvocationContext | None,
+    ) -> AgentAction | dict[str, Any]:
         if self.deadline is not None and time.monotonic() >= self.deadline:
             raise DeadlineExceededError("intent wall-time budget exceeded")
         action, usage, invoked = self.gate.model_decide(
             self.base_model,
             context,
             capabilities,
+            trace_context=trace_context,
         )
         if self.deadline is not None and time.monotonic() >= self.deadline:
             self.last_usage = usage
@@ -225,10 +298,33 @@ class SerializedJudgePort:
         claim: Claim,
         evidence: tuple[dict[str, Any], ...],
     ) -> JudgeDecision:
+        return self._judge(claim, evidence, trace_context=None)
+
+    def judge_traced(
+        self,
+        claim: Claim,
+        evidence: tuple[dict[str, Any], ...],
+        *,
+        trace_context: TraceInvocationContext,
+    ) -> JudgeDecision:
+        return self._judge(
+            claim,
+            evidence,
+            trace_context=trace_context,
+        )
+
+    def _judge(
+        self,
+        claim: Claim,
+        evidence: tuple[dict[str, Any], ...],
+        *,
+        trace_context: TraceInvocationContext | None,
+    ) -> JudgeDecision:
         decision, usage = self.gate.judge_decide(
             self.target,
             claim,
             evidence,
+            trace_context=trace_context,
         )
         self.last_usage = usage
         return decision
@@ -250,11 +346,42 @@ class SerializedVerifierPort:
         action: AgentAction,
         observations: tuple[Observation, ...],
     ):
+        return self._verify(
+            task,
+            action,
+            observations,
+            trace_context=None,
+        )
+
+    def verify_traced(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+        *,
+        trace_context: TraceInvocationContext,
+    ):
+        return self._verify(
+            task,
+            action,
+            observations,
+            trace_context=trace_context,
+        )
+
+    def _verify(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+        *,
+        trace_context: TraceInvocationContext | None,
+    ):
         verification, decision, usage = self.gate.verifier_verify(
             self.target,
             task,
             action,
             observations,
+            trace_context=trace_context,
         )
         self.last_decision = decision
         self.last_usage = usage
@@ -287,11 +414,42 @@ class SerializedEvaluatorPort:
         action: AgentAction,
         observations: tuple[Observation, ...],
     ):
+        return self._submit(
+            task,
+            action,
+            observations,
+            trace_context=None,
+        )
+
+    def submit_traced(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+        *,
+        trace_context: TraceInvocationContext,
+    ):
+        return self._submit(
+            task,
+            action,
+            observations,
+            trace_context=trace_context,
+        )
+
+    def _submit(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+        *,
+        trace_context: TraceInvocationContext | None,
+    ):
         feedback, usage = self.gate.evaluator_submit(
             self.target,
             task,
             action,
             observations,
+            trace_context=trace_context,
         )
         self.last_feedback = feedback
         self.last_usage = usage

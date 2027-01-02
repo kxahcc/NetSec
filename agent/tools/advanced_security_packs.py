@@ -19,6 +19,7 @@ from netsec_runtime_v3_contracts import (
 
 from agent.tools.capability_packs import CapabilityPack
 from agent.providers.providers import InteractiveProcessSession
+from agent.runtime.workspace_safety import workspace_path
 from agent.runtime.session_scope import session_scope_id
 from agent.tools.adversarial_telemetry_summary import summarize_adversarial_jsonl
 
@@ -58,17 +59,8 @@ def _descriptor(
 
 def _workspace_path(workspace: Path, value: Any) -> Path:
     raw = str(value or ".").strip() or "."
-    root = workspace.resolve()
-    if raw.replace("\\", "/").startswith("/workspace/"):
-        raw = raw.replace("\\", "/").split("/workspace/", 1)[1]
-    candidate = Path(raw)
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    resolved = candidate.resolve()
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise ValueError("path is outside the task workspace") from exc
+    resolved = workspace_path(workspace, raw, required=True)
+    assert resolved is not None
     return resolved
 
 

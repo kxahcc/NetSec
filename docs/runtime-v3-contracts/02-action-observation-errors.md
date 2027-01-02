@@ -28,6 +28,10 @@ evaluator success impossible even when the model has enough evidence.
 When proof-graph context is enabled, `reflect` may additionally accept a bounded
 `proof_plan` object. It is a proposal for an AND/OR obligation tree; model
 priority/focus can order work but cannot mark a node or the objective satisfied.
+The provider-native schema advertises the exact controlled signal shape:
+`accepted_finding`, `official_complete`, `cleanup_verified`, `evidence:<signal>`
+or an omitted signal on AND/OR internal nodes. Free-form prose is not a valid
+verification signal.
 The Kernel persists the plan with the Reflect action, while the Harness derives
 status only from canonical observations, evidence, verdict/finding, official
 evaluator and cleanup facts. Non-Reflect tools reject this argument, and native
@@ -41,6 +45,16 @@ array.
 
 The platform validates shape, capability selection, scope, policy and budget
 before execution.
+
+Model-facing descriptions use the declared argument names rather than aliases:
+`artifact.read` requires `ref`, copied unchanged from an
+`evidence_pointers[*].artifact_ref`; workspace filenames are never accepted in
+that field. Workspace-oriented `path`/`cwd` arguments use workspace-relative
+paths by default, and an absolute path is valid only when it still resolves
+inside the frozen task workspace. Host, session and sibling artifact directories
+are rejected before execution; the typed error repeats both the workspace-relative
+rule and the '..' traversal prohibition so the model can repair the call instead
+of guessing another host path.
 
 ## Observation
 

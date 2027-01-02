@@ -46,6 +46,10 @@ from agent.runtime.sustained_operation import (
     SustainedOperationSnapshot,
     SustainedOperationSpec,
 )
+from .runtime_v3_model_trace import (
+    model_adapter_from_binding,
+    model_exchange_trace_store,
+)
 from agent.harness.workspace_layout import prepare_workspace_layout
 from agent.kernel.live_context import (
     resolve_task_live_context_policy,
@@ -1883,6 +1887,7 @@ class RuntimeV3RunManager:
             approvals=approval_gate,
             target_gate=self.target_execution_gate,
         )
+        model_trace_store = model_exchange_trace_store(self.store.path, self.artifact_directory, task.task_id)
         planner_model = ModelProviderAdapter(
             call=OpenAICompatibleModelCall(
                 planner_provider,
@@ -1893,6 +1898,7 @@ class RuntimeV3RunManager:
                     planner_binding,
                     "max_output_tokens",
                 ),
+                trace_recorder=model_trace_store,
             ),
             max_attempts=2,
         )
@@ -1912,6 +1918,7 @@ class RuntimeV3RunManager:
             return self._model_from_frozen_role(
                 bindings,
                 role,
+                trace_recorder=model_trace_store,
             )
 
         def frozen_model_for_instance(spec: Any) -> Any:
@@ -1921,6 +1928,7 @@ class RuntimeV3RunManager:
                 reasoning_effort=str(
                     getattr(spec, "reasoning_effort", "") or ""
                 ),
+                trace_recorder=model_trace_store,
             )
 
         delegation_port = InProcessDelegationPort(
@@ -1952,6 +1960,7 @@ class RuntimeV3RunManager:
                 temperature=float(
                     _optional_float(verifier_binding, "temperature") or 0.0
                 ),
+                trace_recorder=model_trace_store,
             ),
             judge=ModelBackedJudge(
                 judge_provider,
@@ -1960,6 +1969,7 @@ class RuntimeV3RunManager:
                 temperature=float(
                     _optional_float(judge_binding, "temperature") or 0.0
                 ),
+                trace_recorder=model_trace_store,
             ),
             evidence_ledger=ledger,
             approval_gate=approval_gate,
@@ -2002,26 +2012,13 @@ class RuntimeV3RunManager:
         binding: Mapping[str, Any],
         *,
         reasoning_effort: str = "",
+        trace_recorder: Any | None = None,
     ) -> Any:
-        effective = dict(binding)
-        if str(reasoning_effort or "").strip():
-            effective["reasoning_effort"] = str(reasoning_effort).strip()
-        provider, provider_identity, model_identity = self._provider_from_binding(
-            effective,
-            reasoning_effort=str(effective.get("reasoning_effort") or "").strip(),
-        )
-        return ModelProviderAdapter(
-            call=OpenAICompatibleModelCall(
-                provider,
-                provider_identity=provider_identity,
-                model_identity=model_identity,
-                temperature=_optional_float(effective, "temperature"),
-                max_output_tokens=_optional_positive_int(
-                    effective,
-                    "max_output_tokens",
-                ),
-            ),
-            max_attempts=2,
+        return model_adapter_from_binding(
+            self._provider_from_binding,
+            binding,
+            reasoning_effort=reasoning_effort,
+            trace_recorder=trace_recorder,
         )
 
     def _model_from_frozen_role(
@@ -2030,6 +2027,7 @@ class RuntimeV3RunManager:
         role: str,
         *,
         reasoning_effort: str = "",
+        trace_recorder: Any | None = None,
     ) -> Any:
         binding = self._frozen_binding_for_role(bindings, role)
         if binding is None:
@@ -2039,6 +2037,7 @@ class RuntimeV3RunManager:
         return self._model_from_binding(
             binding,
             reasoning_effort=reasoning_effort,
+            trace_recorder=trace_recorder,
         )
 
     def _model_for_role(self, role: str, *, reasoning_effort: str = "") -> Any:

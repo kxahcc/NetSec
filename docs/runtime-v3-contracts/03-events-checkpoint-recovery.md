@@ -33,6 +33,12 @@ ViewModel, evidence, claim, verdict, finding and report projection must consume
 one database snapshot containing task, run row and ordered events. A UI or report
 projection may never combine independently read state snapshots.
 
+Historical analysis and trace mining open an existing store with SQLite
+`mode=ro`; read-only construction must not create a missing database, create
+schema tables or write checkpoints. Read APIs still validate sequence identity
+and the complete rolling hash prefix, so audit visibility never weakens event
+integrity.
+
 H6.1 telemetry stays on canonical events: a provider-invoked `model.decision`
 may carry a bounded `context_sample` containing only counts, generation and
 hashes (never target text, memory text or internal handles); recovery producers

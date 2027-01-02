@@ -133,7 +133,8 @@ def test_project_material_guidance_distinguishes_workspace_reads_from_artifact_r
 
     guidance = "\n".join(context.workboard.capability_guidance)
     assert "whitebox.file.read" in guidance
-    assert "artifact_id" in guidance
+    assert "evidence_pointers[*].artifact_ref" in guidance
+    assert "artifact_id" not in guidance
     assert "never a workspace path" in guidance
 
 

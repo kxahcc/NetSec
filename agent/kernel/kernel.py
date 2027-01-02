@@ -69,7 +69,9 @@ from agent.kernel.errors import (
     ProviderUnavailableError,
     RecoveryConflict,
     ScopeDeniedError,
+    ToolArtifactPersistenceError,
     ToolTimeoutError,
+    TraceCaptureError,
 )
 from agent.verification.evidence import EvidenceLedger, redact_action, redact_event
 from agent.verification.evidence_redaction import redact_model_visible_value
@@ -92,9 +94,17 @@ from agent.kernel.execution_budget import (
     enforce_execution_budget,
     execution_budget_remaining,
     execution_budget_snapshot,
-    plan_auxiliary_model_call,
-    record_model_context_usage,
     record_budget_model_usage,
+)
+from agent.kernel.model_trace import (
+    AuxiliaryModelTraceMixin,
+    decide_model_with_trace,
+    finish_auxiliary_trace_capture,
+    finish_model_deadline_failure,
+    finish_trace_capture_failure,
+    judge_with_role_trace,
+    submit_with_role_trace,
+    verify_with_role_trace,
 )
 from agent.kernel.deliverables import ReportDeliveryMixin, WorkspaceDirectory
 from agent.kernel.lifecycle_state import effective_mutation_state, mutation_state
@@ -114,6 +124,11 @@ from agent.kernel.kernel_support import (
     canonical_json as _canonical_json,
     event_belongs_to_instance as _event_belongs_to_instance,
 )
+from agent.kernel.tool_trace import (
+    tool_cache_rejection_payload,
+    tool_finished_payload,
+    tool_started_payload,
+)
 from agent.kernel.provider_failures import (
     positive_retry_after_pending,
     provider_failure_payload as _provider_failure_payload,
@@ -126,7 +141,7 @@ from agent.kernel.resume_guidance import (
 )
 
 
-class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
+class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin, AuxiliaryModelTraceMixin):
     """Action-observation kernel with evaluator authority and durable event history."""
     def __init__(
         self,
@@ -477,6 +492,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
     def _reuse_cached_tool_if_available(
         self,
         *,
+        task: TaskSpec,
         run_id: str,
         step: int,
         action: AgentAction,
@@ -504,11 +520,10 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
         self._append_event(
             run_id,
             RunEventType.ACTION_REJECTED,
-            {
-                "action_id": action_id,
-                "kind": action.kind.value,
-                "summary": summary,
-            },
+            tool_cache_rejection_payload(
+                task, run_id, step, action, action_id, capabilities,
+                self.execution_budget is not None, summary,
+            ),
             actor="platform",
             idempotency_key=f"action:{action_id}",
         )
@@ -1185,16 +1200,18 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
         action: AgentAction | None = None
         for attempt in range(self.provider_retry_limit + 1):
             try:
-                try:
-                    raw_action = self.model.decide(context, capabilities)
-                finally:
-                    record_model_context_usage(
-                        self.execution_budget,
-                        self.model,
-                        task=task,
-                        run_id=run_id,
-                        prompt_samples=self._last_prompt_tokens,
-                    )
+                raw_action = decide_model_with_trace(
+                    self.model,
+                    context,
+                    capabilities,
+                    execution_budget=self.execution_budget,
+                    task=task,
+                    run_id=run_id,
+                    event_store=self.event_store,
+                    step=step,
+                    attempt=attempt + 1,
+                    prompt_samples=self._last_prompt_tokens,
+                )
             except ModelBudgetExhaustedError as exc:
                 return (
                     None,
@@ -1211,42 +1228,34 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     ),
                 )
             except DeadlineExceededError as exc:
-                observation = Observation(
-                    observation_id=f"obs-{run_id}-{step}-deadline",
+                return finish_model_deadline_failure(
+                    self,
+                    task=task,
                     run_id=run_id,
                     step=step,
-                    kind="deadline_exceeded",
-                    status="error",
-                    error_code=ActionErrorCode.TIMEOUT,
-                    retryable=False,
-                    budget_consumed=False,
-                    source_capability="model",
-                    trust_level="platform",
-                    summary=str(exc) or "operation deadline exceeded",
-                )
-                observations.append(observation)
-                self._record_observation(
-                    run_id,
-                    step,
-                    observation,
-                    next_step=step + 1,
+                    capabilities=capabilities,
                     observations=observations,
                     latest_evaluator=latest_evaluator,
-                )
-                return (
-                    None,
-                    capabilities,
-                    consecutive_protocol_failures,
-                    consecutive_provider_failures,
-                    self._terminal(
-                        task=task,
-                        run_id=run_id,
-                        status=RunStatus.FAILED,
-                        reason=TerminationReason.DEADLINE_EXCEEDED,
-                        step=step,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
+                    consecutive_protocol_failures=(
+                        consecutive_protocol_failures
                     ),
+                    consecutive_provider_failures=consecutive_provider_failures,
+                    error=exc,
+                )
+            except TraceCaptureError as exc:
+                return finish_trace_capture_failure(
+                    self,
+                    task=task,
+                    run_id=run_id,
+                    step=step,
+                    capabilities=capabilities,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                    consecutive_protocol_failures=(
+                        consecutive_protocol_failures
+                    ),
+                    consecutive_provider_failures=consecutive_provider_failures,
+                    error=exc,
                 )
             except (ModelProtocolError,) as exc:
                 consecutive_protocol_failures += 1
@@ -1383,15 +1392,19 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     consecutive_protocol_failures = 0
                     break
             model_usage = dict(getattr(self.model, "last_usage", {}) or {})
-            if model_usage:
-                observation = observation.model_copy(
-                    update={
-                        "payload": {
-                            **observation.payload,
-                            "usage": model_usage,
-                        }
+            observation = observation.model_copy(
+                update={
+                    "payload": {
+                        **observation.payload,
+                        "model_invocation_attempted": True,
+                        **(
+                            {"usage": model_usage}
+                            if model_usage
+                            else {}
+                        ),
                     }
-                )
+                }
+            )
             observations.append(observation)
             self._record_observation(
                 run_id,
@@ -1561,15 +1574,22 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             if budget_outcome is not None:
                 return budget_outcome
         try:
-            verification = self.verifier.verify(task, action, tuple(observations))
+            verification = verify_with_role_trace(
+                self.verifier, task, action, tuple(observations),
+                run_id=run_id,
+                event_store=self.event_store,
+                step=step,
+            )
             record_budget_model_usage(
                 self.execution_budget, task=task, run_id=run_id,
                 usage=dict(getattr(self.verifier, "last_usage", {}) or {}),
+                model=self.verifier,
             )
         except ProviderUnavailableError as exc:
             record_budget_model_usage(
                 self.execution_budget, task=task, run_id=run_id,
                 usage=dict(getattr(self.verifier, "last_usage", {}) or {}),
+                model=self.verifier,
             )
             observation = _provider_unavailable_observation(
                 run_id=run_id,
@@ -1577,6 +1597,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                 exc=exc,
                 source_capability="verifier",
                 suffix="verifier-provider-error",
+                model_invocation_attempted=True,
             )
             observations.append(observation)
             self._record_observation(
@@ -1597,9 +1618,14 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                 latest_evaluator=latest_evaluator,
             )
         except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, TraceCaptureError):
+                return finish_auxiliary_trace_capture(
+                    self, task, run_id, step, observations, latest_evaluator, exc
+                )
             record_budget_model_usage(
                 self.execution_budget, task=task, run_id=run_id,
                 usage=dict(getattr(self.verifier, "last_usage", {}) or {}),
+                model=self.verifier,
             )
             observation = Observation(
                 observation_id=f"obs-{run_id}-{step}-verifier",
@@ -1709,10 +1735,18 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             )
         else:
             try:
-                latest_evaluator = self.evaluator.submit(
-                    task, action, tuple(observations)
+                latest_evaluator = submit_with_role_trace(
+                    self.evaluator, task, action, tuple(observations),
+                    run_id=run_id,
+                    event_store=self.event_store,
+                    step=step,
                 )
             except Exception as exc:  # noqa: BLE001
+                if isinstance(exc, TraceCaptureError):
+                    return latest_evaluator, finish_auxiliary_trace_capture(
+                        self, task, run_id, step, observations,
+                        latest_evaluator, exc
+                    )
                 latest_evaluator = EvaluatorFeedback(
                     status="unreachable",
                     message=f"{type(exc).__name__}: {exc}",
@@ -1867,26 +1901,6 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             latest_evaluator=latest_evaluator,
         )
 
-    def _plan_auxiliary_model_call(
-        self,
-        *,
-        task: TaskSpec,
-        run_id: str,
-        step: int,
-        observations: list[Observation],
-        latest_evaluator: EvaluatorFeedback | None,
-        planner: Callable[[Mapping[str, Any]], Mapping[str, Any] | None],
-    ) -> KernelResult | None:
-        return plan_auxiliary_model_call(
-            self,
-            task=task,
-            run_id=run_id,
-            step=step,
-            observations=observations,
-            latest_evaluator=latest_evaluator,
-            planner=planner,
-        )
-
     def _record_model_observation_action(
         self,
         *,
@@ -1947,10 +1961,18 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     )
                     if budget_outcome is not None:
                         return budget_outcome
-                decision = self.judge.judge(claim, evidence_payload)
+                decision = judge_with_role_trace(
+                    self.judge, claim, evidence_payload,
+                    task=task,
+                    run_id=run_id,
+                    event_store=self.event_store,
+                    step=step,
+                )
+                judge_usage = dict(getattr(self.judge, "last_usage", {}) or {})
                 record_budget_model_usage(
                     self.execution_budget, task=task, run_id=run_id,
-                    usage=dict(getattr(self.judge, "last_usage", {}) or {}),
+                    usage=judge_usage,
+                    model=self.judge,
                 )
                 verdict = self.evidence_ledger.ingest_judge_decision(
                     claim,
@@ -1963,7 +1985,15 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                         "claim": claim.model_dump(mode="json"),
                         "decision": decision.model_dump(mode="json"),
                         "verdict": verdict.model_dump(mode="json"),
-                        "usage": dict(getattr(self.judge, "last_usage", {}) or {}),
+                        "usage": judge_usage,
+                        "model_invocation": bool(judge_usage)
+                        or bool(
+                            getattr(
+                                self.judge,
+                                "last_model_invocation",
+                                False,
+                            )
+                        ),
                         "summary": decision.reason,
                     },
                     actor="judge",
@@ -2011,6 +2041,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                 record_budget_model_usage(
                     self.execution_budget, task=task, run_id=run_id,
                     usage=dict(getattr(self.judge, "last_usage", {}) or {}),
+                    model=self.judge,
                 )
                 observation = _provider_unavailable_observation(
                     run_id=run_id,
@@ -2018,6 +2049,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     exc=exc,
                     source_capability="judge",
                     suffix="judge-provider-error",
+                    model_invocation_attempted=True,
                 )
                 observations.append(observation)
                 self._record_observation(
@@ -2038,9 +2070,14 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                     latest_evaluator=latest_evaluator,
                 )
             except Exception as exc:  # noqa: BLE001 - claim feedback is recoverable
+                if isinstance(exc, TraceCaptureError):
+                    return finish_auxiliary_trace_capture(
+                        self, task, run_id, step, observations, latest_evaluator, exc
+                    )
                 record_budget_model_usage(
                     self.execution_budget, task=task, run_id=run_id,
                     usage=dict(getattr(self.judge, "last_usage", {}) or {}),
+                    model=self.judge,
                 )
                 observation = Observation(
                     observation_id=f"obs-{run_id}-{step}-claim-error",
@@ -2306,14 +2343,11 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
         self._append_event(
             run_id,
             RunEventType.TOOL_STARTED,
-            {
-                "action_id": action_id,
-                "call_id": pending["call_id"],
-                "capability_id": action.tool_id,
-                "provider": self.provider_identity,
-                "invocation": started_invocation.model_dump(mode="json"),
-                "summary": "tool invocation started",
-            },
+            tool_started_payload(
+                task, run_id, step, action, action_id, pending["call_id"],
+                capabilities, started_invocation, self.provider_identity,
+                self.execution_budget is not None,
+            ),
             actor="capability",
             idempotency_key=f"tool-start:{action_id}",
             checkpoint=self._checkpoint(
@@ -2350,14 +2384,11 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
         self._append_event(
             run_id,
             tool_event,
-            {
-                "action_id": action_id,
-                "call_id": pending["call_id"],
-                "capability_id": action.tool_id,
-                "observation_id": observation.observation_id,
-                "invocation": finished_invocation.model_dump(mode="json"),
-                "summary": observation.summary,
-            },
+            tool_finished_payload(
+                task, run_id, step, action, action_id, pending["call_id"],
+                capabilities, started_invocation, finished_invocation,
+                observation, self.execution_budget is not None,
+            ),
             actor="capability",
             idempotency_key=f"tool-finish:{action_id}",
         )
@@ -2686,6 +2717,11 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
             status = "error"
             retryable = True
             side_effect_possible = False
+        elif isinstance(error, ToolArtifactPersistenceError):
+            code = ActionErrorCode.TOOL_CRASHED
+            status = "error"
+            retryable = False
+            side_effect_possible = error.side_effect_possible
         else:
             code = ActionErrorCode.TOOL_CRASHED
             status = "error"
@@ -3241,6 +3277,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin):
                 and action.tool_id not in available_ids
             )
             if not rejected and self._reuse_cached_tool_if_available(
+                    task=task,
                     run_id=run_id,
                     step=step,
                     action_id=action_id,

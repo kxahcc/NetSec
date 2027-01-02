@@ -1185,7 +1185,16 @@ def build_domain_pack_registry(
                         ),
                         input_schema={
                             "argv": {"type": "array", "required": True},
-                            "cwd": {"type": "string", "required": False},
+                            "cwd": {
+                                "type": "string",
+                                "required": False,
+                                "description": (
+                                    "Optional working directory relative to the "
+                                    "task workspace root (or an absolute path that "
+                                    "still resolves inside it). Never use host, "
+                                    "session, or sibling artifact directories."
+                                ),
+                            },
                             "timeout": {"type": "number", "required": False},
                         },
                     ),

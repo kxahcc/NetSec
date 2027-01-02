@@ -198,8 +198,12 @@ def project_harness_metrics(
             )
             context.observe_decision(payload, prompt)
         elif event_type is RunEventType.VERDICT_RECORDED:
-            if isinstance(payload.get("usage"), Mapping):
-                usage.record(payload.get("usage"), count_model_call=True)
+            verdict_usage = payload.get("usage")
+            if isinstance(verdict_usage, Mapping) and (
+                bool(verdict_usage)
+                or payload.get("model_invocation") is True
+            ):
+                usage.record(verdict_usage, count_model_call=True)
         elif event_type in {RunEventType.RUN_FINISHED, RunEventType.RUN_CANCELLED}:
             verifier_usage = payload.get("verifier_usage")
             if isinstance(verifier_usage, Mapping) and verifier_usage:

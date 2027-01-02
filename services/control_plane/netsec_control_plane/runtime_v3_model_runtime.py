@@ -61,6 +61,7 @@ class OpenAICompatibleModelCall(ProviderNativeModelCall):
         cost_estimator: CostEstimator = estimate_llm_cost,
         temperature: float | None = None,
         max_output_tokens: int | None = None,
+        trace_recorder: Any | None = None,
     ) -> None:
         super().__init__(
             provider,
@@ -69,6 +70,7 @@ class OpenAICompatibleModelCall(ProviderNativeModelCall):
             cost_estimator=cost_estimator,
             temperature=temperature,
             max_output_tokens=max_output_tokens,
+            trace_recorder=trace_recorder,
         )
 
 

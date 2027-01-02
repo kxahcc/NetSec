@@ -401,6 +401,7 @@ class HeadlessRunner:
                     "_base_dir": str(base),
                     "_workspace_directory": str(workspace),
                     "_artifact_directory": str(artifact_store_dir),
+                    "_database_path": str(database_path),
                     "_memory_port": memory_port,
                     "_tool_env_allowlist": list(config.tool_env_allowlist),
                     "_cost_accounting_required": bool(

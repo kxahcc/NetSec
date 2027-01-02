@@ -172,6 +172,16 @@ class _Usage:
         return self.uncached_prompt_tokens + self.completion_tokens
 
     def as_dict(self) -> dict[str, int | float]:
+        usage_unavailable_calls = max(
+            0,
+            self.model_calls
+            - self.usage_reported_calls
+            - self.usage_estimated_calls,
+        )
+        cost_unavailable_calls = max(
+            0,
+            self.model_calls - self.cost_estimate_calls,
+        )
         return {
             "prompt_tokens": self.prompt_tokens,
             "cached_prompt_tokens": self.cached_prompt_tokens,
@@ -184,7 +194,9 @@ class _Usage:
             "model_calls": self.model_calls,
             "usage_reported_calls": self.usage_reported_calls,
             "usage_estimated_calls": self.usage_estimated_calls,
+            "usage_unavailable_calls": usage_unavailable_calls,
             "cost_estimate_calls": self.cost_estimate_calls,
+            "cost_unavailable_calls": cost_unavailable_calls,
         }
 
 
@@ -945,6 +957,8 @@ class ExecutionBudgetLedger:
                     observation_usage = observation_payload.get("usage")
                     if isinstance(observation_usage, Mapping) and observation_usage:
                         self.record_model_usage(instance_id, observation_usage)
+                    elif observation_payload.get("model_invocation_attempted") is True:
+                        self.record_model_usage(instance_id, None)
 
 
 def budget_instance_id(
@@ -966,12 +980,18 @@ def record_budget_model_usage(
     task: TaskSpec,
     run_id: str,
     usage: Mapping[str, Any] | None,
+    model: Any | None = None,
 ) -> None:
     if ledger is None:
         return
+    payload = dict(usage or {})
+    if model is not None and not payload and not bool(
+        getattr(model, "last_model_invocation", False)
+    ):
+        return
     ledger.record_model_usage(
         budget_instance_id(ledger, task=task, run_id=run_id),
-        usage,
+        payload,
     )
 
 
@@ -1332,7 +1352,7 @@ def record_model_context_usage(
     prompt_tokens = model_prompt_tokens(model)
     if prompt_tokens:
         prompt_samples[run_id] = prompt_tokens
-    if task is not None:
+    if task is not None and bool(getattr(model, "last_model_invocation", True)):
         record_budget_model_usage(
             ledger,
             task=task,

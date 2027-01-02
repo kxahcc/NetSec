@@ -104,6 +104,12 @@ def _redact(text: str) -> str:
     )
 
 
+def redact_model_context_text(text: str) -> str:
+    """Expose the same context redaction for additive worker projections."""
+
+    return _redact(text)
+
+
 def _redact_payload(value: Any, *, key: str = "") -> Any:
     if key and _sensitive_key(key):
         if isinstance(value, str) and is_model_flag_literal(value):
@@ -712,8 +718,8 @@ class RuntimeV3ContextBuilder:
                     "Project material entries are workspace paths, not persisted "
                     "artifact IDs. Read them with whitebox.file.read or a domain "
                     "capability that accepts a workspace path. artifact.read only "
-                    "accepts an artifact_id from evidence_pointers/artifact_refs and "
-                    "never a workspace path."
+                    "accepts the exact ref copied from evidence_pointers[*]."
+                    "artifact_ref and never a workspace path."
                 ),
             )
         if any(

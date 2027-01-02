@@ -7,6 +7,8 @@ from typing import Any, Callable, Mapping
 
 from netsec_runtime_v3_contracts import CapabilityProviderKind
 
+from agent.runtime.workspace_safety import workspace_path
+
 
 ProcessRunner = Callable[..., Any]
 
@@ -21,16 +23,9 @@ def _path(
         raise ValueError("path is required")
     if workspace is None:
         return str(Path(value).expanduser().resolve())
-    root = workspace.resolve()
-    candidate = Path(value)
-    if str(value).replace("\\", "/").startswith("/workspace/"):
-        candidate = Path(value.replace("\\", "/").split("/workspace/", 1)[1])
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    try:
-        return str(candidate.resolve().relative_to(root))
-    except (OSError, ValueError) as exc:
-        raise ValueError("path is outside the task workspace") from exc
+    resolved = workspace_path(workspace, value, required=True)
+    assert resolved is not None
+    return str(resolved.relative_to(workspace.resolve()))
 
 
 def _result(provider_name: str, result: Any, *, detail: dict[str, Any] | None = None):
