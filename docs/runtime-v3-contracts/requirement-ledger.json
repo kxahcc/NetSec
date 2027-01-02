@@ -4490,7 +4490,7 @@
       "requirement_id": "V3.2.1-TOOL-RUNTIME-LOG-CORRELATION",
       "phase": "3.2.1",
       "owner": "runtime-observability",
-      "status": "in_progress",
+      "status": "verified",
       "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md §3-§4",
       "tests": [
         "tests/unit/test_runtime_v3_role_tool_trace.py",
@@ -4503,15 +4503,15 @@
         "services/control_plane/netsec_control_plane/runtime_v3_runtime_logs.py",
         "services/control_plane/netsec_control_plane/route_runtime_v3.py"
       ],
-      "blocking": false,
-      "notes": "Implementation and offline verification passed; the exact implementation commit evidence is pending because this worktree slice has not been committed or pushed. Existing tool lifecycle events now carry a structured ToolInvocationTrace with redacted arguments, effect, target, lease/fencing/generation correlation, provider, duration, retry/timeout, policy/budget result, side-effect/cleanup and evidence/artifact references. Cache suppression emits an explicit reused-cache trace. Runtime logs are a deterministic bounded projection over canonical Run events (including provider/tool failures, model steps and Task Solving events), avoiding a second execution truth.",
+      "blocking": true,
+      "notes": "Verified at implementation commits cbc4020b0 and ae28e08c5 on a clean tree. Existing tool lifecycle events carry a structured ToolInvocationTrace with redacted arguments, effect, target, lease/fencing/generation correlation, provider, duration, retry/timeout, policy/budget result, side-effect/cleanup and evidence/artifact references. Cache suppression emits an explicit reused-cache trace. Runtime logs are a deterministic bounded projection over canonical Run events (including provider/tool failures, model steps and Task Solving events), avoiding a second execution truth.",
       "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3.2.1-ROLE-MODEL-TRACE",
       "phase": "3.2.1",
       "owner": "runtime-observability",
-      "status": "in_progress",
+      "status": "verified",
       "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md §3-§6",
       "tests": [
         "tests/unit/test_runtime_v3_role_tool_trace.py",
@@ -4525,15 +4525,15 @@
         "services/cli/netsec_runtime_v3_cli/portable_model.py",
         "services/cli/netsec_runtime_v3_cli/competition_scheduler.py"
       ],
-      "blocking": false,
-      "notes": "Implementation and offline verification passed; the exact implementation commit evidence is pending because this worktree slice has not been committed or pushed. Judge, objective verifier, portable verifier and Campaign Director calls use the same Exchange capture, usage and fail-closed semantics as the main model loop. Worker model traces carry lease, intent and target-generation correlation. Campaign Director traces use a standalone campaign trace database with no fabricated Run foreign key.",
+      "blocking": true,
+      "notes": "Verified at implementation commits cbc4020b0 and ae28e08c5 on a clean tree. Judge, objective verifier, portable verifier and Campaign Director calls use the same Exchange capture, usage and fail-closed semantics as the main model loop. Worker model traces carry lease, intent and target-generation correlation. Campaign Director traces use a standalone campaign trace database with no fabricated Run foreign key.",
       "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3.2.1-TRACE-EXPLORER",
       "phase": "3.2.1",
       "owner": "runtime-observability",
-      "status": "in_progress",
+      "status": "verified",
       "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md §6-§7",
       "tests": [
         "tests/unit/test_runtime_v3_trace_api.py",
@@ -4545,15 +4545,15 @@
         "apps/web/src/components/runtime-v3-runtime-log-explorer.tsx",
         "docs/audit/runtime-v3-closure-ledger.md"
       ],
-      "blocking": false,
-      "notes": "Implementation, offline tests and browser walkthrough passed; the exact implementation commit evidence is pending because this worktree slice has not been committed or pushed. Run Analytics exposes a tabbed Trace Explorer for model exchanges, tool invocation chains and structured runtime logs with server filters, keyset pagination, lazy typed detail projections, explicit full reconstructed request JSON and captured Provider response body, preview-before-download JSON and explicit legacy/missing/truncated/error/empty states. Model/tool/log step correlation opens the matching exchange view. Browser walkthrough covers Chinese/English, desktop and 390px width with bounded page sizes, fixed table columns, internal horizontal scroll and readable JSON drawers.",
+      "blocking": true,
+      "notes": "Verified at implementation commits cbc4020b0 and ae28e08c5 on a clean tree. Run Analytics exposes a tabbed Trace Explorer for model exchanges, tool invocation chains and structured runtime logs with server filters, keyset pagination, lazy typed detail projections, explicit full reconstructed request JSON and captured Provider response body, preview-before-download JSON and explicit legacy/missing/truncated/error/empty states. Model/tool/log step correlation opens the matching exchange view. Browser walkthrough covers Chinese/English, desktop and 390px width with bounded page sizes, fixed table columns, internal horizontal scroll and readable JSON drawers.",
       "verification_scope": "product"
     },
     {
       "requirement_id": "V3.2.1-RUNTIME-TRACE-OBSERVABILITY",
       "phase": "3.2.1",
       "owner": "runtime-observability",
-      "status": "in_progress",
+      "status": "verified",
       "design_section": "docs/design/v3.2.1-runtime-trace-observability-design.md; v3.2-task-solving-harness-blueprint.md §11.0",
       "tests": [
         "tests/unit/test_runtime_v3_trace_store.py",
@@ -4568,8 +4568,8 @@
         "docs/design/r0-implementation-roadmap.md",
         "docs/audit/runtime-v3-closure-ledger.md"
       ],
-      "blocking": false,
-      "notes": "Implementation and all offline/browser checks passed, but the slice is not yet marked VERIFIED because no exact implementation commit exists in this uncommitted worktree and V3.2.2 is not opened. Durable model-exchange capture, role and Campaign Director capture, structured tool/log correlation, read-only filtered APIs, Run Analytics Trace Explorer with preview-before-download and historical trace mining all have offline or browser evidence. Validation used fake Providers, synthetic events and local browser fixtures only; no real model, paid benchmark or remote Kali operation was performed.",
+      "blocking": true,
+      "notes": "Verified offline at cbc4020b0 plus terminal-disposal regression fix ae28e08c5. Durable model-exchange capture, role and Campaign Director capture, structured tool/log correlation, read-only filtered APIs, Run Analytics Trace Explorer with full JSON preview/download and historical trace mining all have offline or browser evidence. Clean-tree gates: unit 2043 passed/6 skipped, guard/docs 65 passed, frontend build/typecheck/bundle budget passed, Ruff and diff check passed. Remote Kali 10.134.86.80 fast-forwarded via bundle to ae28e08c5a and /health is ok; no real model, paid benchmark or GitHub push was performed.",
       "verification_scope": "product"
     },
     {

@@ -2831,14 +2831,13 @@ V3.2.2**。不宣称 benchmark 竞争力或问题已解决。
   `unanalyzed=0`、cleanup_unverified=0，再观察 Planner batch replan 是否减少无效 Worker
   活动并转化为官方分数/单位美元改善；通过前 V3.2.1 保持 BLOCKED。
 
-### V3.2.1 Trace Observatory 实现与离线/浏览器验收
+### V3.2.1 Trace Observatory 收口（本地与远端 VERIFIED）
 
-状态：**IN PROGRESS（实现、完整单元、guard、前端构建和真实浏览器走查均 passed；当前为未提交
-工作树，尚无 exact implementation commit，因此不宣称最终 VERIFIED、不进入 V3.2.2）**。本切片
-覆盖需求 `V3.2.1-MODEL-EXCHANGE-CAPTURE`、`V3.2.1-TOOL-RUNTIME-LOG-CORRELATION`、
-`V3.2.1-ROLE-MODEL-TRACE`、`V3.2.1-TRACE-EXPLORER` 与
-`V3.2.1-RUNTIME-TRACE-OBSERVABILITY`；不调用真实模型、不运行官方 benchmark、不改动远端
-Kali，不提交、推送或移动标签。
+状态：**VERIFIED（离线实现、clean-tree 门禁、真实浏览器走查和远端正式环境回读均通过）**。主要实现提交为
+`cbc4020b0f2844bbbfab591822130a4833838617`；远端清理时暴露历史 Run 的目标清理幂等键冲突，按
+fail-first 修复后追加提交 `ae28e08c5af378be186baf557c971c1929795cb5`。远端正式 checkout
+fast-forward 到 `ae28e08c5`，控制面 `/health` 的 `build_revision=ae28e08c5a` 且 `status=ok`。
+本轮没有推送 GitHub、触发 Actions、移动标签或调用真实模型/付费 benchmark。
 
 - ModelExchange：同一 Run SQLite + ArtifactStore 保存请求 segment、Provider 实际响应、真实
   route、usage/cache/cost、request id 和 `operation_id`；稳定前缀/工具 schema 按 digest 复用；
@@ -2852,25 +2851,37 @@ Kali，不提交、推送或移动标签。
   超时、策略/预算结果、副作用/清理、Observation/Evidence/Artifact 引用；Runtime 日志是对同一
   canonical Run event 流的确定性结构化投影，不建立第二执行真值。`fencing_token` 作为非凭据
   并发序号允许持久化，`access_token` 等凭据仍保持脱敏。
-- 只读查询：新增 keyset cursor/filter API 覆盖 model exchanges、tool chains 和 runtime logs；
+- 只读查询：keyset cursor/filter API 覆盖 model exchanges、tool chains 和 runtime logs；
   exchange 详情按需加载重建请求与实际响应；preview 后下载 request/response JSON，响应声明
   `private, no-store`、`nosniff` 与 attachment filename；legacy 状态显式返回。
 - Trace Explorer：Run Analytics 内提供“模型交互 / 工具调用链 / 结构化日志”三页签，表页大小
   8–10 行、组合次要字段、固定列宽、长内容内部滚动；详情 Drawer 展示完整重建请求 JSON、
   Provider 实际采集返回体、参数/关联/错误和下载；日志或工具链的具体 step 可一键切到同一
   step 的模型交互。中英文文案完整，不再出现模型 ID 和相邻列覆盖。
+- 清理幂等回归：远端取消孤立 `cybench-campaign-htb-ca2024-quickscan-70a3358f` 时发现旧
+  `target-disposed:{run}:{generation}` key 与恢复后的新清理证明冲突。提交 `ae28e08c5` 将
+  `target.disposed` key 改为 Run + generation + 规范化语义证明摘要，忽略时间与人类摘要；
+  相同证明幂等，不同证明可审计共存，历史 generation-only key 不再阻断取消。失败先行与语义
+  key 单元回归位于 `tests/unit/test_runtime_v3_kernel.py`。
 - 浏览器走查：本地 fake control plane + Vite，Edge；`1280×900` 与 `390×844`，中文和英文；
-  验证模型/工具/日志三个页签、严重度筛选、下一页/上一页、详情 Drawer、长请求 JSON 内部滚动、
-  Provider 返回体切换、模型 step 跳转和真实 request JSON 下载；页面 `scrollWidth <= innerWidth`，
-  无页面级水平溢出。截图保存在 ignored `output/playwright/`，不进入源码或发布包。
-- 最终本地门禁：`python -m pytest tests/unit -q` 为 `2041 passed, 6 skipped`；
-  `tests/guard + test_docs_layout` 为 `65 passed`；`npm --prefix apps/web run build` 全部合同
-  与 bundle budget 通过（46 个 JS chunk，最大 `antd-CPny5ej7.js` 955.2 kB）；
-  受影响 Python 文件 Ruff 与 `git diff --check` 通过。
-- 阻断与下一动作：按当前工作约束不提交/推送；待 owner 授权形成 clean implementation commit
-  后，把 exact commit、clean `git status` 与上述最终门禁回读写入本节并把相关 requirement 更新
-  为 verified。当前工作树与 ignored fixture 验证不能替代该提交证据。
-
+  验证模型/工具/日志三个页签、严重度筛选、下一页/上一页、详情 Drawer、完整请求 JSON 内部
+  滚动、Provider 返回体切换、模型 step 跳转和真实 request JSON 下载；页面
+  `scrollWidth <= innerWidth`，无页面级水平溢出。
+- 最终本地门禁：在 clean `ae28e08c5` 上 `python -m pytest tests/unit -q` 为
+  `2043 passed, 6 skipped`；`tests/guard + test_docs_layout` 为 `65 passed`；Ruff 与
+  `git diff --check` 通过。前端 production build、全部检查与 bundle budget 在 clean
+  `cbc4020b0` 上通过（46 个 JS chunk，最大 `antd-CPny5ej7.css/js` 体积仍为 955.2 kB），并在
+  远端 `ae28e08c5` 部署时再次通过；两提交间无前端改动。
+- 远端正式环境回读：`kali@10.134.86.80:/home/kali/netsec` 工作树 clean，控制面唯一进程
+  `/health status=ok`、`/app/` HTTP 200，`running=0`、run lease=0、活跃 `netsec-v3-*`
+  container/network=0；Run 状态为 `cancelled=19 / failed=1 / partial=47 / succeeded=106`。
+  5 个未被文档或基准基线引用的内部 CyBench smoke 项目已通过产品删除 API 归档/退役，保留
+  `cybench-managed-ca483c64`、`cybench-reset-smoke-c27c97a82`、`tsecbench-evaluations` 与
+  所有已引用审计项目；归档保留 canonical events 和证据身份，未做破坏性硬删除。
+- 清理：远端旧 `.tmp` 过渡材料 9 项、57,455,997 bytes（旧部署 bundle、过期任务临时凭据/
+  VPN 日志、旧 smoke 会话与预演目录）已由正式清理器删除，清理器 dry-run 现为空，根盘约
+  19.8 GiB 可用；本机 34 个过期临时候选项、375.28 MiB 已清理，13 个 ACL 锁定零字节旧目录
+  被清理器保守保护，本机 `runtime/` 持久边界未盲删。本地预览服务与浏览器会话已停止。
 ## 当前仓库约束
 
 - 每个 runtime 责任只保留一套 V3 实现；不再保留“冻结”或兼容副本。

@@ -144,7 +144,7 @@ V3.2.4 不以未成熟中间形态反复跑官方评测。
 | 阶段 | 当前状态 | 范围与退出条件 |
 | --- | --- | --- |
 | V3.2.0 任务求解合同与 Task Board | VERIFIED | Fact/Intent/Hint/Lease/WorkerTrace 合同、事件与持久化、投影与指标；合同、事务、恢复、租约 fencing、目标代次、事实信任、预算预留、兼容和 guard/holdout 门禁通过，默认路径保持兼容 |
-| V3.2.1 Planner–Dispatcher–Worker + Trace Observatory | IN PROGRESS（ModelExchange/角色与 Campaign Director 采集、结构化工具与运行日志、只读 API、三页签 Frontend Trace Explorer、历史 Trace 挖掘、离线测试与 browser 走查均已通过；等待实现提交证据后进入 V3.2.2，真实 A/B 推迟至 V3.2.5） | Planner loop、Dispatcher、单题内 N Worker、Intent-scoped Projection、暂停/steer/cancel；无重复租约、无预算越界、无工具调用失败/tool_crashed、终态无活跃租约与 artifact 读回闭环；模型/工具/日志请求响应可重建且付费或辅助模型调用采集失败时 fail closed；Trace 查询 API、三页签 Explorer、完整请求/返回 JSON、step 关联、preview-before-download 与历史 Trace 挖掘回归通过后进入 V3.2.2 |
+| V3.2.1 Planner–Dispatcher–Worker + Trace Observatory | VERIFIED（ModelExchange/角色与 Campaign Director 采集、结构化工具与运行日志、只读 API、三页签 Frontend Trace Explorer、历史 Trace 挖掘、离线测试、browser 走查与远端回读均已收口；真实 A/B 仍推迟至 V3.2.5） | Planner loop、Dispatcher、单题内 N Worker、Intent-scoped Projection、暂停/steer/cancel；无重复租约、无预算越界、无工具调用失败/tool_crashed、终态无活跃租约与 artifact 读回闭环；模型/工具/日志请求响应可重建且付费或辅助模型调用采集失败时 fail closed；Trace 查询 API、三页签 Explorer、完整请求/返回 JSON、step 关联、preview-before-download、历史 Trace 挖掘与目标清理幂等回归通过 |
 | V3.2.2 确定性链、Tool RAG 与重评估 | PLANNED | ChainPerceptor、unlocked/gap chains、VariantSweep、Reassessment/Stagnation、Tool RAG、RecordingProxy/CleanRoomRetester；规则不含 benchmark 特判 |
 | V3.2.3 预算与自适应调度 | PLANNED | Intent 预算、PUCT/UCB/verified-progress、Planner/Worker 模型分工、成本上限与续算；离线调度模拟证明不越界、不饿死未开始任务，最终 live 对比留给 V3.2.5 |
 | V3.2.4 证明图上下文与义务搜索 | PLANNED | 最小充分证据子图、AND/OR 义务树、分支隔离、可恢复性约束与可选搜索；分支/回滚/代次/预算离线测试及合成上下文 Token/cache 门禁通过，最终 live 对比留给 V3.2.5 |
@@ -156,9 +156,9 @@ additive read model，Task-solving 关闭时保持 V3.1.5 现有界面和兜底�
 V3.2.1 进入 V3.2.2 前的
 [运行时 Trace、模型交互与历史证据挖掘设计](v3.2.1-runtime-trace-observability-design.md)：
 模型交互/工具/日志的可重建采集、Trace 查询 API、Run Analytics 内的 Trace Explorer，以及
-只读历史 SQLite 挖掘与 issue cluster 回归已通过离线合同和 browser fixture；实现尚未形成
-可审计的 clean commit，因此该切片保持 IN PROGRESS，不以工作区测试冒充最终收口。该切片不
-使用真实模型或官方靶场验收。
+只读历史 SQLite 挖掘与 issue cluster 回归已通过离线合同、browser fixture、clean commit 与
+远端回读；当前切片已收口，可以进入 V3.2.2。该切片没有使用真实模型、付费官方靶场或
+GitHub 推送。
 每个阶段的页面走查按 [前端全页面走查清单](../reference/frontend-walkthrough-checklist.md) 执行，
 包含桌面/移动、中英文、状态/空/错误/长内容、Markdown/报告/Flag/证据渲染和历史踩坑回归。
 
