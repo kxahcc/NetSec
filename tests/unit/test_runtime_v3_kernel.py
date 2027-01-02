@@ -1119,6 +1119,98 @@ def test_platform_terminal_cleanup_is_recorded_before_run_finish(
     store.close()
 
 
+def test_cancel_stored_does_not_collide_with_legacy_target_disposed_key(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "kernel-legacy-disposal.sqlite3")
+    run_id = "run-legacy-disposal"
+    task = _task("general")
+    store.create_run(run_id, task)
+    store.append_event(
+        run_id,
+        RunEventType.RUN_STARTED,
+        {"status": "running"},
+        idempotency_key="legacy-run-started",
+    )
+    legacy_key = f"target-disposed:{run_id}:2"
+    store.append_event(
+        run_id,
+        RunEventType.TARGET_DISPOSED,
+        {
+            "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+            "run_id": run_id,
+            "generation": 2,
+            "cleanup_verified": True,
+            "container_absent": True,
+            "network_absent": True,
+            "at": "2026-12-30T17:20:15+00:00",
+        },
+        actor="platform",
+        idempotency_key=legacy_key,
+    )
+    lease = store.acquire_lease(
+        run_id,
+        "legacy-cleanup-test",
+        ttl_seconds=60,
+    )
+
+    result = AgentKernel.cancel_stored(
+        event_store=store,
+        run_id=run_id,
+        reason="stale_smoke_cleanup",
+        lease=lease,
+        terminal_cleanup=lambda _task, _run_id, _status: {
+            "schema_version": "netsec.runtime_v3_target_lifecycle_proof/1",
+            "run_id": _run_id,
+            "generation": 2,
+            "cleanup_verified": True,
+            "container_absent": True,
+            "network_absent": True,
+            "at": "2027-01-02T02:00:00+00:00",
+        },
+    )
+
+    assert result.status is RunStatus.CANCELLED
+    disposed = [
+        event
+        for event in store.events(run_id)
+        if event.event_type is RunEventType.TARGET_DISPOSED
+    ]
+    assert len(disposed) == 2
+    assert disposed[0].idempotency_key == legacy_key
+    assert disposed[1].idempotency_key != legacy_key
+    store.release_lease(lease)
+    store.close()
+
+
+def test_target_disposed_event_key_is_semantic_and_generation_scoped() -> None:
+    from agent.kernel.terminal_lifecycle import target_disposed_event_key
+
+    proof = {
+        "run_id": "run-key",
+        "generation": 2,
+        "cleanup_verified": True,
+        "container_absent": True,
+        "network_absent": True,
+        "at": "2027-01-01T00:00:00+00:00",
+    }
+    same_attempt = {
+        **proof,
+        "at": "2027-01-02T00:00:00+00:00",
+    }
+    changed = {
+        **proof,
+        "network_absent": False,
+    }
+
+    assert target_disposed_event_key("run-key", proof) == (
+        target_disposed_event_key("run-key", same_attempt)
+    )
+    assert target_disposed_event_key("run-key", proof) != (
+        target_disposed_event_key("run-key", changed)
+    )
+
+
 def test_tool_sessions_close_before_target_disposal() -> None:
     order: list[str] = []
     tools = RecordingTools([])

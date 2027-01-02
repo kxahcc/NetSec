@@ -271,6 +271,12 @@ proof—both resources must still be inspected absent.
 Container disposal repeats the bounded kill/remove→inspect round before giving
 up; a delayed daemon stop is recovered by a later round. Persistent absence is
 still required before network cleanup and before `cleanup_verified=true`.
+`target.disposed` idempotency is scoped by Run, target generation and the
+canonical semantic cleanup proof (excluding observation time and human summary).
+The same proof retried later resolves the existing event; a materially different
+proof for the same generation is recorded as a distinct auditable event rather
+than colliding with an older event or blocking terminal settlement. A legacy
+generation-only disposal key may not make a later verified cancellation fail.
 
 For an ephemeral target action, ToolRuntime still records scope, effect class,
 evidence and possible side effects, but assigns cleanup authority to the

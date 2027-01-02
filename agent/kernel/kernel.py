@@ -111,7 +111,7 @@ from agent.kernel.lifecycle_state import effective_mutation_state, mutation_stat
 from agent.kernel.terminal_lifecycle import (
     TerminalCleanup,
     execute_terminal_cleanup,
-    terminal_cleanup_generation,
+    target_disposed_event_key,
 )
 from agent.kernel.kernel_support import (
     CancellationOnlyModel as _CancellationOnlyModel,
@@ -912,12 +912,7 @@ class AgentKernel(ResumeGuidanceMixin, ReportDeliveryMixin, AuxiliaryModelTraceM
         status, reason = cleanup_outcome.status, cleanup_outcome.reason
         lifecycle_cleanup = cleanup_outcome.proof
         if lifecycle_cleanup is not None:
-            cleanup_generation = terminal_cleanup_generation(lifecycle_cleanup)
-            cleanup_key = (
-                f"target-disposed:{run_id}"
-                if cleanup_generation <= 1
-                else f"target-disposed:{run_id}:{cleanup_generation}"
-            )
+            cleanup_key = target_disposed_event_key(run_id, lifecycle_cleanup)
             self._append_event(
                 run_id,
                 RunEventType.TARGET_DISPOSED,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -39,6 +41,29 @@ def terminal_cleanup_generation(proof: Mapping[str, Any]) -> int:
     except (TypeError, ValueError):
         return 1
     return max(1, value)
+
+
+def target_disposed_event_key(
+    run_id: str,
+    proof: Mapping[str, Any],
+) -> str:
+    """Key disposal idempotently by target generation and verification semantics."""
+
+    generation = terminal_cleanup_generation(proof)
+    semantic = {
+        key: value
+        for key, value in proof.items()
+        if key not in {"at", "summary"}
+    }
+    encoded = json.dumps(
+        semantic,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()[:16]
+    return f"target-disposed:{run_id}:{generation}:{digest}"
 
 
 def execute_terminal_cleanup(
